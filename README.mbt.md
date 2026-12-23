@@ -3,7 +3,7 @@
 用 MoonBit 写的终端 HTTP 客户端：读 Postman Collection v2.1，在 TUI 里挑一条请求发出去，
 看响应、看 header、看耗时，并且能把整个 collection 批量跑完。
 
-整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
+整体方案见 [docs/design.md](docs/design.md)（约束、包划分、核心设计、里程碑、风险）。
 
 ## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner
 
@@ -160,10 +160,6 @@ response_time < 500
 - 不做多用户 / 云同步 / workspace，本地文件一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来
 
-## 许可与归因
+## 许可
 
-本项目 Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
-
-TUI 分层与 L0–L1 实现计划搬自 [PaiGack/moonbit_dive](https://github.com/PaiGack/dive)
-（Apache-2.0，见方案第六节）；`collection` 解析、变量插值、HTTP 客户端、runner、断言、
-响应格式化、`list_view`、collection 数据源均为本项目自写。
+本项目 Apache-2.0，见 [LICENSE](LICENSE)。

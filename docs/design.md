@@ -1,4 +1,4 @@
-# Moonbit TUI Postman 整体方案
+# Moonbit TUI Post 整体方案
 
 > 一句话：**用 MoonBit 写一个终端 HTTP 客户端 —— 读 Postman Collection v2.1，
 > 在 TUI 里挑一条请求发出去，看响应、看 header、看耗时，并且能把整个 collection 批量跑完。**
