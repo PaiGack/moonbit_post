@@ -1,28 +1,35 @@
 # Moonbit TUI Post 整体方案
 
-> 一句话：**用 MoonBit 写一个终端 HTTP 客户端 —— 读 Postman Collection v2.1，
-> 在 TUI 里挑一条请求发出去，看响应、看 header、看耗时，并且能把整个 collection 批量跑完。**
+> 一句话：**用 MoonBit 写一个「类 Postman」的终端 HTTP 客户端 —— 在 TUI 里组织、
+> 编辑、发送 HTTP 请求，看状态码 / header / 响应体 / 耗时，并能批量执行与断言。**
+
+## 定位
+
+产品目标是做一个跑在终端里的 Postman 式 HTTP 调试器，而不是「一个 collection 文件浏览器」。
+围绕这个目标，核心能力是：请求树的组织与查找、请求编辑、发送与响应查看、`{{var}}` 变量、
+以及批量执行与断言。
+
+**Postman Collection v2.1 是当前的数据入口 / 互通格式**：第一版从导入 `collection.json`
+起步，复用现成的请求组织方式和测试资产，但 Collection 不是工具的定义，也不是唯一可能的
+数据来源。后续演进方向（原生请求 / 工作区格式、环境变量文件与历史、更多导入来源、
+断言扩展）见第五节末尾；这些尚未实现，本方案其余章节描述的都是第一版已落地的架构。
 
 ## 一、约束（先钉死，后面所有取舍都从这三条推出）
 
 | 约束 | 含义 | 后果 |
 |---|---|---|
-| **TUI 用 `PaiGack/moonbit_dive/tui`** | 整个 `tui` 包完整 copy 过来：画布 / 布局 / 面板 / 焦点 / 按键解码 / 鼠标 / alt-screen / 增量重绘，连鼠标都保留 | 我们不发明新的终端抽象，也不引 `rabbita_tui`、`mizchi/tui` |
+| **TUI 沿用自有的 `PaiGack/moonbit_dive/tui`** | 整个 `tui` 包直接搬过来用：画布 / 布局 / 面板 / 焦点 / 按键解码 / 鼠标 / alt-screen / 增量重绘，连鼠标都保留 | 这是自己项目里的代码，不算第三方依赖；不发明新的终端抽象，也不引 `rabbita_tui`、`mizchi/tui` |
 | **其余全部自己写** | Collection 解析、变量插值、HTTP 客户端、runner、断言、响应格式化、状态机、测试 | 不引 `moonpostman`、`moonfetch`、`curl` 绑定 |
 | **TUI 底座用 `moonbit-community/tty`** | 与 `moonbit_dive/tui` 同款依赖，直接复用它的 `Tty` / 事件 / 鼠标 / 命令序列 | 除 `moonbit-community/tty` 与 `moonbitlang/async` 外不加其它第三方模块；不引 `moonfetch` / `moonpostman` |
 
 `moonbit-community/tty` 是必须的：`moonbit_dive/tui` 的按键解码、鼠标、命令序列都长在它上面，
 换成 core 的 `async/tty` 反而要把这些重写一遍、并且会丢掉鼠标支持。所以**直接用它**。
 
-**一个要你拍的口子**：`moonbitlang/async` 是**官方但不是 core**（要在 `moon.mod` 里写版本号），
-socket / TLS / 定时器只有它提供。本方案的判断是：**把它算作运行时基座、放行**——
-不放行的话，等于自己写 socks5 与 TLS 握手，那是几千行且没有选题价值。
-`moon.mod` 里就 `moonbit-community/tty` + `moonbitlang/async` 这两行依赖，除它们之外不写任何别的。
+### 1.1 「TUI 沿用自有 `moonbit_dive/tui`」怎么用
 
-### 1.1 「TUI 用 `moonbit_dive/tui`」怎么用
-
-`moonbit_dive/tui` 是一个**包**，不是一个可安装的库——它在 `PaiGack/dive` 模块里。
-所以用法是**把整个 `tui` 包完整 copy 过来**，作为本仓 `tui` 包，`tty` 底座用同款
+`moonbit_dive/tui` 是自己项目 `PaiGack/dive` 里的一个**包**，不是第三方库，也不涉及
+授权 / 派生 / NOTICE 这类合规问题——它就是自己的代码，直接搬过来用。
+用法是**把整个 `tui` 包搬过来**作为本仓 `tui` 包，`tty` 底座用同款
 `moonbit-community/tty`，**鼠标等能力全部保留**，只把数据源从 `layer_tree` 换成 `collection`。
 
 它自己的分层是：
@@ -45,36 +52,36 @@ focus.mbt       L3 焦点顺序与循环
 app.mbt         L4 主循环：进全屏 → 组帧 → 等事件 → 还原
 ```
 
-搬过来时**要改掉的**只有两处：
+搬过来后**要改掉的**只有两处：
 
 1. **`tree_view.mbt` 换成 `list_view.mbt`（请求树）**。
 2. **`model.mbt` 换成「collection → 详情数据源」**：数据源从 `layer_tree` 换成 `collection`，
    `render.mbt` / `app.mbt` 里读 `@layer_tree.*` 的那几处换成读自己的模型。
 
-其余文件**整个 `tui` 包原样 copy**，用同款 `moonbit-community/tty` 底座，
+其余文件**整个 `tui` 包原样沿用**，用同款 `moonbit-community/tty` 底座，
 `keys.mbt` / `mouse.mbt` / `style.mbt` / `terminal.mbt` / `alt_screen.mbt` 一并保留，
 **鼠标支持不砍**。
 
 | 文件 | 行数 | 处理 |
 |---|---|---|
-| `screen.mbt` | 199 | ✅ 原样 copy |
-| `width.mbt` + `width_tables.mbt` | 277 + 356 | ✅ 原样 copy（含生成脚本） |
-| `layout.mbt` | 363 | ✅ 原样 copy |
-| `viewport.mbt` | 84 | ✅ 原样 copy |
-| `components.mbt` | 98 | ✅ 原样 copy |
-| `focus.mbt` | 78 | ✅ 原样 copy |
-| `util.mbt` | 43 | ✅ 原样 copy |
-| `style.mbt` | 178 | ✅ 原样 copy（依赖 `@tty.color.Color`，底座同款，无需改） |
-| `terminal.mbt` | 218 | ✅ 原样 copy（依赖 `@tty.Command`，同款） |
-| `alt_screen.mbt` | 97 | ✅ 原样 copy |
-| `keys.mbt` | 309 | ✅ 原样 copy（依赖 `@input.KeyEvent`，同款） |
-| `mouse.mbt` | 148 | ✅ 原样 copy（鼠标保留） |
+| `screen.mbt` | 199 | ✅ 原样沿用 |
+| `width.mbt` + `width_tables.mbt` | 277 + 356 | ✅ 原样沿用（含生成脚本） |
+| `layout.mbt` | 363 | ✅ 原样沿用 |
+| `viewport.mbt` | 84 | ✅ 原样沿用 |
+| `components.mbt` | 98 | ✅ 原样沿用 |
+| `focus.mbt` | 78 | ✅ 原样沿用 |
+| `util.mbt` | 43 | ✅ 原样沿用 |
+| `style.mbt` | 178 | ✅ 原样沿用（依赖 `@tty.color.Color`，底座同款，无需改） |
+| `terminal.mbt` | 218 | ✅ 原样沿用（依赖 `@tty.Command`，同款） |
+| `alt_screen.mbt` | 97 | ✅ 原样沿用 |
+| `keys.mbt` | 309 | ✅ 原样沿用（依赖 `@input.KeyEvent`，同款） |
+| `mouse.mbt` | 148 | ✅ 原样沿用（鼠标保留） |
 | `render.mbt` | 771 | 🔧 数据源从 `@layer_tree` 换成读 `collection` 的行 |
 | `app.mbt` | 560 | 🔧 主循环原样，数据源换掉 |
 | `tree_view.mbt` | 679 | ❌ 换成 `list_view.mbt`（请求树） |
 | `model.mbt` | 60 | ❌ 换成「collection → 详情数据源」 |
 
-一句话：**`tui` 整包完整 copy，`tty` 底座用同款 `moonbit-community/tty`，只改数据源那两处
+一句话：**`tui` 整包直接沿用，`tty` 底座用同款 `moonbit-community/tty`，只改数据源那两处
 （`tree_view.mbt` → `list_view.mbt`、`model.mbt` → 「collection → 详情数据源」），
 `render.mbt` / `app.mbt` 跟着换数据读取。** 鼠标、按键解码、命令序列全部保留。
 
@@ -138,8 +145,9 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
 
 ### 2.1 做什么（P0 必做）
 
-1. **Collection 读入**：Postman Collection v2.1 的 `collection.json`，能读
-   `info / item(嵌套) / request(url/header/body/query/auth) / variable / 环境文件`。
+1. **Collection 导入（当前入口）**：读 Postman Collection v2.1 的 `collection.json`，
+   能读 `info / item(嵌套) / request(url/header/body/query/auth) / variable / 环境文件`。
+   这是第一版的数据入口与互通格式，不是产品的边界；见「定位」与第五节末尾的演进方向。
 2. **变量插值引擎**：`{{var}}` 替换、优先级（环境 > collection > 内置）、
    `{{$timestamp}}` 这类动态变量、`{{$guid}}`、未定义变量报错而不是静默替换成空。
 3. **请求树 UI**：左侧请求列表（可折叠、可搜索、上下走、`/` 过滤），右侧响应面板。
@@ -157,7 +165,7 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
 - **不引 `curl` 子进程**，也不做 `curl` 命令回显（要做也只做「复制为 curl」，不执行）。
 - **不做 GraphQL / gRPC / WebSocket**。HTTP/1.1 明文 + TLS 够。
 - **不做多用户 / 云同步 / workspace**。本地文件一把梭。
-- **鼠标支持保留**：`mouse.mbt` 原样 copy，滚轮/点击可用；键盘仍是主线。
+- **鼠标支持保留**：`mouse.mbt` 原样沿用，滚轮/点击可用；键盘仍是主线。
 
 ## 三、包划分
 
@@ -179,7 +187,7 @@ runner/          批量执行 + 断言判定
   runner.mbt     按 collection 顺序跑，收集 Result
   assert.mbt     断言求值 → Pass/Fail 报告
   report.mbt     text / JSON 两种输出
-tui/             完整 copy moonbit_dive/tui（见 1.1），底座 moonbit-community/tty
+tui/             沿用自有 moonbit_dive/tui（见 1.1），底座 moonbit-community/tty
   screen.mbt style.mbt width.mbt width_tables.mbt
   terminal.mbt alt_screen.mbt            ← 同款 tty 底座，原样
   layout.mbt viewport.mbt components.mbt util.mbt focus.mbt
@@ -187,7 +195,7 @@ tui/             完整 copy moonbit_dive/tui（见 1.1），底座 moonbit-comm
   list_view.mbt   请求树（替代 tree_view.mbt）
   model.mbt       「collection → 详情数据源」（替代原 model.mbt）
   render.mbt app.mbt                     ← 数据源改读 collection
-cmd/main/         CLI 入口（`moonpostman-tui <collection.json>`）
+cmd/main/         CLI 入口（`mpost <collection.json>`）
 ```
 
 **依赖方向单向**：`collection` → `http_client` → `runner` → `cmd/main`
@@ -281,7 +289,7 @@ Postman 的坑都在这里：
 |---|---|---|
 | **P0 骨架** | `collection` 模型 + `parse` + `variable`；`moon.mod` + 包骨架；Apache-2.0 | `parse` 能把一个真实 `postman_collection.json` 读成模型；插值单测（含循环检测、未定义变量） |
 | **P1 发请求** | `http_client`：URL 解析、请求拼装、socket + TLS、响应解析、chunked / gzip | 对着 `httpbin`（或任意公网）打通 GET/POST/带 header/带 body；状态码、header、body 都拿到 |
-| **P2 界面** | 完整 copy `moonbit_dive/tui`（同款 `moonbit-community/tty` 底座）；`list_view.mbt` 替代 `tree_view.mbt`、`model.mbt` 换「collection → 详情数据源」；请求树 UI | pty 里跑：加载 collection → 选一条 → 按 Enter → 响应显示出来；`q` 退出后终端干净 |
+| **P2 界面** | 沿用自有 `moonbit_dive/tui`（同款 `moonbit-community/tty` 底座）；`list_view.mbt` 替代 `tree_view.mbt`、`model.mbt` 换「collection → 详情数据源」；请求树 UI | pty 里跑：加载 collection → 选一条 → 按 Enter → 响应显示出来；`q` 退出后终端干净 |
 | **P3 体验** | 编辑请求、响应格式化/折叠、耗时/大小、状态着色、帮助浮层、过滤 | 上面那些键位表里的键全可用；窄屏退化正常 |
 | **P4 Runner** | `runner` + `assert` + `report`（text / JSON） | `moon run ... -- run collection.json` 批量跑完出报告；断言失败退出码非 0 |
 | **P5 收尾** | README、申报书、demo fixture、CI（`moon check` / `moon test` / `moon fmt --check`） | 全套 CI 绿 |
@@ -290,32 +298,41 @@ Postman 的坑都在这里：
 tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 落在 4,000–10,000 行区间里。
 
-`tui` 那 2,500 行的来历：`moonbit_dive/tui` 全包 4,518 行，整包原样 copy（`tty` 底座同款），
+`tui` 那 2,500 行的来历：`moonbit_dive/tui` 全包 4,518 行，整包原样沿用（`tty` 底座同款），
 只有 `tree_view.mbt` → `list_view.mbt`、`model.mbt` → 「collection → 详情数据源」这两处重写，
 `render.mbt` / `app.mbt` 换数据读取，再加请求编辑约 500 行。
 **可搬的部分占九成**，所以 P2 的工期比从零写界面短得多。
 
-## 六、与 `moonbit_dive/tui` 的借用与合规
+### 5.1 演进方向（P5 之后，尚未实现）
 
-- `moonbit_dive` 是 **Apache-2.0**，与本项目同许可，Apache-2.0 允许在保留声明的前提下
-  派生与再分发——所以「搬」是许可允许的，**前提是声明到位**。
-- 做法：搬来的文件**头部保留来源声明**（`Derived from PaiGack/moonbit_dive tui/<file>`，
-  Apache-2.0，含原仓库链接），仓库根部放本项目 `LICENSE`（Apache-2.0）+
-  一个 `NOTICE` 逐条列出派生文件。原仓库不复制进来，只引用链接。
-- README 写清：**TUI 分层与 L0–L1 实现来自 PaiGack/moonbit_dive，其余（collection 解析、
+第一版以「导入 Postman Collection v2.1」作为请求组织入口，是为了快速复用现成的请求
+资产与测试脚本。往「完整的类 Postman 终端工具」演进，后续可考虑：
+
+- **原生请求 / 工作区格式**：脱离 `collection.json` 也能新建、组织、保存请求；把 `collection`
+  包从「v2.1 导入层」逐步扩展成内部通用请求模型。
+- **环境变量文件与请求历史**：加载 / 切换环境文件；保存请求与响应，支持回放。
+- **更多导入来源**：curl 命令、OpenAPI 等，与 v2.1 导入并列为入口。
+- **断言与脚本能力扩展**：在声明式子集之外逐步增强，同时保持「不内嵌完整 JS 沙箱」的边界。
+
+这些方向均未排期，与 README 的「演进方向」一致；当前实现仍以第五节上表的 P0–P5 为准。
+
+## 六、自有 TUI 底座与依赖边界
+
+- `moonbit_dive` 是自己的项目，`tui` 包是自有代码，**直接沿用，不涉及第三方授权、
+  派生声明或 NOTICE**：整个 `tui` 包搬进本仓作为 `tui/`，由本项目统一维护。
+  （文件头部的来源注释只说明来自哪个自有项目，便于追溯，不是合规义务。）
+- 分工：**TUI 分层与 L0–L1 实现沿用自 `PaiGack/moonbit_dive`，其余（collection 解析、
   变量插值、HTTP 客户端、runner、断言、响应格式化、list_view、collection 数据源）为本项目自写。**
-  这是对「TUI 用 moonbit_dive/tui，其他自己写」这条要求的直接落实。
-- `width_tables.mbt` 是**生成文件**（原仓用 `scripts/gen_width_tables.py` 生成）。
-  要连生成脚本一起带过来，或按它重跑一遍生成过程——都不算第三方依赖。
-- 不引的（与上面无关，另外说明）：`rabbita_tui`、`mizchi/tui`、
-  `moonfetch`、`moonpostman`。本方案 `moon.mod` 只有 `moonbit-community/tty` +
-  `moonbitlang/async` 两行依赖。
+- `width_tables.mbt` 是**生成文件**（用 `scripts/gen_width_tables.py` 生成），
+  生成脚本一并沿用，不算第三方依赖。
+- 不引的第三方库：`rabbita_tui`、`mizchi/tui`、`moonfetch`、`moonpostman`。
+  本方案 `moon.mod` 只有 `moonbit-community/tty` + `moonbitlang/async` 两行依赖。
 
 ## 七、风险
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| **鼠标 / ESC 事件保留** | copy 时漏掉 `mouse.mbt` 或事件路径 | `keys.mbt` / `mouse.mbt` 原样 copy，`tty` 用同款底座，pty 单测钉住 |
+| **鼠标 / ESC 事件保留** | 沿用 / 改数据源时漏掉 `mouse.mbt` 或事件路径 | `keys.mbt` / `mouse.mbt` 原样沿用，`tty` 用同款底座，pty 单测钉住 |
 | **事件循环里同时跑「读键」和「请求」** | 请求卡住 UI，或读键排不到调度 | 已实测：`with_task_group` 下两者共存。请求走独立 task；**画帧路径上禁止同步阻塞** |
 | **`/dev/tty` 拿不到**（CI、重定向、容器无 tty） | 一进就崩 | 进 alt screen **之前**先探测；拿不到就退化成一行错误提示，不切屏 |
 | **`moonbit-community/tty` API 变动** | 编译失败 | 版本在 `moon.mod` 里钉死；事件入口包一层薄封装隔离 |
@@ -330,22 +347,15 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 
 | # | 事 | 建议 | 另一条路 |
 |---|---|---|---|
-| 1 | `moonbitlang/async` 算不算「第三方依赖」 | **放行**（官方、非 core；socket/TLS 只有它有） | 不放行 → 要自己写 socket + TLS 握手，多 2,000+ 行且没选题价值 |
-| 2 | 项目叫什么 | 先按 **`moonpostman-tui`** 写；发布前可改 | 名字别带 `postman` 字样（Postman 是商标），**建议改成 `mbtui-http` 之类**，见下 |
-| 3 | 断言子集够不够 | **声明式子集**（status / header / json_path / response_time） | 完整 `pm.*` JS 沙箱 → 得在 MoonBit 里塞一个 JS 解释器，直接砍掉 |
-| 4 | 要不要真的写回 `collection.json` | **先不做**（P0–P2 只读），要写回再单开 | 写回要处理「注释、字段顺序、未知字段」的全保留，工作量不小 |
-| 5 | 第一步先做哪块 | **P0 `collection` 解析 + 插值**，纯逻辑、能单测、先把数据摸清 | 也可以先打 P1 的 HTTP 客户端（能立刻看到真响应） |
-
-**第 2 条单独说**：Postman 是 Postman Inc. 的商标，项目名带 `postman` 有商标风险
-（上一轮讨论 cpui 时也碰到过同一类问题）。
-所以方案里用 `moonpostman-tui` 只是**内部代号**，正式发布前要换名
-（README、目录名、moon.mod 的 `name` 都要跟着改）。**现在就换还是发布前换，你说。**
+| 1 | 断言子集够不够 | **声明式子集**（status / header / json_path / response_time） | 完整 `pm.*` JS 沙箱 → 得在 MoonBit 里塞一个 JS 解释器，直接砍掉 |
+| 2 | 要不要真的写回 `collection.json` | **先不做**（P0–P2 只读），要写回再单开 | 写回要处理「注释、字段顺序、未知字段」的全保留，工作量不小 |
+| 3 | 第一步先做哪块 | **P0 `collection` 解析 + 插值**，纯逻辑、能单测、先把数据摸清 | 也可以先打 P1 的 HTTP 客户端（能立刻看到真响应） |
 
 ## 九、下一步
 
 方案定了就按 P0 开工：
 
-1. `moon.mod`（`name` 待定、Apache-2.0、`moonbitlang/async` 一行依赖）
+1. `moon.mod`（`name = "PaiGack/post"`、Apache-2.0、`moonbitlang/async` 一行依赖）
 2. `collection/` 包骨架 + `types.mbt` + `parse.mbt`（`core/json` 读 v2.1）
 3. `variable.mbt`：`{{var}}` 插值 + 循环检测 + 未定义变量报错，一套单测
 4. 拿一个真 `postman_collection.json` 当 fixture，`moon test` 跑绿

@@ -1,9 +1,27 @@
 # PaiGack/post
 
-用 MoonBit 写的终端 HTTP 客户端：读 Postman Collection v2.1，在 TUI 里挑一条请求发出去，
-看响应、看 header、看耗时，并且能把整个 collection 批量跑完。
+用 MoonBit 写的**终端 HTTP 客户端**——一个跑在终端里的「类 Postman」工具：
+在 TUI 里浏览、编辑、发送 HTTP 请求，看状态码 / header / 响应体 / 耗时，
+还能批量执行请求并做断言。
+
+它兼容 Postman Collection v2.1：可以把一份 `collection.json` 直接导入成请求列表，
+连变量插值和测试断言一起复用。但 **Collection 只是当前的导入格式 / 互通入口，
+不是这个工具的定义**——目标是做一个独立的、键盘与鼠标都顺手的 Postman 式终端调试器。
 
 整体方案见 [docs/design.md](docs/design.md)（约束、包划分、核心设计、里程碑、风险）。
+
+## 定位
+
+| 想做的事 | 对应能力 |
+|---|---|
+| 组织、分组、查找请求 | 左侧请求树（折叠 / 展开、`/` 过滤、鼠标点击） |
+| 改 method / URL / header / body 再发 | `e` 打开请求编辑器，改内存草稿，`Enter` 发送 |
+| 看响应 | 状态码 / header / body / 耗时 / 大小；`s` 切 body / headers / raw，JSON 格式化 + 折叠 |
+| 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
+| 一次性跑完并校验 | `run` 子命令批量执行 + 声明式断言，输出 text / JSON 报告 |
+
+**当前形态**：启动时读入一份 Postman Collection v2.1 作为请求列表，编辑只落在内存草稿、
+不写回原文件；后续演进方向见文末。
 
 ## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner
 
@@ -30,19 +48,19 @@
     整条流程套 `with_timeout_opt` 做超时，`RequestOptions` 控超时 / 截断 / 证书校验
   - 单测：chunked / gzip / deflate 的手工字节流 fixture、本地环回 TCP 服务端、
     以及连 httpbin 的真实 GET/POST/gzip（外网不可达时自动跳过）
-- `tui/` 包（P2）：整包 copy `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
+- `tui/` 包（P2）：沿用自有的 `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
   `moonbit-community/tty`，鼠标保留
-  - 原样搬：`screen` / `width` / `width_tables` / `layout` / `viewport` /
+  - 直接沿用：`screen` / `width` / `width_tables` / `layout` / `viewport` /
     `components` / `focus` / `util` / `style` / `terminal` / `alt_screen` /
-    `keys` / `mouse`（每个文件头部保留来源声明）
+    `keys` / `mouse`
   - `list_view.mbt`（替代 `tree_view.mbt`）：请求树，可折叠、上下走
   - `model.mbt`（替代原 `model.mbt`）：「collection → 详情数据源」
   - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
 - `cmd/main/`：CLI 入口
-  - `moonpostman-tui <collection.json>`：全屏 TUI（发送器改注入 `@http_client.send`）
-  - `moonpostman-tui run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
+  - `mpost <collection.json>`：全屏 TUI（发送器改注入 `@http_client.send`）
+  - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
     断言失败或请求出错退出码 1
 - `tui/`（P3 体验）：
   - `detail_view.mbt`：详情面板的行构造 —— 响应视图 `body / headers / raw`（`s` 循环切换）、
@@ -73,8 +91,8 @@
 collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt) + 断言脚本(script.mbt)
 runner/          批量执行 + 断言求值 + text/JSON 报告
 http_client/     自研 HTTP 客户端（url / request / response / client）
-tui/             TUI 包（整包搬自 moonbit_dive/tui + 请求树/数据源改写）
-scripts/         width_tables 生成脚本（随 width_tables.mbt 一起搬）
+tui/             TUI 包（沿用自有 moonbit_dive/tui + 请求树/数据源改写）
+scripts/         width_tables 生成脚本（随 width_tables.mbt 一起沿用）
 tests/           跑 fixture 的黑盒测试 + pty 界面单测（原生目标）
 docs/            方案与文档索引
 cmd/main/        CLI 入口（读 collection → 全屏 TUI）
@@ -99,7 +117,7 @@ moon run cmd/main -- run collection/fixtures/postman_collection.json
 moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
 ```
 
-键位（与 `docs/tui-postman.md` §4.4 一致）：
+键位（与 `docs/design.md` §4.4 一致）：
 
 | 键 | 动作 |
 |---|---|
@@ -151,7 +169,7 @@ response_time < 500
 - **认不出的行不会让整次跑挂掉**：记一条 warning 跳过，报告末尾列出
 - 不做 `pm.*` 的 JS 沙箱（没有变量回写、没有 `pm.sendRequest`、没有脚本执行）
 
-## 明确不做（P0 阶段的边界）
+## 明确不做（当前边界）
 
 - 不实现完整的 Postman scripting（`pm.*` JS 沙箱），Runner 的断言只支持声明式子集
 - 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
@@ -159,6 +177,18 @@ response_time < 500
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步 / workspace，本地文件一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来
+
+## 演进方向
+
+当前从「导入 Postman Collection v2.1」起步，是为了复用现成的请求组织方式与测试资产；
+往「完整的类 Postman 终端工具」演进，计划补齐的方向包括：
+
+- 原生请求 / 工作区格式，脱离 `collection.json` 也能直接新建、保存请求
+- 环境变量文件的加载与切换、请求历史与响应回放
+- 更多导入来源（curl 命令、OpenAPI 等）与认证方式
+- 逐步扩展断言与脚本能力
+
+以上均为方向，尚未实现；具体取舍以 [docs/design.md](docs/design.md) 为准。
 
 ## 许可
 

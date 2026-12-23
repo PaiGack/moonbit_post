@@ -55,7 +55,7 @@ fn parse_run_flags(args : Array[String]) -> RunFlags? {
 async fn run_batch(args : ArrayView[String]) -> Int32 {
   guard args.length() >= 1 else {
     eprintln(
-      "usage: moonpostman-tui run <collection.json> [--json] [--timeout ms]",
+      "usage: mpost run <collection.json> [--json] [--timeout ms]",
     )
     return exit_config_error
   }
@@ -68,7 +68,7 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
     Some(f) => f
     None => {
       eprintln(
-        "usage: moonpostman-tui run <collection.json> [--json] [--timeout ms]",
+        "usage: mpost run <collection.json> [--json] [--timeout ms]",
       )
       return exit_config_error
     }

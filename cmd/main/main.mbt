@@ -1,8 +1,8 @@
 ///|
-/// `moonpostman-tui <collection.json>`：读一份 Postman Collection v2.1，
+/// `mpost <collection.json>`：读一份 Postman Collection v2.1，
 /// 在全屏 TUI 里挑一条请求、按 Enter 发出去、看响应。
 ///
-/// 另有批量跑子命令：`moonpostman-tui run <collection.json> [--json]`，
+/// 另有批量跑子命令：`mpost run <collection.json> [--json]`，
 /// 跑完打印报告，断言失败退 1（见 `cli.mbt`）。
 ///
 /// 三条出口：
@@ -32,9 +32,9 @@ async fn main {
   let path = match args {
     [_, path] => path
     _ => {
-      eprintln("usage: moonpostman-tui <collection.json>")
+      eprintln("usage: mpost <collection.json>")
       eprintln(
-        "       moonpostman-tui run <collection.json> [--json] [--timeout ms]",
+        "       mpost run <collection.json> [--json] [--timeout ms]",
       )
       exit_process(exit_config_error)
       return
