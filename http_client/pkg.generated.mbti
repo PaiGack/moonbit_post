@@ -1,0 +1,159 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "nrzhangsan/moonbit_post/http_client"
+
+import {
+  "moonbitlang/core/buffer",
+  "nrzhangsan/moonbit_post/collection",
+}
+
+// Values
+pub fn body_mode(ResponseHead, String?) -> BodyMode
+
+pub fn decode_chunked_bytes(BytesView, Int32) -> (Bytes, Bool) raise HttpError
+
+pub fn decode_chunked_step(BytesView, Int32, @buffer.Buffer, Int32) -> (Int32, ChunkState, Bool) raise HttpError
+
+pub fn decompress_body(String, Bytes, Int32) -> Bytes raise HttpError
+
+pub fn encode_chunked(Bytes, Int32) -> Bytes
+
+pub fn encode_path(StringView) -> String
+
+pub fn error_text(Error) -> String
+
+pub fn extract_body(BodyMode, BytesView, Int32) -> (Bytes, Bool) raise HttpError
+
+pub fn header_merged(Array[Header], String) -> String?
+
+pub fn header_name_eq(String, String) -> Bool
+
+pub fn headers_named(Array[Header], String) -> Array[String]
+
+pub fn hex_dump(Bytes, Int32) -> String
+
+pub fn parse_response_bytes(Bytes, request_verb? : String?, max_body_bytes? : Int32) -> HttpResponse raise HttpError
+
+pub fn parse_response_head(Bytes) -> (ResponseHead, Int32)?
+
+pub fn percent_decode(StringView) -> String
+
+pub fn percent_encode(StringView) -> String
+
+pub async fn send(HttpRequest, options? : RequestOptions) -> HttpResponse raise HttpError
+
+pub fn var_error_text(@collection.VarError) -> String
+
+// Errors
+pub suberror HttpError {
+  InvalidUrl(String)
+  UnsupportedScheme(String)
+  Connect(String)
+  Tls(String)
+  Io(String)
+  Timeout(Int32)
+  BadResponse(String)
+  BadChunked(String)
+  Decompress(String)
+  Variable(String)
+  UnsupportedBody(String)
+}
+pub fn HttpError::to_string(Self) -> String
+pub impl Show for HttpError
+
+// Types and methods
+pub enum BodyMode {
+  Fixed(Int32)
+  Chunked
+  UntilEof
+  Empty
+}
+
+pub enum ChunkState {
+  NeedMore
+  Done
+}
+
+pub struct Header {
+  name : String
+  value : String
+}
+pub fn Header::new(String, String) -> Self
+
+pub struct HttpRequest {
+  verb : String
+  url : HttpUrl
+  headers : Array[Header]
+  mut body : Bytes?
+  mut chunked : Bool
+}
+pub fn HttpRequest::from_collection(@collection.Request, @collection.VarScope) -> Self raise HttpError
+pub fn HttpRequest::has_header(Self, String) -> Bool
+pub fn HttpRequest::head_text(Self) -> String
+pub fn HttpRequest::header(Self, String) -> String?
+pub fn HttpRequest::new(String, HttpUrl) -> Self
+pub fn HttpRequest::set_header(Self, String, String) -> Unit
+pub fn HttpRequest::to_bytes(Self) -> Bytes
+pub fn HttpRequest::with_body(Self, Bytes) -> Self
+pub fn HttpRequest::with_chunked(Self, Bool) -> Self
+
+pub struct HttpResponse {
+  status : Int32
+  reason : String
+  http_version : String
+  headers : Array[Header]
+  body : Bytes
+  elapsed_ms : Int64
+  encoded_size : Int32
+  truncated : Bool
+}
+pub fn HttpResponse::content_type(Self) -> String
+pub fn HttpResponse::header(Self, String) -> String?
+pub fn HttpResponse::headers_all(Self, String) -> Array[String]
+pub fn HttpResponse::is_redirect(Self) -> Bool
+pub fn HttpResponse::is_success(Self) -> Bool
+pub fn HttpResponse::text(Self) -> String
+
+pub struct HttpUrl {
+  scheme : String
+  host : String
+  port : UInt16
+  port_explicit : Bool
+  path : String
+  query : Array[QueryParam]
+  username : String?
+  password : String?
+  fragment : String?
+}
+pub fn HttpUrl::default_port(Self) -> UInt16
+pub fn HttpUrl::from_collection(@collection.Url) -> Self raise HttpError
+pub fn HttpUrl::host_header(Self) -> String
+pub fn HttpUrl::is_tls(Self) -> Bool
+pub fn HttpUrl::parse(StringView) -> Self raise HttpError
+pub fn HttpUrl::request_target(Self) -> String
+pub fn HttpUrl::to_string(Self) -> String
+
+pub struct QueryParam {
+  key : String
+  value : String
+}
+
+pub struct RequestOptions {
+  timeout_ms : Int32
+  max_body_bytes : Int32
+  verify_tls : Bool
+}
+pub fn RequestOptions::default() -> Self
+pub fn RequestOptions::with_max_body_bytes(Self, Int32) -> Self
+pub fn RequestOptions::with_timeout(Self, Int32) -> Self
+pub fn RequestOptions::with_verify_tls(Self, Bool) -> Self
+
+pub struct ResponseHead {
+  status : Int32
+  reason : String
+  http_version : String
+  headers : Array[Header]
+}
+
+// Type aliases
+
+// Traits
