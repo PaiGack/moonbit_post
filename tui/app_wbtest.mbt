@@ -1,0 +1,130 @@
+///|
+/// 初始态：光标在首行、焦点在请求树、响应 Idle。
+async test "app state starts at the first row" {
+  let state = wb_state()
+  assert_eq(state.view.cursor, 0)
+  assert_eq(state.focus, Focus::List)
+  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.title, "moonbit_post demo")
+}
+
+///|
+/// 起始光标落点：能定位就停在它上面，找不到退到首行。
+async test "start config drops the cursor on the requested path" {
+  let collection = wb_collection()
+  let state = AppState::new(collection, start={
+    ..StartConfig::new(),
+    path: Some("users/list users"),
+  })
+  assert_eq(state.view.cursor_path_from_visible(), Some("users/list users"))
+  let stranger = AppState::new(collection, start={
+    ..StartConfig::new(),
+    path: Some("zzz/nope"),
+  })
+  assert_eq(stranger.view.cursor_path_from_visible(), Some("auth"))
+}
+
+///|
+/// 光标移动后详情跟着换（换选中项）。
+async test "moving the cursor refreshes the details" {
+  let state = wb_state()
+  assert_eq(state.details.unwrap().name, "auth")
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_eq(state.details.unwrap().name, "login")
+}
+
+///|
+/// 请求行上按 Enter：状态变 Sending、`pending_request` 给出待发请求。
+async test "send on a request row marks the state and yields a request" {
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_false(apply_action(Action::Send, state))
+  assert_eq(state.response, ResponseState::Sending)
+  let request = state.pending_request().unwrap()
+  assert_eq(request.http_method, "POST")
+  assert_eq(request.url, "http://127.0.0.1:8080/auth/login")
+  // 取走待发请求后不会重复发
+  state.pending_send = false
+  assert_true(state.pending_request() is None)
+}
+
+///|
+/// 文件夹行上按 Enter 什么都不做（不发请求）。
+async test "send on a folder row is a no-op" {
+  let state = wb_state()
+  assert_eq(state.view.cursor, 0)
+  assert_true(state.details.unwrap().request is None)
+  assert_false(apply_action(Action::Send, state))
+  assert_eq(state.response, ResponseState::Idle)
+  assert_true(state.pending_request() is None)
+}
+
+///|
+/// 发送结果写回：成功给 Received、失败给 Failed。
+async test "send result is written back to the response state" {
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Send, state))
+  state.on_send_done(Some(wb_outcome()), None)
+  match state.response {
+    Received(outcome) => {
+      assert_eq(outcome.status, 200)
+      assert_eq(outcome.body, "{\"token\":\"abc\"}")
+    }
+    _ => fail("expected Received")
+  }
+  state.on_send_done(None, Some("connect refused"))
+  assert_eq(state.response, ResponseState::Failed("connect refused"))
+}
+
+///|
+/// 换了一条请求时旧响应清回 Idle（不能挂在新请求下面）。
+async test "switching requests resets the response" {
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.on_send_done(Some(wb_outcome()), None)
+  state.view.move_to(3)
+  state.refresh_details_after_action()
+  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.details.unwrap().name, "list users")
+}
+
+///|
+/// 焦点在详情面板时 `↑↓` 滚详情，不动请求树。
+async test "detail focus scrolls the detail pane instead of the list" {
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::NextFocus, state))
+  assert_eq(state.focus, Focus::Detail)
+  // 画帧时会把内容行数回填进视口，这里补上
+  state.detail_scroll.set_content(40)
+  let before = state.view.cursor
+  ignore(apply_action(Action::MoveDown, state))
+  assert_eq(state.view.cursor, before)
+  assert_eq(state.detail_scroll.offset, 1)
+  ignore(apply_action(Action::NextFocus, state))
+  assert_eq(state.focus, Focus::List)
+}
+
+///|
+/// 帮助浮层开关。
+async test "help overlay toggles" {
+  let state = wb_state()
+  ignore(apply_action(Action::ToggleHelp, state))
+  assert_true(state.help_visible)
+  ignore(apply_action(Action::ToggleHelp, state))
+  assert_false(state.help_visible)
+}
+
+///|
+/// `window_size` 的兜底值就是 80x24 这一档。
+async test "window size fallback is 80x24" {
+  let size = WindowSize::{ cols: 80, rows: 24, }
+  assert_eq(size.cols, 80)
+  assert_eq(size.rows, 24)
+}

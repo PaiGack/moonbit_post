@@ -1,0 +1,25 @@
+import {
+  "nrzhangsan/moonbit_post/collection",
+  "moonbit-community/tty",
+  "moonbit-community/tty/input",
+  "moonbit-community/tty/color" @tty_color,
+  "moonbitlang/async",
+  "moonbitlang/async/aqueue",
+  "moonbitlang/core/debug",
+}
+
+import {
+  "moonbitlang/async",
+  "moonbitlang/core/json",
+} for "wbtest"
+
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/async",
+} for "test"
+
+// tty 只支持 native，本包因此同样收窄到 native。
+
+warnings = "-test_unqualified_package"
+
+supported_targets = "-all+native"

@@ -1,0 +1,450 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "nrzhangsan/moonbit_post/tui"
+
+import {
+  "moonbit-community/tty",
+  "moonbit-community/tty/color",
+  "moonbit-community/tty/input",
+  "moonbitlang/core/debug",
+  "nrzhangsan/moonbit_post/collection",
+}
+
+// Values
+pub fn action_of_key(@input.KeyEvent) -> Action
+
+pub fn action_of_mouse(@input.MouseEvent) -> MouseAction
+
+pub fn apply_action(Action, AppState) -> Bool
+
+pub fn char_width(Char) -> Int32
+
+pub fn clamp(Int32, Int32, Int32) -> Int32
+
+pub fn clear_pane(Screen, Pane) -> Unit
+
+pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
+
+pub fn display_width(StringView) -> Int32
+
+pub fn draw(Screen, Frame) -> Unit
+
+pub fn enter_commands() -> Array[@tty.Command]
+
+pub fn focus_is_visible(Focus, Layout) -> Bool
+
+pub fn focus_order() -> Array[Focus]
+
+pub fn focus_pane_id(Focus) -> PaneId
+
+pub fn graphemes(StringView) -> Iter[StringView]
+
+pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
+
+pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
+
+pub fn human_size(Int32) -> String
+
+pub fn max(Int32, Int32) -> Int32
+
+pub fn min(Int32, Int32) -> Int32
+
+pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode
+
+pub fn pad_to_width(StringView, Int32) -> String
+
+pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
+
+pub fn paint_pane(Screen, Pane, Bool) -> Unit
+
+pub async fn probe_terminal() -> String?
+
+pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
+
+pub fn response_style(ResponseState) -> Style
+
+pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
+
+pub fn scroll_step() -> Int32
+
+pub fn sgr_reset() -> String
+
+pub fn spaces(Int32) -> String
+
+pub let style_added : Style
+
+pub let style_default : Style
+
+pub let style_dim : Style
+
+pub let style_modified : Style
+
+pub let style_removed : Style
+
+pub let style_title : Style
+
+pub let style_warn : Style
+
+pub fn teardown_commands() -> Array[@tty.Command]
+
+pub fn truncate_keep_tail(String, Int32) -> String
+
+pub fn truncate_to_width(StringView, Int32) -> String
+
+pub fn window_size(@tty.Tty) -> WindowSize
+
+pub let zero_width_ranges : ReadOnlyArray[(Int32, Int32)]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Action {
+  MoveUp
+  MoveDown
+  PageUp
+  PageDown
+  Home
+  End
+  Expand
+  Collapse
+  Toggle
+  ToggleCollapseAll
+  Send
+  NextFocus
+  PrevFocus
+  ToggleHelp
+  Quit
+  None
+}
+pub fn Action::equal(Self, Self) -> Bool
+pub fn Action::not_equal(Self, Self) -> Bool
+pub fn Action::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct AltScreen {
+  mut entered : Bool
+  mut needs_full_redraw : Bool
+}
+pub async fn AltScreen::enter(Self, @tty.Tty) -> Unit
+pub async fn AltScreen::leave(Self, @tty.Tty) -> Unit
+pub fn AltScreen::new() -> Self
+pub fn AltScreen::to_repr(Self) -> @debug.Repr
+
+pub(all) struct AppState {
+  title : String
+  mut view : ListView
+  mut details : DetailSource?
+  mut response : ResponseState
+  mut focus : Focus
+  detail_scroll : Viewport
+  mut help_visible : Bool
+  mut last_layout : Layout?
+  mut pending_send : Bool
+  collection : @collection.Collection
+  vars : @collection.VarScope
+}
+pub fn AppState::focus_path(Self, String) -> Unit
+pub fn AppState::new(@collection.Collection, start~ : StartConfig) -> Self
+pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
+pub fn AppState::pending_request(Self) -> SendRequest?
+pub fn AppState::refresh_details(Self) -> Unit
+pub fn AppState::refresh_details_after_action(Self) -> Unit
+pub fn AppState::request_send(Self) -> Unit
+
+#derive(@debug.Debug)
+pub(all) struct DetailSource {
+  name : String
+  path : String
+  request : PreparedRequest?
+  undefined_vars : Array[String]
+  message : String?
+}
+pub fn DetailSource::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Focus {
+  List
+  Detail
+}
+pub fn Focus::equal(Self, Self) -> Bool
+pub fn Focus::next(Self) -> Self
+pub fn Focus::not_equal(Self, Self) -> Bool
+pub fn Focus::prev(Self) -> Self
+pub fn Focus::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct Frame {
+  layout : Layout
+  view : ListView
+  title : String
+  details : DetailSource?
+  response : ResponseState
+  mut focus : Focus
+  detail_scroll : Viewport
+  help_visible : Bool
+}
+pub fn Frame::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Layout {
+  cols : Int32
+  rows : Int32
+  header_row : Int32
+  body_top : Int32
+  body_bottom : Int32
+  left_start : Int32
+  left_end : Int32
+  right_start : Int32
+  right_end : Int32
+  status_row : Int32
+  panes : Array[Pane]
+  help_visible : Bool
+  list_pane : Rect
+  detail_pane : Rect
+  help_pane : Rect
+}
+pub fn Layout::body_height(Self) -> Int32
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String) -> Self
+pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
+pub fn Layout::equal(Self, Self) -> Bool
+pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?
+pub fn Layout::left_width(Self) -> Int32
+pub fn Layout::list_inner_origin(Self) -> (Int32, Int32)
+pub fn Layout::not_equal(Self, Self) -> Bool
+pub fn Layout::pane(Self, PaneId) -> Pane?
+pub fn Layout::right_width(Self) -> Int32
+pub fn Layout::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct ListView {
+  all_rows : Array[Row]
+  mut collapsed : Map[String, Unit]
+  mut visible : Array[Row]
+  mut cursor : Int32
+  mut offset : Int32
+  mut page_height : Int32
+}
+pub fn ListView::clamp_offset(Self) -> Unit
+pub fn ListView::collapse(Self) -> Unit
+pub fn ListView::cursor_path_from_visible(Self) -> String?
+pub fn ListView::cursor_row(Self) -> Row?
+pub fn ListView::expand(Self) -> Unit
+pub fn ListView::from_collection(@collection.Collection) -> Self
+pub fn ListView::index_at_screen_row(Self, Int32) -> Int32?
+pub fn ListView::index_of_path(Self, String) -> Int32?
+pub fn ListView::move_down(Self) -> Unit
+pub fn ListView::move_to(Self, Int32) -> Unit
+pub fn ListView::move_to_end(Self) -> Unit
+pub fn ListView::move_to_home(Self) -> Unit
+pub fn ListView::move_up(Self) -> Unit
+pub fn ListView::page_down(Self, Int32) -> Unit
+pub fn ListView::page_size(Self) -> Int32
+pub fn ListView::page_up(Self, Int32) -> Unit
+pub fn ListView::refresh(Self) -> Unit
+pub fn ListView::select_at_screen_row(Self, Int32) -> Bool
+pub fn ListView::to_repr(Self) -> @debug.Repr
+pub fn ListView::toggle(Self) -> Unit
+pub fn ListView::toggle_collapse_all(Self) -> Unit
+pub fn ListView::toggle_fold_at_screen_row(Self, Int32) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MouseAction {
+  Select
+  ScrollUp
+  ScrollDown
+  ToggleFold
+  SetFocus
+  SetFocusBack
+  None
+}
+pub fn MouseAction::equal(Self, Self) -> Bool
+pub fn MouseAction::not_equal(Self, Self) -> Bool
+pub fn MouseAction::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct Painter {
+  mut previous : Screen?
+  mut painted : Bool
+}
+pub fn Painter::new() -> Self
+pub async fn Painter::paint(Self, @tty.Tty, Screen) -> Unit
+pub fn Painter::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Pane {
+  id : PaneId
+  rect : Rect
+  bordered : Bool
+  title : String
+  focusable : Bool
+}
+pub fn Pane::equal(Self, Self) -> Bool
+pub fn Pane::inner_bottom(Self) -> Int32
+pub fn Pane::inner_height(Self) -> Int32
+pub fn Pane::inner_left(Self) -> Int32
+pub fn Pane::inner_right(Self) -> Int32
+pub fn Pane::inner_top(Self) -> Int32
+pub fn Pane::inner_width(Self) -> Int32
+pub fn Pane::not_equal(Self, Self) -> Bool
+pub fn Pane::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PaneId {
+  List
+  Detail
+  Status
+  Help
+  Popup
+}
+pub fn PaneId::equal(Self, Self) -> Bool
+pub fn PaneId::not_equal(Self, Self) -> Bool
+pub fn PaneId::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PreparedRequest {
+  http_method : String
+  url : String
+  headers : Array[(String, String)]
+  body : String?
+  description : String?
+}
+pub fn PreparedRequest::equal(Self, Self) -> Bool
+pub fn PreparedRequest::not_equal(Self, Self) -> Bool
+pub fn PreparedRequest::to_repr(Self) -> @debug.Repr
+pub fn PreparedRequest::to_send_request(Self) -> SendRequest
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rect {
+  left : Int32
+  top : Int32
+  right : Int32
+  bottom : Int32
+}
+pub fn Rect::equal(Self, Self) -> Bool
+pub fn Rect::height(Self) -> Int32
+pub fn Rect::not_equal(Self, Self) -> Bool
+pub fn Rect::to_repr(Self) -> @debug.Repr
+pub fn Rect::width(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResponseState {
+  Idle
+  Sending
+  Received(SendOutcome)
+  Failed(String)
+}
+pub fn ResponseState::equal(Self, Self) -> Bool
+pub fn ResponseState::not_equal(Self, Self) -> Bool
+pub fn ResponseState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Row {
+  path : String
+  name : String
+  depth : Int32
+  is_folder : Bool
+  http_method : String
+}
+pub fn Row::equal(Self, Self) -> Bool
+pub fn Row::not_equal(Self, Self) -> Bool
+pub fn Row::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct Screen {
+  cols : Int32
+  rows : Int32
+  cells : Array[String]
+  styles : Array[Style]
+  dirty : Array[Bool]
+}
+pub fn Screen::clear(Self) -> Unit
+pub fn Screen::clear_row(Self, Int32) -> Unit
+pub fn Screen::get(Self, Int32, Int32) -> String
+pub fn Screen::new(Int32, Int32) -> Self
+pub fn Screen::resize(Self, Int32, Int32) -> Self
+pub fn Screen::row_string(Self, Int32) -> String
+pub fn Screen::set(Self, Int32, Int32, StringView) -> Unit
+pub fn Screen::set_styled(Self, Int32, Int32, StringView, Style) -> Unit
+pub fn Screen::style_at(Self, Int32, Int32) -> Style
+pub fn Screen::to_repr(Self) -> @debug.Repr
+pub fn Screen::write_styled(Self, Int32, Int32, StringView, Style) -> Unit
+pub fn Screen::write_text(Self, Int32, Int32, StringView) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SendOutcome {
+  status : Int32
+  reason : String
+  headers : Array[(String, String)]
+  body : String
+  elapsed_ms : Int32
+}
+pub fn SendOutcome::equal(Self, Self) -> Bool
+pub fn SendOutcome::not_equal(Self, Self) -> Bool
+pub fn SendOutcome::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SendRequest {
+  http_method : String
+  url : String
+  headers : Array[(String, String)]
+  body : String?
+}
+pub fn SendRequest::equal(Self, Self) -> Bool
+pub fn SendRequest::not_equal(Self, Self) -> Bool
+pub fn SendRequest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StartConfig {
+  path : String?
+  focus : Focus
+}
+pub fn StartConfig::equal(Self, Self) -> Bool
+pub fn StartConfig::new() -> Self
+pub fn StartConfig::not_equal(Self, Self) -> Bool
+pub fn StartConfig::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Style {
+  fg : @color.Color
+  bg : @color.Color
+  bold : Bool
+}
+pub fn Style::commands(Self) -> Array[@tty.Command]
+pub fn Style::equal(Self, Self) -> Bool
+pub fn Style::is_default(Self) -> Bool
+pub fn Style::not_equal(Self, Self) -> Bool
+pub fn Style::sgr(Self) -> String
+pub fn Style::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Viewport {
+  mut offset : Int32
+  mut content : Int32
+  mut window : Int32
+}
+pub fn Viewport::clamp(Self) -> Unit
+pub fn Viewport::equal(Self, Self) -> Bool
+pub fn Viewport::line_at(Self, Int32) -> Int32?
+pub fn Viewport::max_offset(Self) -> Int32
+pub fn Viewport::new(Int32, Int32) -> Self
+pub fn Viewport::not_equal(Self, Self) -> Bool
+pub fn Viewport::scroll_by(Self, Int32) -> Unit
+pub fn Viewport::scroll_page(Self, Int32) -> Unit
+pub fn Viewport::set_content(Self, Int32) -> Unit
+pub fn Viewport::to_bottom(Self) -> Unit
+pub fn Viewport::to_repr(Self) -> @debug.Repr
+pub fn Viewport::to_top(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowSize {
+  cols : Int32
+  rows : Int32
+}
+pub fn WindowSize::equal(Self, Self) -> Bool
+pub fn WindowSize::not_equal(Self, Self) -> Bool
+pub fn WindowSize::to_repr(Self) -> @debug.Repr
+
+// Type aliases
+pub type Sender = async (SendRequest) -> SendOutcome
+
+// Traits

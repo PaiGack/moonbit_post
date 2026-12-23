@@ -9,8 +9,39 @@ Copyright 2026 nrzhangsan
 以下文件派生自 PaiGack/moonbit_dive（Apache-2.0）
 https://github.com/PaiGack/dive
 
-- 目前尚无：P0 阶段只完成 collection 模型 / 解析 / 变量插值，
-  tui/ 包的整包搬运在里程碑 P2 进行，新增派生文件时逐个列在本文件。
+派生文件的头部都保留了来源声明（`Derived from PaiGack/moonbit_dive tui/<file>`
++ 原仓库链接 + Apache-2.0 注明），逐条列出如下。
+
+原样搬运（仅加来源声明，代码与上游一致）
+- tui/screen.mbt             ← tui/screen.mbt
+- tui/width.mbt              ← tui/width.mbt
+- tui/width_tables.mbt       ← tui/width_tables.mbt（生成文件，生成脚本在 scripts/gen_width_tables.py）
+- tui/layout.mbt             ← tui/layout.mbt（面板标题改成 collection / request）
+- tui/viewport.mbt           ← tui/viewport.mbt
+- tui/components.mbt         ← tui/components.mbt
+- tui/util.mbt               ← tui/util.mbt
+- tui/style.mbt              ← tui/style.mbt（新增 style_warn：未定义变量标红）
+- tui/terminal.mbt           ← tui/terminal.mbt（tty 0.8.0 的写接口适配）
+- tui/alt_screen.mbt         ← tui/alt_screen.mbt
+- tui/focus.mbt              ← tui/focus.mbt（Focus::Tree → Focus::List）
+- tui/keys.mbt               ← tui/keys.mbt（动作表换成请求树语义）
+- tui/mouse.mbt              ← tui/mouse.mbt
+- tui/screen_test.mbt / width_test.mbt / style_test.mbt / viewport_test.mbt /
+  layout_test.mbt / components_test.mbt / alt_screen_test.mbt / mouse_test.mbt /
+  keys_test.mbt / focus_test.mbt / readme_test.mbt  ← 同名 upstream 测试
+  （按新数据源 / 新动作表改写）
+
+改写（数据源替换为主）
+- tui/list_view.mbt          ← tui/tree_view.mbt（layer_tree.FileTree → collection 请求树）
+- tui/model.mbt              ← tui/model.mbt（image_analysis → collection 请求/响应详情）
+- tui/render.mbt             ← tui/render.mbt（数据源换 collection + 响应区）
+- tui/app.mbt                ← tui/app.mbt（数据源换 collection；主循环改 with_task_group，
+                                sender 注入；进 alt screen 前探 /dev/tty）
+
+本项目自写
+- collection/（P0）、tests/pty_stub.c、tests/pty_tui_test.mbt、cmd/main/
+- tui/list_view_test.mbt、tui/model_test.mbt、tui/app_wbtest.mbt、
+  tui/render_test.mbt、tui/test_helpers*.mbt
 
 第三方依赖（未复制代码，仅以 moon.mod 依赖引用）
 ------------------------------------------------
