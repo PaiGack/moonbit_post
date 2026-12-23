@@ -5,7 +5,7 @@
 
 整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
 
-## 当前进度：P0 骨架 + P1 发请求 + P2 界面
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P4 Runner
 
 已交付：
 
@@ -40,14 +40,26 @@
   - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
-- `cmd/main/`：CLI 入口 `moonpostman-tui <collection.json>`
+- `collection/script.mbt`（P4）：断言脚本的**声明式子集**解析与单条求值
+  （`status` / `header` / `json_path` / `response_time`），外加 `pm.test` /
+  `pm.response.to.have.status` / `pm.expect(...).to.eql(...)` 这几种常见写法的糖
+- `runner/` 包（P4）：
+  - `runner.mbt`：按 collection 顺序批量跑（插值 → 发送 → 断言），收集 `RunReport`；
+    单条出错不中断后面的请求
+  - `assert.mbt`：把响应压成 `ResponseFacts` 快照、跑一条请求的全部断言 → Pass/Fail
+  - `report.mbt`：`text`（给人看）/ `JSON`（给机器读）两种输出
+- `cmd/main/`：CLI 入口
+  - `moonpostman-tui <collection.json>`：全屏 TUI
+  - `moonpostman-tui run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
+    断言失败或请求出错退出码 1
 
-后续里程碑（P3 体验 / P4 Runner / P5 收尾）见方案第五节。
+后续里程碑（P3 体验 / P5 收尾）见方案第五节。
 
 ## 目录
 
 ```
-collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt)
+collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt) + 断言脚本(script.mbt)
+runner/          批量执行 + 断言求值 + text/JSON 报告
 http_client/     自研 HTTP 客户端（url / request / response / client）
 tui/             TUI 包（整包搬自 moonbit_dive/tui + 请求树/数据源改写）
 scripts/         width_tables 生成脚本（随 width_tables.mbt 一起搬）
@@ -67,11 +79,41 @@ moon fmt
 ## 用法
 
 ```bash
+# 全屏 TUI
 moon run cmd/main -- collection/fixtures/postman_collection.json
+
+# 批量跑整个 collection，打印报告（断言失败退出码 1）
+moon run cmd/main -- run collection/fixtures/postman_collection.json
+moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
 ```
 
 键位：`↑↓ j k` 走行，`←→ h l` 折叠/展开，`Space` 折叠，`Tab` 切焦点，
 `Enter` 发送当前请求，`?` 帮助，`q` / `Esc` / `Ctrl+C` 退出。
+
+### Runner 的断言子集（**是子集，不是完整 Postman**）
+
+Runner 读每条请求 `event[listen=test].script.exec` 里的脚本，只认下面这些**声明式**写法：
+
+```text
+status == 200
+header Content-Type exists
+header Content-Type contains application/json
+header Content-Type == application/json
+json_path $.token exists
+json_path $.user.id == 42
+json_path $.items contains foo
+response_time < 500
+```
+
+外加几种 `pm.*` 常见写法的糖：`pm.response.to.have.status(200)`、
+`pm.response.to.have.header("X-Trace-Id")`、`pm.expect(pm.response.responseTime).to.be.below(500)`、
+`pm.expect(pm.response.json().user.id).to.eql(42)`，以及 `pm.test("name", function () { ... })` 这层壳。
+`pm.collectionVariables.*` / `pm.environment.*` / `console.*` 这些不是断言，静默跳过。
+
+- `json_path` 只支持 `$.a.b`、`$.a[0]`、`$['a b']`，**不支持 `[*]` 通配与过滤表达式**
+- `==` 的右值能当 JSON 解析就按 JSON 值比（`42` / `true` / `"a"`），否则按字符串比
+- **认不出的行不会让整次跑挂掉**：记一条 warning 跳过，报告末尾列出
+- 不做 `pm.*` 的 JS 沙箱（没有变量回写、没有 `pm.sendRequest`、没有脚本执行）
 
 ## 明确不做（P0 阶段的边界）
 

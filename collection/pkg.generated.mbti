@@ -2,6 +2,7 @@
 package "nrzhangsan/moonbit_post/collection"
 
 import {
+  "moonbitlang/core/debug",
   "moonbitlang/core/json",
 }
 
@@ -10,9 +11,15 @@ pub fn interpolate(StringView, VarScope) -> Resolution raise VarError
 
 pub fn interpolate_strict(StringView, VarScope) -> String raise VarError
 
+pub fn json_path(@json.Json, String) -> @json.Json?
+
 pub fn parse_collection(@json.Json) -> Collection raise ParseError
 
 pub fn parse_collection_json(StringView) -> Collection raise ParseError
+
+pub fn parse_script(Array[String]) -> ScriptParse
+
+pub fn test_script_lines(Map[String, @json.Json]) -> Array[String]
 
 // Errors
 pub suberror ParseError {
@@ -26,6 +33,31 @@ pub suberror VarError {
 }
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AssertOp {
+  Equal
+  Contains
+  Exists
+  LessThan
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AssertTarget {
+  Status
+  ResponseTime
+  Header(String)
+  JsonPath(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Assertion {
+  target : AssertTarget
+  op : AssertOp
+  value : String?
+  source : String
+}
+pub fn Assertion::evaluate(Self, ResponseFacts) -> Verdict
+
 pub struct Auth {
   type_ : String
   params : Map[String, String]
@@ -100,6 +132,20 @@ pub struct Resolution {
 }
 pub fn Resolution::has_undefined(Self) -> Bool
 
+pub struct ResponseFacts {
+  status : Int32
+  headers : Array[(String, String)]
+  body_text : String
+  elapsed_ms : Int64
+  json : @json.Json?
+}
+pub fn ResponseFacts::new(Int32, Array[(String, String)], String, Int64) -> Self
+
+pub struct ScriptParse {
+  assertions : Array[Assertion]
+  warnings : Array[String]
+}
+
 pub struct Url {
   raw : String
   protocol : String?
@@ -132,6 +178,12 @@ pub struct Variable {
   type_ : String?
   disabled : Bool
   extra : Map[String, @json.Json]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Verdict {
+  Pass
+  Fail(String)
 }
 
 // Type aliases
