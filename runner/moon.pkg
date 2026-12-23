@@ -1,6 +1,6 @@
 import {
-  "nrzhangsan/moonbit_post/collection",
-  "nrzhangsan/moonbit_post/http_client",
+  "PaiGack/post/collection",
+  "PaiGack/post/http_client",
 }
 
 import {

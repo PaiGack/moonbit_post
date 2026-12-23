@@ -1,5 +1,5 @@
 import {
-  "nrzhangsan/moonbit_post/collection",
+  "PaiGack/post/collection",
   "moonbitlang/async",
   "moonbitlang/async/fs",
   "moonbitlang/async/process",

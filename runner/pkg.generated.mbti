@@ -1,11 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "nrzhangsan/moonbit_post/runner"
+package "PaiGack/post/runner"
 
 import {
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
-  "nrzhangsan/moonbit_post/collection",
-  "nrzhangsan/moonbit_post/http_client",
+  "PaiGack/post/collection",
+  "PaiGack/post/http_client",
 }
 
 // Values

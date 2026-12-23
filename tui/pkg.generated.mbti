@@ -1,12 +1,12 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "nrzhangsan/moonbit_post/tui"
+package "PaiGack/post/tui"
 
 import {
   "moonbit-community/tty",
   "moonbit-community/tty/color",
   "moonbit-community/tty/input",
   "moonbitlang/core/debug",
-  "nrzhangsan/moonbit_post/collection",
+  "PaiGack/post/collection",
 }
 
 // Values

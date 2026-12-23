@@ -12,7 +12,7 @@ import {
   "moonbitlang/core/compress/gzip",
   "moonbitlang/core/compress/flate",
   "moonbitlang/core/compress/zlib",
-  "nrzhangsan/moonbit_post/collection",
+  "PaiGack/post/collection",
 }
 
 import {

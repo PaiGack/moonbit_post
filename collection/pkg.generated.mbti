@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "nrzhangsan/moonbit_post/collection"
+package "PaiGack/post/collection"
 
 import {
   "moonbitlang/core/debug",

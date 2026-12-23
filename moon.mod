@@ -1,10 +1,10 @@
-name = "nrzhangsan/moonbit_post"
+name = "PaiGack/post"
 
 version = "0.1.0"
 
 readme = "README.mbt.md"
 
-repository = "https://cnb.cool/nrzhangsan/moonbit_post"
+repository = "https://github.com/PaiGack/moonbit_post.git
 
 license = "Apache-2.0"
 

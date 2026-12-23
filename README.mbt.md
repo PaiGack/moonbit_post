@@ -1,4 +1,4 @@
-# nrzhangsan/moonbit_post
+# PaiGack/post
 
 用 MoonBit 写的终端 HTTP 客户端：读 Postman Collection v2.1，在 TUI 里挑一条请求发出去，
 看响应、看 header、看耗时，并且能把整个 collection 批量跑完。
@@ -9,7 +9,7 @@
 
 已交付：
 
-- `moon.mod`：`nrzhangsan/moonbit_post`，Apache-2.0，依赖只有 `moonbit-community/tty` 与
+- `moon.mod`：`PaiGack/post`，Apache-2.0，依赖只有 `moonbit-community/tty` 与
   `moonbitlang/async`（版本钉死）
 - `collection/` 包：
   - `types.mbt`：Collection / Item / Request / Url / Header / Body / Auth / Variable

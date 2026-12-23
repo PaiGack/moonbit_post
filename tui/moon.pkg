@@ -1,5 +1,5 @@
 import {
-  "nrzhangsan/moonbit_post/collection",
+  "PaiGack/post/collection",
   "moonbit-community/tty",
   "moonbit-community/tty/input",
   "moonbit-community/tty/color" @tty_color,
