@@ -4,7 +4,7 @@ version = "0.1.0"
 
 readme = "README.mbt.md"
 
-repository = "https://github.com/PaiGack/moonbit_post.git
+repository = "https://github.com/PaiGack/moonbit_post.git"
 
 license = "Apache-2.0"
 
