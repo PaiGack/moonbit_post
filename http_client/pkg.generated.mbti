@@ -2,8 +2,8 @@
 package "PaiGack/post/http_client"
 
 import {
-  "moonbitlang/core/buffer",
   "PaiGack/post/collection",
+  "moonbitlang/core/buffer",
 }
 
 // Values

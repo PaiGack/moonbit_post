@@ -2,11 +2,11 @@
 package "PaiGack/post/tui"
 
 import {
+  "PaiGack/post/collection",
   "moonbit-community/tty",
   "moonbit-community/tty/color",
   "moonbit-community/tty/input",
   "moonbitlang/core/debug",
-  "PaiGack/post/collection",
 }
 
 // Values
