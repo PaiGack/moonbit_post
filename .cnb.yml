@@ -1,0 +1,49 @@
+# MoonBit 工程 CI。
+#
+# push 与 pull_request 跑同一组检查（一条锚点复用，避免两边漂移）：类型检查、
+# 单测、公开接口无漂移、格式、对拍脚本自测、golden 固件防漂移、端到端冒烟。
+#
+# 环境直接复用本仓库云原生开发环境的镜像：docker.build 指向 .ide/Dockerfile，
+# 与「云原生开发」按钮用的是同一份配方（已预装 MoonBit 工具链、Node、git）。
+# CNB 按 Dockerfile 内容哈希把镜像缓存进本仓库制品库，CI 与开发环境共用同一份
+# 缓存镜像：不再另造 CI 专用 Dockerfile，也不引用任何第三方镜像。
+#
+# CI 相关的命令集中放在 scripts/ci/；单行的 moon 命令直接写在这里。
+
+.moonbit-ci: &moonbit-ci
+  runner:
+    tags: cnb:arch:amd64
+  docker:
+    build: .ide/Dockerfile
+  stages:
+    - name: moon version
+      script:
+        - moon version --all
+
+    - name: moon update
+      script:
+        - moon update
+
+    - name: moon check
+      script: 
+       - moon check --deny-warn
+
+    - name: format diff
+      script:
+        - moon fmt
+        - git diff --exit-code
+
+    - name: moon test
+      script: |
+        - moon test --target all
+
+    - name: moon test --release
+      script: |
+        - moon test --target all --release
+
+
+"**":
+  push:
+    - <<: *moonbit-ci
+  pull_request:
+    - <<: *moonbit-ci
