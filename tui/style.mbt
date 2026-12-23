@@ -188,3 +188,50 @@ pub let style_warn : Style = {
   bg: @tty_color.Default,
   bold: true,
 }
+
+///|
+/// P3 新增：JSON 语法着色与编辑光标。
+///
+/// 只用 ANSI 16 色槽，深浅终端都读得清：key 青、string 绿、number 黄、bool/null 洋红。
+pub let style_key : Style = {
+  fg: @tty_color.Basic(@tty_color.BrightCyan),
+  bg: @tty_color.Default,
+  bold: false,
+}
+
+///|
+pub let style_string : Style = {
+  fg: @tty_color.Basic(@tty_color.Green),
+  bg: @tty_color.Default,
+  bold: false,
+}
+
+///|
+pub let style_number : Style = {
+  fg: @tty_color.Basic(@tty_color.Yellow),
+  bg: @tty_color.Default,
+  bold: false,
+}
+
+///|
+pub let style_bool : Style = {
+  fg: @tty_color.Basic(@tty_color.Magenta),
+  bg: @tty_color.Default,
+  bold: false,
+}
+
+///|
+/// 编辑光标（反白一格）。
+pub let style_cursor : Style = {
+  fg: @tty_color.Basic(@tty_color.Black),
+  bg: @tty_color.Basic(@tty_color.BrightWhite),
+  bold: false,
+}
+
+///|
+/// 当前编辑字段 / 当前项的标记色。
+pub let style_active : Style = {
+  fg: @tty_color.Basic(@tty_color.BrightBlue),
+  bg: @tty_color.Default,
+  bold: true,
+}

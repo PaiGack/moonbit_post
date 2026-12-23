@@ -72,7 +72,7 @@ async test "send result is written back to the response state" {
   match state.response {
     Received(outcome) => {
       assert_eq(outcome.status, 200)
-      assert_eq(outcome.body, "{\"token\":\"abc\"}")
+      assert_eq(outcome.text(), "{\"token\":\"abc\"}")
     }
     _ => fail("expected Received")
   }
