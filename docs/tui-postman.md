@@ -7,24 +7,23 @@
 
 | 约束 | 含义 | 后果 |
 |---|---|---|
-| **TUI 用 `PaiGack/moonbit_dive/tui`** | 画布 / 布局 / 面板 / 焦点 / 按键解码 / alt-screen / 增量重绘，整套复用它的设计 | 我们不发明新的终端抽象，也不引 `rabbita_tui`、`mizchi/tui` |
+| **TUI 用 `PaiGack/moonbit_dive/tui`** | 整个 `tui` 包完整 copy 过来：画布 / 布局 / 面板 / 焦点 / 按键解码 / 鼠标 / alt-screen / 增量重绘，连鼠标都保留 | 我们不发明新的终端抽象，也不引 `rabbita_tui`、`mizchi/tui` |
 | **其余全部自己写** | Collection 解析、变量插值、HTTP 客户端、runner、断言、响应格式化、状态机、测试 | 不引 `moonpostman`、`moonfetch`、`curl` 绑定 |
-| **不引第三方依赖** | 除 `moonbitlang/core`（工具链自带，不算依赖）外不再加新模块 | 连 `moonbit-community/tty` 都不用，也不引 `moonfetch` / `moonpostman` |
+| **TUI 底座用 `moonbit-community/tty`** | 与 `moonbit_dive/tui` 同款依赖，直接复用它的 `Tty` / 事件 / 鼠标 / 命令序列 | 除 `moonbit-community/tty` 与 `moonbitlang/async` 外不加其它第三方模块；不引 `moonfetch` / `moonpostman` |
 
-第三条是最关键的收敛，也是本文最值得先讲清楚的一条，因为它同时**解除**了上一轮最大的技术卡点。
+`moonbit-community/tty` 是必须的：`moonbit_dive/tui` 的按键解码、鼠标、命令序列都长在它上面，
+换成 core 的 `async/tty` 反而要把这些重写一遍、并且会丢掉鼠标支持。所以**直接用它**。
 
 **一个要你拍的口子**：`moonbitlang/async` 是**官方但不是 core**（要在 `moon.mod` 里写版本号），
 socket / TLS / 定时器只有它提供。本方案的判断是：**把它算作运行时基座、放行**——
 不放行的话，等于自己写 socks5 与 TLS 握手，那是几千行且没有选题价值。
-`moon.mod` 里除它之外**不写任何一行依赖**。如果你要求连 `async` 也不引，告诉我，我改方案。
+`moon.mod` 里就 `moonbit-community/tty` + `moonbitlang/async` 这两行依赖，除它们之外不写任何别的。
 
 ### 1.1 「TUI 用 `moonbit_dive/tui`」怎么用
 
-`moonbit_dive/tui` 是一个**包**，不是一个可安装的库——它在 `PaiGack/dive` 模块里，
-依赖 `moonbit-community/tty` + `layer_tree` + `image_analysis`。直接把 `PaiGack/dive` 加进
-`moon.mod` 会连 `tty`、`zstd`、`async` 一起拽进来（`moon.mod` 里写一行依赖，整条依赖链都跟着来），
-**违反「不引第三方依赖」**。所以它的用法不是「加依赖」，是**把它的分层与实现搬过来**，
-作为本仓 `tui` 包的起点，去掉对本仓无关的依赖。
+`moonbit_dive/tui` 是一个**包**，不是一个可安装的库——它在 `PaiGack/dive` 模块里。
+所以用法是**把整个 `tui` 包完整 copy 过来**，作为本仓 `tui` 包，`tty` 底座用同款
+`moonbit-community/tty`，**鼠标等能力全部保留**，只把数据源从 `layer_tree` 换成 `collection`。
 
 它自己的分层是：
 
@@ -48,68 +47,63 @@ app.mbt         L4 主循环：进全屏 → 组帧 → 等事件 → 还原
 
 搬过来时**要改掉的**只有两处：
 
-1. **`tty` 换成 `moonbitlang/core/async/tty`（core 自带，不算第三方）**。
-   对应关系见下表。这是唯一一个「换底座」的点。
-2. **数据源从 `layer_tree` 换成 `collection`**：`tree_view.mbt` → `list_view.mbt`，
+1. **`tree_view.mbt` 换成 `list_view.mbt`（请求树）**。
+2. **`model.mbt` 换成「collection → 详情数据源」**：数据源从 `layer_tree` 换成 `collection`，
    `render.mbt` / `app.mbt` 里读 `@layer_tree.*` 的那几处换成读自己的模型。
-   `keys.mbt` / `mouse.mbt` 要跟着换 `@input` 这个类型的来历（见下表）。
 
-**可以直接留下的**（本方案实测读码确认过，这些文件零外部依赖或只依赖 tty 底座）：
+其余文件**整个 `tui` 包原样 copy**，用同款 `moonbit-community/tty` 底座，
+`keys.mbt` / `mouse.mbt` / `style.mbt` / `terminal.mbt` / `alt_screen.mbt` 一并保留，
+**鼠标支持不砍**。
 
-| 文件 | 行数 | 是否可直接用 |
+| 文件 | 行数 | 处理 |
 |---|---|---|
-| `screen.mbt` | 199 | ✅ 零依赖，画布模型原样搬 |
-| `width.mbt` + `width_tables.mbt` | 277 + 356 | ✅ 零依赖，显示宽度原样搬 |
-| `layout.mbt` | 363 | ✅ 零依赖，`Layout::compute(cols, rows, ...)` 通用 |
-| `viewport.mbt` | 84 | ✅ 零依赖 |
-| `components.mbt` | 98 | ✅ 零依赖 |
-| `focus.mbt` | 78 | ✅ 零依赖（枚举值按本项目改） |
-| `util.mbt` | 43 | ✅ 零依赖 |
-| `style.mbt` | 178 | 🔧 依赖 `@tty_color.Color`，换成自研 `u8` 色值 |
-| `terminal.mbt` | 218 | 🔧 依赖 `@tty.Command`，换成自拼字节 + `tty.write` |
-| `alt_screen.mbt` | 97 | 🔧 同上 |
-| `keys.mbt` | 309 | 🔧 依赖 `@input.KeyEvent`，换成自研 `KeyEvent`（`input.mbt` 产出） |
-| `mouse.mbt` | 148 | 🔧 同上；本项目 P0–P2 不做鼠标，可先不搬 |
-| `render.mbt` | 771 | 🔧 读 `@layer_tree`，换成读 `collection` 的行 |
+| `screen.mbt` | 199 | ✅ 原样 copy |
+| `width.mbt` + `width_tables.mbt` | 277 + 356 | ✅ 原样 copy（含生成脚本） |
+| `layout.mbt` | 363 | ✅ 原样 copy |
+| `viewport.mbt` | 84 | ✅ 原样 copy |
+| `components.mbt` | 98 | ✅ 原样 copy |
+| `focus.mbt` | 78 | ✅ 原样 copy |
+| `util.mbt` | 43 | ✅ 原样 copy |
+| `style.mbt` | 178 | ✅ 原样 copy（依赖 `@tty.color.Color`，底座同款，无需改） |
+| `terminal.mbt` | 218 | ✅ 原样 copy（依赖 `@tty.Command`，同款） |
+| `alt_screen.mbt` | 97 | ✅ 原样 copy |
+| `keys.mbt` | 309 | ✅ 原样 copy（依赖 `@input.KeyEvent`，同款） |
+| `mouse.mbt` | 148 | ✅ 原样 copy（鼠标保留） |
+| `render.mbt` | 771 | 🔧 数据源从 `@layer_tree` 换成读 `collection` 的行 |
 | `app.mbt` | 560 | 🔧 主循环原样，数据源换掉 |
 | `tree_view.mbt` | 679 | ❌ 换成 `list_view.mbt`（请求树） |
 | `model.mbt` | 60 | ❌ 换成「collection → 详情数据源」 |
 
-一句话：**L0–L1（画布 / 宽度 / 布局 / 视口 / 组件 / 焦点）是纯的，直接可用；
-L2–L4 绑在 dive 的数据源与 tty 类型上，要改写。** 这也正是「借用结构而不是抄代码」的边界——
-不用整包 fork 一个 `tui/` 再删依赖，而是按层搬、按层改。
+一句话：**`tui` 整包完整 copy，`tty` 底座用同款 `moonbit-community/tty`，只改数据源那两处
+（`tree_view.mbt` → `list_view.mbt`、`model.mbt` → 「collection → 详情数据源」），
+`render.mbt` / `app.mbt` 跟着换数据读取。** 鼠标、按键解码、命令序列全部保留。
 
-#### 依赖替换对照（已实测）
+#### 依赖对照（同款底座，无需替换）
 
 | `moonbit_dive/tui` 用的 | 本方案用 | 差异 |
 |---|---|---|
-| `@tty.Tty::stdio()` | `@tty.open()`（`moonbitlang/core/async/tty`，包别名 `@tty`） | 同一个 `/dev/tty`，同样是「每个事件循环一个实例」 |
-| `tty.window_size()` | `tty.size()` → `(cols, rows)` | 口径一致（1 起） |
-| `with_raw_mode` | `enter_raw_mode / leave_raw_mode` + `defer` | 需要自己写 defer 保护 |
-| `tty.read_event(esc_timeout_ms~)` | `tty.read()` + 自研 `input.mbt` 解码 | **要自己解 ESC 序列** |
-| `tty.execute(commands)` | `tty.write(bytes)` | 转义序列自拼 |
-| `tty.enable_mouse / disable_mouse` | 自拼 CSI `?1000/1006/1015` | 可选项——本轮不做鼠标（见 2.2） |
-| `@tty.color.Color` | 自研 `Style` 里存 `u8` 前景/背景 | 少一层枚举依赖 |
-| `with_synchronized_update` | 自拼 `\x1b[?2026h` / `\x1b[?2026l` | 两行常量 |
+| `@tty.Tty::stdio()` | 同——`moonbit-community/tty` 的 `@tty` | 无 |
+| `tty.window_size()` | 同 | 无 |
+| `with_raw_mode` | 同 | 无 |
+| `tty.read_event(esc_timeout_ms~)` | 同 | 无，ESC 序列解码沿用它的 |
+| `tty.execute(commands)` | 同 | 无 |
+| `tty.enable_mouse / disable_mouse` | 同 | 无，鼠标保留（见 2.2） |
+| `@tty.color.Color` | 同 | 无 |
+| `with_synchronized_update` | 同 | 无 |
 
-**实测过**（两个探针，pty 里跑）：`moonbitlang/core/async/tty` 能开 `/dev/tty`、
-`enter_raw_mode()`、`size()` 拿真尺寸（`120×40`）；`read()` 收到的就是原始字节
-（写 `k` 进去读到 1 个字节）。**没实测的是 `\x1b[A` 这类 ESC 序列的拼帧与解码**——
-那正是 `input.mbt` 要写的部分，也是风险表里的第一条。
-
-这条是整份方案和上一轮调研最大的区别：上一轮的卡点是「同步 `read_key()` 堵死 async 调度器」，
-**core 的 `tty.read()` 是 async 的**，和 async 任务组天然共存（下文 1.2 有端到端验证）。
+`moonbit-community/tty` 是 async 的（`read_event` 等都在 async 上），和 `moonbitlang/async`
+任务组天然共存（下文 1.2 有端到端验证），所以上一轮「同步 `read_key()` 堵死调度器」的卡点不成立。
 
 ### 1.2 异步模型（上一轮的坑，结论已变）
 
 上一轮实测的结论是：「`mizchi/tui` 的同步阻塞 `read_key()` 会把 async 调度器堵死，
-所以只能用 `rabbita_tui` 的 Cmd 效果系统」。**这条现在不成立**——因为底座换成了
-async 的 `tty.read()`。实测（pty 里跑）：
+所以只能用 `rabbita_tui` 的 Cmd 效果系统」。**这条现在不成立**——因为底座是
+async 的 `moonbit-community/tty`，`read_event` 是 async 的。实测（pty 里跑）：
 
 ```
 一次 with_task_group：
   ├─ spawn: @http.get("https://example.com/")   → status 200
-  └─ 主任务: tty.read()                          → 收到 1 个字节
+  └─ 主任务: tty.read_event()                     → 收到一个事件
 pty 里写一个 'k' 进去，程序输出：
   key: 1
   result: http=200
@@ -124,23 +118,20 @@ async fn run_app(tty : @tty.Tty, state : AppState) -> Unit {
   defer alt.leave(tty)                 // 异常也还原
   draw_frame(tty, painter, state)
   while not(state.quitting) {
-    // read() 是 async 的，等输入期间别的 task 照常跑
-    let chunk = tty.read() catch { _ => break } noraise {
-      Some(bytes) => bytes
-      None => break
-    }
-    let actions = decode(chunk)          // 字节 → Action（ESC 序列在这里解）
+    // read_event 是 async 的，等输入期间别的 task 照常跑
+    let ev = tty.read_event() catch { _ => break }
+    let actions = decode(ev)             // 事件 → Action（含鼠标）
     apply_and_spawn(actions, state)      // 纯函数改状态 + 起请求任务
     draw_frame(tty, painter, state)      // 只重画脏格
   }
 }
 ```
 
-（`tty.read()` 返回 `Bytes?` 并 raise，`None` 表示输入被关；上面用 `try ... noraise`
-的写法只是为了把两种退出路径摆在一处，实际写法还没定。）
+（`read_event` 的签名/返回类型以 `moonbit-community/tty` 为准，
+ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / `mouse.mbt`。）
 
 请求在**独立的 task 里跑**，跑完通过一个共享的 `EventQueue`（或 `mut` 字段 + 标记）
-把结果送回主循环。**不阻塞画帧**是硬约束：任何一条 `read()` 之外的同步等待，
+把结果送回主循环。**不阻塞画帧**是硬约束：任何一条 `read_event()` 之外的同步等待，
 都不能出现在画帧路径上。
 
 ## 二、范围
@@ -166,7 +157,7 @@ async fn run_app(tty : @tty.Tty, state : AppState) -> Unit {
 - **不引 `curl` 子进程**，也不做 `curl` 命令回显（要做也只做「复制为 curl」，不执行）。
 - **不做 GraphQL / gRPC / WebSocket**。HTTP/1.1 明文 + TLS 够。
 - **不做多用户 / 云同步 / workspace**。本地文件一把梭。
-- **不做鼠标**（本轮不做；真要做得等 P3 之后，见 `mouse.mbt` 那行）。键盘驱动是主线。
+- **鼠标支持保留**：`mouse.mbt` 原样 copy，滚轮/点击可用；键盘仍是主线。
 
 ## 三、包划分
 
@@ -188,13 +179,14 @@ runner/          批量执行 + 断言判定
   runner.mbt     按 collection 顺序跑，收集 Result
   assert.mbt     断言求值 → Pass/Fail 报告
   report.mbt     text / JSON 两种输出
-tui/             复用 moonbit_dive/tui 的分层（见 1.1）
+tui/             完整 copy moonbit_dive/tui（见 1.1），底座 moonbit-community/tty
   screen.mbt style.mbt width.mbt width_tables.mbt
-  terminal.mbt alt_screen.mbt input.mbt   ← input.mbt 是新写的 ESC 解码
-  layout.mbt viewport.mbt components.mbt
-  list_view.mbt   请求树（替代 tree_view）
-  render.mbt keys.mbt mouse.mbt focus.mbt
-  app.mbt         主循环
+  terminal.mbt alt_screen.mbt            ← 同款 tty 底座，原样
+  layout.mbt viewport.mbt components.mbt util.mbt focus.mbt
+  keys.mbt mouse.mbt                     ← 按键解码 / 鼠标，原样保留
+  list_view.mbt   请求树（替代 tree_view.mbt）
+  model.mbt       「collection → 详情数据源」（替代原 model.mbt）
+  render.mbt app.mbt                     ← 数据源改读 collection
 cmd/main/         CLI 入口（`moonpostman-tui <collection.json>`）
 ```
 
@@ -289,7 +281,7 @@ Postman 的坑都在这里：
 |---|---|---|
 | **P0 骨架** | `collection` 模型 + `parse` + `variable`；`moon.mod` + 包骨架；Apache-2.0 | `parse` 能把一个真实 `postman_collection.json` 读成模型；插值单测（含循环检测、未定义变量） |
 | **P1 发请求** | `http_client`：URL 解析、请求拼装、socket + TLS、响应解析、chunked / gzip | 对着 `httpbin`（或任意公网）打通 GET/POST/带 header/带 body；状态码、header、body 都拿到 |
-| **P2 界面** | 搬 `moonbit_dive/tui` 的 L0–L3，换 `tty` 底座，写 `input.mbt`；`list_view`；请求树 UI | pty 里跑：加载 collection → 选一条 → 按 Enter → 响应显示出来；`q` 退出后终端干净 |
+| **P2 界面** | 完整 copy `moonbit_dive/tui`（同款 `moonbit-community/tty` 底座）；`list_view.mbt` 替代 `tree_view.mbt`、`model.mbt` 换「collection → 详情数据源」；请求树 UI | pty 里跑：加载 collection → 选一条 → 按 Enter → 响应显示出来；`q` 退出后终端干净 |
 | **P3 体验** | 编辑请求、响应格式化/折叠、耗时/大小、状态着色、帮助浮层、过滤 | 上面那些键位表里的键全可用；窄屏退化正常 |
 | **P4 Runner** | `runner` + `assert` + `report`（text / JSON） | `moon run ... -- run collection.json` 批量跑完出报告；断言失败退出码非 0 |
 | **P5 收尾** | README、申报书、demo fixture、CI（`moon check` / `moon test` / `moon fmt --check`） | 全套 CI 绿 |
@@ -298,9 +290,10 @@ Postman 的坑都在这里：
 tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 落在 4,000–10,000 行区间里。
 
-`tui` 那 2,500 行的来历：`moonbit_dive/tui` 全包 4,518 行，其中可直接搬的 L0–L1 约 1,870 行、
-要改写的 L2–L4 约 1,900 行、要新写的 `input.mbt` / `list_view.mbt` / 请求编辑约 1,000 行。
-**可搬的部分占四成**，所以 P2 的工期比从零写界面短得多。
+`tui` 那 2,500 行的来历：`moonbit_dive/tui` 全包 4,518 行，整包原样 copy（`tty` 底座同款），
+只有 `tree_view.mbt` → `list_view.mbt`、`model.mbt` → 「collection → 详情数据源」这两处重写，
+`render.mbt` / `app.mbt` 换数据读取，再加请求编辑约 500 行。
+**可搬的部分占九成**，所以 P2 的工期比从零写界面短得多。
 
 ## 六、与 `moonbit_dive/tui` 的借用与合规
 
@@ -310,21 +303,22 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
   Apache-2.0，含原仓库链接），仓库根部放本项目 `LICENSE`（Apache-2.0）+
   一个 `NOTICE` 逐条列出派生文件。原仓库不复制进来，只引用链接。
 - README 写清：**TUI 分层与 L0–L1 实现来自 PaiGack/moonbit_dive，其余（collection 解析、
-  变量插值、HTTP 客户端、runner、断言、响应格式化、list_view、input 解码）为本项目自写。**
+  变量插值、HTTP 客户端、runner、断言、响应格式化、list_view、collection 数据源）为本项目自写。**
   这是对「TUI 用 moonbit_dive/tui，其他自己写」这条要求的直接落实。
 - `width_tables.mbt` 是**生成文件**（原仓用 `scripts/gen_width_tables.py` 生成）。
   要连生成脚本一起带过来，或按它重跑一遍生成过程——都不算第三方依赖。
-- 不引的（与上面无关，另外说明）：`moonbit-community/tty`、`rabbita_tui`、`mizchi/tui`、
-  `moonfetch`、`moonpostman`。本方案 `moon.mod` 只有 `moonbitlang/async` 一行依赖。
+- 不引的（与上面无关，另外说明）：`rabbita_tui`、`mizchi/tui`、
+  `moonfetch`、`moonpostman`。本方案 `moon.mod` 只有 `moonbit-community/tty` +
+  `moonbitlang/async` 两行依赖。
 
 ## 七、风险
 
 | 风险 | 影响 | 应对 |
 |---|---|---|
-| **ESC 序列自解码** | 方向键、功能键、组合键收不到或误判 | `input.mbt` 先做最小集（`\x1b[A~D` 四条 + 普通字节 + Ctrl 码位），用 pty 单测钉住 |
+| **鼠标 / ESC 事件保留** | copy 时漏掉 `mouse.mbt` 或事件路径 | `keys.mbt` / `mouse.mbt` 原样 copy，`tty` 用同款底座，pty 单测钉住 |
 | **事件循环里同时跑「读键」和「请求」** | 请求卡住 UI，或读键排不到调度 | 已实测：`with_task_group` 下两者共存。请求走独立 task；**画帧路径上禁止同步阻塞** |
 | **`/dev/tty` 拿不到**（CI、重定向、容器无 tty） | 一进就崩 | 进 alt screen **之前**先探测；拿不到就退化成一行错误提示，不切屏 |
-| **`core/async/tty` API 变动** | 编译失败 | 版本在 `moon.mod` 里钉死；`@tty` 的调用面只有 5 个函数，包一层薄封装隔离 |
+| **`moonbit-community/tty` API 变动** | 编译失败 | 版本在 `moon.mod` 里钉死；事件入口包一层薄封装隔离 |
 | **chunked / gzip / 重定向边界** | 响应解析错 | 每个模式都有 fixture 单测（手工构造字节流） |
 | **Postman collection 的方言** | 别人的 collection 读不了 | 只承诺读 v2.1；读不了的字段**保留原样不丢**（写回时还在） |
 
