@@ -1,0 +1,7 @@
+import {
+  "nrzhangsan/moonbit_post/collection",
+  "moonbitlang/async",
+  "moonbitlang/async/fs",
+} for "test"
+
+supported_targets = "+native"

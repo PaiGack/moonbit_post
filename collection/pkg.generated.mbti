@@ -1,0 +1,139 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "nrzhangsan/moonbit_post/collection"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn interpolate(StringView, VarScope) -> Resolution raise VarError
+
+pub fn interpolate_strict(StringView, VarScope) -> String raise VarError
+
+pub fn parse_collection(@json.Json) -> Collection raise ParseError
+
+pub fn parse_collection_json(StringView) -> Collection raise ParseError
+
+// Errors
+pub suberror ParseError {
+  InvalidJson(String)
+  NotCollection(String)
+}
+
+pub suberror VarError {
+  Circular(Array[String])
+  Undefined(Array[String])
+}
+
+// Types and methods
+pub struct Auth {
+  type_ : String
+  params : Map[String, String]
+  extra : Map[String, @json.Json]
+}
+
+pub struct Body {
+  mode : String
+  raw : String?
+  raw_language : String?
+  urlencoded : Array[Param]
+  formdata : Array[Param]
+  file_src : String?
+  extra : Map[String, @json.Json]
+}
+pub fn Body::none() -> Self
+
+pub struct Collection {
+  info_name : String
+  info_id : String?
+  schema : String?
+  info_description : String?
+  items : Array[Item]
+  variables : Array[Variable]
+  extra : Map[String, @json.Json]
+  info_extra : Map[String, @json.Json]
+  raw : @json.Json
+}
+pub fn Collection::request_items(Self) -> Array[Item]
+
+pub struct Header {
+  key : String
+  value : String
+  disabled : Bool
+  description : String?
+  extra : Map[String, @json.Json]
+}
+pub fn Header::new(String, String) -> Self
+
+pub struct Item {
+  id : String?
+  name : String
+  description : String?
+  request : Request?
+  items : Array[Item]
+  extra : Map[String, @json.Json]
+}
+pub fn Item::is_folder(Self) -> Bool
+
+pub struct Param {
+  key : String
+  value : String
+  disabled : Bool
+  description : String?
+  extra : Map[String, @json.Json]
+}
+pub fn Param::new(String, String) -> Self
+
+pub struct Request {
+  http_method : String
+  url : Url
+  headers : Array[Header]
+  body : Body?
+  auth : Auth?
+  description : String?
+  extra : Map[String, @json.Json]
+}
+
+pub struct Resolution {
+  text : String
+  undefined : Array[String]
+}
+pub fn Resolution::has_undefined(Self) -> Bool
+
+pub struct Url {
+  raw : String
+  protocol : String?
+  host : String
+  port : String?
+  path : Array[String]
+  query : Array[Param]
+  hash : String?
+  username : String?
+  password : String?
+  extra : Map[String, @json.Json]
+}
+pub fn Url::empty() -> Self
+pub fn Url::to_string(Self) -> String
+
+pub struct VarScope {
+  env : Map[String, String]
+  collection : Map[String, String]
+  builtins : Map[String, String]
+}
+pub fn VarScope::from_collection(Collection) -> Self
+pub fn VarScope::new() -> Self
+pub fn VarScope::with_builtins(Self, Map[String, String]) -> Self
+pub fn VarScope::with_collection(Self, Map[String, String]) -> Self
+pub fn VarScope::with_env(Self, Map[String, String]) -> Self
+
+pub struct Variable {
+  key : String
+  value : String
+  type_ : String?
+  disabled : Bool
+  extra : Map[String, @json.Json]
+}
+
+// Type aliases
+
+// Traits
