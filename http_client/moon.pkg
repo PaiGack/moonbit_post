@@ -1,0 +1,37 @@
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/tls",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/cmp",
+  "moonbitlang/core/string",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/encoding/percent",
+  "moonbitlang/core/encoding/base64",
+  "moonbitlang/core/compress/gzip",
+  "moonbitlang/core/compress/flate",
+  "moonbitlang/core/compress/zlib",
+  "nrzhangsan/moonbit_post/collection",
+}
+
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/env",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/compress/gzip",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+} for "test"
+
+supported_targets = "+native"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/compress/gzip",
+    "moonbitlang/core/compress/flate",
+    "moonbitlang/core/compress/zlib",
+  ],
+)

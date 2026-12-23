@@ -5,7 +5,7 @@
 
 整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
 
-## 当前进度：P2 界面
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面
 
 已交付：
 
@@ -18,6 +18,18 @@
   - `variable.mbt`：`{{var}}` 插值 + 作用域优先级（环境 > collection > 内置）、
     `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}` 动态变量、循环检测、未定义变量报出
 - `collection/fixtures/postman_collection.json`：一份真的 v2.1 fixture
+- `http_client/` 包（全部自研，不引 `moonfetch`）：
+  - `url.mbt`：URL 解析（scheme / host / port / path / query / userinfo，
+    组件级百分号编码；`Host` 头非默认端口带端口号、IPv6 加方括号）
+  - `request.mbt`：请求行 + header 拼装（`Host` 必带、`Content-Length` 或
+    `Transfer-Encoding: chunked`、`Accept-Encoding: gzip, deflate`），
+    以及 `collection.Request` → `HttpRequest`（URL / header / body / auth 一起插值）
+  - `response.mbt`：状态行 / header（大小写不敏感、多值合并）/ body 三种分帧
+    （`Content-Length`、chunked、读到 EOF）/ gzip、deflate 解压 / 大小与截断
+  - `client.mbt`：`@socket.Tcp` + `@tls.Tls` 连接、发送、读响应，
+    整条流程套 `with_timeout_opt` 做超时，`RequestOptions` 控超时 / 截断 / 证书校验
+  - 单测：chunked / gzip / deflate 的手工字节流 fixture、本地环回 TCP 服务端、
+    以及连 httpbin 的真实 GET/POST/gzip（外网不可达时自动跳过）
 - `tui/` 包（P2）：整包 copy `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
   `moonbit-community/tty`，鼠标保留
   - 原样搬：`screen` / `width` / `width_tables` / `layout` / `viewport` /
@@ -30,12 +42,13 @@
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
 - `cmd/main/`：CLI 入口 `moonpostman-tui <collection.json>`
 
-后续里程碑（P1 发请求 / P3 体验 / P4 Runner / P5 收尾）见方案第五节。
+后续里程碑（P3 体验 / P4 Runner / P5 收尾）见方案第五节。
 
 ## 目录
 
 ```
 collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt)
+http_client/     自研 HTTP 客户端（url / request / response / client）
 tui/             TUI 包（整包搬自 moonbit_dive/tui + 请求树/数据源改写）
 scripts/         width_tables 生成脚本（随 width_tables.mbt 一起搬）
 tests/           跑 fixture 的黑盒测试 + pty 界面单测（原生目标）
@@ -65,6 +78,7 @@ moon run cmd/main -- collection/fixtures/postman_collection.json
 - 不实现完整的 Postman scripting（`pm.*` JS 沙箱），Runner 的断言只支持声明式子集
 - 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
 - 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
+- 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步 / workspace，本地文件一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来
 
