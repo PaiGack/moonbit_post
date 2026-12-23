@@ -196,6 +196,40 @@ pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
 }
 
 ///|
+/// 点击详情面板的第 `screen_row` 行（内容区相对行）：落详情光标 + 切焦点。
+///
+/// 点在内容区空白处（越过最后一行）只切焦点、不动光标，返回 `false`。
+/// `screen_row` 是视口内的相对行，换算成内容下标要加上当前滚动偏移。
+pub fn AppState::select_detail_at_screen_row(
+  self : AppState,
+  screen_row : Int32,
+) -> Bool {
+  self.focus = Focus::Detail
+  if screen_row < 0 {
+    return false
+  }
+  let index = self.detail_scroll.offset + screen_row
+  if index < 0 || index >= self.detail_content_length() {
+    return false
+  }
+  self.detail_cursor = index
+  true
+}
+
+///|
+/// 右键点详情行：落光标 + 切该行 JSON 节点的折叠态（不可折叠的行只落光标）。
+pub fn AppState::toggle_detail_fold_at_screen_row(
+  self : AppState,
+  screen_row : Int32,
+) -> Bool {
+  if !self.select_detail_at_screen_row(screen_row) {
+    return false
+  }
+  self.toggle_fold_at_cursor()
+  true
+}
+
+///|
 /// 打开请求编辑器（`e`）：草稿优先，没有就用当前插值后的请求。
 pub fn AppState::open_editor(self : AppState) -> Unit {
   guard self.details is Some(details) else { return }
@@ -423,18 +457,26 @@ async fn draw_frame(
 /// 把一次鼠标事件落到「哪个面板、哪一行」，再施加到状态上。
 ///
 /// 返回是否要退出主循环——鼠标本身不能退出，签名与键盘那侧保持一致。
+///
+/// 三个模态态与键盘一个口径：编辑器开着时鼠标不穿透（编辑器里没有鼠标目标）；
+/// 过滤输入态同样不接（`Enter` 收输入框之后再点）；帮助浮层开着时单击只关浮层。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
+  if state.editor is Some(_) || state.filter_input {
+    return false
+  }
   let action = action_of_mouse(event)
   if action == MouseAction::None {
     return false
   }
-  // 帮助浮层开着时，鼠标与键盘一个口径：先关掉再说
   if state.help_visible {
+    // 帮助浮层开着：单击 / Ctrl+点击 关掉浮层（与键盘 `Esc` 一个口径），
+    // 折叠与滚轮不穿透到浮层底下
     if action == MouseAction::Select ||
       action == MouseAction::SetFocus ||
       action == MouseAction::SetFocusBack {
-      return false
+      state.help_visible = false
     }
+    return false
   }
   let size = state.last_layout
   let target = match size {
@@ -452,7 +494,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           state.focus = Focus::List
         }
       } else if pane_id == PaneId::Detail {
-        state.focus = Focus::Detail
+        ignore(state.select_detail_at_screen_row(row_in_pane))
       }
     MouseAction::SetFocus =>
       match pane_id {
@@ -465,18 +507,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       if pane_id == PaneId::List {
         state.focus = Focus::List
         ignore(state.view.toggle_fold_at_screen_row(row_in_pane))
+      } else if pane_id == PaneId::Detail {
+        ignore(state.toggle_detail_fold_at_screen_row(row_in_pane))
       }
     MouseAction::ScrollUp =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor - scroll_step())
       } else if pane_id == PaneId::Detail {
-        state.detail_scroll.scroll_by(-scroll_step())
+        state.move_detail_cursor(-scroll_step())
       }
     MouseAction::ScrollDown =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor + scroll_step())
       } else if pane_id == PaneId::Detail {
-        state.detail_scroll.scroll_by(scroll_step())
+        state.move_detail_cursor(scroll_step())
       }
     MouseAction::None => ()
   }
@@ -485,6 +529,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
 
 ///|
 /// 坐标落在哪块面板的哪一行：返回 `(面板 id, 面板内容区内的相对行)`。
+///
+/// 只认**内容区**（跳过边框与标题那圈）：点在边框上不算点中面板，
+/// 免得「点框 → 相对行变成负数」一路传下去。窄屏退化没有详情栏时，
+/// `layout.pane(Detail)` 是 `None`，落到左栏。
 pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   let (row, col) = (row - 1, col - 1)
   if row < 0 || col < 0 {
@@ -494,17 +542,21 @@ pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   for id in panes {
     match layout.pane(id) {
       Some(pane) => {
-        let rect = pane.rect
-        if rect.width() == 0 || rect.height() == 0 {
+        if pane.rect.width() == 0 || pane.rect.height() == 0 {
           continue
         }
-        if col < rect.left || col > rect.right {
+        let (left, right) = (pane.inner_left(), pane.inner_right())
+        let (top, bottom) = (pane.inner_top(), pane.inner_bottom())
+        if right < left || bottom < top {
           continue
         }
-        if row < rect.top || row > rect.bottom {
+        if col < left || col > right {
           continue
         }
-        return Some((id, row - pane.inner_top()))
+        if row < top || row > bottom {
+          continue
+        }
+        return Some((id, row - top))
       }
       None => ()
     }

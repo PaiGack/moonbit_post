@@ -329,6 +329,74 @@ async test "pty: esc sequences and mouse events drive the list" {
 }
 
 ///|
+/// P3 鼠标点击：左键点详情面板的行 → 落详情光标（该行出现 `>` 标记）；
+/// 右键点详情行的 JSON 节点 → 折叠（`+ ` 标记 + `...`），再点一次展开。
+///
+/// 同样是**语义副作用**钉住（增量重绘只吐变了的格子）：
+/// - 左键点第 12 行 → 该行出现 `> ` 且请求树那行的 `>` 退成 `:`
+/// - 右键点 JSON 根节点那行（第 11 行）→ 出现 `+ ` 与 `...`
+/// - 再右键一次 → 出现 `-` 与 `"beta"`
+///
+/// 行号来自 40x120 下的固定布局：详情内容区从终端第 3 行起，
+/// 请求区 5 行 + `--- response ---` + 视图提示 + 状态行 + 空行后，
+/// 第 11 行是 JSON 根 `{`，第 12 行是它的第一个子行。
+async test "pty: mouse clicks move the detail cursor and fold JSON" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let pty = start_app(server.addr.port())
+  defer pty.close()
+  @async.with_timeout(20000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        for ;; {
+          let (conn, _addr) = server.accept() catch { _ => break }
+          ignore(read_http_request(conn))
+          let body = "{\"alpha\":{\"beta\":1}}"
+          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+            body.length().to_string() +
+            "\r\nConnection: close\r\n\r\n" +
+            body
+          conn.write(response) catch {
+            _ => ()
+          }
+          conn.close()
+        }
+      })
+      // 方向键下 ×2 落到 health，Enter 发出去，JSON 响应画出来
+      pty.write("\u{1b}[B")
+      pty.write("\u{1b}[B")
+      pty.write("\r")
+      let drawn = pty.read_until("\"alpha\"")
+      if !drawn.contains("\"alpha\"") {
+        fail("JSON response was not drawn: \{drawn}")
+      }
+      // 左键点详情第 12 行（`"alpha": {` 那行）→ 详情光标落过去。
+      // 详情光标行的 `> ` 带加粗样式（列表的 `>` 没有），用带样式的序列认出它，
+      // 免得撞上第一帧里列表行的 `>`。
+      let _ = pty.drain()
+      pty.write("\u{1b}[<0;63;12M")
+      let clicked = pty.read_until("\u{1b}[1m> ")
+      if !clicked.contains("\u{1b}[1m> ") {
+        fail("left click did not move the detail cursor: \{clicked}")
+      }
+
+      // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
+      pty.write("\u{1b}[<2;63;11M")
+      let folded = pty.read_until("...")
+      if !folded.contains("+") || !folded.contains("...") {
+        fail("right click did not fold the JSON node: \{folded}")
+      }
+      // 再右键一次 → 展开回来
+      pty.write("\u{1b}[<2;63;11M")
+      let unfolded = pty.read_until("\"beta\"")
+      if !unfolded.contains("\"beta\"") {
+        fail("right click again did not unfold the JSON node: \{unfolded}")
+      }
+    })
+  })
+}
+
+///|
 /// 单独的 `ESC`（0x1b，不带后续字节）也退出，且退出后终端还原。
 async test "pty: bare esc quits the app" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))

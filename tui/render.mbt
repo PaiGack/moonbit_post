@@ -312,7 +312,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let lines = [
     "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
     "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  s view", "request  e edit  ctrl+s save draft  esc cancel",
-    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll",
+    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())

@@ -46,6 +46,7 @@ https://github.com/PaiGack/dive
 - tui/text_line.mbt（P3 样式片段行）
 - tui/editor.mbt（P3 请求编辑草稿）
 - tui/detail_view_test.mbt、tui/editor_test.mbt、tui/filter_test.mbt（P3 单测）
+- tui/mouse_click_wbtest.mbt（P3 鼠标点击落点单测）
 
 第三方依赖（未复制代码，仅以 moon.mod 依赖引用）
 ------------------------------------------------

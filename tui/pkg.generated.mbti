@@ -199,6 +199,8 @@ pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
+pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
