@@ -1,11 +1,9 @@
 import {
   "nrzhangsan/moonbit_post/collection",
+  "nrzhangsan/moonbit_post/http_client",
   "nrzhangsan/moonbit_post/tui",
   "moonbit-community/tty",
-  "moonbitlang/async",
   "moonbitlang/async/fs" @async_fs,
-  "moonbitlang/async/socket",
-  "moonbitlang/async/tls",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/string",
