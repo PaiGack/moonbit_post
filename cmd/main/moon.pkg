@@ -1,5 +1,24 @@
-// import {
-//   "nrzhangsan/moonbit_post" @lib,
-// }
+import {
+  "nrzhangsan/moonbit_post/collection",
+  "nrzhangsan/moonbit_post/tui",
+  "moonbit-community/tty",
+  "moonbitlang/async",
+  "moonbitlang/async/fs" @async_fs,
+  "moonbitlang/async/socket",
+  "moonbitlang/async/tls",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/string",
+}
 
 pkgtype(kind: "executable")
+
+supported_targets = "+native"
+
+options(
+  "allow-experimental-packages": [
+    "moonbitlang/core/compress/gzip",
+    "moonbitlang/core/compress/flate",
+    "moonbitlang/core/compress/zlib",
+  ],
+)

@@ -1,0 +1,432 @@
+// Derived from PaiGack/moonbit_dive tui/tree_view.mbt
+// https://github.com/PaiGack/dive/blob/main/tui/tree_view.mbt
+// Apache-2.0 (见仓库根 LICENSE / NOTICE)
+// 改写：数据源由 layer_tree 换成 collection（请求树）
+
+///|
+/// 交互式请求树：把 collection 的嵌套 item 拍平成一列可上下走的行，
+/// 再叠上展开/折叠与光标。
+///
+/// 与 `tree_view.mbt`（来自 PaiGack/moonbit_dive tui）同构，只把数据源
+/// 从 `layer_tree.FileTree` 换成 `collection.Collection`：
+/// 「哪些行现在可见」一次性算出来，键盘只在数组上移光标，画面按游标重画。
+#derive(Eq, Debug)
+pub(all) struct Row {
+  /// 层级路径（`auth/login`）；顶层项 depth 为 1
+  path : String
+  /// 显示名
+  name : String
+  /// 缩进层级（顶层为 1）
+  depth : Int32
+  /// 文件夹才有折叠概念
+  is_folder : Bool
+  /// 请求行的 HTTP 方法（大写）；文件夹给空串
+  http_method : String
+}
+
+///|
+/// 请求树的视图状态。
+///
+/// `collapsed` 存「被收起的文件夹路径」而不是「展开过的」：新出现的文件夹
+/// 默认展开，看 collection 时先看到全貌更符合直觉。
+#derive(Debug)
+pub(all) struct ListView {
+  /// 全量行（不含折叠过滤）
+  all_rows : Array[Row]
+  /// 收起的文件夹路径
+  mut collapsed : Map[String, Unit]
+  /// 过滤后的可见行
+  mut visible : Array[Row]
+  /// 光标在 `visible` 里的下标
+  mut cursor : Int32
+  /// 垂直滚动偏移（可视区第一行对应 `visible` 的第几项）
+  mut offset : Int32
+  /// 可视区行数；由画帧时按布局回填，键盘翻页要用
+  mut page_height : Int32
+}
+
+///|
+/// 从 collection 建请求树。顶层项的 depth 为 1，文件夹按 item 嵌套递归。
+pub fn ListView::from_collection(
+  collection : @collection.Collection,
+) -> ListView {
+  let rows : Array[Row] = []
+  walk_items(collection.items, "", 1, rows)
+  let view = {
+    all_rows: rows,
+    collapsed: {},
+    visible: [],
+    cursor: 0,
+    offset: 0,
+    page_height: 0,
+  }
+  view.refresh()
+  view
+}
+
+///|
+/// 递归拍平 item：文件夹一行 + 子项各一行，保持 collection 里的原顺序。
+fn walk_items(
+  items : Array[@collection.Item],
+  parent : String,
+  depth : Int32,
+  rows : Array[Row],
+) -> Unit {
+  for item in items {
+    let path = unique_path(rows, join_path(parent, item.name))
+    match item.request {
+      Some(request) =>
+        rows.push({
+          path,
+          name: item.name,
+          depth,
+          is_folder: false,
+          http_method: request.http_method,
+        })
+      None => {
+        rows.push({
+          path,
+          name: item.name,
+          depth,
+          is_folder: true,
+          http_method: "",
+        })
+        walk_items(item.items, path, depth + 1, rows)
+      }
+    }
+  }
+}
+
+///|
+/// 同一层里重名（collection 里允许）时追加 `#2` / `#3`，保证 path 唯一。
+fn unique_path(rows : Array[Row], path : String) -> String {
+  let mut candidate = path
+  let mut suffix = 2
+  while has_row_path(rows, candidate) {
+    candidate = "\{path}#\{suffix}"
+    suffix = suffix + 1
+  }
+  candidate
+}
+
+///|
+fn has_row_path(rows : Array[Row], path : String) -> Bool {
+  for row in rows {
+    if row.path == path {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn join_path(parent : String, name : String) -> String {
+  if parent == "" {
+    name
+  } else {
+    "\{parent}/\{name}"
+  }
+}
+
+///|
+/// 路径的父路径；顶层项给空串。
+fn parent_of(path : String) -> String {
+  let mut index = path.length() - 1
+  while index >= 0 {
+    if path.code_unit_at(index) == '/' {
+      return path[0:index].to_owned()
+    }
+    index = index - 1
+  }
+  ""
+}
+
+///|
+/// 重建可见行：按 `collapsed` 过滤掉被收起文件夹的后代。光标不丢——
+/// 按原光标那行的 path 重新定位，路径没了就退到最近的合法下标。
+pub fn ListView::refresh(self : ListView) -> Unit {
+  let cursor_path = self.cursor_path()
+  let visible : Array[Row] = []
+  for row in self.all_rows {
+    if !self.is_hidden(row.path) {
+      visible.push(row)
+    }
+  }
+  self.visible = visible
+  let target : Int32? = match cursor_path {
+    Some(path) => self.index_of_path(path)
+    None => Some(0)
+  }
+  let index = match target {
+    Some(index) => index
+    None => self.cursor
+  }
+  self.cursor = clamp(index, 0, self.visible.length() - 1)
+  self.clamp_offset()
+}
+
+///|
+/// 当前光标行的路径（外部只读入口）。
+pub fn ListView::cursor_path_from_visible(self : ListView) -> String? {
+  self.cursor_path()
+}
+
+///|
+/// 当前光标那一行；拿不到给 `None`。
+pub fn ListView::cursor_row(self : ListView) -> Row? {
+  if self.cursor < 0 || self.cursor >= self.visible.length() {
+    return None
+  }
+  Some(self.visible[self.cursor])
+}
+
+///|
+fn ListView::cursor_path(self : ListView) -> String? {
+  if self.cursor < 0 || self.cursor >= self.visible.length() {
+    return None
+  }
+  Some(self.visible[self.cursor].path)
+}
+
+///|
+/// 找某路径在可见行里的下标；路径不可见（或不存在）时给 `None`。
+pub fn ListView::index_of_path(self : ListView, path : String) -> Int32? {
+  for index, row in self.visible {
+    if row.path == path {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
+/// 路径是否被某个祖先文件夹收起。
+fn ListView::is_hidden(self : ListView, path : String) -> Bool {
+  let mut current = path
+  for ;; {
+    let parent = parent_of(current)
+    if parent == "" || parent == current {
+      return false
+    }
+    if self.collapsed.contains(parent) {
+      return true
+    }
+    current = parent
+  }
+}
+
+///|
+/// 把光标移到第 `index` 行，并保证它在可视区内。
+pub fn ListView::move_to(self : ListView, index : Int32) -> Unit {
+  self.cursor = clamp(index, 0, self.visible.length() - 1)
+  self.clamp_offset()
+}
+
+///|
+pub fn ListView::move_down(self : ListView) -> Unit {
+  self.move_to(self.cursor + 1)
+}
+
+///|
+pub fn ListView::move_up(self : ListView) -> Unit {
+  self.move_to(self.cursor - 1)
+}
+
+///|
+pub fn ListView::move_to_end(self : ListView) -> Unit {
+  self.move_to(self.visible.length() - 1)
+}
+
+///|
+pub fn ListView::move_to_home(self : ListView) -> Unit {
+  self.move_to(0)
+}
+
+///|
+pub fn ListView::page_down(self : ListView, page : Int32) -> Unit {
+  self.move_to(self.cursor + max(page, 1))
+}
+
+///|
+pub fn ListView::page_up(self : ListView, page : Int32) -> Unit {
+  self.move_to(self.cursor - max(page, 1))
+}
+
+///|
+/// 切换光标所在文件夹的展开状态；请求行不动。
+pub fn ListView::toggle(self : ListView) -> Unit {
+  match self.cursor_row() {
+    Some(row) => {
+      if !row.is_folder {
+        return
+      }
+      if self.collapsed.contains(row.path) {
+        self.collapsed.remove(row.path)
+      } else {
+        self.collapsed.set(row.path, ())
+      }
+      self.refresh()
+    }
+    None => ()
+  }
+}
+
+///|
+/// 收起光标所在文件夹（`←`）；已经收起就跳到父文件夹那一行。
+pub fn ListView::collapse(self : ListView) -> Unit {
+  match self.cursor_row() {
+    Some(row) => {
+      if row.is_folder && !self.collapsed.contains(row.path) {
+        self.collapsed.set(row.path, ())
+        self.refresh()
+        return
+      }
+      self.go_parent()
+    }
+    None => ()
+  }
+}
+
+///|
+/// 展开光标所在文件夹（`→`）；已经展开就下到下一行。
+pub fn ListView::expand(self : ListView) -> Unit {
+  match self.cursor_row() {
+    Some(row) => {
+      if row.is_folder && self.collapsed.contains(row.path) {
+        self.collapsed.remove(row.path)
+        self.refresh()
+        return
+      }
+      self.move_down()
+    }
+    None => ()
+  }
+}
+
+///|
+/// 全折叠 / 全展开（`Ctrl+Space`）。按「效果」判定当前算不算全折叠，
+/// 因此同名动作幂等：再按一次就是另一个方向。
+pub fn ListView::toggle_collapse_all(self : ListView) -> Unit {
+  if self.any_expanded_folder() {
+    for row in self.all_rows {
+      if row.is_folder {
+        self.collapsed.set(row.path, ())
+      }
+    }
+  } else {
+    self.collapsed = Map([])
+  }
+  self.refresh()
+}
+
+///|
+fn ListView::any_expanded_folder(self : ListView) -> Bool {
+  for row in self.all_rows {
+    if row.is_folder && !self.collapsed.contains(row.path) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// 跳到上一层文件夹那一行；已在顶层就不动。
+fn ListView::go_parent(self : ListView) -> Unit {
+  match self.cursor_row() {
+    Some(row) => {
+      if row.depth <= 1 {
+        return
+      }
+      let mut index = self.cursor - 1
+      while index >= 0 {
+        if self.visible[index].depth < row.depth {
+          self.move_to(index)
+          return
+        }
+        index = index - 1
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// 保证光标在 `[offset, offset + page)` 内；`page <= 0` 时不做夹取。
+pub fn ListView::clamp_offset(self : ListView) -> Unit {
+  let page = self.page_height
+  if page <= 0 {
+    return
+  }
+  if self.cursor < self.offset {
+    self.offset = self.cursor
+  }
+  let bottom = self.offset + page - 1
+  if self.cursor > bottom {
+    self.offset = self.cursor - page + 1
+  }
+  let max_offset = max(self.visible.length() - page, 0)
+  self.offset = clamp(self.offset, 0, max_offset)
+}
+
+///|
+/// 可视行数；由画帧时回填（布局决定），未设时按 0 处理。
+pub fn ListView::page_size(self : ListView) -> Int32 {
+  self.page_height
+}
+
+///|
+/// 坐标反查：面板内容区内的相对行 → 可见行下标；落在空白处给 `None`。
+pub fn ListView::index_at_screen_row(
+  self : ListView,
+  screen_row : Int32,
+) -> Int32? {
+  if screen_row < 0 {
+    return None
+  }
+  let page = self.page_height
+  if page <= 0 || screen_row >= page {
+    return None
+  }
+  let index = self.offset + screen_row
+  if index < 0 || index >= self.visible.length() {
+    return None
+  }
+  Some(index)
+}
+
+///|
+/// 坐标反查 + 落光标：点击/滚轮共用的落点。点在空白处不动光标并返回 `false`。
+pub fn ListView::select_at_screen_row(
+  self : ListView,
+  screen_row : Int32,
+) -> Bool {
+  match self.index_at_screen_row(screen_row) {
+    Some(index) => {
+      self.move_to(index)
+      true
+    }
+    None => false
+  }
+}
+
+///|
+/// 坐标反查 + 切展开态：点击文件夹行、右键共用。
+pub fn ListView::toggle_fold_at_screen_row(
+  self : ListView,
+  screen_row : Int32,
+) -> Bool {
+  if !self.select_at_screen_row(screen_row) {
+    return false
+  }
+  self.toggle()
+  true
+}
+
+///|
+pub extend Row with Eq::{equal, not_equal}
+
+///|
+pub extend Row with @debug.Debug::{to_repr}
+
+///|
+pub extend ListView with @debug.Debug::{to_repr}

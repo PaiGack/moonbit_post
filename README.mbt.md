@@ -5,7 +5,7 @@
 
 整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
 
-## 当前进度：P0 骨架
+## 当前进度：P2 界面
 
 已交付：
 
@@ -18,16 +18,29 @@
   - `variable.mbt`：`{{var}}` 插值 + 作用域优先级（环境 > collection > 内置）、
     `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}` 动态变量、循环检测、未定义变量报出
 - `collection/fixtures/postman_collection.json`：一份真的 v2.1 fixture
+- `tui/` 包（P2）：整包 copy `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
+  `moonbit-community/tty`，鼠标保留
+  - 原样搬：`screen` / `width` / `width_tables` / `layout` / `viewport` /
+    `components` / `focus` / `util` / `style` / `terminal` / `alt_screen` /
+    `keys` / `mouse`（每个文件头部保留来源声明）
+  - `list_view.mbt`（替代 `tree_view.mbt`）：请求树，可折叠、上下走
+  - `model.mbt`（替代原 `model.mbt`）：「collection → 详情数据源」
+  - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
+    让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
+  - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
+- `cmd/main/`：CLI 入口 `moonpostman-tui <collection.json>`
 
-后续里程碑（P1 发请求 / P2 界面 / P3 体验 / P4 Runner / P5 收尾）见方案第五节。
+后续里程碑（P1 发请求 / P3 体验 / P4 Runner / P5 收尾）见方案第五节。
 
 ## 目录
 
 ```
 collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt)
-tests/           跑 fixture 的黑盒测试（原生目标）
+tui/             TUI 包（整包搬自 moonbit_dive/tui + 请求树/数据源改写）
+scripts/         width_tables 生成脚本（随 width_tables.mbt 一起搬）
+tests/           跑 fixture 的黑盒测试 + pty 界面单测（原生目标）
 docs/            方案与文档索引
-cmd/main/        CLI 入口（待填）
+cmd/main/        CLI 入口（读 collection → 全屏 TUI）
 ```
 
 ## 跑测试
@@ -37,6 +50,15 @@ moon check --deny-warn
 moon test --target all
 moon fmt
 ```
+
+## 用法
+
+```bash
+moon run cmd/main -- collection/fixtures/postman_collection.json
+```
+
+键位：`↑↓ j k` 走行，`←→ h l` 折叠/展开，`Space` 折叠，`Tab` 切焦点，
+`Enter` 发送当前请求，`?` 帮助，`q` / `Esc` / `Ctrl+C` 退出。
 
 ## 明确不做（P0 阶段的边界）
 

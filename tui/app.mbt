@@ -1,0 +1,477 @@
+// Derived from PaiGack/moonbit_dive tui/app.mbt
+// https://github.com/PaiGack/dive/blob/main/tui/app.mbt
+// Apache-2.0 (见仓库根 LICENSE / NOTICE)
+// 改写：数据源换成 collection；主循环改成 with_task_group 里 read_event 与请求任务共存；
+//       进 alt screen 之前先探 /dev/tty，拿不到就退化成一行错误提示
+
+///|
+/// L4 主循环。
+///
+/// 这一层只做四件事：拿终端尺寸 → 组装 `Frame` → 等一次事件 → 把动作施加回状态。
+/// 「事件怎么变成新的视图状态」在 `keys.mbt`，「画面怎么拼」在 `render.mbt`，
+/// 「终端生命周期」在 `alt_screen.mbt`，都从数据源解耦，方便单测。
+///
+/// 主循环形态：`with_task_group` 里 `tty.read_event()` 与请求 task 共存，
+/// 画帧路径上不做任何同步等待。请求在**独立的 task** 里跑，跑完把结果送进
+/// 共享的 `EventQueue`，主循环下一轮用 `try_get` 取走。
+///
+/// 进 alternate screen 之前先探 `/dev/tty`：拿不到就退化成一行错误提示、不切屏
+/// （见 `probe_terminal`）。
+pub(all) struct AppState {
+  /// collection 名（标题行）
+  title : String
+  /// 请求树视图
+  mut view : ListView
+  /// 选中项的详情（每帧按光标现算）
+  mut details : DetailSource?
+  /// 上一次响应
+  mut response : ResponseState
+  /// 当前焦点
+  mut focus : Focus
+  /// 详情面板的滚动位置
+  detail_scroll : Viewport
+  /// 帮助浮层是否展开
+  mut help_visible : Bool
+  /// 上一帧的布局；鼠标事件要用它把屏幕坐标换成面板 + 行号
+  mut last_layout : Layout?
+  /// 是否有一个待起的发送任务（`apply_action` 置真、`run_app` 消费）
+  mut pending_send : Bool
+  /// collection 与插值作用域：选中项变化时重建 `details`
+  collection : @collection.Collection
+  vars : @collection.VarScope
+}
+
+///|
+/// 进界面时的初始态：光标落点与初始焦点。
+#derive(Eq, Debug)
+pub(all) struct StartConfig {
+  /// 光标落点的路径；找不到就留在第 0 行
+  path : String?
+  /// 起始焦点
+  focus : Focus
+}
+
+///|
+/// 缺省初始态：首行、焦点在请求树。
+pub fn StartConfig::new() -> StartConfig {
+  { path: None, focus: Focus::List, }
+}
+
+///|
+/// 从 collection 建状态。
+pub fn AppState::new(
+  collection : @collection.Collection,
+  start~ : StartConfig,
+) -> AppState {
+  let vars = @collection.VarScope::from_collection(collection)
+  let view = ListView::from_collection(collection)
+  let state = {
+    title: collection.info_name,
+    view,
+    details: None,
+    response: ResponseState::Idle,
+    focus: start.focus,
+    detail_scroll: Viewport::new(0, 1),
+    help_visible: false,
+    last_layout: None,
+    pending_send: false,
+    collection,
+    vars,
+  }
+  match start.path {
+    Some(path) => state.focus_path(path)
+    None => ()
+  }
+  state.focus = start.focus
+  state.refresh_details()
+  state
+}
+
+///|
+/// 把光标落到 `path`：路径存在就挪过去，不存在退到最近的可定位行。
+pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
+  let mut candidate = path
+  while candidate != "" {
+    match self.view.index_of_path(candidate) {
+      Some(index) => {
+        self.view.move_to(index)
+        self.focus = Focus::List
+        return
+      }
+      None => ()
+    }
+    let slash = candidate.rev_find("/")
+    guard slash is Some(index) else { break }
+    candidate = candidate[:index].to_owned()
+  }
+  self.view.move_to_home()
+}
+
+///|
+/// 按当前光标行重建右侧详情数据源。光标移动后调用；换选中项时把响应清回 Idle。
+pub fn AppState::refresh_details(self : AppState) -> Unit {
+  let row = self.view.cursor_row()
+  let next = detail_source_of(self.collection, row, self.vars)
+  self.details = next
+  self.detail_scroll.to_top()
+}
+
+///|
+/// 请求发送：只在选中的是请求时有效。把状态切到 `Sending` 并置 `pending_send`，
+/// 由 `run_app` 起任务——这里不做 IO，因此「按 Enter 之后状态变成了什么」可单测。
+pub fn AppState::request_send(self : AppState) -> Unit {
+  match self.details {
+    Some(details) =>
+      match details.request {
+        Some(_) => {
+          self.response = ResponseState::Sending
+          self.pending_send = true
+        }
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
+/// 发送任务完成后的回落：写回响应状态。
+pub fn AppState::on_send_done(
+  self : AppState,
+  outcome : SendOutcome?,
+  error : String?,
+) -> Unit {
+  match outcome {
+    Some(outcome) => self.response = ResponseState::Received(outcome)
+    None =>
+      match error {
+        Some(message) => self.response = ResponseState::Failed(message)
+        None => self.response = ResponseState::Idle
+      }
+  }
+  self.pending_send = false
+}
+
+///|
+/// 待发的请求（`pending_send` 为真且有请求时给 `Some`）。
+pub fn AppState::pending_request(self : AppState) -> SendRequest? {
+  guard self.pending_send else { return None }
+  match self.details {
+    Some(details) =>
+      match details.request {
+        Some(request) => Some(request.to_send_request())
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+/// 主循环：读到退出键、或输入被关闭时结束。
+///
+/// 结构就是方案 §1.2 的形态：`with_task_group` 里起一个读事件的任务与（按需）
+/// 请求任务，主任务在 `EventQueue` 上等；`read_event` 是 async 的，所以等输入时
+/// 请求任务照常跑。
+///
+/// 全屏的进出都在这里：进之前先 `enter`，退出走 `defer`，因此 panic / 取消 /
+/// 正常读到 `q` 三条路都会还原终端；鼠标跟踪的开关与进出全屏对称配对。
+pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit {
+  let painter = Painter::new()
+  let alt = AltScreen::new()
+  alt.enter(tty)
+  defer @async.protect_from_cancel(() => alt.leave(tty))
+  tty.enable_mouse(mouse_tracking_mode(pixel_mouse=false))
+  defer @async.protect_from_cancel(() => tty.disable_mouse())
+  draw_frame(tty, painter, state)
+  let events : @aqueue.Queue[AppEvent] = @aqueue.Queue::Queue(
+    kind=@aqueue.Kind::Unbounded,
+  )
+  @async.with_task_group(group => {
+    // 读事件的任务：把 tty 事件翻成 `AppEvent` 放进队列
+    group.spawn_bg(no_wait=true, () => {
+      for ;; {
+        let event = tty.read_event(esc_timeout_ms~) catch { _ => break }
+        events.put(AppEvent::Terminal(event)) catch {
+          _ => break
+        }
+      }
+    })
+    // 主任务：等事件、施加动作、重画。画帧路径上没有同步等待
+    defer @async.protect_from_cancel(() => events.close())
+    let mut quit = false
+    while !quit {
+      let event = events.get() catch { _ => break }
+      let mut quit_now = false
+      match event {
+        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Key(key))) => {
+          let action = action_of_key(key)
+          quit_now = apply_action(action, state)
+        }
+        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Mouse(mouse))) => {
+          let size = window_size(tty)
+          let mouse = resolve_mouse(mouse, size.cols, size.rows)
+          quit_now = handle_mouse(mouse, state)
+        }
+        AppEvent::Terminal(@tty.Event::Input(_)) => ()
+        AppEvent::Terminal(@tty.Event::Resize(_)) => ()
+        AppEvent::SendDone(outcome) => state.on_send_done(Some(outcome), None)
+        AppEvent::SendFailed(message) => state.on_send_done(None, Some(message))
+      }
+      // 动作可能改了光标（换选中项），也可能要求发请求
+      state.refresh_details_after_action()
+      match state.pending_request() {
+        Some(request) => {
+          state.pending_send = false
+          spawn_send(group, sender, request, events)
+        }
+        None => ()
+      }
+      if quit_now {
+        quit = true
+        events.close()
+      } else {
+        draw_frame(tty, painter, state)
+      }
+    }
+  })
+}
+
+///|
+/// 发送任务：在独立 task 里跑 `sender`，结果送回 `EventQueue`。
+fn spawn_send(
+  group : @async.TaskGroup[Unit],
+  sender : Sender,
+  request : SendRequest,
+  events : @aqueue.Queue[AppEvent],
+) -> Unit {
+  group.spawn_bg(no_wait=true, allow_failure=true, () => {
+    let result = sender(request) catch {
+      error => {
+        events.put(AppEvent::SendFailed(error.to_string())) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    events.put(AppEvent::SendDone(result)) catch {
+      _ => ()
+    }
+  })
+}
+
+///|
+/// 主循环里传递的事件：终端事件 + 发送结果。
+priv enum AppEvent {
+  Terminal(@tty.Event)
+  SendDone(SendOutcome)
+  SendFailed(String)
+}
+
+///|
+/// 动作之后刷详情：光标路径变了才重建，避免每帧白算；
+/// 响应也跟着清回 Idle（换了一条请求，旧响应不该挂在新请求下面）。
+pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
+  let path = self.view.cursor_path_from_visible()
+  let current = match path {
+    Some(path) => path
+    None => ""
+  }
+  let changed = match self.details {
+    Some(details) => details.path != current
+    None => true
+  }
+  if changed {
+    self.response = ResponseState::Idle
+    self.refresh_details()
+  }
+}
+
+///|
+/// 画一帧：按当前终端尺寸重算布局，回填翻页步长，然后交给 painter。
+async fn draw_frame(
+  tty : @tty.Tty,
+  painter : Painter,
+  state : AppState,
+) -> Unit {
+  let size = window_size(tty)
+  let layout = Layout::compute(
+    size.cols,
+    size.rows,
+    help_visible=state.help_visible,
+    overlay_title="keys",
+  )
+  // 翻页步长 = 主体可视行数 - 1，留一行重叠
+  state.view.page_height = max(layout.body_height() - 1, 1)
+  // 鼠标的坐标反查要用「画面上那一版」布局，与渲染共用同一份
+  state.last_layout = Some(layout)
+  state.view.clamp_offset()
+  state.detail_scroll.window = layout.body_height()
+  state.detail_scroll.clamp()
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    detail_scroll: state.detail_scroll,
+    help_visible: layout.help_visible,
+  })
+  tty.with_synchronized_update(() => painter.paint(tty, screen))
+}
+
+///|
+/// 把一次鼠标事件落到「哪个面板、哪一行」，再施加到状态上。
+///
+/// 返回是否要退出主循环——鼠标本身不能退出，签名与键盘那侧保持一致。
+pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
+  let action = action_of_mouse(event)
+  if action == MouseAction::None {
+    return false
+  }
+  // 帮助浮层开着时，鼠标与键盘一个口径：先关掉再说
+  if state.help_visible {
+    if action == MouseAction::Select ||
+      action == MouseAction::SetFocus ||
+      action == MouseAction::SetFocusBack {
+      return false
+    }
+  }
+  let size = state.last_layout
+  let target = match size {
+    Some(layout) => hit_test(layout, event.row, event.col)
+    None => None
+  }
+  let (pane_id, row_in_pane) = match target {
+    Some(target) => target
+    None => return false
+  }
+  match action {
+    MouseAction::Select =>
+      if pane_id == PaneId::List {
+        if state.view.toggle_fold_at_screen_row(row_in_pane) {
+          state.focus = Focus::List
+        }
+      } else if pane_id == PaneId::Detail {
+        state.focus = Focus::Detail
+      }
+    MouseAction::SetFocus =>
+      match pane_id {
+        PaneId::List => state.focus = Focus::List
+        PaneId::Detail => state.focus = Focus::Detail
+        _ => ()
+      }
+    MouseAction::SetFocusBack => state.focus = state.focus.prev()
+    MouseAction::ToggleFold =>
+      if pane_id == PaneId::List {
+        state.focus = Focus::List
+        ignore(state.view.toggle_fold_at_screen_row(row_in_pane))
+      }
+    MouseAction::ScrollUp =>
+      if pane_id == PaneId::List {
+        state.view.move_to(state.view.cursor - scroll_step())
+      } else if pane_id == PaneId::Detail {
+        state.detail_scroll.scroll_by(-scroll_step())
+      }
+    MouseAction::ScrollDown =>
+      if pane_id == PaneId::List {
+        state.view.move_to(state.view.cursor + scroll_step())
+      } else if pane_id == PaneId::Detail {
+        state.detail_scroll.scroll_by(scroll_step())
+      }
+    MouseAction::None => ()
+  }
+  false
+}
+
+///|
+/// 坐标落在哪块面板的哪一行：返回 `(面板 id, 面板内容区内的相对行)`。
+pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
+  let (row, col) = (row - 1, col - 1)
+  if row < 0 || col < 0 {
+    return None
+  }
+  let panes : Array[PaneId] = [PaneId::List, PaneId::Detail]
+  for id in panes {
+    match layout.pane(id) {
+      Some(pane) => {
+        let rect = pane.rect
+        if rect.width() == 0 || rect.height() == 0 {
+          continue
+        }
+        if col < rect.left || col > rect.right {
+          continue
+        }
+        if row < rect.top || row > rect.bottom {
+          continue
+        }
+        return Some((id, row - pane.inner_top()))
+      }
+      None => ()
+    }
+  }
+  None
+}
+
+///|
+/// ESC 拼帧的等待窗口（毫秒）。
+let esc_timeout_ms : Int32 = 50
+
+///|
+/// 取终端尺寸；拿不到时退到 80x24。
+pub fn window_size(tty : @tty.Tty) -> WindowSize {
+  try tty.window_size() catch {
+    _ => { cols: 80, rows: 24, }
+  } noraise {
+    size =>
+      {
+        cols: if size.cols < 1 {
+          80
+        } else {
+          size.cols
+        },
+        rows: if size.rows < 1 {
+          24
+        } else {
+          size.rows
+        },
+      }
+  }
+}
+
+///|
+/// 终端尺寸（本地类型，避免在渲染层依赖 `@tty`）。
+#derive(Eq, Debug)
+pub(all) struct WindowSize {
+  cols : Int32
+  rows : Int32
+}
+
+///|
+/// 进 alt screen 之前探 `/dev/tty`：拿得到才进界面，拿不到就退化成一行错误提示、
+/// 不切屏。返回 `None` 表示可用；`Some(原因)` 是给 stderr 的一句话。
+///
+/// 探测本身失败一律当「没有终端」：多降级一次是能看的提示，猜错一次是坏掉的终端。
+pub async fn probe_terminal() -> String? {
+  try @tty.Tty::open() catch {
+    _ =>
+      return Some(
+        "tui skipped: cannot open /dev/tty (no controlling terminal; run it in a real terminal)",
+      )
+  } noraise {
+    tty => tty.close()
+  }
+  None
+}
+
+///|
+pub extend StartConfig with Eq::{equal, not_equal}
+
+///|
+pub extend StartConfig with @debug.Debug::{to_repr}
+
+///|
+pub extend WindowSize with Eq::{equal, not_equal}
+
+///|
+pub extend WindowSize with @debug.Debug::{to_repr}
