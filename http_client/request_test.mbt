@@ -1,0 +1,239 @@
+///|
+fn req_of(verb : String, url : String) -> @http_client.HttpRequest raise {
+  @http_client.HttpRequest::new(verb, @http_client.HttpUrl::parse(url))
+}
+
+///|
+test "request: GET 请求行 + 默认头 + Host 带端口" {
+  let r = req_of("get", "http://example.com:8080/a?x=1")
+  let head = r.head_text()
+  assert_true(head.has_prefix("GET /a?x=1 HTTP/1.1\r\n"))
+  assert_true(head.contains("Host: example.com:8080\r\n"))
+  assert_true(head.contains("Accept-Encoding: gzip, deflate\r\n"))
+  assert_true(head.contains("Connection: close\r\n"))
+  assert_true(head.has_suffix("\r\n\r\n"))
+  // 没 body 的 GET 不该有 Content-Length
+  assert_false(head.contains("Content-Length"))
+}
+
+///|
+test "request: 默认端口不带端口号" {
+  let r = req_of("GET", "https://example.com/x")
+  assert_true(r.head_text().contains("Host: example.com\r\n"))
+}
+
+///|
+test "request: POST 带 body 自动加 Content-Length" {
+  let r = req_of("POST", "http://example.com/x")
+  let r = r.with_body(@utf8.encode("{\"a\":1}"))
+  let head = r.head_text()
+  assert_true(head.contains("Content-Length: 7\r\n"))
+  assert_eq(
+    @utf8.decode_lossy(r.to_bytes()),
+    "POST /x HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\nAccept: */*\r\nAccept-Encoding: gzip, deflate\r\nUser-Agent: moonbit_post/0.1\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+  )
+}
+
+///|
+test "request: 调用方显式给了 Content-Length 就不覆盖" {
+  let r = req_of("POST", "http://example.com/x").with_body(@utf8.encode("abc"))
+  r.set_header("Content-Length", "3")
+  let head = r.head_text()
+  assert_eq(head.split("Content-Length: ").count(), 2)
+  assert_true(head.contains("Content-Length: 3\r\n"))
+}
+
+///|
+test "request: chunked 模式下用 Transfer-Encoding 且 body 分块" {
+  let r = req_of("POST", "http://example.com/x")
+    .with_body(@utf8.encode("hello world"))
+    .with_chunked(true)
+  let head = r.head_text()
+  assert_true(head.contains("Transfer-Encoding: chunked\r\n"))
+  assert_false(head.contains("Content-Length"))
+  let full = @utf8.decode_lossy(r.to_bytes())
+  assert_true(full.has_suffix("b\r\nhello world\r\n0\r\n\r\n"))
+}
+
+///|
+test "request: set_header 大小写不敏感替换" {
+  let r = req_of("GET", "http://example.com/x")
+  r.set_header("accept", "application/json")
+  r.set_header("Accept", "text/plain")
+  let arr = @http_client.headers_named(r.headers, "ACCEPT")
+  assert_eq(arr.length(), 1)
+  assert_eq(arr[0], "text/plain")
+}
+
+///|
+test "request: encode_chunked 多块输出格式" {
+  let bytes = @http_client.encode_chunked(@utf8.encode("abcdefgh"), 3)
+  assert_eq(
+    @utf8.decode_lossy(bytes),
+    "3\r\nabc\r\n3\r\ndef\r\n2\r\ngh\r\n0\r\n\r\n",
+  )
+}
+
+///|
+test "request: collection 的 raw body + 变量插值" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "variable": [{ "key": "host", "value": "http://api.example.com" }],
+    "item": [
+      {
+        "name": "login",
+        "request": {
+          "method": "POST",
+          "url": "{{host}}/auth/login",
+          "header": [
+            { "key": "Content-Type", "value": "application/json" },
+            { "key": "X-Off", "value": "1", "disabled": true },
+          ],
+          "body": {
+            "mode": "raw",
+            "raw": "{\"u\":\"a\"}",
+            "options": { "raw": { "language": "json" } },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let scope = @collection.VarScope::from_collection(c)
+  let req = c.request_items()[0].request.unwrap()
+  let r = @http_client.HttpRequest::from_collection(req, scope)
+  assert_eq(r.verb, "POST")
+  assert_eq(r.url.host, "api.example.com")
+  assert_eq(r.url.path, "/auth/login")
+  let head = r.head_text()
+  assert_true(head.has_prefix("POST /auth/login HTTP/1.1\r\n"))
+  assert_true(head.contains("Content-Type: application/json\r\n"))
+  assert_true(head.contains("Content-Length: 9\r\n"))
+  assert_false(head.contains("X-Off"))
+  // raw_language=json 但 raw 里没写 Content-Type 时补一个
+  assert_true(head.contains("Content-Length: 9\r\n"))
+}
+
+///|
+test "request: collection 的 urlencoded body 与 basic auth" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "variable": [
+      { "key": "user", "value": "alice" },
+      { "key": "pass", "value": "secret" },
+    ],
+    "item": [
+      {
+        "name": "form",
+        "request": {
+          "method": "POST",
+          "url": "http://api.example.com/form",
+          "auth": {
+            "type": "basic",
+            "basic": { "username": "{{user}}", "password": "{{pass}}" },
+          },
+          "body": {
+            "mode": "urlencoded",
+            "urlencoded": [
+              { "key": "a", "value": "1 2" },
+              { "key": "skip", "value": "x", "disabled": true },
+            ],
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let scope = @collection.VarScope::from_collection(c)
+  let req = c.request_items()[0].request.unwrap()
+  let r = @http_client.HttpRequest::from_collection(req, scope)
+  let head = r.head_text()
+  assert_true(head.contains("Authorization: Basic YWxpY2U6c2VjcmV0\r\n"))
+  assert_true(
+    head.contains("Content-Type: application/x-www-form-urlencoded\r\n"),
+  )
+  assert_eq(@utf8.decode_lossy(r.body.unwrap()), "a=1%202")
+}
+
+///|
+test "request: 未定义变量报错而不是静默成空串" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [{ "name": "r", "request": { "url": "http://h/{{missing}}" } }],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let msg = try {
+    ignore(
+      @http_client.HttpRequest::from_collection(
+        req,
+        @collection.VarScope::new(),
+      ),
+    )
+    "no-error"
+  } catch {
+    @http_client.Variable(m) => m
+    _ => "other"
+  }
+  assert_true(msg.contains("missing"))
+}
+
+///|
+test "request: unsupported body mode is reported" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "url": "http://h/",
+          "body": { "mode": "graphql", "graphql": { "query": "{}" } },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let mode = try {
+    ignore(
+      @http_client.HttpRequest::from_collection(
+        req,
+        @collection.VarScope::new(),
+      ),
+    )
+    "no-error"
+  } catch {
+    @http_client.UnsupportedBody(m) => m
+    _ => "other"
+  }
+  assert_eq(mode, "graphql")
+}
+
+///|
+async test "request: 真实 fixture 的每条请求都能组装出来（变量全展开）" {
+  let text = @fs.read_text("collection/fixtures/postman_collection.json")
+  let c = @collection.parse_collection_json(text[:])
+  let scope = @collection.VarScope::from_collection(c)
+  let scope = scope.with_env(
+    Map([
+      ("username", "alice"),
+      ("password", "secret"),
+      ("token", "t-123"),
+      ("page", "2"),
+      ("userId", "42"),
+      ("refreshToken", "rt-1"),
+      ("hard", "1"),
+    ]),
+  )
+  for item in c.request_items() {
+    let req = @http_client.HttpRequest::from_collection(
+      item.request.unwrap(),
+      scope,
+    )
+    assert_eq(req.url.host, "api.example.com")
+    assert_eq(req.url.scheme, "https")
+    assert_eq(req.url.port, 443)
+    let head = req.head_text()
+    assert_false(head.contains("{{"))
+  }
+}
