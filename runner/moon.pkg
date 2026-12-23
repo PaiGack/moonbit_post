@@ -1,0 +1,15 @@
+import {
+  "nrzhangsan/moonbit_post/collection",
+  "nrzhangsan/moonbit_post/http_client",
+}
+
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/socket",
+  "moonbitlang/async/fs" @async_fs,
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+} for "test"
+
+supported_targets = "+native"

@@ -1,0 +1,269 @@
+///|
+/// 批量执行：按 collection 的嵌套顺序把每条请求跑一遍，收集结果。
+///
+/// 一条请求的流程：
+///
+/// 1. `collection.Request` + 变量作用域 → `HttpRequest`（插值；未定义变量直接算失败）
+/// 2. `@http_client.send` 发出去（超时 / 截断由 `RunOptions` 控）
+/// 3. 响应 → `ResponseFacts` → 跑 `test` 脚本里的断言
+///
+/// 任何一步失败都不中断后面的请求，失败原因原样记在 `CaseResult` 里。
+
+///|
+
+///|
+/// 一次批量跑的选项。
+pub struct RunOptions {
+  /// 变量作用域（collection 变量 + 环境变量）
+  scope : @collection.VarScope
+  /// 单条请求的超时（毫秒）
+  timeout_ms : Int32
+  /// 响应体最多读多少字节
+  max_body_bytes : Int32
+  /// 验证 TLS 证书
+  verify_tls : Bool
+}
+
+///|
+pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
+  {
+    scope,
+    timeout_ms: 30_000,
+    max_body_bytes: 4 * 1024 * 1024,
+    verify_tls: true,
+  }
+}
+
+///|
+pub fn RunOptions::with_timeout(self : RunOptions, ms : Int32) -> RunOptions {
+  { ..self, timeout_ms: ms, }
+}
+
+///|
+/// 一条请求的结局。
+#derive(Eq, Debug)
+pub(all) enum CaseOutcome {
+  /// 请求发出去、断言全过（没有断言也算过）
+  Passed
+  /// 响应拿到了，但断言失败
+  AssertFailed(Int32)
+  /// 请求本身没成（连不上、超时、变量未定义、URL 不合法）
+  Errored(String)
+}
+
+///|
+/// 一条请求跑完的结果。
+pub struct CaseResult {
+  /// `父目录/名字` 形式的层级名
+  name : String
+  http_method : String
+  url : String
+  outcome : CaseOutcome
+  /// 实际拿到的状态码（没发出去是 `None`）
+  status : Int32?
+  elapsed_ms : Int64
+  /// 逐条断言的判定
+  asserts : CaseAssert
+  /// 请求失败时的错误文本
+  error : String?
+}
+
+///|
+/// 一次批量跑的完整报告。
+pub struct RunReport {
+  collection_name : String
+  cases : Array[CaseResult]
+  /// 脚本里认不出的行（`(请求名, 原始行)`），不参与判定
+  warnings : Array[(String, String)]
+}
+
+///|
+pub fn CaseResult::new(
+  name : String,
+  http_method : String,
+  url : String,
+  outcome : CaseOutcome,
+  status : Int32?,
+  elapsed_ms : Int64,
+  asserts : CaseAssert,
+  error : String?,
+) -> CaseResult {
+  { name, http_method, url, outcome, status, elapsed_ms, asserts, error, }
+}
+
+///|
+pub fn RunReport::new(
+  collection_name : String,
+  cases : Array[CaseResult],
+  warnings : Array[(String, String)],
+) -> RunReport {
+  { collection_name, cases, warnings, }
+}
+
+///|
+pub fn RunReport::passed(self : RunReport) -> Bool {
+  for c in self.cases {
+    if c.outcome is Passed {
+      continue
+    }
+    return false
+  }
+  true
+}
+
+///|
+pub fn RunReport::passed_count(self : RunReport) -> Int32 {
+  let mut n = 0
+  for c in self.cases {
+    if c.outcome is Passed {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+pub fn RunReport::failed_count(self : RunReport) -> Int32 {
+  let mut n = 0
+  for c in self.cases {
+    if c.outcome is AssertFailed(_) {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+pub fn RunReport::errored_count(self : RunReport) -> Int32 {
+  let mut n = 0
+  for c in self.cases {
+    if c.outcome is Errored(_) {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// 按 collection 顺序批量跑。给 `cmd/main run` 用。
+pub async fn run_collection(
+  collection : @collection.Collection,
+  options? : RunOptions,
+) -> RunReport {
+  let opts = options.unwrap_or(
+    RunOptions::new(@collection.VarScope::from_collection(collection)),
+  )
+  let http_opts = @http_client.RequestOptions::default()
+    .with_timeout(opts.timeout_ms)
+    .with_max_body_bytes(opts.max_body_bytes)
+    .with_verify_tls(opts.verify_tls)
+  let cases : Array[CaseResult] = []
+  let warnings : Array[(String, String)] = []
+  let entries : Array[(String, @collection.Item)] = []
+  collect_entries(collection.items, "", entries)
+  for entry in entries {
+    let (path, item) = entry
+    let result = run_one(item, path, opts.scope, http_opts)
+    for w in result.asserts.warnings {
+      warnings.push((path, w))
+    }
+    cases.push(result)
+  }
+  { collection_name: collection.info_name, cases, warnings, }
+}
+
+///|
+/// 拍平出 `(层级名, item)`，保持 collection 里的嵌套顺序。
+fn collect_entries(
+  items : Array[@collection.Item],
+  prefix : String,
+  out : Array[(String, @collection.Item)],
+) -> Unit {
+  for item in items {
+    let path = if prefix == "" { item.name } else { prefix + "/" + item.name }
+    match item.request {
+      Some(_) => out.push((path, item))
+      None => ()
+    }
+    collect_entries(item.items, path, out)
+  }
+}
+
+///|
+async fn run_one(
+  item : @collection.Item,
+  path : String,
+  scope : @collection.VarScope,
+  http_opts : @http_client.RequestOptions,
+) -> CaseResult {
+  let request = item.request.unwrap()
+  let http_method = request.http_method
+  let url = request.url.to_string()
+  let empty_assert : CaseAssert = { results: [], warnings: [], }
+  let built : Result[@http_client.HttpRequest, @http_client.HttpError] = Ok(
+    @http_client.HttpRequest::from_collection(request, scope),
+  ) catch {
+    err => Err(err)
+  }
+  let req = match built {
+    Err(err) => {
+      let reason = http_error_text(err)
+      return {
+        name: path,
+        http_method,
+        url,
+        outcome: Errored(reason),
+        status: None,
+        elapsed_ms: 0L,
+        asserts: empty_assert,
+        error: Some(reason),
+      }
+    }
+    Ok(req) => req
+  }
+  let final_url = req.url.to_string()
+  let sent : Result[@http_client.HttpResponse, @http_client.HttpError] = Ok(
+    @http_client.send(req, options=http_opts),
+  ) catch {
+    err => Err(err)
+  }
+  let resp = match sent {
+    Err(err) => {
+      let reason = http_error_text(err)
+      return {
+        name: path,
+        http_method,
+        url: final_url,
+        outcome: Errored(reason),
+        status: None,
+        elapsed_ms: 0L,
+        asserts: empty_assert,
+        error: Some(reason),
+      }
+    }
+    Ok(resp) => resp
+  }
+  let facts = facts_of_response(resp)
+  let asserts = evaluate_item(item, facts)
+  let outcome = if asserts.passed() {
+    Passed
+  } else {
+    AssertFailed(asserts.failed_count())
+  }
+  {
+    name: path,
+    http_method,
+    url: final_url,
+    outcome,
+    status: Some(resp.status),
+    elapsed_ms: resp.elapsed_ms,
+    asserts,
+    error: None,
+  }
+}
+
+///|
+/// `HttpError` 给人看的一句话（`Show` 实现），报告里直接显示。
+fn http_error_text(err : @http_client.HttpError) -> String {
+  err.to_string()
+}

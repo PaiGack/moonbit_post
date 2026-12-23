@@ -2,6 +2,9 @@
 /// `moonpostman-tui <collection.json>`：读一份 Postman Collection v2.1，
 /// 在全屏 TUI 里挑一条请求、按 Enter 发出去、看响应。
 ///
+/// 另有批量跑子命令：`moonpostman-tui run <collection.json> [--json]`，
+/// 跑完打印报告，断言失败退 1（见 `cli.mbt`）。
+///
 /// 三条出口：
 ///
 /// 1. 参数不对 / 文件读不了 / JSON 解析失败 → stderr 一句话，退 2
@@ -17,10 +20,22 @@ let exit_config_error : Int32 = 2
 ///|
 async fn main {
   let args = @env.args()
+  // 子命令：`run <collection.json> [--json] [--timeout ms]`
+  match args {
+    [_, "run", .. rest] => {
+      let code = run_batch(rest[:])
+      exit_process(code)
+      return
+    }
+    _ => ()
+  }
   let path = match args {
     [_, path] => path
     _ => {
       eprintln("usage: moonpostman-tui <collection.json>")
+      eprintln(
+        "       moonpostman-tui run <collection.json> [--json] [--timeout ms]",
+      )
       exit_process(exit_config_error)
       return
     }

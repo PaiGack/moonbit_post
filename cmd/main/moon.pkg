@@ -1,6 +1,7 @@
 import {
   "nrzhangsan/moonbit_post/collection",
   "nrzhangsan/moonbit_post/http_client",
+  "nrzhangsan/moonbit_post/runner",
   "nrzhangsan/moonbit_post/tui",
   "moonbit-community/tty",
   "moonbitlang/async/fs" @async_fs,

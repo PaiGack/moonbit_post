@@ -1,0 +1,78 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "nrzhangsan/moonbit_post/runner"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "nrzhangsan/moonbit_post/collection",
+  "nrzhangsan/moonbit_post/http_client",
+}
+
+// Values
+pub fn evaluate_item(@collection.Item, @collection.ResponseFacts) -> CaseAssert
+
+pub fn facts_of_response(@http_client.HttpResponse) -> @collection.ResponseFacts
+
+pub async fn run_collection(@collection.Collection, options? : RunOptions) -> RunReport
+
+// Errors
+
+// Types and methods
+pub struct CaseAssert {
+  results : Array[CaseAssertion]
+  warnings : Array[String]
+}
+pub fn CaseAssert::failed_count(Self) -> Int32
+pub fn CaseAssert::new(Array[CaseAssertion], Array[String]) -> Self
+pub fn CaseAssert::passed(Self) -> Bool
+
+pub struct CaseAssertion {
+  source : String
+  verdict : @collection.Verdict
+}
+pub fn CaseAssertion::new(String, @collection.Verdict) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CaseOutcome {
+  Passed
+  AssertFailed(Int32)
+  Errored(String)
+}
+
+pub struct CaseResult {
+  name : String
+  http_method : String
+  url : String
+  outcome : CaseOutcome
+  status : Int32?
+  elapsed_ms : Int64
+  asserts : CaseAssert
+  error : String?
+}
+pub fn CaseResult::new(String, String, String, CaseOutcome, Int32?, Int64, CaseAssert, String?) -> Self
+
+pub struct RunOptions {
+  scope : @collection.VarScope
+  timeout_ms : Int32
+  max_body_bytes : Int32
+  verify_tls : Bool
+}
+pub fn RunOptions::new(@collection.VarScope) -> Self
+pub fn RunOptions::with_timeout(Self, Int32) -> Self
+
+pub struct RunReport {
+  collection_name : String
+  cases : Array[CaseResult]
+  warnings : Array[(String, String)]
+}
+pub fn RunReport::errored_count(Self) -> Int32
+pub fn RunReport::failed_count(Self) -> Int32
+pub fn RunReport::new(String, Array[CaseResult], Array[(String, String)]) -> Self
+pub fn RunReport::passed(Self) -> Bool
+pub fn RunReport::passed_count(Self) -> Int32
+pub fn RunReport::to_json(Self) -> @json.Json
+pub fn RunReport::to_text(Self) -> String
+
+// Type aliases
+
+// Traits
