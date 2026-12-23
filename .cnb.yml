@@ -25,8 +25,8 @@
         - moon update
 
     - name: moon check
-      script: 
-       - moon check --deny-warn
+      script:
+        - moon check --deny-warn
 
     - name: format diff
       script:
@@ -34,11 +34,11 @@
         - git diff --exit-code
 
     - name: moon test
-      script: |
+      script:
         - moon test --target all
 
     - name: moon test --release
-      script: |
+      script:
         - moon test --target all --release
 
 
