@@ -36,6 +36,12 @@ pub(all) enum Action {
   PrevFocus
   /// 开关帮助浮层（`?`）
   ToggleHelp
+  /// 编辑当前请求（`e`）
+  Edit
+  /// 切换响应视图 body / headers / raw（`s`）
+  SwitchView
+  /// 进入过滤输入（`/`）
+  StartFilter
   Quit
   /// 没绑定的键
   None
@@ -98,6 +104,9 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('g') => Action::Home
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
+    @input.KeyCode::Char('e') => Action::Edit
+    @input.KeyCode::Char('s') => Action::SwitchView
+    @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
   }
 }
@@ -132,6 +141,22 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.help_visible = !state.help_visible
       return false
     }
+    Action::Edit => {
+      state.open_editor()
+      return false
+    }
+    Action::SwitchView => {
+      state.response_view = state.response_view.next()
+      state.folds.clear()
+      state.detail_cursor = 0
+      state.detail_scroll.to_top()
+      return false
+    }
+    Action::StartFilter => {
+      state.filter_input = true
+      state.focus = Focus::List
+      return false
+    }
     Action::NextFocus => {
       state.focus = state.focus.next()
       return false
@@ -147,16 +172,21 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     _ => ()
   }
   if state.focus == Focus::Detail {
-    // 详情面板只有「滚」这一件事；展开/折叠在这里没有落点，静默忽略
+    // 详情面板：↑↓ 移光标（滚视口跟着走），←→ / Space 折叠光标所在 JSON 节点
     match action {
-      Action::MoveUp => state.detail_scroll.scroll_by(-1)
-      Action::MoveDown => state.detail_scroll.scroll_by(1)
-      Action::PageUp => state.detail_scroll.scroll_page(-1)
-      Action::PageDown => state.detail_scroll.scroll_page(1)
-      Action::Home => state.detail_scroll.to_top()
-      Action::End => state.detail_scroll.to_bottom()
+      Action::MoveUp => state.move_detail_cursor(-1)
+      Action::MoveDown => state.move_detail_cursor(1)
+      Action::PageUp =>
+        state.move_detail_cursor(-max(state.detail_scroll.window - 1, 1))
+      Action::PageDown =>
+        state.move_detail_cursor(max(state.detail_scroll.window - 1, 1))
+      Action::Home => state.detail_cursor = 0
+      Action::End => state.detail_cursor = state.detail_content_length()
+      Action::Collapse | Action::Expand | Action::Toggle =>
+        state.toggle_fold_at_cursor()
       _ => ()
     }
+    state.ensure_detail_cursor_visible()
     return false
   }
   let view = state.view
@@ -182,3 +212,92 @@ pub extend Action with Eq::{equal, not_equal}
 
 ///|
 pub extend Action with @debug.Debug::{to_repr}
+
+///|
+/// 文本输入态（编辑器 / 过滤）的按键处理。
+///
+/// 返回 `Some(是否退出主循环)` 表示这一下被文本态吃掉（不再走 `action_of_key`）；
+/// `None` 表示不在文本态，按常规动作表走。
+///
+/// 编辑器里：字符插入、`Backspace` / `Delete` / `←→` / `Home` / `End` 编辑当前字段、
+/// `Tab` / `↓` 下一字段、`Shift+Tab` / `↑` 上一字段、`Enter` 在 body 里换行、
+/// `Ctrl+S` 存成草稿、`Esc` 取消、`Ctrl+C` 退出。
+///
+/// 过滤态里：字符追加过滤串、`Backspace` 删一格、`Enter` 收起输入框（保留过滤）、
+/// `Esc` 退出并清空过滤。
+pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
+  match event.kind {
+    @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
+    @input.KeyEventKind::Release => return Some(false)
+  }
+  if event.modifiers.ctrl() {
+    match event.code {
+      @input.KeyCode::Char('c') => return Some(true)
+      @input.KeyCode::Char('s') => {
+        match state.editor {
+          Some(editor) => {
+            state.draft = Some(editor.to_draft())
+            state.editor = None
+            state.refresh_details()
+          }
+          None => ()
+        }
+        return Some(false)
+      }
+      _ => return Some(false)
+    }
+  }
+  match state.editor {
+    Some(editor) => {
+      match event.code {
+        @input.KeyCode::Escape => state.editor = None
+        @input.KeyCode::Tab =>
+          if event.modifiers.shift() {
+            editor.prev_field()
+          } else {
+            editor.next_field()
+          }
+        @input.KeyCode::Up => editor.prev_field()
+        @input.KeyCode::Down => editor.next_field()
+        @input.KeyCode::Enter =>
+          if editor.active == EditField::Body {
+            editor.body.insert('\n')
+          } else {
+            editor.next_field()
+          }
+        @input.KeyCode::Backspace => editor.active_buffer().backspace()
+        @input.KeyCode::Delete => editor.active_buffer().delete()
+        @input.KeyCode::Left => editor.active_buffer().move_left()
+        @input.KeyCode::Right => editor.active_buffer().move_right()
+        @input.KeyCode::Home => editor.active_buffer().move_home()
+        @input.KeyCode::End => editor.active_buffer().move_end()
+        @input.KeyCode::Char(ch) => editor.active_buffer().insert(ch)
+        _ => ()
+      }
+      Some(false)
+    }
+    None =>
+      if state.filter_input {
+        match event.code {
+          @input.KeyCode::Escape => {
+            state.filter_input = false
+            state.view.set_query("")
+            state.refresh_details()
+          }
+          @input.KeyCode::Enter => state.filter_input = false
+          @input.KeyCode::Backspace => {
+            state.view.backspace_query()
+            state.refresh_details()
+          }
+          @input.KeyCode::Char(ch) => {
+            state.view.append_query(ch.to_string())
+            state.refresh_details()
+          }
+          _ => ()
+        }
+        Some(false)
+      } else {
+        None
+      }
+  }
+}

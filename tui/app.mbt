@@ -36,6 +36,18 @@ pub(all) struct AppState {
   mut last_layout : Layout?
   /// 是否有一个待起的发送任务（`apply_action` 置真、`run_app` 消费）
   mut pending_send : Bool
+  /// P3：响应视图（body / headers / raw）
+  mut response_view : ResponseView
+  /// P3：折叠的 JSON 节点路径
+  folds : Map[String, Unit]
+  /// P3：详情面板光标所在行（相对内容，不是屏幕行）
+  mut detail_cursor : Int32
+  /// P3：请求编辑（非空表示模态编辑器开着）
+  mut editor : EditorState?
+  /// P3：编辑草稿（按路径覆盖选中请求）
+  mut draft : Draft?
+  /// P3：过滤输入态（`/` 之后）
+  mut filter_input : Bool
   /// collection 与插值作用域：选中项变化时重建 `details`
   collection : @collection.Collection
   vars : @collection.VarScope
@@ -75,6 +87,12 @@ pub fn AppState::new(
     help_visible: false,
     last_layout: None,
     pending_send: false,
+    response_view: ResponseView::Body,
+    folds: {},
+    detail_cursor: 0,
+    editor: None,
+    draft: None,
+    filter_input: false,
     collection,
     vars,
   }
@@ -112,8 +130,111 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
-  self.details = next
+  self.details = apply_draft(next, self.draft, self.vars)
   self.detail_scroll.to_top()
+  self.detail_cursor = 0
+}
+
+///|
+/// 详情面板当前的行数（按当前响应视图 + 折叠态现算，渲染与导航共用）。
+pub fn AppState::detail_content_length(self : AppState) -> Int32 {
+  match self.details {
+    Some(details) =>
+      detail_lines_for(details, self.response, {
+        view: self.response_view,
+        folds: self.folds,
+      }).length()
+    None => 1
+  }
+}
+
+///|
+/// 详情面板光标移动 `delta` 行（夹在内容范围内），并把视口滚到能看见它。
+pub fn AppState::move_detail_cursor(self : AppState, delta : Int32) -> Unit {
+  let length = self.detail_content_length()
+  self.detail_cursor = clamp(self.detail_cursor + delta, 0, max(length - 1, 0))
+  self.ensure_detail_cursor_visible()
+}
+
+///|
+/// 保证详情光标在视口内（`detail_cursor` 相对内容）。
+pub fn AppState::ensure_detail_cursor_visible(self : AppState) -> Unit {
+  let length = self.detail_content_length()
+  self.detail_cursor = clamp(self.detail_cursor, 0, max(length - 1, 0))
+  let window = max(self.detail_scroll.window, 1)
+  if self.detail_cursor < self.detail_scroll.offset {
+    self.detail_scroll.offset = self.detail_cursor
+  }
+  let bottom = self.detail_scroll.offset + window - 1
+  if self.detail_cursor > bottom {
+    self.detail_scroll.offset = self.detail_cursor - window + 1
+  }
+  self.detail_scroll.clamp()
+}
+
+///|
+/// 详情面板光标所在行对应的可折叠 JSON 节点 → 切折叠态。
+pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
+  guard self.details is Some(details) else { return }
+  let lines = detail_lines_for(details, self.response, {
+    view: self.response_view,
+    folds: self.folds,
+  })
+  let index = self.detail_cursor
+  if index < 0 || index >= lines.length() {
+    return
+  }
+  match lines[index].fold_path {
+    Some(path) =>
+      if self.folds.contains(path) {
+        self.folds.remove(path)
+      } else {
+        self.folds.set(path, ())
+      }
+    None => ()
+  }
+}
+
+///|
+/// 点击详情面板的第 `screen_row` 行（内容区相对行）：落详情光标 + 切焦点。
+///
+/// 点在内容区空白处（越过最后一行）只切焦点、不动光标，返回 `false`。
+/// `screen_row` 是视口内的相对行，换算成内容下标要加上当前滚动偏移。
+pub fn AppState::select_detail_at_screen_row(
+  self : AppState,
+  screen_row : Int32,
+) -> Bool {
+  self.focus = Focus::Detail
+  if screen_row < 0 {
+    return false
+  }
+  let index = self.detail_scroll.offset + screen_row
+  if index < 0 || index >= self.detail_content_length() {
+    return false
+  }
+  self.detail_cursor = index
+  true
+}
+
+///|
+/// 右键点详情行：落光标 + 切该行 JSON 节点的折叠态（不可折叠的行只落光标）。
+pub fn AppState::toggle_detail_fold_at_screen_row(
+  self : AppState,
+  screen_row : Int32,
+) -> Bool {
+  if !self.select_detail_at_screen_row(screen_row) {
+    return false
+  }
+  self.toggle_fold_at_cursor()
+  true
+}
+
+///|
+/// 打开请求编辑器（`e`）：草稿优先，没有就用当前插值后的请求。
+pub fn AppState::open_editor(self : AppState) -> Unit {
+  guard self.details is Some(details) else { return }
+  guard details.request is Some(request) else { return }
+  self.editor = Some(EditorState::from_prepared(details.path, request))
 }
 
 ///|
@@ -202,10 +323,14 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       let event = events.get() catch { _ => break }
       let mut quit_now = false
       match event {
-        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Key(key))) => {
-          let action = action_of_key(key)
-          quit_now = apply_action(action, state)
-        }
+        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Key(key))) =>
+          match handle_text_mode(key, state) {
+            Some(quit) => quit_now = quit
+            None => {
+              let action = action_of_key(key)
+              quit_now = apply_action(action, state)
+            }
+          }
         AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Mouse(mouse))) => {
           let size = window_size(tty)
           let mouse = resolve_mouse(mouse, size.cols, size.rows)
@@ -281,6 +406,9 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
   }
   if changed {
     self.response = ResponseState::Idle
+    // 换了请求：上一条的折叠路径与详情光标不再有意义（路径按子下标编号）
+    self.folds.clear()
+    self.detail_cursor = 0
     self.refresh_details()
   }
 }
@@ -316,6 +444,11 @@ async fn draw_frame(
     focus: state.focus,
     detail_scroll: state.detail_scroll,
     help_visible: layout.help_visible,
+    response_view: state.response_view,
+    folds: state.folds,
+    detail_cursor: state.detail_cursor,
+    editor: state.editor,
+    filter_input: state.filter_input,
   })
   tty.with_synchronized_update(() => painter.paint(tty, screen))
 }
@@ -324,18 +457,26 @@ async fn draw_frame(
 /// 把一次鼠标事件落到「哪个面板、哪一行」，再施加到状态上。
 ///
 /// 返回是否要退出主循环——鼠标本身不能退出，签名与键盘那侧保持一致。
+///
+/// 三个模态态与键盘一个口径：编辑器开着时鼠标不穿透（编辑器里没有鼠标目标）；
+/// 过滤输入态同样不接（`Enter` 收输入框之后再点）；帮助浮层开着时单击只关浮层。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
+  if state.editor is Some(_) || state.filter_input {
+    return false
+  }
   let action = action_of_mouse(event)
   if action == MouseAction::None {
     return false
   }
-  // 帮助浮层开着时，鼠标与键盘一个口径：先关掉再说
   if state.help_visible {
+    // 帮助浮层开着：单击 / Ctrl+点击 关掉浮层（与键盘 `Esc` 一个口径），
+    // 折叠与滚轮不穿透到浮层底下
     if action == MouseAction::Select ||
       action == MouseAction::SetFocus ||
       action == MouseAction::SetFocusBack {
-      return false
+      state.help_visible = false
     }
+    return false
   }
   let size = state.last_layout
   let target = match size {
@@ -353,7 +494,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           state.focus = Focus::List
         }
       } else if pane_id == PaneId::Detail {
-        state.focus = Focus::Detail
+        ignore(state.select_detail_at_screen_row(row_in_pane))
       }
     MouseAction::SetFocus =>
       match pane_id {
@@ -366,18 +507,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       if pane_id == PaneId::List {
         state.focus = Focus::List
         ignore(state.view.toggle_fold_at_screen_row(row_in_pane))
+      } else if pane_id == PaneId::Detail {
+        ignore(state.toggle_detail_fold_at_screen_row(row_in_pane))
       }
     MouseAction::ScrollUp =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor - scroll_step())
       } else if pane_id == PaneId::Detail {
-        state.detail_scroll.scroll_by(-scroll_step())
+        state.move_detail_cursor(-scroll_step())
       }
     MouseAction::ScrollDown =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor + scroll_step())
       } else if pane_id == PaneId::Detail {
-        state.detail_scroll.scroll_by(scroll_step())
+        state.move_detail_cursor(scroll_step())
       }
     MouseAction::None => ()
   }
@@ -386,6 +529,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
 
 ///|
 /// 坐标落在哪块面板的哪一行：返回 `(面板 id, 面板内容区内的相对行)`。
+///
+/// 只认**内容区**（跳过边框与标题那圈）：点在边框上不算点中面板，
+/// 免得「点框 → 相对行变成负数」一路传下去。窄屏退化没有详情栏时，
+/// `layout.pane(Detail)` 是 `None`，落到左栏。
 pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   let (row, col) = (row - 1, col - 1)
   if row < 0 || col < 0 {
@@ -395,17 +542,21 @@ pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   for id in panes {
     match layout.pane(id) {
       Some(pane) => {
-        let rect = pane.rect
-        if rect.width() == 0 || rect.height() == 0 {
+        if pane.rect.width() == 0 || pane.rect.height() == 0 {
           continue
         }
-        if col < rect.left || col > rect.right {
+        let (left, right) = (pane.inner_left(), pane.inner_right())
+        let (top, bottom) = (pane.inner_top(), pane.inner_bottom())
+        if right < left || bottom < top {
           continue
         }
-        if row < rect.top || row > rect.bottom {
+        if col < left || col > right {
           continue
         }
-        return Some((id, row - pane.inner_top()))
+        if row < top || row > bottom {
+          continue
+        }
+        return Some((id, row - top))
       }
       None => ()
     }

@@ -5,7 +5,7 @@
 
 整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
 
-## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P4 Runner
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner
 
 已交付：
 
@@ -40,6 +40,23 @@
   - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
+- `cmd/main/`：CLI 入口
+  - `moonpostman-tui <collection.json>`：全屏 TUI（发送器改注入 `@http_client.send`）
+  - `moonpostman-tui run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
+    断言失败或请求出错退出码 1
+- `tui/`（P3 体验）：
+  - `detail_view.mbt`：详情面板的行构造 —— 响应视图 `body / headers / raw`（`s` 循环切换）、
+    JSON 格式化 + 树形折叠 + 语法着色（key 青 / string 绿 / number 黄 / bool 洋红）、
+    响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
+  - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
+  - `editor.mbt`：请求编辑（内存态，`e` 打开）—— URL / method / headers / body 四个字段，
+    `Ctrl+S` 存草稿按路径覆盖选中请求（不写回 `collection.json`），未定义变量照样原样保留并标红
+  - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`s`、`/`、`?`、`q / Ctrl+C / Esc`
+  - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
+  - 鼠标点击：左键点请求树行落光标（文件夹行顺带折叠）、左键点详情行落详情光标、
+    右键点详情 JSON 节点折叠 / 展开、滚轮移光标、帮助浮层 / 编辑器 / 过滤输入态不穿透；
+    点边框 / 标题 / 状态行不算点中
 - `collection/script.mbt`（P4）：断言脚本的**声明式子集**解析与单条求值
   （`status` / `header` / `json_path` / `response_time`），外加 `pm.test` /
   `pm.response.to.have.status` / `pm.expect(...).to.eql(...)` 这几种常见写法的糖
@@ -48,12 +65,7 @@
     单条出错不中断后面的请求
   - `assert.mbt`：把响应压成 `ResponseFacts` 快照、跑一条请求的全部断言 → Pass/Fail
   - `report.mbt`：`text`（给人看）/ `JSON`（给机器读）两种输出
-- `cmd/main/`：CLI 入口
-  - `moonpostman-tui <collection.json>`：全屏 TUI
-  - `moonpostman-tui run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
-    断言失败或请求出错退出码 1
-
-后续里程碑（P3 体验 / P5 收尾）见方案第五节。
+后续里程碑（P5 收尾）见方案第五节。
 
 ## 目录
 
@@ -87,8 +99,32 @@ moon run cmd/main -- run collection/fixtures/postman_collection.json
 moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
 ```
 
-键位：`↑↓ j k` 走行，`←→ h l` 折叠/展开，`Space` 折叠，`Tab` 切焦点，
-`Enter` 发送当前请求，`?` 帮助，`q` / `Esc` / `Ctrl+C` 退出。
+键位（与 `docs/tui-postman.md` §4.4 一致）：
+
+| 键 | 动作 |
+|---|---|
+| `↑↓ j k` | 请求列表 / 详情滚动（详情焦点下移光标，`←→` 折叠 JSON 节点） |
+| `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
+| `Tab / Shift+Tab` | 切焦点 |
+| `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
+| `e` | 编辑请求（URL / method / headers / body，`Ctrl+S` 存草稿、`Esc` 取消） |
+| `s` | 切换响应视图（body / headers / raw） |
+| `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
+| `?` | 帮助浮层 |
+| `q` / `Ctrl+C` / `Esc` | 退出（浮层 / 编辑器 / 过滤态下 `Esc` 只关那一层） |
+
+鼠标（`mouse.mbt` 保留的 SGR 鼠标跟踪，`?` 帮助里也有一行）：
+
+| 操作 | 动作 |
+|---|---|
+| 左键点请求树行 | 落光标；文件夹行顺带折叠 / 展开 |
+| 左键点详情面板行 | 焦点切到详情并落详情光标（`>` 标记） |
+| 右键点文件夹 / 详情 JSON 节点 | 折叠 / 展开（`+` / `-` 标记） |
+| `Ctrl` + 左键 / `Ctrl` + 右键 | 切焦点 / 反向切焦点 |
+| 滚轮（列表 / 详情区） | 列表走行 / 详情移光标 |
+| 单击（帮助浮层开着时） | 关浮层，不穿透到下面的面板 |
+
+点边框、标题行、状态行不算点中；编辑器 / 过滤输入态下鼠标不穿透。
 
 ### Runner 的断言子集（**是子集，不是完整 Postman**）
 

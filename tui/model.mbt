@@ -23,13 +23,48 @@ pub(all) struct SendRequest {
 
 ///|
 /// 一次请求的响应结果。
+///
+/// P3 换成「原始字节 + 总大小」：响应可能是二进制（要十六进制 dump）、
+/// 也可能大到要截断（只解析前 64KB），字符串视图交给 `text()` 现算。
 #derive(Eq, Debug)
 pub(all) struct SendOutcome {
   status : Int32
   reason : String
   headers : Array[(String, String)]
-  body : String
+  /// 响应体原始字节（可能已被客户端按上限截断）
+  body : Bytes
+  /// 响应体总字节数（`Content-Length` 或实际读到的字节数）；未知时 `None`
+  body_total : Int32?
+  /// 读取时被截断过（超过上限）
+  truncated : Bool
   elapsed_ms : Int32
+}
+
+///|
+/// 响应体的字符串视图（坏字节替换成 U+FFFD）。
+pub fn SendOutcome::text(self : SendOutcome) -> String {
+  @utf8.decode_lossy(self.body)
+}
+
+///|
+/// 响应体总大小：知道总数用总数，否则用手上的字节数。
+pub fn SendOutcome::size(self : SendOutcome) -> Int32 {
+  match self.body_total {
+    Some(total) => max(total, self.body.length())
+    None => self.body.length()
+  }
+}
+
+///|
+/// 取一个响应头的值（大小写不敏感，同名多值取最后一个之前合并的语义）。
+pub fn outcome_header(self : SendOutcome, name : String) -> String? {
+  let wanted = name.to_lower()
+  for (key, value) in self.headers {
+    if key.to_lower() == wanted {
+      return Some(value)
+    }
+  }
+  None
 }
 
 ///|

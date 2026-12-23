@@ -43,6 +43,8 @@ pub(all) struct ListView {
   mut offset : Int32
   /// 可视区行数；由画帧时按布局回填，键盘翻页要用
   mut page_height : Int32
+  /// 过滤串（`/` 输入的文本）；空串表示不过滤
+  mut query : String
 }
 
 ///|
@@ -59,6 +61,7 @@ pub fn ListView::from_collection(
     cursor: 0,
     offset: 0,
     page_height: 0,
+    query: "",
   }
   view.refresh()
   view
@@ -146,9 +149,10 @@ fn parent_of(path : String) -> String {
 /// 按原光标那行的 path 重新定位，路径没了就退到最近的合法下标。
 pub fn ListView::refresh(self : ListView) -> Unit {
   let cursor_path = self.cursor_path()
+  let matched = self.matched_paths()
   let visible : Array[Row] = []
   for row in self.all_rows {
-    if !self.is_hidden(row.path) {
+    if !self.is_hidden(row.path) && keeps_row(matched, row.path) {
       visible.push(row)
     }
   }
@@ -420,6 +424,94 @@ pub fn ListView::toggle_fold_at_screen_row(
   }
   self.toggle()
   true
+}
+
+///|
+/// 过滤命中集合：命中行本身 + 它的所有祖先文件夹（否则子行会悬空）。
+/// `query` 为空时返回 `None`，表示不过滤。
+fn ListView::matched_paths(self : ListView) -> Map[String, Unit]? {
+  let query : String = self.query.trim().to_lower().to_owned()
+  if query == "" {
+    return None
+  }
+  let matched : Map[String, Unit] = Map([])
+  for row in self.all_rows {
+    if row_matches(row, query) {
+      let mut path = row.path
+      for ;; {
+        matched.set(path, ())
+        let parent = parent_of(path)
+        if parent == "" || parent == path {
+          break
+        }
+        path = parent
+      }
+    }
+  }
+  Some(matched)
+}
+
+///|
+fn keeps_row(matched : Map[String, Unit]?, path : String) -> Bool {
+  match matched {
+    None => true
+    Some(matched) => matched.contains(path)
+  }
+}
+
+///|
+/// 一行是否命中过滤串：名称 / 路径 / 方法任一包含（大小写不敏感）。
+fn row_matches(row : Row, query : String) -> Bool {
+  let name = row.name.to_lower()
+  if name.contains(query) {
+    return true
+  }
+  if row.path.to_lower().contains(query) {
+    return true
+  }
+  if row.http_method != "" && row.http_method.to_lower().contains(query) {
+    return true
+  }
+  false
+}
+
+///|
+/// 设过滤串并重建可见行（光标尽量留在原处，留不住退到首行）。
+pub fn ListView::set_query(self : ListView, query : String) -> Unit {
+  self.query = query
+  self.refresh()
+  self.move_to_home_if_missing()
+}
+
+///|
+/// 过滤串末尾追加一段文本。
+pub fn ListView::append_query(self : ListView, text : String) -> Unit {
+  self.set_query(self.query + text)
+}
+
+///|
+/// 过滤串退格一格。
+pub fn ListView::backspace_query(self : ListView) -> Unit {
+  let query = self.query
+  if query == "" {
+    return
+  }
+  self.set_query(query[:query.length() - 1].to_owned())
+}
+
+///|
+/// 光标行的路径在过滤后不可见了就回到首行（`refresh` 里已尽量保留）。
+fn ListView::move_to_home_if_missing(self : ListView) -> Unit {
+  match self.cursor_path() {
+    Some(_) => ()
+    None => self.move_to(0)
+  }
+}
+
+///|
+/// 当前是否处在过滤态（有过滤串）。
+pub fn ListView::has_query(self : ListView) -> Bool {
+  self.query.trim() != ""
 }
 
 ///|

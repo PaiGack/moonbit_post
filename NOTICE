@@ -39,9 +39,14 @@ https://github.com/PaiGack/dive
                                 sender 注入；进 alt screen 前探 /dev/tty）
 
 本项目自写
-- collection/（P0）、tests/pty_stub.c、tests/pty_tui_test.mbt、cmd/main/
+- collection/（P0）、http_client/（P1）、tests/pty_stub.c、tests/pty_tui_test.mbt、cmd/main/
 - tui/list_view_test.mbt、tui/model_test.mbt、tui/app_wbtest.mbt、
   tui/render_test.mbt、tui/test_helpers*.mbt
+- tui/detail_view.mbt（P3 响应渲染：视图切换 / JSON 折叠着色 / 截断 / 十六进制）
+- tui/text_line.mbt（P3 样式片段行）
+- tui/editor.mbt（P3 请求编辑草稿）
+- tui/detail_view_test.mbt、tui/editor_test.mbt、tui/filter_test.mbt（P3 单测）
+- tui/mouse_click_wbtest.mbt（P3 鼠标点击落点单测）
 
 第三方依赖（未复制代码，仅以 moon.mod 依赖引用）
 ------------------------------------------------

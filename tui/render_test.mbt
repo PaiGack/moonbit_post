@@ -22,6 +22,11 @@ fn frame_fixture(
       focus: Focus::List,
       detail_scroll: state.detail_scroll,
       help_visible: false,
+      response_view: ResponseView::Body,
+      folds: Map([]),
+      detail_cursor: 0,
+      editor: None,
+      filter_input: false,
     },
   )
 }
@@ -82,7 +87,8 @@ async test "received response is painted with status and body" {
   let text = rows_text(screen)
   assert_true(text.contains("200 OK"))
   assert_true(text.contains("12ms"))
-  assert_true(text.contains("{\"token\":\"abc\"}"))
+  // P3：JSON 响应格式化后带缩进与空格
+  assert_true(text.contains("\"token\": \"abc\""))
   // 标题行右侧的状态标记
   assert_true(screen.row_string(0).contains("200"))
 }
@@ -121,6 +127,11 @@ async test "narrow terminal drops the detail pane" {
     focus: Focus::List,
     detail_scroll: state.detail_scroll,
     help_visible: false,
+    response_view: ResponseView::Body,
+    folds: Map([]),
+    detail_cursor: 0,
+    editor: None,
+    filter_input: false,
   })
   assert_true(rows_text(screen).contains("auth"))
 }
@@ -155,6 +166,11 @@ async test "undefined variables are highlighted" {
     focus: Focus::List,
     detail_scroll: state.detail_scroll,
     help_visible: false,
+    response_view: ResponseView::Body,
+    folds: Map([]),
+    detail_cursor: 0,
+    editor: None,
+    filter_input: false,
   })
   let text = rows_text(screen)
   assert_true(text.contains("undefined vars: missing"))
