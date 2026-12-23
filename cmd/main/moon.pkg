@@ -1,0 +1,5 @@
+// import {
+//   "nrzhangsan/moonbit_post" @lib,
+// }
+
+pkgtype(kind: "executable")

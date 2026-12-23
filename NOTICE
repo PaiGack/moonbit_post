@@ -1,0 +1,19 @@
+nrzhangsan/moonbit_post
+Copyright 2026 nrzhangsan
+
+本项目以 Apache License 2.0 发布（见 LICENSE）。
+
+派生文件声明
+------------
+
+以下文件派生自 PaiGack/moonbit_dive（Apache-2.0）
+https://github.com/PaiGack/dive
+
+- 目前尚无：P0 阶段只完成 collection 模型 / 解析 / 变量插值，
+  tui/ 包的整包搬运在里程碑 P2 进行，新增派生文件时逐个列在本文件。
+
+第三方依赖（未复制代码，仅以 moon.mod 依赖引用）
+------------------------------------------------
+
+- moonbit-community/tty (Apache-2.0)
+- moonbitlang/async (Apache-2.0)

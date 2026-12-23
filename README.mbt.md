@@ -1,0 +1,55 @@
+# nrzhangsan/moonbit_post
+
+用 MoonBit 写的终端 HTTP 客户端：读 Postman Collection v2.1，在 TUI 里挑一条请求发出去，
+看响应、看 header、看耗时，并且能把整个 collection 批量跑完。
+
+整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
+
+## 当前进度：P0 骨架
+
+已交付：
+
+- `moon.mod`：`nrzhangsan/moonbit_post`，Apache-2.0，依赖只有 `moonbit-community/tty` 与
+  `moonbitlang/async`（版本钉死）
+- `collection/` 包：
+  - `types.mbt`：Collection / Item / Request / Url / Header / Body / Auth / Variable
+  - `parse.mbt`：`core/json` 读 Postman Collection v2.1（`info / item(嵌套) /
+    request(url/header/body/query/auth) / variable`），未知字段原样保留进 `extra`
+  - `variable.mbt`：`{{var}}` 插值 + 作用域优先级（环境 > collection > 内置）、
+    `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}` 动态变量、循环检测、未定义变量报出
+- `collection/fixtures/postman_collection.json`：一份真的 v2.1 fixture
+
+后续里程碑（P1 发请求 / P2 界面 / P3 体验 / P4 Runner / P5 收尾）见方案第五节。
+
+## 目录
+
+```
+collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt)
+tests/           跑 fixture 的黑盒测试（原生目标）
+docs/            方案与文档索引
+cmd/main/        CLI 入口（待填）
+```
+
+## 跑测试
+
+```bash
+moon check --deny-warn
+moon test --target all
+moon fmt
+```
+
+## 明确不做（P0 阶段的边界）
+
+- 不实现完整的 Postman scripting（`pm.*` JS 沙箱），Runner 的断言只支持声明式子集
+- 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
+- 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
+- 不做多用户 / 云同步 / workspace，本地文件一把梭
+- 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来
+
+## 许可与归因
+
+本项目 Apache-2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+
+TUI 分层与 L0–L1 实现计划搬自 [PaiGack/moonbit_dive](https://github.com/PaiGack/dive)
+（Apache-2.0，见方案第六节）；`collection` 解析、变量插值、HTTP 客户端、runner、断言、
+响应格式化、`list_view`、collection 数据源均为本项目自写。
