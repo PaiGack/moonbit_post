@@ -6,6 +6,8 @@ import {
   "moonbitlang/async",
   "moonbitlang/async/aqueue",
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
 }
 
 import {
@@ -14,8 +16,8 @@ import {
 } for "wbtest"
 
 import {
-  "moonbitlang/core/json",
   "moonbitlang/async",
+  "moonbitlang/core/json",
 } for "test"
 
 // tty 只支持 native，本包因此同样收窄到 native。

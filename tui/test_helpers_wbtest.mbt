@@ -85,7 +85,9 @@ pub fn wb_outcome() -> SendOutcome {
     status: 200,
     reason: "OK",
     headers: [("Content-Type", "application/json")],
-    body: "{\"token\":\"abc\"}",
+    body: @utf8.encode("{\"token\":\"abc\"}"),
+    body_total: None,
+    truncated: false,
     elapsed_ms: 12,
   }
 }

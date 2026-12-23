@@ -28,6 +28,16 @@ pub(all) struct Frame {
   detail_scroll : Viewport
   /// 帮助浮层是否展开（`layout.help_visible` 已经收了「放不下」的情况）
   help_visible : Bool
+  /// P3：响应视图（body / headers / raw）
+  response_view : ResponseView
+  /// P3：折叠的 JSON 节点路径
+  folds : Map[String, Unit]
+  /// P3：详情面板光标所在行
+  detail_cursor : Int32
+  /// P3：编辑器（非空时画模态浮层）
+  editor : EditorState?
+  /// P3：过滤输入态
+  filter_input : Bool
 }
 
 ///|
@@ -46,6 +56,10 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
+  }
+  match frame.editor {
+    Some(editor) => draw_editor(screen, layout, frame, editor)
+    None => ()
   }
 }
 
@@ -82,7 +96,7 @@ fn status_mark(frame : Frame) -> String {
     Idle => "idle"
     Sending => "sending..."
     Received(outcome) =>
-      "\{outcome.status}  \{outcome.elapsed_ms}ms  \{human_size(outcome.body.length())}"
+      "\{outcome.status}  \{outcome.elapsed_ms}ms  \{human_size(outcome.size())}"
     Failed(_) => "failed"
   }
 }
@@ -181,17 +195,10 @@ fn format_row(
 }
 
 ///|
-/// 详情面板的一行：文本 + 样式。
-priv struct DetailLine {
-  text : String
-  style : Style
-}
-
-///|
 /// 右栏：选中项 + 插值后的请求 + 响应，按 `frame.detail_scroll` 滚动。
 ///
-/// 样式跟着**行**走（而不是按下标猜「响应从第几行开始」）：请求区与响应区的
-/// 分界由 `detail_lines` 自己决定，加行减行都不会让颜色错位。
+/// 行由 `detail_view.mbt` 现算（带样式片段 + 折叠路径），这里只负责把片段
+/// 落到画布上；焦点在详情面板时，光标行左侧多一个 `>`。
 fn draw_detail_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = match layout.pane(PaneId::Detail) {
     Some(pane) => pane
@@ -199,22 +206,32 @@ fn draw_detail_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   clear_pane(screen, pane)
   let lines = match frame.details {
-    Some(details) => detail_lines(details, frame.response)
-    None => [{ text: "(no selection)", style: style_default, }]
+    Some(details) =>
+      detail_lines_for(details, frame.response, {
+        view: frame.response_view,
+        folds: frame.folds,
+      })
+    None => [DetailLine::plain("(no selection)", style_default)]
   }
   frame.detail_scroll.set_content(lines.length())
   let height = pane.inner_height()
+  let width = pane.inner_width()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
+  let focused = frame.focus == Focus::Detail
   for row = 0; row < height; row = row + 1 {
     match frame.detail_scroll.line_at(row) {
       Some(index) => {
         let line = lines[index]
-        screen.write_styled(
-          origin_col,
-          origin_row + row,
-          truncate_to_width(line.text, pane.inner_width()),
-          line.style,
-        )
+        let selected = focused && index == frame.detail_cursor
+        if selected {
+          let marker : Array[Span] = [
+            Span::new("> ", style_title),
+            ..line.spans,
+          ]
+          write_spans(screen, origin_col, origin_row + row, width, marker)
+        } else {
+          write_spans(screen, origin_col, origin_row + row, width, line.spans)
+        }
       }
       None => ()
     }
@@ -247,116 +264,20 @@ pub fn response_style(response : ResponseState) -> Style {
 }
 
 ///|
-/// 详情面板的文本行（带样式）。
-///
-/// 排版：上半是请求（方法 + URL / 说明 / 未定义变量 / header / body），
-/// 中间一条 `--- response ---` 分界，下半是响应（状态行 / header / body）。
-/// 请求区的未定义变量标红（`style_warn`），响应区按状态码上色。
-fn detail_lines(
-  details : DetailSource,
-  response : ResponseState,
-) -> Array[DetailLine] {
-  let lines : Array[DetailLine] = []
-  let warn = if details.undefined_vars.is_empty() {
-    style_default
-  } else {
-    style_warn
-  }
-  match details.request {
-    Some(request) => {
-      lines.push({ text: "\{request.http_method} \{request.url}", style: warn, })
-      match request.description {
-        Some(description) if description != "" =>
-          lines.push({
-            text: truncate_to_width(description, 200),
-            style: style_default,
-          })
-        _ => lines.push({ text: "", style: style_default, })
-      }
-      if details.undefined_vars.is_empty() {
-        lines.push({ text: "", style: style_default, })
-      } else {
-        lines.push({
-          text: "undefined vars: \{details.undefined_vars.join(", ")}",
-          style: style_warn,
-        })
-      }
-      lines.push({ text: "", style: style_default, })
-      for (key, value) in request.headers {
-        lines.push({ text: "\{key}: \{value}", style: header_style(value), })
-      }
-      match request.body {
-        Some(body) => {
-          lines.push({ text: "", style: style_default, })
-          for body_line in body.split("\n") {
-            lines.push({ text: body_line.to_owned(), style: style_default, })
-          }
-        }
-        None => ()
-      }
-    }
-    None =>
-      match details.message {
-        Some(message) => {
-          lines.push({ text: details.name, style: style_title, })
-          lines.push({ text: "", style: style_default, })
-          lines.push({ text: message, style: style_dim, })
-          lines.push({ text: "", style: style_default, })
-        }
-        None => {
-          lines.push({ text: details.name, style: style_title, })
-          lines.push({ text: "", style: style_default, })
-          lines.push({ text: "", style: style_default, })
-          lines.push({ text: "", style: style_default, })
-        }
-      }
-  }
-  lines.push({ text: "--- response ---", style: style_title, })
-  let response_style = response_style(response)
-  match response {
-    Idle => lines.push({ text: "(press Enter to send)", style: style_dim, })
-    Sending => lines.push({ text: "sending...", style: style_default, })
-    Failed(message) =>
-      lines.push({ text: "failed: \{message}", style: style_removed, })
-    Received(outcome) => {
-      lines.push({
-        text: "\{outcome.status} \{outcome.reason}  \{outcome.elapsed_ms}ms  \{human_size(outcome.body.length())}",
-        style: response_style,
-      })
-      lines.push({ text: "", style: style_default, })
-      for (key, value) in outcome.headers {
-        lines.push({ text: "\{key}: \{value}", style: response_style, })
-      }
-      lines.push({ text: "", style: style_default, })
-      for line in outcome.body.split("\n") {
-        lines.push({
-          text: truncate_to_width(line.to_owned(), 300),
-          style: response_style,
-        })
-      }
-    }
-  }
-  lines
-}
-
-///|
-/// header 行样式：值里还留着 `{{var}}`（未定义变量原样保留）就标红。
-fn header_style(value : String) -> Style {
-  if value.contains("{{") {
-    style_warn
-  } else {
-    style_default
-  }
-}
-
-///|
 /// 状态行：按键提示 + 光标位置。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.status_row)
-  let hint = match frame.focus {
-    Focus::List =>
-      "↑↓ move  enter send  space fold  tab focus  ? keys  q quit"
-    Focus::Detail => "↑↓ scroll  tab focus  ? keys  q quit"
+  let hint = if frame.filter_input {
+    "filter: /" + frame.view.query + "_   enter keep  esc clear"
+  } else if frame.view.has_query() {
+    "filter: /" + frame.view.query + "   / edit  esc quit"
+  } else {
+    match frame.focus {
+      Focus::List =>
+        "↑↓ move  enter send  e edit  / filter  tab focus  ? keys  q quit"
+      Focus::Detail =>
+        "↑↓ scroll  ←→ fold  s view  tab focus  ? keys  q quit"
+    }
   }
   let position = if frame.view.visible.length() == 0 {
     "0/0"
@@ -389,9 +310,9 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   clear_pane(screen, pane)
   let lines = [
-    "list     ↑↓/jk move  space/enter fold  ctrl+space fold all", "list     ←→/hl fold-unfold  g/G top-bottom  pgup/pgdn page",
-    "request  enter send  tab next focus  shift+tab prev focus", "detail   ↑↓ scroll  pgup/pgdn page  g/G top-bottom",
-    "global   ? help  q/esc quit  ctrl+c quit", "mouse    click select  right click fold  wheel scroll",
+    "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
+    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  s view", "request  e edit  ctrl+s save draft  esc cancel",
+    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll",
   ]
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
@@ -467,3 +388,131 @@ pub fn truncate_keep_tail(text : String, width : Int32) -> String {
 
 ///|
 pub extend Frame with @debug.Debug::{to_repr}
+
+///|
+/// 编辑器浮层（`e` 打开）：四栏 —— method / url / headers / body，
+/// 当前字段标题高亮，光标反白一格。
+///
+/// 浮层盖在主体区域上（不重算 `Layout`：编辑器是模态的，底下是什么不重要）。
+fn draw_editor(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  editor : EditorState,
+) -> Unit {
+  let height_total = layout.body_bottom - layout.body_top + 1
+  if height_total < 4 || layout.cols < 20 {
+    return
+  }
+  let rect : Rect = {
+    left: 1,
+    top: layout.body_top,
+    right: layout.cols - 2,
+    bottom: layout.body_bottom,
+  }
+  let pane : Pane = {
+    id: PaneId::Popup,
+    rect,
+    bordered: true,
+    title: "edit request",
+    focusable: false,
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let height = pane.inner_height()
+  let left = pane.inner_left()
+  let mut row = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let fields : Array[EditField] = edit_field_order()
+  for field in fields {
+    if row > bottom {
+      break
+    }
+    let active = field == editor.active
+    let title = (if active { "> " } else { "  " }) + field.label()
+    screen.write_text(left, row, truncate_to_width(title, width))
+    if active {
+      screen.write_styled(
+        left,
+        row,
+        truncate_to_width(title, width),
+        style_active,
+      )
+    }
+    row = row + 1
+    let buffer = editor.buffer(field)
+    let lines = match field {
+      EditField::Body => buffer.text().split("\n").collect()
+      _ => [buffer.text()]
+    }
+    let shown = if field == EditField::Body {
+      max(height - 8, 1)
+    } else if field == EditField::Headers {
+      4
+    } else {
+      1
+    }
+    let (caret_line, caret_col) = caret_line_and_col(buffer)
+    let mut shown_lines = 0
+    for line_text in lines {
+      if row > bottom || shown_lines >= shown {
+        break
+      }
+      let text : String = line_text.to_owned()
+      if active && shown_lines == caret_line {
+        let chars : Array[Char] = text.to_array()
+        let caret = clamp(caret_col, 0, chars.length())
+        let before = slice_chars(chars, 0, caret)
+        let at = slice_chars(chars, caret, caret + 1)
+        let after = slice_chars(chars, caret + 1, chars.length())
+        let spans : Array[Span] = []
+        if before != "" {
+          spans.push(Span::new(before, style_default))
+        }
+        spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+        if after != "" {
+          spans.push(Span::new(after, style_default))
+        }
+        write_spans(screen, left, row, width, spans)
+      } else {
+        screen.write_text(left, row, truncate_to_width(text, width))
+      }
+      row = row + 1
+      shown_lines = shown_lines + 1
+    }
+  }
+  if row <= bottom {
+    let hint = "tab next field  ctrl+s save  esc cancel"
+    screen.write_styled(left, bottom, truncate_to_width(hint, width), style_dim)
+  }
+  let _ = frame
+}
+
+///|
+/// 光标落在第几行、该行第几个字符（body 多行字段用；光标按整段字符下标算）。
+fn caret_line_and_col(buffer : TextBuffer) -> (Int32, Int32) {
+  let caret = clamp(buffer.caret, 0, buffer.chars.length())
+  let mut line = 0
+  let mut col = 0
+  for i = 0; i < caret; i = i + 1 {
+    if buffer.chars[i] == '\n' {
+      line = line + 1
+      col = 0
+    } else {
+      col = col + 1
+    }
+  }
+  (line, col)
+}
+
+///|
+fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
+  let builder = StringBuilder()
+  let from = max(start, 0)
+  let to = min(end, chars.length())
+  for i = from; i < to; i = i + 1 {
+    builder.write_char(chars[i])
+  }
+  builder.to_string()
+}

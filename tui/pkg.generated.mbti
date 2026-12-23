@@ -16,17 +16,23 @@ pub fn action_of_mouse(@input.MouseEvent) -> MouseAction
 
 pub fn apply_action(Action, AppState) -> Bool
 
+pub fn apply_draft(DetailSource?, Draft?, @collection.VarScope) -> DetailSource?
+
 pub fn char_width(Char) -> Int32
 
 pub fn clamp(Int32, Int32, Int32) -> Int32
 
 pub fn clear_pane(Screen, Pane) -> Unit
 
+pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
+
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
 
 pub fn display_width(StringView) -> Int32
 
 pub fn draw(Screen, Frame) -> Unit
+
+pub fn edit_field_order() -> Array[EditField]
 
 pub fn enter_commands() -> Array[@tty.Command]
 
@@ -40,15 +46,27 @@ pub fn graphemes(StringView) -> Iter[StringView]
 
 pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
 
+pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
+
+pub fn header_style(String) -> Style
+
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
 
 pub fn human_size(Int32) -> String
 
+pub fn looks_binary(SendOutcome) -> Bool
+
 pub fn max(Int32, Int32) -> Int32
+
+pub let max_binary_preview_bytes : Int32
+
+pub let max_body_preview_bytes : Int32
 
 pub fn min(Int32, Int32) -> Int32
 
 pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode
+
+pub fn outcome_header(SendOutcome, String) -> String?
 
 pub fn pad_to_width(StringView, Int32) -> String
 
@@ -56,11 +74,15 @@ pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
 
 pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
+pub fn parse_header_lines(String) -> Array[(String, String)]
+
 pub async fn probe_terminal() -> String?
 
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
 pub fn response_style(ResponseState) -> Style
+
+pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit]) -> Array[DetailLine]
 
 pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
 
@@ -70,15 +92,27 @@ pub fn sgr_reset() -> String
 
 pub fn spaces(Int32) -> String
 
+pub let style_active : Style
+
 pub let style_added : Style
+
+pub let style_bool : Style
+
+pub let style_cursor : Style
 
 pub let style_default : Style
 
 pub let style_dim : Style
 
+pub let style_key : Style
+
 pub let style_modified : Style
 
+pub let style_number : Style
+
 pub let style_removed : Style
+
+pub let style_string : Style
 
 pub let style_title : Style
 
@@ -91,6 +125,8 @@ pub fn truncate_keep_tail(String, Int32) -> String
 pub fn truncate_to_width(StringView, Int32) -> String
 
 pub fn window_size(@tty.Tty) -> WindowSize
+
+pub fn write_spans(Screen, Int32, Int32, Int32, Array[Span]) -> Unit
 
 pub let zero_width_ranges : ReadOnlyArray[(Int32, Int32)]
 
@@ -113,6 +149,9 @@ pub(all) enum Action {
   NextFocus
   PrevFocus
   ToggleHelp
+  Edit
+  SwitchView
+  StartFilter
   Quit
   None
 }
@@ -140,16 +179,38 @@ pub(all) struct AppState {
   mut help_visible : Bool
   mut last_layout : Layout?
   mut pending_send : Bool
+  mut response_view : ResponseView
+  folds : Map[String, Unit]
+  mut detail_cursor : Int32
+  mut editor : EditorState?
+  mut draft : Draft?
+  mut filter_input : Bool
   collection : @collection.Collection
   vars : @collection.VarScope
 }
+pub fn AppState::detail_content_length(Self) -> Int32
+pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
+pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig) -> Self
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
+pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DetailLine {
+  spans : Array[Span]
+  fold_path : String?
+}
+pub fn DetailLine::append(Self, String, Style) -> Unit
+pub fn DetailLine::empty() -> Self
+pub fn DetailLine::new(Array[Span], String?) -> Self
+pub fn DetailLine::plain(String, Style) -> Self
+pub fn DetailLine::text(Self) -> String
 
 #derive(@debug.Debug)
 pub(all) struct DetailSource {
@@ -160,6 +221,41 @@ pub(all) struct DetailSource {
   message : String?
 }
 pub fn DetailSource::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Draft {
+  path : String
+  http_method : String
+  url : String
+  headers : Array[(String, String)]
+  body : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EditField {
+  Method
+  Url
+  Headers
+  Body
+}
+pub fn EditField::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EditorState {
+  path : String
+  verb : TextBuffer
+  url : TextBuffer
+  headers : TextBuffer
+  body : TextBuffer
+  mut active : EditField
+}
+pub fn EditorState::active_buffer(Self) -> TextBuffer
+pub fn EditorState::buffer(Self, EditField) -> TextBuffer
+pub fn EditorState::from_prepared(String, PreparedRequest) -> Self
+pub fn EditorState::next_field(Self) -> Unit
+pub fn EditorState::prev_field(Self) -> Unit
+pub fn EditorState::to_draft(Self) -> Draft
+pub fn EditorState::to_send_request(Self) -> SendRequest
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Focus {
@@ -182,6 +278,11 @@ pub(all) struct Frame {
   mut focus : Focus
   detail_scroll : Viewport
   help_visible : Bool
+  response_view : ResponseView
+  folds : Map[String, Unit]
+  detail_cursor : Int32
+  editor : EditorState?
+  filter_input : Bool
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr
 
@@ -223,13 +324,17 @@ pub(all) struct ListView {
   mut cursor : Int32
   mut offset : Int32
   mut page_height : Int32
+  mut query : String
 }
+pub fn ListView::append_query(Self, String) -> Unit
+pub fn ListView::backspace_query(Self) -> Unit
 pub fn ListView::clamp_offset(Self) -> Unit
 pub fn ListView::collapse(Self) -> Unit
 pub fn ListView::cursor_path_from_visible(Self) -> String?
 pub fn ListView::cursor_row(Self) -> Row?
 pub fn ListView::expand(Self) -> Unit
 pub fn ListView::from_collection(@collection.Collection) -> Self
+pub fn ListView::has_query(Self) -> Bool
 pub fn ListView::index_at_screen_row(Self, Int32) -> Int32?
 pub fn ListView::index_of_path(Self, String) -> Int32?
 pub fn ListView::move_down(Self) -> Unit
@@ -242,6 +347,7 @@ pub fn ListView::page_size(Self) -> Int32
 pub fn ListView::page_up(Self, Int32) -> Unit
 pub fn ListView::refresh(Self) -> Unit
 pub fn ListView::select_at_screen_row(Self, Int32) -> Bool
+pub fn ListView::set_query(Self, String) -> Unit
 pub fn ListView::to_repr(Self) -> @debug.Repr
 pub fn ListView::toggle(Self) -> Unit
 pub fn ListView::toggle_collapse_all(Self) -> Unit
@@ -326,6 +432,11 @@ pub fn Rect::not_equal(Self, Self) -> Bool
 pub fn Rect::to_repr(Self) -> @debug.Repr
 pub fn Rect::width(Self) -> Int32
 
+pub(all) struct ResponseRenderOptions {
+  view : ResponseView
+  folds : Map[String, Unit]
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum ResponseState {
   Idle
@@ -336,6 +447,15 @@ pub(all) enum ResponseState {
 pub fn ResponseState::equal(Self, Self) -> Bool
 pub fn ResponseState::not_equal(Self, Self) -> Bool
 pub fn ResponseState::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ResponseView {
+  Body
+  Headers
+  Raw
+}
+pub fn ResponseView::label(Self) -> String
+pub fn ResponseView::next(Self) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Row {
@@ -375,11 +495,15 @@ pub(all) struct SendOutcome {
   status : Int32
   reason : String
   headers : Array[(String, String)]
-  body : String
+  body : Bytes
+  body_total : Int32?
+  truncated : Bool
   elapsed_ms : Int32
 }
 pub fn SendOutcome::equal(Self, Self) -> Bool
 pub fn SendOutcome::not_equal(Self, Self) -> Bool
+pub fn SendOutcome::size(Self) -> Int32
+pub fn SendOutcome::text(Self) -> String
 pub fn SendOutcome::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
@@ -392,6 +516,13 @@ pub(all) struct SendRequest {
 pub fn SendRequest::equal(Self, Self) -> Bool
 pub fn SendRequest::not_equal(Self, Self) -> Bool
 pub fn SendRequest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Span {
+  text : String
+  style : Style
+}
+pub fn Span::new(String, Style) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct StartConfig {
@@ -415,6 +546,24 @@ pub fn Style::is_default(Self) -> Bool
 pub fn Style::not_equal(Self, Self) -> Bool
 pub fn Style::sgr(Self) -> String
 pub fn Style::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextBuffer {
+  chars : Array[Char]
+  mut caret : Int32
+}
+pub fn TextBuffer::backspace(Self) -> Unit
+pub fn TextBuffer::delete(Self) -> Unit
+pub fn TextBuffer::from_string(String) -> Self
+pub fn TextBuffer::insert(Self, Char) -> Unit
+pub fn TextBuffer::insert_text(Self, String) -> Unit
+pub fn TextBuffer::is_empty(Self) -> Bool
+pub fn TextBuffer::length(Self) -> Int32
+pub fn TextBuffer::move_end(Self) -> Unit
+pub fn TextBuffer::move_home(Self) -> Unit
+pub fn TextBuffer::move_left(Self) -> Unit
+pub fn TextBuffer::move_right(Self) -> Unit
+pub fn TextBuffer::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Viewport {
