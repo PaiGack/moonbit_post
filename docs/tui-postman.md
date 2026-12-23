@@ -1,7 +1,4 @@
-# TUI Postman 整体方案
-
-Issue [#2](https://cnb.cool/nrzhangsan/moonbit_tmp2/-/issues/2) 的落地方案。
-本轮只定方案、不写实现。
+# Moonbit TUI Postman 整体方案
 
 > 一句话：**用 MoonBit 写一个终端 HTTP 客户端 —— 读 Postman Collection v2.1，
 > 在 TUI 里挑一条请求发出去，看响应、看 header、看耗时，并且能把整个 collection 批量跑完。**
