@@ -272,7 +272,9 @@ async fn start_app(port : Int32) -> Pty {
 /// 钉住 ESC 序列与鼠标事件路径（方案第五节 P2 验收第三条）。
 ///
 /// 增量重绘只吐变了的格子，所以不比对「状态行文本」，而是用**语义副作用**钉住：
-/// 每次按 Enter 服务端就收到一条请求，回一个带序号的响应体（`hit":N`）——
+/// 每次按 Enter 服务端就收到一条请求，回一个带序号的纯文本响应体（`hitN`）——
+/// 不用 JSON：P3 起 JSON 会按 token 着色，一行的字节流被拆成多段，没法整串比对；
+/// 中间也不留空格：增量重绘只吐变了的格子，空格那一格没变就不会下发
 /// 序号能到 N，就说明前面的按键序列真的走通了。
 ///
 /// - `ESC [ B`（方向键下）×2 → 光标落到 health，Enter 发出第 1 条请求
@@ -292,8 +294,8 @@ async test "pty: esc sequences and mouse events drive the list" {
           ignore(read_http_request(conn))
           let n = hits.val + 1
           hits.val = n
-          let body = "{\"hit\":" + n.to_string() + "}"
-          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+          let body = "hit" + n.to_string()
+          let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
             body.length().to_string() +
             "\r\nConnection: close\r\n\r\n" +
             body
@@ -307,8 +309,8 @@ async test "pty: esc sequences and mouse events drive the list" {
       pty.write("\u{1b}[B")
       pty.write("\u{1b}[B")
       pty.write("\r")
-      let first = pty.read_until("\"hit\":1")
-      if !first.contains("\"hit\":1") {
+      let first = pty.read_until("hit1")
+      if !first.contains("hit1") {
         fail("arrow keys + enter did not send the request: \{first}")
       }
       // 右键点 auth 文件夹那一行（终端 1 起：col 2, row 3）→ 折叠
@@ -316,8 +318,8 @@ async test "pty: esc sequences and mouse events drive the list" {
       // 折叠后列表是 auth / health 两行：左键点第 2 行（row 4）落光标，再 Enter
       pty.write("\u{1b}[<0;2;4M")
       pty.write("\r")
-      let second = pty.read_until("\"hit\":2")
-      if !second.contains("\"hit\":2") {
+      let second = pty.read_until("hit2")
+      if !second.contains("hit2") {
         fail(
           "mouse fold + click + enter did not send the second request: \{second}",
         )
@@ -340,4 +342,106 @@ async test "pty: bare esc quits the app" {
       fail("esc did not quit the app: \{rest}")
     }
   })
+}
+
+///|
+/// P3 验收：pty 里跑 —— `?` 帮助浮层、`s` 切响应视图、`e` 编辑请求、`/` 过滤。
+///
+/// 用**语义副作用**钉住（增量重绘只吐变了的格子，没法比对整屏文本）：
+/// - `?` 打开帮助（画面上出现 `keys` 面板）
+/// - `s` 切到 headers 视图（出现 `Content-Type` 那行）
+/// - `/health` 过滤后 `Enter` → 只发 health 那条 GET
+/// - `e` + `Ctrl+S` 改过 url 再发 → 服务端收到的是改过的路径
+async test "pty: p3 keys drive help, view switch, filter and edit" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let paths : Array[String] = []
+  let pty = start_app(server.addr.port())
+  defer pty.close()
+  @async.with_timeout(25000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        for ;; {
+          let (conn, _addr) = server.accept() catch { _ => break }
+          let request = read_http_request(conn)
+          paths.push(first_line_of(request))
+          let body = "hello"
+          let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+            body.length().to_string() +
+            "\r\nConnection: close\r\n\r\n" +
+            body
+          conn.write(response) catch {
+            _ => ()
+          }
+          conn.close()
+        }
+      })
+      // `?` 帮助浮层
+      pty.write("?")
+      let help = pty.read_until("ctrl+space")
+      if !help.contains("ctrl+space") {
+        fail("help overlay was not drawn: \{help}")
+      }
+      pty.write("?")
+      // `/` 过滤到 health，Enter 收起输入框，再 Enter 发出去
+      pty.write("/")
+      pty.write("health")
+      pty.write("\r")
+      pty.write("\r")
+      let filtered = pty.read_until("hello")
+      if !filtered.contains("hello") {
+        fail("filter + enter did not send the health request: \{filtered}")
+      }
+      // `s` 切到 headers 视图：body 视图里没有 `Content-Length` 这一行
+      // （增量重绘只吐变了的格子，别比对整句 `[view: headers]`）
+      pty.write("s")
+      let switched = pty.read_until("Content-Length")
+      if !switched.contains("Content-Length") {
+        fail("s did not switch the response view: \{switched}")
+      }
+      // `e` 打开编辑器，把 url 改成 /edited 再 Ctrl+S
+      pty.write("e")
+      let editor = pty.read_until("edit request")
+      if !editor.contains("edit request") {
+        fail("e did not open the editor: \{editor}")
+      }
+      // 光标默认在 url 字段末尾：退格删掉 `/health` 再敲 `/edited`
+      for i = 0; i < 7; i = i + 1 {
+        pty.write("\u{7f}")
+      }
+      pty.write("/edited")
+      pty.write("\u{13}")
+      let saved = pty.read_until("/edited")
+      if !saved.contains("/edited") {
+        fail("ctrl+s did not save the draft: \{saved}")
+      }
+      // `ss` 转一圈回到 body 视图（此时还在 headers 视图上）
+      pty.write("ss")
+      pty.write("\r")
+      let sent = pty.read_until("hello")
+      if !sent.contains("hello") {
+        fail("enter after edit did not send: \{sent}")
+      }
+      let _ = pty.drain()
+    })
+  })
+  // 服务端收到两条请求：过滤后发的 GET /health，以及编辑后发的 GET /edited
+  if paths.length() != 2 {
+    fail("expected 2 requests on the server, got \{paths.join(" | ")}")
+  }
+  if !paths[0].contains("GET /health") {
+    fail("filtered enter sent the wrong path: \{paths[0]}")
+  }
+  if !paths[1].contains("GET /edited") {
+    fail("edited request was not sent: \{paths[1]}")
+  }
+}
+
+///|
+/// 取 HTTP 请求的第一行（`GET /health HTTP/1.1`）。
+fn first_line_of(request : String) -> String {
+  match request.find("\r\n") {
+    Some(index) => request[:index].to_owned()
+    None => request
+  }
 }

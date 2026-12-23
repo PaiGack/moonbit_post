@@ -5,7 +5,7 @@
 
 整体方案见 [docs/tui-postman.md](docs/tui-postman.md)（约束、包划分、核心设计、里程碑、风险）。
 
-## 当前进度：P0 骨架 + P1 发请求 + P2 界面
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验
 
 已交付：
 
@@ -40,9 +40,19 @@
   - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
-- `cmd/main/`：CLI 入口 `moonpostman-tui <collection.json>`
+- `cmd/main/`：CLI 入口 `moonpostman-tui <collection.json>`（发送器改注入 `@http_client.send`）
+- `tui/`（P3 体验）：
+  - `detail_view.mbt`：详情面板的行构造 —— 响应视图 `body / headers / raw`（`s` 循环切换）、
+    JSON 格式化 + 树形折叠 + 语法着色（key 青 / string 绿 / number 黄 / bool 洋红）、
+    响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
+  - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
+  - `editor.mbt`：请求编辑（内存态，`e` 打开）—— URL / method / headers / body 四个字段，
+    `Ctrl+S` 存草稿按路径覆盖选中请求（不写回 `collection.json`），未定义变量照样原样保留并标红
+  - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`s`、`/`、`?`、`q / Ctrl+C / Esc`
+  - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
 
-后续里程碑（P3 体验 / P4 Runner / P5 收尾）见方案第五节。
+后续里程碑（P4 Runner / P5 收尾）见方案第五节。
 
 ## 目录
 
@@ -70,8 +80,19 @@ moon fmt
 moon run cmd/main -- collection/fixtures/postman_collection.json
 ```
 
-键位：`↑↓ j k` 走行，`←→ h l` 折叠/展开，`Space` 折叠，`Tab` 切焦点，
-`Enter` 发送当前请求，`?` 帮助，`q` / `Esc` / `Ctrl+C` 退出。
+键位（与 `docs/tui-postman.md` §4.4 一致）：
+
+| 键 | 动作 |
+|---|---|
+| `↑↓ j k` | 请求列表 / 详情滚动（详情焦点下移光标，`←→` 折叠 JSON 节点） |
+| `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
+| `Tab / Shift+Tab` | 切焦点 |
+| `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
+| `e` | 编辑请求（URL / method / headers / body，`Ctrl+S` 存草稿、`Esc` 取消） |
+| `s` | 切换响应视图（body / headers / raw） |
+| `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
+| `?` | 帮助浮层 |
+| `q` / `Ctrl+C` / `Esc` | 退出（浮层 / 编辑器 / 过滤态下 `Esc` 只关那一层） |
 
 ## 明确不做（P0 阶段的边界）
 
