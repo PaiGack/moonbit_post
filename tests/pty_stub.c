@@ -53,6 +53,7 @@ MOONBIT_FFI_EXPORT void mbt_pty_close(struct mbt_pty *pty) { free(pty); }
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
