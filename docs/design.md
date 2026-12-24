@@ -258,7 +258,7 @@ Postman 的坑都在这里：
 ### 4.4 TUI 布局
 
 ```
-+--collection------------------+--request-----------------------------+
++--workspace-------------------+--request-----------------------------+
 | v auth                      | [POST] https://api.example.com/login  |
 |   > login                   | - headers (2)                         |
 |   v users                   | Content-Type    application/json      |
@@ -297,8 +297,10 @@ Postman 的坑都在这里：
 | 键 | 动作 |
 |---|---|
 | `↑↓ j k` | 请求列表 / 响应滚动 |
-| `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
-| `Tab / Shift+Tab` | 切焦点（编辑器里换字段） |
+| `←→ h l` | 折叠 / 展开（不切焦点） |
+| `1` | 焦点直达左栏（工作区请求树） |
+| `2` | 焦点直达右栏（请求 / 响应详情） |
+| `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转；编辑器里换字段） |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / method / protocol / uri / headers / body） |
 | `a` | 新建请求 |

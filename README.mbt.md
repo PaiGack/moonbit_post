@@ -108,7 +108,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
   - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`i` 导入文件、`v` 编辑环境变量
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
-  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`a`、`d`、`i`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`1` / `2`、`Tab / Shift+Tab`、`Enter`、`e`、`a`、`d`、`i`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
   - 鼠标点击：左键点请求树行落光标（文件夹行顺带折叠）、左键点详情行落详情光标、
     右键点详情 JSON 节点折叠 / 展开、滚轮移光标、帮助浮层 / 编辑器 / 过滤输入态不穿透；
@@ -172,8 +172,10 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 | 键 | 动作 |
 |---|---|
 | `↑↓ j k` | 请求列表 / 详情滚动（详情焦点下移光标，`←→` 折叠 JSON 节点） |
-| `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
-| `Tab / Shift+Tab` | 切焦点 |
+| `←→ h l` | 折叠 / 展开（请求树上折文件夹、详情里折 JSON 节点），**不切焦点** |
+| `1` | 焦点直达左栏（工作区请求树） |
+| `2` | 焦点直达右栏（请求 / 响应详情） |
+| `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转） |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / method / protocol / uri / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
 | `a` | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`，保存后光标落到新请求上） |

@@ -305,9 +305,9 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   } else {
     match frame.focus {
       Focus::List =>
-        "↑↓ move  enter send  a new  e edit  d delete  i import  v env  / filter  ? keys  q quit"
+        "↑↓ move  enter send  a new  e edit  d delete  i import  v env  2 detail  / filter  ? keys  q quit"
       Focus::Detail =>
-        "↑↓ scroll  ←→ fold  r view  tab focus  ? keys  q quit"
+        "↑↓ scroll  ←→ fold  r view  1 list  ? keys  q quit"
     }
   }
   let position = if frame.view.visible.length() == 0 {
@@ -352,10 +352,11 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   clear_pane(screen, pane)
   let lines = [
-    "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
-    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "request  e edit  ctrl+s save  esc cancel",
-    "edit     tab next  ←→ pick method/protocol  (a = new)", "work     a new  d delete  i import  v env (vars)",
-    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
+    "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     2 detail  ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
+    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "detail   1 list  (r = next view)",
+    "request  e edit  ctrl+s save  esc cancel", "edit     tab next  ←→ pick method/protocol  (a = new)",
+    "work     a new  d delete  i import  v env (vars)", "global   1 list  2 detail  tab/shift+tab rotate  / filter  ? help  q quit",
+    "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())

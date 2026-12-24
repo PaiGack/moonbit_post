@@ -102,3 +102,110 @@ async test "keys other than escape also close the help overlay" {
   assert_false(ws.help_visible)
   assert_true(ws.importer is Some(_))
 }
+
+///|
+/// 数字键直达面板：`1` 请求树、`2` 详情。
+async test "action_of_key maps digit keys to panel focus" {
+  assert_eq(action_of_key(key(@input.KeyCode::Char('1'))), Action::FocusList)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('2'))), Action::FocusDetail)
+  // 数字键只在无修饰时直达面板
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('2'), ctrl=true)),
+    Action::None,
+  )
+}
+
+///|
+/// `2` 从请求树切到详情：树上光标不动，详情光标保留原位（首次第 1 行）。
+async test "2 moves focus from the list to the detail pane" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let cursor = state.view.cursor
+  assert_eq(state.focus, Focus::List)
+  assert_false(apply_action(Action::FocusDetail, state))
+  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.view.cursor, cursor)
+  assert_eq(state.detail_cursor, 0)
+  assert_true(state.status is None)
+}
+
+///|
+/// 详情焦点下按 `2` 是空操作：不重置光标、不重置滚动。
+async test "2 in the detail pane is idempotent" {
+  let state = test_state()
+  ignore(apply_action(Action::FocusDetail, state))
+  state.detail_scroll.window = 4
+  state.detail_scroll.set_content(40)
+  ignore(apply_action(Action::MoveDown, state))
+  ignore(apply_action(Action::MoveDown, state))
+  let cursor = state.detail_cursor
+  let offset = state.detail_scroll.offset
+  assert_false(apply_action(Action::FocusDetail, state))
+  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.detail_cursor, cursor)
+  assert_eq(state.detail_scroll.offset, offset)
+}
+
+///|
+/// `1` 从详情回请求树，树上光标不变。
+async test "1 moves focus back to the request tree" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::FocusDetail, state))
+  ignore(apply_action(Action::MoveDown, state))
+  let cursor = state.view.cursor
+  assert_false(apply_action(Action::FocusList, state))
+  assert_eq(state.focus, Focus::List)
+  assert_eq(state.view.cursor, cursor)
+  // 已经在树上再按 `1`：空操作
+  assert_false(apply_action(Action::FocusList, state))
+  assert_eq(state.focus, Focus::List)
+}
+
+///|
+/// 帮助浮层开着时按 `2`：先关浮层，再切焦点（沿「不吞键」口径）。
+async test "2 closes the help overlay and then focuses the detail pane" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::ToggleHelp, state))
+  assert_true(state.help_visible)
+  assert_false(apply_action(Action::FocusDetail, state))
+  assert_false(state.help_visible)
+  assert_eq(state.focus, Focus::Detail)
+}
+
+///|
+/// 窄屏（右栏退化）按 `2`：焦点不动，状态行红字说一句，不静默。
+async test "2 on a narrow terminal reports the hidden detail pane" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.last_layout = Some(Layout::compute(40, 20))
+  assert_true(state.last_layout.unwrap().pane(PaneId::Detail) is None)
+  assert_false(apply_action(Action::FocusDetail, state))
+  assert_eq(state.focus, Focus::List)
+  assert_eq(state.status_error, true)
+  assert_true(state.status.unwrap().contains("detail pane hidden"))
+  // 换个宽窗口再按：正常切过去
+  state.last_layout = Some(Layout::compute(120, 40))
+  assert_false(apply_action(Action::FocusDetail, state))
+  assert_eq(state.focus, Focus::Detail)
+}
+
+///|
+/// 模态态里 `1` / `2` 是普通输入字符：编辑器里插进文本，不切焦点。
+async test "digit keys are plain input inside the editor" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state))
+  assert_true(state.editor is Some(_))
+  // 编辑器开着时走文本分支：`2` 插进当前字段
+  let editor = state.editor.unwrap()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  assert_true(editor.active_buffer().text().contains("2"))
+  assert_eq(state.focus, Focus::List)
+}

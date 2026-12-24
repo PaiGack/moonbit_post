@@ -148,6 +148,37 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 }
 
 ///|
+/// `1`：焦点直达左栏（工作区请求树）。树上光标不动。
+pub fn AppState::focus_list_pane(self : AppState) -> Unit {
+  self.focus = Focus::List
+}
+
+///|
+/// `2`：焦点直达右栏（请求 / 响应详情）。树上光标不动，详情光标保留原位
+/// （首次为第 1 行）；已在详情上时是空操作（幂等，不重置光标 / 滚动）。
+///
+/// 窄屏右栏退化（`Layout::compute` 没建出详情面板）时不静默：焦点不动，
+/// 状态行红字说一句。还没画过一帧（`last_layout` 空）时按放得下算。
+pub fn AppState::focus_detail_pane(self : AppState) -> Unit {
+  if self.focus == Focus::Detail {
+    return
+  }
+  let detail_shown = match self.last_layout {
+    Some(layout) => layout.pane(PaneId::Detail) is Some(_)
+    None => true
+  }
+  if !detail_shown {
+    self.set_status(
+      "2: detail pane hidden (terminal too narrow, widen the window)",
+      error=true,
+    )
+    return
+  }
+  self.focus = Focus::Detail
+  self.ensure_detail_cursor_visible()
+}
+
+///|
 /// 按当前光标行重建右侧详情数据源。光标移动后调用；换选中项时把响应清回 Idle。
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
