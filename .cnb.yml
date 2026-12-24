@@ -1,3 +1,28 @@
+# 全部流水线共用的构建环境
+#
+# by 必须列全 .ide/Dockerfile 里所有 COPY 的来源。
+env: &env
+  runner:
+    cpus: 8
+  docker:
+    build:
+      dockerfile: .ide/Dockerfile
+      by:
+        - scripts/mooncakes-ustc.json
+
+# ============ 事件 ============
+$:
+  # ---- 云原生开发环境 ----
+  vscode:
+    - <<: *env
+      services:
+        - vscode
+        - docker
+      stages:
+        - name: ps
+          script:
+            - ps -aux
+
 # MoonBit 工程 CI。
 #
 # push 与 pull_request 跑同一组检查（一条锚点复用，避免两边漂移）：类型检查、
@@ -11,10 +36,6 @@
 # CI 相关的命令集中放在 scripts/ci/；单行的 moon 命令直接写在这里。
 
 .moonbit-ci: &moonbit-ci
-  runner:
-    tags: cnb:arch:amd64
-  docker:
-    build: .ide/Dockerfile
   stages:
     - name: moon version
       script:
@@ -42,8 +63,12 @@
         - moon test --target all --release
 
 
-"**":
-  push:
-    - <<: *moonbit-ci
-  pull_request:
-    - <<: *moonbit-ci
+push:
+  - <<: *env
+    name: moonbit-ci
+    <<: *moonbit-ci
+
+pull_request:
+  - <<: *env
+    name: moonbit-ci
+    <<: *moonbit-ci
