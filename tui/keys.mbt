@@ -116,8 +116,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
     @input.KeyCode::Char('e') => Action::Edit
-    // `a` = 新增（add），`n` 留作同义别名（老用例与老用户肌肉记忆）
-    @input.KeyCode::Char('a') | @input.KeyCode::Char('n') => Action::NewRequest
+    // `a` = 新增（add）
+    @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
