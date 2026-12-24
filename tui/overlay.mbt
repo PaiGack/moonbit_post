@@ -5,10 +5,20 @@
 /// 布局，模态态下鼠标与常规键位都不穿透。
 
 ///|
+/// 这块终端放不放得下一块模态浮层（铺满主体区，至少 4 行 × 20 列）。
+///
+/// 放不下时浮层画不出来——所以「进模态态」之前就得问这一句，否则会变成
+/// 「进去了但看不见」：画面一动不动，之后所有键都被文本态吃掉，整个 TUI
+/// 像是死了（按 `i` / `a` / `e` / `v` 毫无反应）。宁可在状态行说一句。
+fn popup_fits(layout : Layout) -> Bool {
+  let height_total = layout.body_bottom - layout.body_top + 1
+  height_total >= 4 && layout.cols >= 20
+}
+
+///|
 /// 浮层矩形：铺满主体区（与 `draw_editor` 一个口径）。
 fn popup_pane(layout : Layout, title : String) -> Pane? {
-  let height_total = layout.body_bottom - layout.body_top + 1
-  if height_total < 4 || layout.cols < 20 {
+  if !popup_fits(layout) {
     return None
   }
   Some({

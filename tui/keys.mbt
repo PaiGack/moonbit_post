@@ -147,11 +147,19 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         state.help_visible = false
         return false
       }
-      Action::NextFocus => state.focus = state.focus.next()
-      Action::PrevFocus => state.focus = state.focus.prev()
-      _ => ()
+      Action::NextFocus => {
+        state.focus = state.focus.next()
+        return false
+      }
+      Action::PrevFocus => {
+        state.focus = state.focus.prev()
+        return false
+      }
+      // 其它键：先关浮层，再把这一下照常施加下去。
+      // 早先这里是 `_ => ()` 然后直接 return：`?` 开过帮助之后按 `i` / `a` / `e`
+      // 全被静默吃掉，画面上浮层还开着、什么都没有发生——「按 i 没反应」。
+      _ => state.help_visible = false
     }
-    return false
   }
   match action {
     Action::Quit => return true

@@ -72,15 +72,33 @@ async test "action_of_key ignores releases and unbound keys" {
 
 ///|
 /// 帮助浮层开着时：`?` / `Esc` 关浮层，`Esc` 只关浮层不退出。
-async test "help overlay swallows keys and escape only closes it" {
+async test "help overlay closes on escape and toggle only" {
   let state = test_state()
   assert_false(apply_action(Action::ToggleHelp, state))
   assert_true(state.help_visible)
-  // `↑` 在浮层开着时不走列表
-  let before = state.view.cursor
-  assert_false(apply_action(Action::MoveDown, state))
-  assert_eq(state.view.cursor, before)
   // `Esc`（Quit 动作）在浮层开着时只关浮层
   assert_false(apply_action(Action::Quit, state))
   assert_false(state.help_visible)
+}
+
+///|
+/// 浮层开着时按别的键：先关浮层，这一下照常生效——不能静默吃掉。
+///
+/// 回归：`?` 看过帮助后按 `i` 没反应（浮层关不掉、也进不了导入选择器）。
+async test "keys other than escape also close the help overlay" {
+  let state = test_state()
+  assert_false(apply_action(Action::ToggleHelp, state))
+  assert_true(state.help_visible)
+  // `↓` 在浮层开着时：关浮层 + 真的走一行
+  let before = state.view.cursor
+  assert_false(apply_action(Action::MoveDown, state))
+  assert_false(state.help_visible)
+  assert_eq(state.view.cursor, before + 1)
+  // `i`（导入）同理：关浮层 + 打开选择器
+  let ws = workspace_state()
+  assert_false(apply_action(Action::ToggleHelp, ws))
+  assert_true(ws.help_visible)
+  assert_false(apply_action(Action::ImportFile, ws))
+  assert_false(ws.help_visible)
+  assert_true(ws.importer is Some(_))
 }
