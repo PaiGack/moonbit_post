@@ -115,8 +115,8 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_until(pty, "postman")
-        if !first.contains("postman") {
+        let first = ws_read_until(pty, "mpost")
+        if !first.contains("mpost") {
           fail("tui was not drawn: \{first}")
         }
         // 空工作区：列表里一句提示（TUI 工作区化是 #40，这里只钉「能进来」）

@@ -92,7 +92,7 @@ fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
 }
 
 ///|
-/// 标题行：左对齐 collection 名，右对齐光标位置与当前响应状态。
+/// 标题行：左对齐工具名与数据源名，右对齐当前响应状态。
 fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.header_row)
   let mark = status_mark(frame)
@@ -106,7 +106,7 @@ fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     return
   }
   let title_width = layout.cols - mark_width - 1
-  let title = "postman  \{frame.title}"
+  let title = "mpost  \{frame.title}"
   screen.write_text(0, layout.header_row, pad_to_width(title, title_width))
   screen.write_text(layout.cols - mark_width, layout.header_row, mark)
 }

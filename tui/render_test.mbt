@@ -42,7 +42,7 @@ async test "draw paints header, list and detail" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let text = rows_text(screen)
-  assert_true(text.contains("postman  moonbit_post demo"))
+  assert_true(text.contains("mpost  moonbit_post demo"))
   assert_true(text.contains("collection"))
   assert_true(text.contains("request"))
   // 请求树的文件夹与请求名
