@@ -52,6 +52,17 @@ async fn pty_drain(pty : @pty.Pty) -> String {
 }
 
 ///|
+/// 当前是否跑在 Windows 的 ConPTY 上。
+///
+/// ConPTY 是「整屏重渲染」而不是字节管道（见 pty 库 docs/invariants.md）：
+/// 它只回吐它认为画面变了的文本，没有视觉变化的 SGR（`\e[0m`）不会出现，
+/// 增量重绘的脏段口径也和 Unix 不同。逐字节断言遇到它要退一步，
+/// 改用文本或语义副作用钉住。
+fn on_conpty() -> Bool {
+  @async.platform is Windows
+}
+
+///|
 /// 嵌套 `moon build cmd/main`，产物落在独立 target dir（不打扰主构建）。
 async fn build_app() -> String {
   let cwd = @env.current_dir().unwrap_or(".")
@@ -167,7 +178,9 @@ async test "pty: q quits and restores the terminal" {
         fail("first frame not drawn: \{first}")
       }
       // 进 alt screen、开鼠标跟踪
-      if !first.contains("\u{1b}[?1049h") {
+      // ConPTY 不转发「进 alternate screen」那一串：它自己切缓冲并把整屏重画
+      // 吐给客户端（退出时的 `1049l` 反而会转发），所以这条字节断言只在 Unix 上钉。
+      if !on_conpty() && !first.contains("\u{1b}[?1049h") {
         fail("did not enter the alternate screen: \{first}")
       }
       pty_write(pty, "q")
@@ -179,7 +192,9 @@ async test "pty: q quits and restores the terminal" {
       if !rest.contains("\u{1b}[?25h") {
         fail("cursor was not restored: \{rest}")
       }
-      if !rest.contains("\u{1b}[0m") {
+      // `\e[0m`（复位样式）只在 Unix 上断言：Windows 的 ConPTY 是整屏重渲染，
+      // 只回吐「画面变了」的文本，纯 SGR 复位没有视觉变化，字节不会出现。
+      if !on_conpty() && !rest.contains("\u{1b}[0m") {
         fail("style was not reset: \{rest}")
       }
       // 关鼠标排在离开 alt screen 之前
@@ -270,13 +285,18 @@ async test "pty: esc sequences and mouse events drive the list" {
 }
 
 ///|
-/// P3 鼠标点击：左键点详情面板的行 → 落详情光标（该行出现 `>` 标记）；
+/// P3 鼠标点击：左键点详情面板的行 → 落详情光标；
 /// 右键点详情行的 JSON 节点 → 折叠（`+ ` 标记 + `...`），再点一次展开。
 ///
 /// 同样是**语义副作用**钉住（增量重绘只吐变了的格子）：
-/// - 左键点第 12 行 → 该行出现 `> ` 且请求树那行的 `>` 退成 `:`
+/// - 左键点第 12 行（`"alpha": {`）→ 光标落到该行；按 `Space` 折叠的正是它
+///   （出现 `{ ... }`），再按一次展开（`"beta"` 回来）
 /// - 右键点 JSON 根节点那行（第 11 行）→ 出现 `+ ` 与 `...`
 /// - 再右键一次 → 出现 `-` 与 `"beta"`
+///
+/// 光标用「空格折叠谁」这条语义链钉住，不去比对 SGR 字节（`\e[1m> `）：
+/// Windows 的 ConPTY 是整屏重渲染，只回吐它认为画面变了的文本，纯样式几字节
+/// 根本不发，Unix 与 Windows 上同一份断言只能立在一处。
 ///
 /// 行号来自 40x120 下的固定布局：详情内容区从终端第 3 行起，
 /// 请求区 5 行 + `--- response ---` + 视图提示 + 状态行 + 空行后，
@@ -311,13 +331,22 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
           fail("JSON response was not drawn: \{drawn}")
         }
         // 左键点详情第 12 行（`"alpha": {` 那行）→ 详情光标落过去。
-        // 详情光标行的 `> ` 带加粗样式（列表的 `>` 没有），用带样式的序列认出它，
-        // 免得撞上第一帧里列表行的 `>`。
+        // 不用 SGR 字节（`\e[1m> `）认光标：Windows 的 ConPTY 是整屏重渲染，
+        // 只回吐它认为画面变了的文本，样式那几字节根本不出现。改用语义副作用：
+        // 光标真落到 `"alpha"` 这行后，按 `Space` 折叠的就是它（`{ ... }`）。
         let _ = pty_drain(pty)
         pty_write(pty, "\u{1b}[<0;63;12M")
-        let clicked = pty_read_until(pty, "\u{1b}[1m> ")
-        if !clicked.contains("\u{1b}[1m> ") {
+        let _ = pty_drain(pty)
+        pty_write(pty, " ")
+        let clicked = pty_read_until(pty, "...")
+        if !clicked.contains("...") {
           fail("left click did not move the detail cursor: \{clicked}")
+        }
+        // 再按一次空格把 `"alpha"` 展开回来，接着走右键折叠
+        pty_write(pty, " ")
+        let reopened = pty_read_until(pty, "\"beta\"")
+        if !reopened.contains("\"beta\"") {
+          fail("space did not unfold the JSON node: \{reopened}")
         }
 
         // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
