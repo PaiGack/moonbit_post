@@ -45,7 +45,8 @@ async test "ctrl+s without a backend still saves a memory draft" {
 }
 
 ///|
-/// 有后端 + 工作区请求（有 id）时 `Ctrl+S` 挂 `SaveRequest`，不落草稿。
+/// 有后端 + 工作区请求（有 id）时 `Ctrl+S` 挂 `SaveRequest`，并先把改动套在
+/// 内存草稿上（`Esc` 之后马上 `Enter` 发的是改过的内容，不等异步落盘回执）。
 async test "ctrl+s on a workspace request queues SaveRequest" {
   let state = workspace_state()
   state.view.move_to(0)
@@ -59,13 +60,19 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
   editor.url.insert_text("/v2")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.editor is None)
-  assert_true(state.draft is None)
   guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.id, Some("req-1"))
   assert_eq(draft.name, "one")
   assert_eq(draft.url, "http://127.0.0.1:1/one/v2")
+  // 落盘回执回来之前，界面与发送都先用这份草稿（保存后的 Enter 才发得出改过的内容）
+  guard state.draft is Some(memory) else { fail("expected a memory draft") }
+  assert_eq(memory.url, "http://127.0.0.1:1/one/v2")
+  assert_eq(
+    state.details.unwrap().request.unwrap().url,
+    "http://127.0.0.1:1/one/v2",
+  )
 }
 
 ///|
@@ -84,6 +91,19 @@ async test "new request save queues SaveRequest with no id" {
   assert_true(draft.id is None)
   assert_eq(draft.name, "fresh")
   assert_eq(draft.url, "https://127.0.0.1:1/fresh")
+}
+
+///|
+/// `a` 之后一个字都没敲就 `Esc`：什么都不写（不该在 `.mpost/requests/` 里
+/// 留一条空请求）。
+async test "escape on an untouched new editor writes nothing" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  assert_true(state.editor is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  assert_true(state.pending_effect is None)
+  assert_true(state.draft is None)
 }
 
 ///|
@@ -284,7 +304,7 @@ async test "failed effect outcome marks the status line as an error" {
 }
 
 ///|
-/// 空工作区的提示改成「按 a 新建 / 按 i 导入」，不再说 `(empty collection)`。
+/// 空工作区的提示改成「按 a 新建 / 按 o 导入」，不再说 `(empty collection)`。
 async test "empty workspace paints the new/import hint" {
   let collection = @collection.Collection::new(
     "empty ws",
@@ -321,7 +341,7 @@ async test "empty workspace paints the new/import hint" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("a new request"))
-  assert_true(text.contains("i import"))
+  assert_true(text.contains("o import"))
 }
 
 ///|

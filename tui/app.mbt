@@ -36,6 +36,9 @@ pub(all) struct AppState {
   mut last_layout : Layout?
   /// 是否有一个待起的发送任务（`apply_action` 置真、`run_app` 消费）
   mut pending_send : Bool
+  /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
+  /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
+  mut send_after_commit : Bool
   /// P3：响应视图（body / headers / raw）
   mut response_view : ResponseView
   /// P3：折叠的 JSON 节点路径
@@ -102,6 +105,7 @@ pub fn AppState::new(
     help_visible: false,
     last_layout: None,
     pending_send: false,
+    send_after_commit: false,
     response_view: ResponseView::Body,
     folds: {},
     detail_cursor: 0,
@@ -283,10 +287,13 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
 }
 
 ///|
-/// 打开请求编辑器（`e`）：喂**未插值**的原文（url 里的 `{{var}}` 留着），
+/// `i` 进入编辑模式：喂**未插值**的原文（url 里的 `{{var}}` 留着），
 /// 这样工作区原生请求存回去时不会把插值结果写进文件。
+///
+/// 编辑是**就地**的（#53）：表单画在右栏 `request` 面板里，所以右栏得在
+/// （窄屏退化时右栏被藏掉，表单看不见 → 不进编辑态，只在状态行说一句）。
 pub fn AppState::open_editor(self : AppState) -> Unit {
-  if !self.modal_fits() {
+  if !self.editor_pane_fits() {
     self.refuse_small_terminal("edit")
     return
   }
@@ -306,19 +313,44 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
 }
 
 ///|
-/// 编辑器 `Ctrl+S`：工作区请求（有后端 + 有 id 或新建）→ 落盘；
-/// 否则存内存草稿（`mpost <file>` 一次性入口的请求没有 id，只能存内存）。
-pub fn AppState::save_editor(self : AppState, editor : EditorState) -> Unit {
+/// 退出编辑模式（`Esc` / `Ctrl+S`）并提交改动；`then_send` 时提交完立刻发一次
+/// （`Ctrl+Enter`）。
+///
+/// 落盘口径不变：工作区请求（有后端 + 有 id 或新建）写回
+/// `.mpost/requests/<id>.json`；`mpost <file>` 一次性入口的请求没有 id，
+/// 只能存内存草稿（状态行说明）。
+///
+/// 两件与 #53 相关的事：
+/// - **没改过就不落盘**：`Esc` 只是退出编辑模式，不该因为它常常被按而反复写文件；
+/// - 落盘是异步的，所以提交的当下就先把内容套在 `draft` 上（`replace_collection`
+///   回执到了会清掉），这样「Esc 完马上 Enter」发出去的是刚改过的内容。
+pub fn AppState::commit_editor(
+  self : AppState,
+  editor : EditorState,
+  then_send~ : Bool = false,
+) -> Unit {
+  self.editor = None
+  if !editor.is_dirty() {
+    if then_send {
+      self.request_send()
+    }
+    return
+  }
   let can_persist = self.backend is Some(_) &&
     (editor.id is Some(_) || editor.is_new)
-  self.editor = None
+  self.draft = Some(editor.to_draft())
+  self.refresh_details()
   if can_persist {
     self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
     self.set_status_now("saving request...")
+    if then_send {
+      self.send_after_commit = true
+    }
   } else {
-    self.draft = Some(editor.to_draft())
-    self.refresh_details()
     self.set_status_now("draft saved in memory only (not a workspace request)")
+    if then_send {
+      self.request_send()
+    }
   }
 }
 
@@ -344,6 +376,11 @@ pub fn AppState::apply_effect_outcome(
   match outcome.error {
     Some(message) => self.set_status(message, error=true)
     None => if outcome.message != "" { self.set_status_now(outcome.message) }
+  }
+  // `Ctrl+Enter`：等这次落盘回执到了再发，不然发出去的是改之前的旧请求
+  if self.send_after_commit {
+    self.send_after_commit = false
+    self.request_send()
   }
 }
 
@@ -391,7 +428,7 @@ fn AppState::has_workspace(self : AppState) -> Bool {
 }
 
 ///|
-/// 写盘的键在没工作区的会话里只说一句话、不做动作（`e` + `Ctrl+S` 的内存草稿仍然可用）。
+/// 写盘的键在没工作区的会话里只说一句话、不做动作（`i` + `Esc` 的内存草稿仍然可用）。
 fn AppState::refuse_no_workspace(self : AppState, what : String) -> Unit {
   self.set_status(
     "\{what}: no workspace in this session (run `mpost` with no arguments to create one)",
@@ -400,7 +437,37 @@ fn AppState::refuse_no_workspace(self : AppState, what : String) -> Unit {
 }
 
 ///|
-/// 终端放不放得下模态浮层（编辑器 / 选择器 / env / 删除确认）。
+/// 就地编辑（#53）要求右栏 `request` 面板在：表单画在那儿，右栏被窄屏藏掉就
+/// 没地方画了。还没画过一帧（`last_layout` 空）时按放得下算。
+fn AppState::editor_pane_fits(self : AppState) -> Bool {
+  match self.last_layout {
+    Some(layout) => editor_pane_fits_in(layout)
+    None => true
+  }
+}
+
+///|
+/// 窗口尺寸变了：编辑是就地的（画在右栏），缩到右栏被藏掉时表单没地方画。
+/// 不退出的话就成了「键被编辑态吃掉、屏幕上看不见在改什么」，所以这时直接提交
+/// 并退出编辑模式 —— 改过的内容不会丢。
+pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit {
+  match self.editor {
+    Some(editor) =>
+      if !editor_pane_fits_in(Layout::compute(cols, rows)) {
+        self.commit_editor(editor)
+      }
+    None => ()
+  }
+}
+
+///|
+/// 就地编辑要求右栏 `request` 面板在：表单画在那儿。
+fn editor_pane_fits_in(layout : Layout) -> Bool {
+  popup_fits(layout) && layout.pane(PaneId::Detail) is Some(_)
+}
+
+///|
+/// 终端放不放得下模态浮层（选择器 / env / 删除确认）。
 ///
 /// 放不下还进模态态就是「进去了看不见、键还被吃掉」——整屏不动像死了。
 /// 所以这些键在进模态态之前先问一句，放不下就在状态行说要开大窗口。
@@ -428,7 +495,7 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
     self.refuse_no_workspace("new request")
     return
   }
-  if !self.modal_fits() {
+  if !self.editor_pane_fits() {
     self.refuse_small_terminal("new request")
     return
   }
@@ -652,7 +719,10 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           quit_now = handle_mouse(mouse, state)
         }
         AppEvent::Terminal(@tty.Event::Input(_)) => ()
-        AppEvent::Terminal(@tty.Event::Resize(_)) => ()
+        AppEvent::Terminal(@tty.Event::Resize(_)) => {
+          let size = window_size(tty)
+          state.on_resize(size.cols, size.rows)
+        }
         AppEvent::SendDone(outcome) => state.on_send_done(Some(outcome), None)
         AppEvent::SendFailed(message) => state.on_send_done(None, Some(message))
         AppEvent::EffectDone(outcome) => state.apply_effect_outcome(outcome)

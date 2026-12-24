@@ -94,7 +94,7 @@ fn test_outcome() -> SendOutcome {
 
 ///|
 /// 一个「工作区」collection：两条带 id 的原生请求（`req-1` / `req-2`），
-/// 树上的行挂着 id，`e` / `d` 才认得出是工作区请求。
+/// 树上的行挂着 id，`i` / `d` 才认得出是工作区请求。
 fn workspace_collection() -> @collection.Collection {
   workspace_collection_after(
     [

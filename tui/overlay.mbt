@@ -9,7 +9,7 @@
 ///
 /// 放不下时浮层画不出来——所以「进模态态」之前就得问这一句，否则会变成
 /// 「进去了但看不见」：画面一动不动，之后所有键都被文本态吃掉，整个 TUI
-/// 像是死了（按 `i` / `a` / `e` / `v` 毫无反应）。宁可在状态行说一句。
+/// 像是死了（按 `o` / `a` / `i` / `v` 毫无反应）。宁可在状态行说一句。
 fn popup_fits(layout : Layout) -> Bool {
   let height_total = layout.body_bottom - layout.body_top + 1
   height_total >= 4 && layout.cols >= 20

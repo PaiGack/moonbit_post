@@ -36,6 +36,10 @@ pub fn draw(Screen, Frame) -> Unit
 
 pub fn edit_field_order() -> Array[EditField]
 
+pub fn editor_caret_line(EditorState) -> Int32
+
+pub fn editor_lines(EditorState) -> Array[DetailLine]
+
 pub fn enter_commands() -> Array[@tty.Command]
 
 pub fn focus_is_visible(Focus, Layout) -> Bool
@@ -207,6 +211,7 @@ pub(all) struct AppState {
   mut help_visible : Bool
   mut last_layout : Layout?
   mut pending_send : Bool
+  mut send_after_commit : Bool
   mut response_view : ResponseView
   folds : Map[String, Unit]
   mut detail_cursor : Int32
@@ -224,6 +229,7 @@ pub(all) struct AppState {
   mut vars : @collection.VarScope
 }
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
+pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
@@ -233,6 +239,7 @@ pub fn AppState::focus_list_pane(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self
+pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
@@ -245,7 +252,6 @@ pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : St
 pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
-pub fn AppState::save_editor(Self, EditorState) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
@@ -307,6 +313,7 @@ pub(all) struct EditorState {
   headers : TextBuffer
   body : TextBuffer
   mut active : EditField
+  mut original : String
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::blank() -> Self
@@ -314,9 +321,11 @@ pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
+pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
+pub fn EditorState::snapshot(Self) -> String
 pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest

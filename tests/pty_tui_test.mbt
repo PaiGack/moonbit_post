@@ -412,7 +412,7 @@ async test "pty: bare esc quits the app" {
 /// - `?` 打开帮助（画面上出现 `keys` 面板）
 /// - `r` 切到 headers 视图（出现 `Content-Type` 那行）
 /// - `/health` 过滤后 `Enter` → 只发 health 那条 GET
-/// - `e` + `Ctrl+S` 改过 url 再发 → 服务端收到的是改过的路径
+/// - `i` 进编辑模式 → 改 url → `Esc` 保存并退出 → `Enter` 发送 → 服务端收到改过的路径
 async test "pty: p3 keys drive help, view switch, filter and edit" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
@@ -459,21 +459,24 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         if !switched.contains("Content-Length") {
           fail("r did not switch the response view: \{switched}")
         }
-        // `e` 打开编辑器，把 url 改成 /edited 再 Ctrl+S
-        pty_write(pty, "e")
-        let editor = pty_read_until(pty, "edit request")
-        if !editor.contains("edit request") {
-          fail("e did not open the editor: \{editor}")
+        // `i` 进编辑模式（右栏就地变表单），把 url 改成 /edited 再 `Esc` 保存退出
+        // 增量重绘只吐变了的格子，而框标题 `edit request` 与旧的 `request` 有重叠
+        // 格子，整句会被拆开：用只有编辑表单里才有的 `protocol` 当标记。
+        pty_write(pty, "i")
+        let editor = pty_read_until(pty, "protocol")
+        if !editor.contains("protocol") {
+          fail("i did not open the editor: \{editor}")
         }
         // 光标默认在 url 字段末尾：退格删掉 `/health` 再敲 `/edited`
         for i = 0; i < 7; i = i + 1 {
           pty_write(pty, "\u{7f}")
         }
         pty_write(pty, "/edited")
-        pty_write(pty, "\u{13}")
+        // `Esc` = 保存并退出编辑模式（#53），退出后 `Enter` 就是发送
+        pty_write(pty, "\u{1b}")
         let saved = pty_read_until(pty, "/edited")
         if !saved.contains("/edited") {
-          fail("ctrl+s did not save the draft: \{saved}")
+          fail("esc did not commit the edit: \{saved}")
         }
         // `rr` 转一圈回到 body 视图（此时还在 headers 视图上）
         pty_write(pty, "rr")

@@ -421,10 +421,12 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
         if !first.contains("empty workspace") {
           fail("empty workspace hint not drawn: \{first}")
         }
-        // `a` 新建：编辑器打开，光标在 name 字段
+        // `a` 新建：编辑表单就地开在右栏，光标在 name 字段。
+        // 增量重绘只吐变了的格子，框标题与旧的 `request` 有重叠格子会被拆开：
+        // 用只有编辑表单里才有的 `protocol` 当标记。
         ws_send(pty, "a")
-        let editor = ws_read_until(pty, "edit request")
-        if !editor.contains("edit request") {
+        let editor = ws_read_until(pty, "protocol")
+        if !editor.contains("protocol") {
           fail("a did not open the editor: \{editor}")
         }
         // 填 name，Tab 过 method（下拉）/ protocol（下拉），落到 uri 上填地址
@@ -465,8 +467,9 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
 }
 
 ///|
-/// #40 验收二：`e` 改已有工作区请求 + `Ctrl+S` 真写回同一个文件（不新增文件）。
-async test "ws: e 编辑工作区请求后 ctrl+s 写回原文件" {
+/// #40 验收二：`i` 进编辑模式改已有工作区请求 + `Esc` 提交，真写回同一个文件
+/// （不新增文件）。
+async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -489,15 +492,15 @@ async test "ws: e 编辑工作区请求后 ctrl+s 写回原文件" {
           fail("planted request not drawn: \{first}")
         }
         ignore(ws_drain(pty))
-        // 光标在第一条请求上：`e` 打开编辑器
-        ws_send(pty, "e")
-        let editor = ws_read_until(pty, "edit request")
-        if !editor.contains("edit request") {
-          fail("e did not open the editor: \{editor}")
+        // 光标在第一条请求上：`i` 就地进编辑模式
+        ws_send(pty, "i")
+        let editor = ws_read_until(pty, "protocol")
+        if !editor.contains("protocol") {
+          fail("i did not open the editor: \{editor}")
         }
-        // 光标默认在 url 末尾，追加 `/edited`
+        // 光标默认在 url 末尾，追加 `/edited`；`Esc` = 保存并退出编辑模式
         ws_send(pty, "/edited")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\u{1b}")
         let saved = ws_read_until(pty, "/edited")
         if !saved.contains("/edited") {
           fail("edited url was not drawn after save: \{saved}")
@@ -644,10 +647,10 @@ async test "ws: i 导入文件进工作区" {
           fail("planted request not drawn: \{first}")
         }
         ignore(ws_drain(pty))
-        ws_send(pty, "i")
+        ws_send(pty, "o")
         let picker = ws_read_plain(pty, "path: ")
         if !picker.contains("path: ") {
-          fail("i did not open the importer: \{picker}")
+          fail("o did not open the importer: \{picker}")
         }
         // 候选文件是后端异步列的：等它画出来
         let listed = ws_read_plain(pty, "api.json")
@@ -747,8 +750,8 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
           ignore(ws_drain(pty))
           // `a` 新增：编辑器里协议默认 https，光标在 name
           ws_send(pty, "a")
-          let editor = ws_read_until(pty, "edit request")
-          if !editor.contains("edit request") {
+          let editor = ws_read_until(pty, "protocol")
+          if !editor.contains("protocol") {
             fail("a did not open the editor: \{editor}")
           }
           // 增量重绘会把一格一格的文本拆开吐，所以只认 `https` 这个子串
@@ -762,7 +765,8 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
           ws_send(pty, "\u{1b}[C")
           ws_send(pty, "\t")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
-          ws_send(pty, "\u{13}")
+          // `Esc` 提交并退出编辑模式，之后 `Enter` 就是发送
+          ws_send(pty, "\u{1b}")
           let saved = ws_read_until(pty, "fresh")
           if !saved.contains("fresh") {
             fail("new request was not drawn after save: \{saved}")
@@ -791,9 +795,9 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
 ///|
 /// 回归：「按 i 没反应」。两种真会「没反应」的路：
 ///
-/// 1. `?` 看过帮助之后按 `i` 被浮层静默吃掉（浮层关不掉、选择器也不开）
+/// 1. `?` 看过帮助之后按 `o`（导入）被浮层静默吃掉（浮层关不掉、选择器也不开）
 /// 2. 终端太小（画不出模态浮层）时进去了模态态：画面一动不动，键还被吃掉
-async test "ws: 帮助浮层之后、窄窗口里按 i 都有反应" {
+async test "ws: 帮助浮层之后、窄窗口里按 o 都有反应" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -818,16 +822,16 @@ async test "ws: 帮助浮层之后、窄窗口里按 i 都有反应" {
       pty => {
         ignore(ws_read_until(pty, "uptop"))
         ignore(ws_drain(pty))
-        // 1. 开帮助再按 `i`：浮层关掉、选择器开出来
+        // 1. 开帮助再按 `o`：浮层关掉、选择器开出来
         ws_send(pty, "?")
         let help = ws_read_plain(pty, "ctrl+space")
         if !help.contains("ctrl+space") {
           fail("help overlay was not drawn: \{help}")
         }
-        ws_send(pty, "i")
+        ws_send(pty, "o")
         let picker = ws_read_plain(pty, "path: ")
         if !picker.contains("path: ") {
-          fail("i after help was swallowed: \{picker}")
+          fail("o after help was swallowed: \{picker}")
         }
         ws_send(pty, "\u{1b}")
         ignore(ws_drain(pty))
@@ -848,10 +852,10 @@ async test "ws: 帮助浮层之后、窄窗口里按 i 都有反应" {
         ignore(ws_read_until(pty, "uptop"))
         ignore(ws_drain(pty))
         // 2. 5 行窗口画不出浮层：不进模态态，只在状态行说一句
-        ws_send(pty, "i")
+        ws_send(pty, "o")
         let refused = ws_read_plain(pty, "terminal too small")
         if !refused.contains("terminal too small") {
-          fail("i in a tiny terminal said nothing: \{refused}")
+          fail("o in a tiny terminal said nothing: \{refused}")
         }
         // 而且键没被吃掉：`q` 仍然能退出
         ws_send(pty, "q")
