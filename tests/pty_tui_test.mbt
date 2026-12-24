@@ -131,9 +131,12 @@ async fn build_app() -> String {
 
 ///|
 /// 写一份指向本地环回端口的临时 collection；返回路径。
+///
+/// 路径按端口隔离：每个用例的监听端口唯一，避免并发时互相覆盖
+/// （覆盖会让 app 拿着别的用例的端口去连，落成 Connect / Io）。
 async fn write_temp_collection(port : Int32) -> String {
   let cwd = @env.current_dir().unwrap_or(".")
-  let path = "\{cwd}/_build/pty_collection.json"
+  let path = "\{cwd}/_build/pty_collection_\{port}.json"
   let text = "{\n" +
     "  \"variable\": [{ \"key\": \"baseUrl\", \"value\": \"http://127.0.0.1:" +
     port.to_string() +
