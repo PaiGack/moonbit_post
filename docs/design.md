@@ -24,6 +24,7 @@
 | **其余全部自己写** | Collection 解析、变量插值、HTTP 客户端、runner、断言、响应格式化、状态机、测试 | 不引 `moonpostman`、`moonfetch`、`curl` 绑定 |
 | **TUI 底座用 `moonbit-community/tty`** | 与 `moonbit_dive/tui` 同款依赖，直接复用它的 `Tty` / 事件 / 鼠标 / 命令序列 | 除 `moonbit-community/tty` 与 `moonbitlang/async` 外不加其它第三方模块；不引 `moonfetch` / `moonpostman` |
 | **YAML 用 `moonbit-community/yaml`** | OpenAPI 文档里的 `.yaml` 占绝大多数；这个库只当「YAML → Json」的前置步骤用 | 依赖表新增第三行 `moonbit-community/yaml@0.0.10`（MIT）；**只吃它的事件流**，不走 `Yaml::to_json`（详见 [import.md](import.md)） |
+| **pty 单测用 `moonbit-community/pty`** | `moon test` 的进程没有控制终端，界面验收必须把 app 跑在一个真伪终端里；自写 `fork` + `/dev/ptmx` 的 C stub 不划算，也只在 Unix 成立 | 依赖表第四行 `moonbit-community/pty@0.5.0`（Apache-2.0），**只加到 `tests/`**，产品代码不引；native 走 `/dev/ptmx`，Windows 走 ConPTY |
 
 `moonbit-community/tty` 是必须的：`moonbit_dive/tui` 的按键解码、鼠标、命令序列都长在它上面，
 换成 core 的 `async/tty` 反而要把这些重写一遍、并且会丢掉鼠标支持。所以**直接用它**。
@@ -368,7 +369,8 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
   生成脚本一并沿用，不算第三方依赖。
 - 不引的第三方库：`rabbita_tui`、`mizchi/tui`、`moonfetch`、`moonpostman`。
   本方案 `moon.mod` 的依赖是 `moonbit-community/tty` + `moonbitlang/async` +
-  `moonbit-community/yaml@0.0.10`（MIT，只用于「YAML → Json」这一步）三行，版本全部钉死。
+  `moonbit-community/yaml@0.0.10`（MIT，只用于「YAML → Json」这一步）+
+  `moonbit-community/pty@0.5.0`（Apache-2.0，只用于 pty 界面单测）四行，版本全部钉死。
 
 ## 七、风险
 

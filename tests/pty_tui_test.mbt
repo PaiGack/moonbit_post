@@ -4,85 +4,22 @@
 /// - 加载 collection → 选一条 → 按 Enter → 响应显示出来
 /// - `q` 退出后终端干净（alt screen 退出幂等）
 ///
-/// 伪终端由 `tests/pty_stub.c` 提供（open /dev/ptmx + fork + TIOCSCTTY），
-/// 被测程序是 `moon build cmd/main` 产出的可执行文件。
+/// 伪终端由 mooncakes 上的 `moonbit-community/pty` 提供（native 走 `/dev/ptmx` +
+/// fork，Windows 走 ConPTY），被测程序是 `moon build cmd/main` 产出的可执行文件。
 
 ///|
-/// FFI：`mbt_pty_*` 在 `tests/pty_stub.c` 里。`PtyHandle` 是 C 指针，
-/// 必须用 `#external` 声明成不透明类型，不能当 MoonBit struct 传。
-#external
-priv type PtyHandle
-
-///|
-#borrow(path, arg)
-extern "C" fn mbt_pty_spawn(
-  path : Bytes,
-  arg : Bytes,
-  rows : Int32,
-  cols : Int32,
-) -> PtyHandle = "mbt_pty_spawn"
-
-///|
-#borrow(handle)
-extern "C" fn mbt_pty_take_input(handle : PtyHandle) -> Int32 = "mbt_pty_take_input"
-
-///|
-#borrow(handle)
-extern "C" fn mbt_pty_take_output(handle : PtyHandle) -> Int32 = "mbt_pty_take_output"
-
-///|
-#borrow(handle)
-extern "C" fn mbt_pty_error(handle : PtyHandle) -> Int32 = "mbt_pty_error"
-
-///|
-#owned(handle)
-extern "C" fn mbt_pty_close(handle : PtyHandle) -> Unit = "mbt_pty_close"
-
-///|
-priv struct Pty {
-  input : @raw_fd.RawFdStream
-  output : @raw_fd.RawFdStream
-  handle : PtyHandle
-  mut closed : Bool
-}
-
-///|
-async fn spawn_pty(path : String, arg : String) -> Pty {
-  let handle = mbt_pty_spawn(@utf8.encode(path), @utf8.encode(arg), 40, 120)
-  let error = mbt_pty_error(handle)
-  if error != 0 {
-    mbt_pty_close(handle)
-    fail("pty spawn failed: errno \{error}")
-  }
-  let input = @raw_fd.RawFdStream(mbt_pty_take_input(handle))
-  let output = @raw_fd.RawFdStream(mbt_pty_take_output(handle))
-  { input, output, handle, closed: false, }
-}
-
-///|
-fn Pty::close(self : Pty) -> Unit {
-  if self.closed {
-    return
-  }
-  self.closed = true
-  self.input.close()
-  self.output.close()
-  mbt_pty_close(self.handle)
-}
-
-///|
-async fn Pty::write(self : Pty, text : String) -> Unit {
-  self.input.write(text) catch {
+async fn pty_write(pty : @pty.Pty, text : String) -> Unit {
+  pty.write(text) catch {
     _ => ()
   }
 }
 
 ///|
 /// 读输出直到出现 `expected`（3 秒超时）；返回读到的全部文本。
-async fn Pty::read_until(self : Pty, expected : String) -> String {
+async fn pty_read_until(pty : @pty.Pty, expected : String) -> String {
   let buf = StringBuilder()
   for ;; {
-    let next = @async.with_timeout_opt(3000, () => self.output.read_some()) catch {
+    let next = @async.with_timeout_opt(3000, () => pty.read_some()) catch {
       _ => break
     }
     match next {
@@ -100,10 +37,10 @@ async fn Pty::read_until(self : Pty, expected : String) -> String {
 
 ///|
 /// 读空输出（300ms 内没有新字节就停）。
-async fn Pty::drain(self : Pty) -> String {
+async fn pty_drain(pty : @pty.Pty) -> String {
   let buf = StringBuilder()
   for ;; {
-    let next = @async.with_timeout_opt(300, () => self.output.read_some()) catch {
+    let next = @async.with_timeout_opt(300, () => pty.read_some()) catch {
       _ => break
     }
     match next {
@@ -179,39 +116,39 @@ async test "pty: enter sends the request and the response shows up" {
   defer server.close()
   let port = server.addr.port()
   let collection = write_temp_collection(port)
-  let pty = spawn_pty(app, collection)
-  defer pty.close()
   @async.with_timeout(20000, () => {
-    @async.with_task_group(group => {
-      group.spawn_bg(no_wait=true, () => {
-        let (conn, _addr) = server.accept() catch { _ => return }
-        defer conn.close()
-        let request = read_http_request(conn)
-        let body = "{\"token\":\"abc123\"}"
-        let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-          body.length().to_string() +
-          "\r\nConnection: close\r\n\r\n" +
-          body
-        conn.write(response) catch {
-          _ => ()
+    @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          let (conn, _addr) = server.accept() catch { _ => return }
+          defer conn.close()
+          let request = read_http_request(conn)
+          let body = "{\"token\":\"abc123\"}"
+          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+            body.length().to_string() +
+            "\r\nConnection: close\r\n\r\n" +
+            body
+          conn.write(response) catch {
+            _ => ()
+          }
+          let _ = request
+        })
+        // 首帧：请求树画出来
+        let first = pty_read_until(pty, "health")
+        if !first.contains("health") {
+          fail("first frame not drawn: \{first}")
         }
-        let _ = request
+        // 光标挪到 health（第 3 行，唯一能直接连到环回端口的请求）再 Enter
+        pty_write(pty, "\u{1b}[B\u{1b}[B")
+        pty_write(pty, "\r")
+        let after = pty_read_until(pty, "abc123")
+        if !after.contains("abc123") {
+          fail("response body not drawn: \{after}")
+        }
+        if !after.contains("200 OK") {
+          fail("response status not drawn: \{after}")
+        }
       })
-      // 首帧：请求树画出来
-      let first = pty.read_until("health")
-      if !first.contains("health") {
-        fail("first frame not drawn: \{first}")
-      }
-      // 光标挪到 health（第 3 行，唯一能直接连到环回端口的请求）再 Enter
-      pty.write("\u{1b}[B\u{1b}[B")
-      pty.write("\r")
-      let after = pty.read_until("abc123")
-      if !after.contains("abc123") {
-        fail("response body not drawn: \{after}")
-      }
-      if !after.contains("200 OK") {
-        fail("response status not drawn: \{after}")
-      }
     })
   })
 }
@@ -223,52 +160,53 @@ async test "pty: q quits and restores the terminal" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
   let collection = write_temp_collection(server.addr.port())
-  let pty = spawn_pty(app, collection)
-  defer pty.close()
   @async.with_timeout(20000, () => {
-    let first = pty.read_until("health")
-    if !first.contains("health") {
-      fail("first frame not drawn: \{first}")
-    }
-    // 进 alt screen、开鼠标跟踪
-    if !first.contains("\u{1b}[?1049h") {
-      fail("did not enter the alternate screen: \{first}")
-    }
-    pty.write("q")
-    let rest = pty.drain()
-    // 退出序列：复位样式 → 显示光标 → 离开 alternate screen
-    if !rest.contains("\u{1b}[?1049l") {
-      fail("did not leave the alternate screen: \{rest}")
-    }
-    if !rest.contains("\u{1b}[?25h") {
-      fail("cursor was not restored: \{rest}")
-    }
-    if !rest.contains("\u{1b}[0m") {
-      fail("style was not reset: \{rest}")
-    }
-    // 关鼠标排在离开 alt screen 之前
-    let off = rest.find("\u{1b}[?1002l")
-    let leave = rest.find("\u{1b}[?1049l")
-    if off is Some(off) && leave is Some(leave) {
-      if off > leave {
-        fail("mouse tracking was disabled after leaving the alt screen")
+    @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
+      let first = pty_read_until(pty, "health")
+      if !first.contains("health") {
+        fail("first frame not drawn: \{first}")
       }
-    }
+      // 进 alt screen、开鼠标跟踪
+      if !first.contains("\u{1b}[?1049h") {
+        fail("did not enter the alternate screen: \{first}")
+      }
+      pty_write(pty, "q")
+      let rest = pty_drain(pty)
+      // 退出序列：复位样式 → 显示光标 → 离开 alternate screen
+      if !rest.contains("\u{1b}[?1049l") {
+        fail("did not leave the alternate screen: \{rest}")
+      }
+      if !rest.contains("\u{1b}[?25h") {
+        fail("cursor was not restored: \{rest}")
+      }
+      if !rest.contains("\u{1b}[0m") {
+        fail("style was not reset: \{rest}")
+      }
+      // 关鼠标排在离开 alt screen 之前
+      let off = rest.find("\u{1b}[?1002l")
+      let leave = rest.find("\u{1b}[?1049l")
+      if off is Some(off) && leave is Some(leave) {
+        if off > leave {
+          fail("mouse tracking was disabled after leaving the alt screen")
+        }
+      }
+    })
   })
 }
 
 ///|
-/// 起一个跑在 pty 上的 app（collection 指向本地环回），返回 pty。
-async fn start_app(port : Int32) -> Pty {
+/// 起一个跑在 pty 上的 app（collection 指向本地环回），等首帧画出 `health`
+/// 后把 `@pty.Pty` 交给 `body`；`body` 返回后 pty 连同子进程一起收掉。
+async fn with_app(port : Int32, body : async (@pty.Pty) -> Unit) -> Unit {
   let app = build_app()
   let collection = write_temp_collection(port)
-  let pty = spawn_pty(app, collection)
-  let first = pty.read_until("health")
-  if !first.contains("health") {
-    pty.close()
-    fail("first frame not drawn: \{first}")
-  }
-  pty
+  @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
+    let first = pty_read_until(pty, "health")
+    if !first.contains("health") {
+      fail("first frame not drawn: \{first}")
+    }
+    body(pty)
+  })
 }
 
 ///|
@@ -287,46 +225,46 @@ async test "pty: esc sequences and mouse events drive the list" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
   let hits : Ref[Int32] = Ref(0)
-  let pty = start_app(server.addr.port())
-  defer pty.close()
   @async.with_timeout(20000, () => {
-    @async.with_task_group(group => {
-      group.spawn_bg(no_wait=true, () => {
-        for ;; {
-          let (conn, _addr) = server.accept() catch { _ => break }
-          ignore(read_http_request(conn))
-          let n = hits.val + 1
-          hits.val = n
-          let body = "hit" + n.to_string()
-          let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
-            body.length().to_string() +
-            "\r\nConnection: close\r\n\r\n" +
-            body
-          conn.write(response) catch {
-            _ => ()
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          for ;; {
+            let (conn, _addr) = server.accept() catch { _ => break }
+            ignore(read_http_request(conn))
+            let n = hits.val + 1
+            hits.val = n
+            let body = "hit" + n.to_string()
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            conn.close()
           }
-          conn.close()
+        })
+        // 方向键下 ×2：光标从 auth 落到 health
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\r")
+        let first = pty_read_until(pty, "hit1")
+        if !first.contains("hit1") {
+          fail("arrow keys + enter did not send the request: \{first}")
+        }
+        // 右键点 auth 文件夹那一行（终端 1 起：col 2, row 3）→ 折叠
+        pty_write(pty, "\u{1b}[<2;2;3M")
+        // 折叠后列表是 auth / health 两行：左键点第 2 行（row 4）落光标，再 Enter
+        pty_write(pty, "\u{1b}[<0;2;4M")
+        pty_write(pty, "\r")
+        let second = pty_read_until(pty, "hit2")
+        if !second.contains("hit2") {
+          fail(
+            "mouse fold + click + enter did not send the second request: \{second}",
+          )
         }
       })
-      // 方向键下 ×2：光标从 auth 落到 health
-      pty.write("\u{1b}[B")
-      pty.write("\u{1b}[B")
-      pty.write("\r")
-      let first = pty.read_until("hit1")
-      if !first.contains("hit1") {
-        fail("arrow keys + enter did not send the request: \{first}")
-      }
-      // 右键点 auth 文件夹那一行（终端 1 起：col 2, row 3）→ 折叠
-      pty.write("\u{1b}[<2;2;3M")
-      // 折叠后列表是 auth / health 两行：左键点第 2 行（row 4）落光标，再 Enter
-      pty.write("\u{1b}[<0;2;4M")
-      pty.write("\r")
-      let second = pty.read_until("hit2")
-      if !second.contains("hit2") {
-        fail(
-          "mouse fold + click + enter did not send the second request: \{second}",
-        )
-      }
     })
   })
 }
@@ -346,55 +284,55 @@ async test "pty: esc sequences and mouse events drive the list" {
 async test "pty: mouse clicks move the detail cursor and fold JSON" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
-  let pty = start_app(server.addr.port())
-  defer pty.close()
   @async.with_timeout(20000, () => {
-    @async.with_task_group(group => {
-      group.spawn_bg(no_wait=true, () => {
-        for ;; {
-          let (conn, _addr) = server.accept() catch { _ => break }
-          ignore(read_http_request(conn))
-          let body = "{\"alpha\":{\"beta\":1}}"
-          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-            body.length().to_string() +
-            "\r\nConnection: close\r\n\r\n" +
-            body
-          conn.write(response) catch {
-            _ => ()
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          for ;; {
+            let (conn, _addr) = server.accept() catch { _ => break }
+            ignore(read_http_request(conn))
+            let body = "{\"alpha\":{\"beta\":1}}"
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            conn.close()
           }
-          conn.close()
+        })
+        // 方向键下 ×2 落到 health，Enter 发出去，JSON 响应画出来
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\r")
+        let drawn = pty_read_until(pty, "\"alpha\"")
+        if !drawn.contains("\"alpha\"") {
+          fail("JSON response was not drawn: \{drawn}")
+        }
+        // 左键点详情第 12 行（`"alpha": {` 那行）→ 详情光标落过去。
+        // 详情光标行的 `> ` 带加粗样式（列表的 `>` 没有），用带样式的序列认出它，
+        // 免得撞上第一帧里列表行的 `>`。
+        let _ = pty_drain(pty)
+        pty_write(pty, "\u{1b}[<0;63;12M")
+        let clicked = pty_read_until(pty, "\u{1b}[1m> ")
+        if !clicked.contains("\u{1b}[1m> ") {
+          fail("left click did not move the detail cursor: \{clicked}")
+        }
+
+        // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
+        pty_write(pty, "\u{1b}[<2;63;11M")
+        let folded = pty_read_until(pty, "...")
+        if !folded.contains("+") || !folded.contains("...") {
+          fail("right click did not fold the JSON node: \{folded}")
+        }
+        // 再右键一次 → 展开回来
+        pty_write(pty, "\u{1b}[<2;63;11M")
+        let unfolded = pty_read_until(pty, "\"beta\"")
+        if !unfolded.contains("\"beta\"") {
+          fail("right click again did not unfold the JSON node: \{unfolded}")
         }
       })
-      // 方向键下 ×2 落到 health，Enter 发出去，JSON 响应画出来
-      pty.write("\u{1b}[B")
-      pty.write("\u{1b}[B")
-      pty.write("\r")
-      let drawn = pty.read_until("\"alpha\"")
-      if !drawn.contains("\"alpha\"") {
-        fail("JSON response was not drawn: \{drawn}")
-      }
-      // 左键点详情第 12 行（`"alpha": {` 那行）→ 详情光标落过去。
-      // 详情光标行的 `> ` 带加粗样式（列表的 `>` 没有），用带样式的序列认出它，
-      // 免得撞上第一帧里列表行的 `>`。
-      let _ = pty.drain()
-      pty.write("\u{1b}[<0;63;12M")
-      let clicked = pty.read_until("\u{1b}[1m> ")
-      if !clicked.contains("\u{1b}[1m> ") {
-        fail("left click did not move the detail cursor: \{clicked}")
-      }
-
-      // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
-      pty.write("\u{1b}[<2;63;11M")
-      let folded = pty.read_until("...")
-      if !folded.contains("+") || !folded.contains("...") {
-        fail("right click did not fold the JSON node: \{folded}")
-      }
-      // 再右键一次 → 展开回来
-      pty.write("\u{1b}[<2;63;11M")
-      let unfolded = pty.read_until("\"beta\"")
-      if !unfolded.contains("\"beta\"") {
-        fail("right click again did not unfold the JSON node: \{unfolded}")
-      }
     })
   })
 }
@@ -404,14 +342,14 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
 async test "pty: bare esc quits the app" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
-  let pty = start_app(server.addr.port())
-  defer pty.close()
   @async.with_timeout(20000, () => {
-    pty.write("\u{1b}")
-    let rest = pty.drain()
-    if !rest.contains("\u{1b}[?1049l") {
-      fail("esc did not quit the app: \{rest}")
-    }
+    with_app(server.addr.port(), pty => {
+      pty_write(pty, "\u{1b}")
+      let rest = pty_drain(pty)
+      if !rest.contains("\u{1b}[?1049l") {
+        fail("esc did not quit the app: \{rest}")
+      }
+    })
   })
 }
 
@@ -427,73 +365,73 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
   let paths : Array[String] = []
-  let pty = start_app(server.addr.port())
-  defer pty.close()
   @async.with_timeout(25000, () => {
-    @async.with_task_group(group => {
-      group.spawn_bg(no_wait=true, () => {
-        for ;; {
-          let (conn, _addr) = server.accept() catch { _ => break }
-          let request = read_http_request(conn)
-          paths.push(first_line_of(request))
-          let body = "hello"
-          let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
-            body.length().to_string() +
-            "\r\nConnection: close\r\n\r\n" +
-            body
-          conn.write(response) catch {
-            _ => ()
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          for ;; {
+            let (conn, _addr) = server.accept() catch { _ => break }
+            let request = read_http_request(conn)
+            paths.push(first_line_of(request))
+            let body = "hello"
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            conn.close()
           }
-          conn.close()
+        })
+        // `?` 帮助浮层
+        pty_write(pty, "?")
+        let help = pty_read_until(pty, "ctrl+space")
+        if !help.contains("ctrl+space") {
+          fail("help overlay was not drawn: \{help}")
         }
+        pty_write(pty, "?")
+        // `/` 过滤到 health，Enter 收起输入框，再 Enter 发出去
+        pty_write(pty, "/")
+        pty_write(pty, "health")
+        pty_write(pty, "\r")
+        pty_write(pty, "\r")
+        let filtered = pty_read_until(pty, "hello")
+        if !filtered.contains("hello") {
+          fail("filter + enter did not send the health request: \{filtered}")
+        }
+        // `s` 切到 headers 视图：body 视图里没有 `Content-Length` 这一行
+        // （增量重绘只吐变了的格子，别比对整句 `[view: headers]`）
+        pty_write(pty, "s")
+        let switched = pty_read_until(pty, "Content-Length")
+        if !switched.contains("Content-Length") {
+          fail("s did not switch the response view: \{switched}")
+        }
+        // `e` 打开编辑器，把 url 改成 /edited 再 Ctrl+S
+        pty_write(pty, "e")
+        let editor = pty_read_until(pty, "edit request")
+        if !editor.contains("edit request") {
+          fail("e did not open the editor: \{editor}")
+        }
+        // 光标默认在 url 字段末尾：退格删掉 `/health` 再敲 `/edited`
+        for i = 0; i < 7; i = i + 1 {
+          pty_write(pty, "\u{7f}")
+        }
+        pty_write(pty, "/edited")
+        pty_write(pty, "\u{13}")
+        let saved = pty_read_until(pty, "/edited")
+        if !saved.contains("/edited") {
+          fail("ctrl+s did not save the draft: \{saved}")
+        }
+        // `ss` 转一圈回到 body 视图（此时还在 headers 视图上）
+        pty_write(pty, "ss")
+        pty_write(pty, "\r")
+        let sent = pty_read_until(pty, "hello")
+        if !sent.contains("hello") {
+          fail("enter after edit did not send: \{sent}")
+        }
+        let _ = pty_drain(pty)
       })
-      // `?` 帮助浮层
-      pty.write("?")
-      let help = pty.read_until("ctrl+space")
-      if !help.contains("ctrl+space") {
-        fail("help overlay was not drawn: \{help}")
-      }
-      pty.write("?")
-      // `/` 过滤到 health，Enter 收起输入框，再 Enter 发出去
-      pty.write("/")
-      pty.write("health")
-      pty.write("\r")
-      pty.write("\r")
-      let filtered = pty.read_until("hello")
-      if !filtered.contains("hello") {
-        fail("filter + enter did not send the health request: \{filtered}")
-      }
-      // `s` 切到 headers 视图：body 视图里没有 `Content-Length` 这一行
-      // （增量重绘只吐变了的格子，别比对整句 `[view: headers]`）
-      pty.write("s")
-      let switched = pty.read_until("Content-Length")
-      if !switched.contains("Content-Length") {
-        fail("s did not switch the response view: \{switched}")
-      }
-      // `e` 打开编辑器，把 url 改成 /edited 再 Ctrl+S
-      pty.write("e")
-      let editor = pty.read_until("edit request")
-      if !editor.contains("edit request") {
-        fail("e did not open the editor: \{editor}")
-      }
-      // 光标默认在 url 字段末尾：退格删掉 `/health` 再敲 `/edited`
-      for i = 0; i < 7; i = i + 1 {
-        pty.write("\u{7f}")
-      }
-      pty.write("/edited")
-      pty.write("\u{13}")
-      let saved = pty.read_until("/edited")
-      if !saved.contains("/edited") {
-        fail("ctrl+s did not save the draft: \{saved}")
-      }
-      // `ss` 转一圈回到 body 视图（此时还在 headers 视图上）
-      pty.write("ss")
-      pty.write("\r")
-      let sent = pty.read_until("hello")
-      if !sent.contains("hello") {
-        fail("enter after edit did not send: \{sent}")
-      }
-      let _ = pty.drain()
     })
   })
   // 服务端收到两条请求：过滤后发的 GET /health，以及编辑后发的 GET /edited
