@@ -443,8 +443,7 @@ fn draw_editor(
   frame : Frame,
   editor : EditorState,
 ) -> Unit {
-  let height_total = layout.body_bottom - layout.body_top + 1
-  if height_total < 4 || layout.cols < 20 {
+  if !popup_fits(layout) {
     return
   }
   let rect : Rect = {

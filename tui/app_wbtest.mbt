@@ -128,3 +128,68 @@ async test "window size fallback is 80x24" {
   assert_eq(size.cols, 80)
   assert_eq(size.rows, 24)
 }
+
+///|
+/// 测试用的空后端（白盒用例里模拟「有工作区」的会话）。
+async fn wb_backend(_effect : Effect) -> EffectOutcome {
+  @async.sleep(0)
+  EffectOutcome::done()
+}
+
+///|
+/// 终端太小（画不出一块模态浮层）时，模态键不进模态态、只在状态行说一句。
+///
+/// 回归：小窗口里按 `i` / `a` 画面一动不动，之后所有键都被文本态吃掉。
+async test "modal keys refuse when the terminal is too small" {
+  let request = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://127.0.0.1:1/one"),
+  )
+  let collection = @collection.Collection::new(
+    "ws demo",
+    [@collection.Item::new("one", Some(request)).with_id("req-1")],
+    [],
+    Json::object(Map([])),
+  )
+  for
+    action in [
+      Action::NewRequest,
+      Action::ImportFile,
+      Action::EditEnv,
+      Action::Edit,
+      Action::DeleteRequest,
+    ] {
+    let state = AppState::new(
+      collection,
+      start=StartConfig::new(),
+      backend=Some(wb_backend),
+    )
+    // 10x4：主体只有 2 行，浮层画不出来
+    state.last_layout = Some(Layout::compute(10, 4))
+    assert_false(popup_fits(state.last_layout.unwrap()))
+    ignore(apply_action(action, state))
+    assert_true(state.editor is None)
+    assert_true(state.importer is None)
+    assert_true(state.env_editor is None)
+    assert_true(state.confirm_delete is None)
+    assert_true(state.status.unwrap().contains("terminal too small"))
+    assert_true(state.status_error)
+  }
+}
+
+///|
+/// 窗口够大时同样的键照常进模态态（拒绝只跟尺寸有关，不是把键废了）。
+async test "modal keys still open when the terminal is big enough" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(wb_backend),
+  )
+  state.last_layout = Some(Layout::compute(80, 24))
+  assert_true(popup_fits(state.last_layout.unwrap()))
+  ignore(apply_action(Action::ImportFile, state))
+  assert_true(state.importer is Some(_))
+  ignore(apply_action(Action::ToggleHelp, state))
+  ignore(apply_action(Action::NewRequest, state))
+  assert_true(state.editor is Some(_))
+}

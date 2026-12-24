@@ -682,3 +682,76 @@ async test "ws: i 导入文件进工作区" {
     fail("expected 1 import snapshot, got \{imports.length()}")
   }
 }
+
+///|
+/// 回归：「按 i 没反应」。两种真会「没反应」的路：
+///
+/// 1. `?` 看过帮助之后按 `i` 被浮层静默吃掉（浮层关不掉、选择器也不开）
+/// 2. 终端太小（画不出模态浮层）时进去了模态态：画面一动不动，键还被吃掉
+async test "ws: 帮助浮层之后、窄窗口里按 i 都有反应" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  @fs.write_file(
+    "\{root}/api.json",
+    "{\n" +
+    "  \"info\": { \"name\": \"imported api\" },\n" +
+    "  \"item\": [\n" +
+    "    { \"name\": \"ping\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/ping\" } } }\n" +
+    "  ]\n" +
+    "}\n",
+  )
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        ignore(ws_read_until(pty, "uptop"))
+        ignore(ws_drain(pty))
+        // 1. 开帮助再按 `i`：浮层关掉、选择器开出来
+        ws_send(pty, "?")
+        let help = ws_read_plain(pty, "ctrl+space")
+        if !help.contains("ctrl+space") {
+          fail("help overlay was not drawn: \{help}")
+        }
+        ws_send(pty, "i")
+        let picker = ws_read_plain(pty, "path: ")
+        if !picker.contains("path: ") {
+          fail("i after help was swallowed: \{picker}")
+        }
+        ws_send(pty, "\u{1b}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=5,
+      cols=80,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        ignore(ws_read_until(pty, "uptop"))
+        ignore(ws_drain(pty))
+        // 2. 5 行窗口画不出浮层：不进模态态，只在状态行说一句
+        ws_send(pty, "i")
+        let refused = ws_read_plain(pty, "terminal too small")
+        if !refused.contains("terminal too small") {
+          fail("i in a tiny terminal said nothing: \{refused}")
+        }
+        // 而且键没被吃掉：`q` 仍然能退出
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+}

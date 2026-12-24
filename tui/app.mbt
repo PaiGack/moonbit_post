@@ -255,6 +255,10 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
 /// 打开请求编辑器（`e`）：喂**未插值**的原文（url 里的 `{{var}}` 留着），
 /// 这样工作区原生请求存回去时不会把插值结果写进文件。
 pub fn AppState::open_editor(self : AppState) -> Unit {
+  if !self.modal_fits() {
+    self.refuse_small_terminal("edit")
+    return
+  }
   guard self.details is Some(details) else { return }
   guard details.request is Some(_) else { return }
   guard raw_request_of(self.collection, details.path) is Some(request) else {
@@ -358,10 +362,36 @@ fn AppState::refuse_no_workspace(self : AppState, what : String) -> Unit {
 }
 
 ///|
+/// 终端放不放得下模态浮层（编辑器 / 选择器 / env / 删除确认）。
+///
+/// 放不下还进模态态就是「进去了看不见、键还被吃掉」——整屏不动像死了。
+/// 所以这些键在进模态态之前先问一句，放不下就在状态行说要开大窗口。
+/// 还没画过一帧（`last_layout` 空）时按放得下算。
+fn AppState::modal_fits(self : AppState) -> Bool {
+  match self.last_layout {
+    Some(layout) => popup_fits(layout)
+    None => true
+  }
+}
+
+///|
+/// 浮层放不下时的唯一出口：一行红字，不进模态态。
+fn AppState::refuse_small_terminal(self : AppState, what : String) -> Unit {
+  self.set_status(
+    "\{what}: terminal too small for a dialog (need 20 cols x 4 rows)",
+    error=true,
+  )
+}
+
+///|
 /// `a` 新建请求：开一个空编辑器（方法 GET、url 留 `http://`，光标在 name）。
 pub fn AppState::open_new_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
     self.refuse_no_workspace("new request")
+    return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("new request")
     return
   }
   self.editor = Some(EditorState::blank())
@@ -378,7 +408,13 @@ pub fn AppState::request_delete(self : AppState) -> Unit {
   match self.details {
     Some(details) =>
       match details.id {
-        Some(id) => self.confirm_delete = Some(id)
+        Some(id) => {
+          if !self.modal_fits() {
+            self.refuse_small_terminal("delete")
+            return
+          }
+          self.confirm_delete = Some(id)
+        }
         None =>
           self.set_status(
             "delete: only workspace requests can be deleted (press a to make one)",
@@ -410,6 +446,10 @@ pub fn AppState::open_importer(self : AppState) -> Unit {
     self.refuse_no_workspace("import")
     return
   }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("import")
+    return
+  }
   self.importer = Some(ImportState::new())
   self.pending_effect = Some(Effect::ListFiles)
 }
@@ -434,6 +474,10 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
 pub fn AppState::open_env_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
     self.refuse_no_workspace("env")
+    return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("env")
     return
   }
   self.env_editor = Some(
