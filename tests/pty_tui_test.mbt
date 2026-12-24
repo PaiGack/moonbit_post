@@ -78,8 +78,8 @@ async fn build_app() -> String {
 }
 
 ///|
-/// `mpost <file>` 顺手写工作区缓存（#39）：pty 用例把工作区挪到 `_build/` 下的
-/// 独立目录，别往仓库里写 `.mpost/`。
+/// `mpost <file>` 一次性入口不开工作区：pty 用例仍把 `$MPOST_WORKSPACE` 指到
+/// `_build/` 下的独立目录，双保险别往仓库里写 `.mpost/`。
 fn ws_env(port : Int32) -> Map[String, String] {
   let cwd = @env.current_dir().unwrap_or(".")
   { "MPOST_WORKSPACE": "\{cwd}/_build/pty_ws_\{port}" }
@@ -406,11 +406,11 @@ async test "pty: bare esc quits the app" {
 }
 
 ///|
-/// P3 验收：pty 里跑 —— `?` 帮助浮层、`s` 切响应视图、`e` 编辑请求、`/` 过滤。
+/// P3 验收：pty 里跑 —— `?` 帮助浮层、`r` 切响应视图、`e` 编辑请求、`/` 过滤。
 ///
 /// 用**语义副作用**钉住（增量重绘只吐变了的格子，没法比对整屏文本）：
 /// - `?` 打开帮助（画面上出现 `keys` 面板）
-/// - `s` 切到 headers 视图（出现 `Content-Type` 那行）
+/// - `r` 切到 headers 视图（出现 `Content-Type` 那行）
 /// - `/health` 过滤后 `Enter` → 只发 health 那条 GET
 /// - `e` + `Ctrl+S` 改过 url 再发 → 服务端收到的是改过的路径
 async test "pty: p3 keys drive help, view switch, filter and edit" {
@@ -452,12 +452,12 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         if !filtered.contains("hello") {
           fail("filter + enter did not send the health request: \{filtered}")
         }
-        // `s` 切到 headers 视图：body 视图里没有 `Content-Length` 这一行
+        // `r` 切到 headers 视图：body 视图里没有 `Content-Length` 这一行
         // （增量重绘只吐变了的格子，别比对整句 `[view: headers]`）
-        pty_write(pty, "s")
+        pty_write(pty, "r")
         let switched = pty_read_until(pty, "Content-Length")
         if !switched.contains("Content-Length") {
-          fail("s did not switch the response view: \{switched}")
+          fail("r did not switch the response view: \{switched}")
         }
         // `e` 打开编辑器，把 url 改成 /edited 再 Ctrl+S
         pty_write(pty, "e")
@@ -475,8 +475,8 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         if !saved.contains("/edited") {
           fail("ctrl+s did not save the draft: \{saved}")
         }
-        // `ss` 转一圈回到 body 视图（此时还在 headers 视图上）
-        pty_write(pty, "ss")
+        // `rr` 转一圈回到 body 视图（此时还在 headers 视图上）
+        pty_write(pty, "rr")
         pty_write(pty, "\r")
         let sent = pty_read_until(pty, "hello")
         if !sent.contains("hello") {

@@ -20,7 +20,7 @@
 | 改 method / URL / header / body 再发 | `e` 打开请求编辑器（method / protocol 是下拉选择），改完 `Ctrl+S` 保存，`Enter` 发送 |
 | 新建 / 删除请求、导入文档 | `a` 新建（`n` 同义）、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
-| 看响应 | 状态码 / header / body / 耗时 / 大小；`s` 切 body / headers / raw，JSON 格式化 + 折叠 |
+| 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
 | 一次性跑完并校验 | `run` 子命令批量执行 + 声明式断言，输出 text / JSON 报告 |
 
@@ -90,13 +90,13 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
     有 `info`+`item` 走 Postman v2.1，都不是就一句话列出支持格式（退出码 2）
   - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
   - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI），
-    顺手把这份源缓存进工作区（`imports/<hash>.json` 快照 + 一请求一文件 + `sources` 引用）
+    只读打开这份文档（不写工作区；要存进工作区在 TUI 里按 `i` 导入）
   - `mpost run [file]` 仍要带文件（无参跑工作区是 #41）
   - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
     断言失败或请求出错退出码 1
 - `tui/`（P3 体验）：
   - `detail_view.mbt`：详情面板的行构造 —— 请求区一行 `[方法] 协议://uri` + `- headers` 两列表 + `- body` + `- response`（状态码 / 耗时 / 大小）；
-    响应视图 `body / headers / raw`（`s` 循环切换）、
+    响应视图 `body / headers / raw`（`r` 循环切换）、
     JSON 格式化 + 树形折叠 + 语法着色（key 青 / string 绿 / number 黄 / bool 洋红）、
     响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
   - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
@@ -106,9 +106,9 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
     与三块模态浮层——导入选择器、env 编辑器、删除确认；`tui` 包依旧不碰磁盘
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
-  - 工作区键位：`n` 新建请求、`d` 删除（二次确认 `y`）、`i` 导入文件、`v` 编辑环境变量
+  - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`i` 导入文件、`v` 编辑环境变量
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
-  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`n`、`d`、`i`、`v`、`s`、`/`、`?`、`q / Ctrl+C / Esc`
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`a`、`d`、`i`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
   - 鼠标点击：左键点请求树行落光标（文件夹行顺带折叠）、左键点详情行落详情光标、
     右键点详情 JSON 节点折叠 / 展开、滚轮移光标、帮助浮层 / 编辑器 / 过滤输入态不穿透；
@@ -151,7 +151,7 @@ moon fmt
 # 无参启动：进当前工作区（没有 `.mpost/` 就在当前目录建一个）
 moon run cmd/main --
 
-# 全屏 TUI，直接打开一份文档（顺手缓存进工作区）
+# 全屏 TUI，只读打开一份文档（不写工作区；要存进去按 `i` 导入）
 moon run cmd/main -- collection/fixtures/postman_collection.json
 
 # 批量跑整个 collection，打印报告（断言失败退出码 1）
@@ -180,10 +180,13 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 | `d` | 删除当前请求（二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI，敲路径或从候选文件里挑） |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |
-| `s` | 切换响应视图（body / headers / raw） |
+| `r` | 切换响应视图（body / headers / raw） |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层 |
 | `q` / `Ctrl+C` / `Esc` | 退出（浮层 / 编辑器 / 过滤态下 `Esc` 只关那一层） |
+
+帮助浮层开着时按别的键是先关浮层、再照常执行那一下（不吞键）；终端小于 20 列 × 4 行时
+模态浮层画不出来，`a` / `e` / `i` / `v` / `d` 只在状态行提示开大窗口。
 
 鼠标（`mouse.mbt` 保留的 SGR 鼠标跟踪，`?` 帮助里也有一行）：
 

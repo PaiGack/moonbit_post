@@ -199,7 +199,7 @@ pub(all) struct EditorState {
   path : String
   /// 原生请求 id；`None` = 非工作区请求（一次性入口导入的），只能存内存草稿
   id : String?
-  /// 新建出来的：保存时新建一条原生请求
+  /// `a` / `n` 新建出来的：保存时新建一条原生请求
   is_new : Bool
   name : TextBuffer
   mut verb : String

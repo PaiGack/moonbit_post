@@ -307,7 +307,7 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       Focus::List =>
         "↑↓ move  enter send  a new  e edit  d delete  i import  v env  / filter  ? keys  q quit"
       Focus::Detail =>
-        "↑↓ scroll  ←→ fold  s view  tab focus  ? keys  q quit"
+        "↑↓ scroll  ←→ fold  r view  tab focus  ? keys  q quit"
     }
   }
   let position = if frame.view.visible.length() == 0 {
@@ -353,7 +353,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
-    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  s view", "request  e edit  ctrl+s save  esc cancel",
+    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "request  e edit  ctrl+s save  esc cancel",
     "edit     tab next  ←→ pick method/protocol  (a = new)", "work     a/n new  d delete  i import  v env (vars)",
     "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
@@ -443,8 +443,7 @@ fn draw_editor(
   frame : Frame,
   editor : EditorState,
 ) -> Unit {
-  let height_total = layout.body_bottom - layout.body_top + 1
-  if height_total < 4 || layout.cols < 20 {
+  if !popup_fits(layout) {
     return
   }
   let rect : Rect = {

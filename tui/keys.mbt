@@ -38,7 +38,7 @@ pub(all) enum Action {
   ToggleHelp
   /// 编辑当前请求（`e`）
   Edit
-  /// 新建请求（`n`）
+  /// 新建请求（`a`）
   NewRequest
   /// 删除当前请求（`d`）
   DeleteRequest
@@ -46,7 +46,7 @@ pub(all) enum Action {
   ImportFile
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
-  /// 切换响应视图 body / headers / raw（`s`）
+  /// 切换响应视图 body / headers / raw（`r`）
   SwitchView
   /// 进入过滤输入（`/`）
   StartFilter
@@ -69,6 +69,9 @@ pub(all) enum Action {
 /// | `Space` | 折叠 / 展开文件夹 |
 /// | `pgup/pgdn g/G` | 翻页 / 到顶到底 |
 /// | `?` | 帮助 |
+/// | `a` | 新建请求 |
+/// | `e` | 编辑当前请求 |
+/// | `r` | 切换响应视图 |
 /// | `q` / `Esc` / `Ctrl+C` | 退出 |
 ///
 /// `Enter` 在请求树上不折叠：它发给当前请求，折叠交给 `Space` / `←→`。
@@ -118,7 +121,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
-    @input.KeyCode::Char('s') => Action::SwitchView
+    @input.KeyCode::Char('r') => Action::SwitchView
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
   }
@@ -145,11 +148,19 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         state.help_visible = false
         return false
       }
-      Action::NextFocus => state.focus = state.focus.next()
-      Action::PrevFocus => state.focus = state.focus.prev()
-      _ => ()
+      Action::NextFocus => {
+        state.focus = state.focus.next()
+        return false
+      }
+      Action::PrevFocus => {
+        state.focus = state.focus.prev()
+        return false
+      }
+      // 其它键：先关浮层，再把这一下照常施加下去。
+      // 早先这里是 `_ => ()` 然后直接 return：`?` 开过帮助之后按 `i` / `a` / `e`
+      // 全被静默吃掉，画面上浮层还开着、什么都没有发生——「按 i 没反应」。
+      _ => state.help_visible = false
     }
-    return false
   }
   match action {
     Action::Quit => return true

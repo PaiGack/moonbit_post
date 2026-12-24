@@ -1,7 +1,8 @@
 ///|
 /// `mpost`（无参）：进工作区那棵请求树；
-/// `mpost <collection.json>`：读一份文件（Postman v2.1 / OpenAPI，JSON 或 YAML），
-/// 顺手把这份源缓存进工作区；两者都落到全屏 TUI 里挑一条请求、按 Enter 发出去。
+/// `mpost <collection.json>`：只读打开一份文件（Postman v2.1 / OpenAPI，JSON 或 YAML），
+/// 不碰工作区（要存进工作区就在 TUI 里按 `i` 导入）。两者都落到全屏 TUI 里
+/// 挑一条请求、按 Enter 发出去。
 ///
 /// 另有批量跑子命令：`mpost run <file> [--json]`，跑完打印报告，断言失败退 1
 /// （见 `cli.mbt`）。
@@ -57,7 +58,7 @@ async fn main {
         (_ws, collection) => (collection, Some(root))
       }
     }
-    // 一次性入口：文件进，工作区缓存顺手写一份
+    // 一次性入口：只读打开这份文件，不写工作区（`i` 导入才落盘）
     [_, path] => {
       let text = @async_fs.read_file(path).text() catch {
         err => {
@@ -73,8 +74,7 @@ async fn main {
           return
         }
       }
-      let root = cache_import(path, text, collection)
-      (collection, root)
+      (collection, None)
     }
     _ => {
       usage()
@@ -96,8 +96,8 @@ async fn main {
 ///|
 /// 进全屏 TUI，返回退出码。拿不到 `/dev/tty` 时不切屏，只打一行提示。
 ///
-/// `workspace_root` 有值就把工作区后端挂上：TUI 里的 `n` / `d` / `i` / `v` 与
-/// `e`+`Ctrl+S` 都真落盘（`n` / `d` 只有工作区原生请求才成立）；没值（一次性
+/// `workspace_root` 有值就把工作区后端挂上：TUI 里的 `a` / `d` / `i` / `v` 与
+/// `e`+`Ctrl+S` 都真落盘（`a` / `d` 只有有工作区的会话才成立）；没值（一次性
 /// 入口连工作区都定位不到）就退化成纯内存，行为与之前一致。
 async fn launch_tui(
   collection : @collection.Collection,

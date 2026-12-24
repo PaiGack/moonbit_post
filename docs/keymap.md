@@ -15,10 +15,21 @@
 | `d` | 删除当前请求（幂等二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI）：敲路径，或 `↑↓` 挑候选后 `Enter` |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
-| `s` | 切换响应视图（body / headers / raw） |
+| `r` | 切换响应视图（body / headers / raw） |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层 |
 | `q` / `Ctrl+C` / `Esc` | 退出（浮层 / 编辑器 / 过滤态下 `Esc` 只关那一层） |
+
+键位按常见软件的字母习惯来：`a` 新增、`e` 编辑、`d` 删除、`i` 导入、`v` 变量，
+保存一律 `Ctrl+S`（编辑器 / env 编辑器里都是）。`s` 不做别的动作，免得和「保存」抢键。
+
+`mpost <file>` 这种一次性入口没有工作区：`a` / `d` / `i` / `v` 都不落盘，只在状态行说一句。
+
+帮助浮层开着时按别的键（`i` / `a` / `e` / `↑↓` …）：先关浮层，这一下照常生效——
+不吞键。只有 `?` 和 `Esc` / `q` 是「只关浮层」的。
+
+终端太小时（小于 20 列 × 4 行）模态浮层画不出来，`a` / `e` / `i` / `v` / `d` 不进模态态，
+只在状态行提示把窗口开大——不会出现「进去了但看不见、画面一动不动」。
 
 ## 请求面板的排版
 
@@ -33,7 +44,7 @@ Authorization  Bearer {{token}}
 - body
 { "user": "a" }
 
-- response   [view: body] (s to switch)
+- response   [view: body] (r to switch)
 200 OK  12ms  5 B
 ```
 
@@ -41,7 +52,7 @@ Authorization  Bearer {{token}}
 - `- headers (n)`：两列表，key 列按最长的键补齐宽度（上限 24 列），值里留着
   `{{var}}` 的标红
 - `- body`：正文；空 body 压成一行 `- body (empty)`
-- `- response`：状态码 + 耗时 + 大小，下面接响应体（`s` 切 body / headers / raw）
+- `- response`：状态码 + 耗时 + 大小，下面接响应体（`r` 切 body / headers / raw）
 
 ## 新建请求的默认值
 

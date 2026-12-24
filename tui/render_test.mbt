@@ -210,7 +210,11 @@ fn rows_text(screen : Screen) -> String {
 ///|
 /// 编辑器浮层里的下拉字段画成 `[ GET v ]` / `[ https v ]`（不是文本输入框）。
 async test "editor overlay paints dropdown widgets" {
-  let state = AppState::new(test_collection(), start=StartConfig::new())
+  let state = AppState::new(
+    test_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
   state.view.move_to(1)
   state.refresh_details_after_action()
   ignore(apply_action(Action::NewRequest, state))

@@ -6,7 +6,7 @@
 /// 全部是纯函数（不碰终端）：`render.mbt` 拿结果画，`keys.mbt` 拿结果做折叠落点。
 
 ///|
-/// 响应视图：`body` / `headers` / `raw` 三档，`s` 循环切换。
+/// 响应视图：`body` / `headers` / `raw` 三档，`r` 循环切换。
 #derive(Eq, Debug)
 pub(all) enum ResponseView {
   Body
@@ -122,7 +122,7 @@ pub fn detail_lines_for(
     DetailLine::new(
       [
         Span::new(section_line("response", 0).text(), style_title),
-        Span::new("   [view: \{opts.view.label()}] (s to switch)", style_dim),
+        Span::new("   [view: \{opts.view.label()}] (r to switch)", style_dim),
       ],
       None,
     ),

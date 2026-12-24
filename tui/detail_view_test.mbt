@@ -95,7 +95,7 @@ async test "collapsing a json node hides its children" {
 }
 
 ///|
-/// `s` 切换响应视图：body → headers → raw → body。
+/// `r` 切换响应视图：body → headers → raw → body。
 async test "s cycles the response view" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1}")),

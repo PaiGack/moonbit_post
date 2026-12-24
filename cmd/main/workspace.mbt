@@ -1,5 +1,5 @@
 ///|
-/// 工作区入口（#39）：`mpost` 无参启动，以及 `mpost <file>` 顺手把导入源写进工作区缓存。
+/// 工作区入口（#39）：`mpost` 无参启动时定位（或新建）工作区。
 ///
 /// 定位规则只有一条，`$MPOST_WORKSPACE` 是唯一旁路（给测试 / CI 用）：
 ///
@@ -11,7 +11,7 @@
 ///
 /// 这里只管「工作区 → 一个能吃进 TUI 的 `Collection`」这一段：
 /// 原生请求一条一行排进请求树，工作区变量照旧走 `VarScope`。
-/// TUI 自己工作区化（根节点 / `n` `d` `i`）是 #40 的事。
+/// 导入落盘只有一条路：TUI 里的 `i`（`mpost <file>` 只读打开，不偷偷写工作区）。
 
 ///|
 /// 工作区定位的旁路环境变量：给了就不再向上找。
@@ -221,31 +221,7 @@ fn warn_skipped_request(id : String, err : @workspace.WorkspaceError) -> Unit {
 }
 
 ///|
-/// `mpost <file>` 的顺手缓存：把一次性导入的源写进工作区，下次无参启动就能看见。
-///
-/// 缓存是**尽力而为**的：工作区建不出来、写不进去都只在 stderr 留一行 warning，
-/// 不改这次 TUI 的退出码（一次性入口的主线是「打开这份文件」）。
-async fn cache_import(
-  source : String,
-  text : String,
-  collection : @collection.Collection,
-) -> String? {
-  let root = match resolve_workspace_root() {
-    Ok(root) => root
-    Err(message) => {
-      eprintln("warning: " + message)
-      return None
-    }
-  }
-  cache_import_at(root, source, text, collection) catch {
-    err => eprintln("warning: " + @workspace.error_text(err))
-  }
-  // 缓存失败也照样把根给出来：TUI 里的 `i` / `v` 还能往上写工作区
-  Some(root)
-}
-
-///|
-/// 落盘：原文快照 `imports/<hash>.json` + 每条请求一个 `requests/<id>.json` +
+/// 导入落盘：原文快照 `imports/<hash>.json` + 每条请求一个 `requests/<id>.json` +
 /// `workspace.json` 的 `sources` 引用。
 ///
 /// 同一个源、同一个 hash 已经在 `sources` 里 → 什么都不写；hash 变了就重导，
