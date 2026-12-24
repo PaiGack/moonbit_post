@@ -61,8 +61,9 @@ TUI 入口和 `mpost run` 子命令都走 `import_text`，所以 `mpost run pets
 外加一堆边界 case，不值得；而 YAML 只是「读成 Json」的前置步骤，接上之后
 `openapi/` 的逻辑一行都不用改。
 
-**依赖边界因此更新为**：`moonbit-community/tty`、`moonbitlang/async`，
-以及**只用于「YAML → Json」的 `moonbit-community/yaml`**。仍然不引
+**依赖边界因此更新为**：`moonbit-community/tty`、`moonbitlang/async`、
+**只用于「YAML → Json」的 `moonbit-community/yaml`**，以及**只给 pty 界面单测用的
+`moonbit-community/pty`**。仍然不引
 `moonfetch` / `moonpostman` / `rabbita_tui` / `mizchi/tui`。版本在 `moon.mod` 里钉死。
 
 ### 不走 `@yaml.Yaml::to_json()`，直接吃事件流

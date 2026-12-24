@@ -1,9 +1,9 @@
 import {
   "PaiGack/post/collection",
+  "moonbit-community/pty",
   "moonbitlang/async",
   "moonbitlang/async/fs",
   "moonbitlang/async/process",
-  "moonbitlang/async/raw_fd",
   "moonbitlang/async/socket",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
@@ -13,7 +13,3 @@ import {
 supported_targets = "+native"
 
 max_concurrent_tests = 1
-
-options(
-  "native-stub": [ "pty_stub.c" ],
-)

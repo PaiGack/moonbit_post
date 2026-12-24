@@ -30,7 +30,8 @@
 已交付：
 
 - `moon.mod`：`PaiGack/post`，Apache-2.0，依赖 `moonbit-community/tty`、
-  `moonbitlang/async` 与 `moonbit-community/yaml`（只用于「YAML → Json」一步），版本钉死
+  `moonbitlang/async`、`moonbit-community/yaml`（只用于「YAML → Json」一步）与
+  `moonbit-community/pty`（只给 pty 界面单测用），版本钉死
 - `collection/` 包：
   - `types.mbt`：Collection / Item / Request / Url / Header / Body / Auth / Variable
   - `parse.mbt`：`core/json` 读 Postman Collection v2.1（`info / item(嵌套) /
