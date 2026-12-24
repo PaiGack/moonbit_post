@@ -172,6 +172,25 @@ pub fn Item::with_id(self : Item, id : String) -> Item {
 }
 
 ///|
+/// 给 item 挂上一个 `listen == "test"` 的脚本（`event[].script.exec`）。
+/// 工作区的原生请求把 `assertions` 存成纯行列表，喂给 runner 前用这个还原成
+/// `collection` 认的形态——`test_script_lines(item.extra)` 才取得到。
+pub fn Item::with_test_script(self : Item, lines : Array[String]) -> Item {
+  if lines.is_empty() {
+    return self
+  }
+  let exec : Array[Json] = lines.map(fn(line) { Json::string(line) })
+  let script : Map[String, Json] = Map([])
+  script.set("exec", Json::array(exec))
+  let event : Map[String, Json] = Map([])
+  event.set("listen", Json::string("test"))
+  event.set("script", Json::object(script))
+  let extra = self.extra.copy()
+  extra.set("event", Json::array([Json::object(event)]))
+  { ..self, extra, }
+}
+
+///|
 pub fn Item::new_folder(name : String, items : Array[Item]) -> Item {
   { id: None, name, description: None, request: None, items, extra: Map([]), }
 }

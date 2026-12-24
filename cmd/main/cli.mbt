@@ -1,11 +1,17 @@
 ///|
-/// 批量跑的子命令：`moon run cmd/main -- run <collection.json> [--json] [--timeout ms]`。
+/// 批量跑的子命令：`moon run cmd/main -- run [file] [--json] [--timeout ms]`。
+///
+/// - `run`（无参）：跑当前工作区（`.mpost/`）的全部请求，定位规则与无参启动
+///   共用（`$MPOST_WORKSPACE` → 逐级向上找 `.mpost/` → 就地建一个），
+///   变量取 `workspace.json` 里的 collection 级变量，请求的 `assertions`
+///   照常参与断言
+/// - `run <file>`：跑一份 Postman Collection v2.1 / OpenAPI 文档（JSON 或 YAML）
 ///
 /// 三条出口：
 ///
 /// 1. 断言全过 / 没写断言 → 打印报告，退 0
 /// 2. 有断言失败或请求出错 → 打印报告，退 1
-/// 3. 参数不对 / 文件读不了 / JSON 解析失败 → stderr 一句话，退 2
+/// 3. 参数不对 / 文件读不了 / 解析失败 / 工作区定位不了 → stderr 一句话，退 2
 
 ///|
 
@@ -13,14 +19,18 @@
 let exit_run_failed : Int32 = 1
 
 ///|
-/// `--json` / `--timeout <ms>` 解析结果。
+/// `run` 的参数解析结果：位置参数（可无）与 `--json` / `--timeout <ms>`。
 priv struct RunFlags {
+  path : String?
   json : Bool
   timeout_ms : Int32?
 }
 
 ///|
-fn parse_run_flags(args : Array[String]) -> RunFlags? {
+/// 解析 `run` 之后的参数：flag 与位置参数可以任意顺序，位置参数最多一个。
+/// 认不出的 flag、`--timeout` 后面不是正整数、给了两个位置参数都返回 `None`。
+fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
+  let mut path : String? = None
   let mut json = false
   let mut timeout_ms : Int32? = None
   let mut i = 0
@@ -41,43 +51,77 @@ fn parse_run_flags(args : Array[String]) -> RunFlags? {
         i = i + 1
       }
       other => {
-        ignore(other)
-        return None
+        if other.has_prefix("-") || path is Some(_) {
+          return None
+        }
+        path = Some(other)
       }
     }
     i = i + 1
   }
-  Some({ json, timeout_ms, })
+  Some({ path, json, timeout_ms, })
+}
+
+///|
+fn run_usage() -> Unit {
+  eprintln("usage: mpost run [file] [--json] [--timeout ms]")
+}
+
+///|
+/// 一份文档 → `Collection`；读不了 / 解析失败折成一句话错误。
+async fn collection_of_document(
+  path : String,
+) -> Result[@collection.Collection, String] {
+  let text = @async_fs.read_file(path).text() catch {
+    err => return Err("cannot read " + path + ": " + err.to_string())
+  }
+  let collection : @collection.Collection = try import_text(text[:]) catch {
+    err => return Err("cannot parse " + path + ": " + import_error_text(err))
+  } noraise {
+    c => c
+  }
+  Ok(collection)
+}
+
+///|
+/// 当前工作区 → `Collection`。定位规则与无参启动共用（`$MPOST_WORKSPACE` →
+/// 逐级向上找 `.mpost/`），但没有工作区时不新建、只报错（批量跑不落盘）。
+/// 启动对账随 `open_workspace_at` 跑一遍（导入源重导 / 跳缓存 / 缺源兜底），断言从原生请求的
+/// `assertions` 还原成一棵 `Item`（见 `native_item`）。
+async fn collection_of_current_workspace() -> Result[
+  @collection.Collection,
+  String,
+] {
+  let root = match existing_workspace_root() {
+    Ok(root) => root
+    Err(message) => return Err(message)
+  }
+  // `open_workspace_at` 里已经跑过启动对账（`sync_imports`），这里不重复
+  try open_workspace_at(root) catch {
+    err => Err(@workspace.error_text(err))
+  } noraise {
+    (_ws, collection) => Ok(collection)
+  }
 }
 
 ///|
 /// 跑 `run` 子命令；返回退出码。
 async fn run_batch(args : ArrayView[String]) -> Int32 {
-  guard args.length() >= 1 else {
-    eprintln("usage: mpost run <collection.json> [--json] [--timeout ms]")
-    return exit_config_error
-  }
-  let path = args[0]
-  let rest : Array[String] = []
-  for i in 1..<args.length() {
-    rest.push(args[i])
-  }
-  let flags = match parse_run_flags(rest) {
+  let flags = match parse_run_flags(args) {
     Some(f) => f
     None => {
-      eprintln("usage: mpost run <collection.json> [--json] [--timeout ms]")
+      run_usage()
       return exit_config_error
     }
   }
-  let text = @async_fs.read_file(path).text() catch {
-    err => {
-      eprintln("cannot read " + path + ": " + err.to_string())
-      return exit_config_error
-    }
+  let collection = match flags.path {
+    Some(path) => collection_of_document(path)
+    None => collection_of_current_workspace()
   }
-  let collection = import_text(text[:]) catch {
-    err => {
-      eprintln("cannot parse " + path + ": " + import_error_text(err))
+  let collection = match collection {
+    Ok(c) => c
+    Err(message) => {
+      eprintln(message)
       return exit_config_error
     }
   }

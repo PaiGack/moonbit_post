@@ -123,6 +123,7 @@ pub fn Item::new(String, Request?) -> Self
 pub fn Item::new_folder(String, Array[Self]) -> Self
 pub fn Item::to_json(Self) -> @json.Json
 pub fn Item::with_id(Self, String) -> Self
+pub fn Item::with_test_script(Self, Array[String]) -> Self
 
 pub struct Param {
   key : String

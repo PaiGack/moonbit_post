@@ -52,6 +52,14 @@ cmd/main/    只有这里知道「文本进来要先认格式」（import.mbt）
 TUI 入口和 `mpost run` 子命令都走 `import_text`，所以 `mpost run petstore.yaml`
 直接就能批量跑。
 
+导入之后，**导入源进工作区缓存**：在 TUI 里按 `i` 导入（唯一的导入落盘入口）
+会在 `.mpost/` 下留三样东西——`imports/<sha256>.json`（原文快照 + 规范化后的
+collection）、按 collection 重建的 `requests/<id>.json`、`workspace.json` 里
+`sources[]` 的缓存引用（源路径、原文 hash、导入时间、请求 id 列表）。
+之后启动时按 hash 对账：原文没变直接信快照（不重解析）、变了重导、源文件没了
+走快照继续。`mpost <file>` 只读打开，不碰工作区。布局与对账细节见
+[design.md](design.md) §4.7。
+
 ## 二、为什么引 `moonbit-community/yaml`、以及怎么用
 
 原先的约束是「除 `moonbit-community/tty` 与 `moonbitlang/async` 外不引第三方」。
