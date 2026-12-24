@@ -45,6 +45,8 @@ pub async fn save_request(String, NativeRequest) -> Unit raise WorkspaceError
 
 pub async fn save_workspace(String, Workspace) -> Unit raise WorkspaceError
 
+pub fn sha256_hex(BytesView) -> String
+
 pub let version_current : Int32
 
 pub let workspace_dir_name : String
