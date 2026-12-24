@@ -7,9 +7,9 @@ RUN apt-get update && apt-get install -y \
 
 # The MoonBit toolchain.
 RUN curl -fsSL https://cli.moonbitlang.cn/install/unix.sh | bash \
-     && "$HOME/.moon/bin/moon" version
+     && "/root/.moon/bin/moon" version
 
-COPY scripts/mooncakes-ustc.json $HOME/.moon/config.json
+COPY scripts/mooncakes-ustc.json /root/.moon/config.json
 
 # The ClaudeCode && agy && cc-switch
 RUN curl -fsSL https://downloads.claude.ai/claude-code-releases/bootstrap.sh | bash \
