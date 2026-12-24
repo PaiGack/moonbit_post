@@ -24,10 +24,10 @@ async test "readme example" {
 }
 
 ///|
-/// README 里的工作区键位：`n` 新建卡在 `SaveRequest` 上、`d` 要确认、`v` 铺出变量。
+/// README 里的工作区键位：`a` 新建卡在 `SaveRequest` 上、`d` 要确认、`v` 铺出变量。
 async test "readme workspace keys" {
   let state = workspace_state()
-  // `n` 新建请求 → 编辑器 → 填 name / url → Ctrl+S 挂 SaveRequest
+  // `a` 新建请求 → 编辑器 → 填 name / url → Ctrl+S 挂 SaveRequest
   ignore(apply_action(Action::NewRequest, state))
   let editor = state.editor.unwrap()
   name_into(editor, "smoke")

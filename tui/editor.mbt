@@ -128,14 +128,14 @@ pub fn TextBuffer::move_end(self : TextBuffer) -> Unit {
 /// 编辑器状态：五个字段 + 当前字段 + 正在编辑哪条请求（按路径回写）。
 ///
 /// `id` 是工作区原生请求的身份（非空 = 真落盘到 `.mpost/requests/<id>.json`）；
-/// `is_new` 表示这是 `n` 新建的（`id` 为空但保存时要新建一条）。
+/// `is_new` 表示这是 `a` 新建的（`id` 为空但保存时要新建一条）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
   /// 正在编辑的请求的路径（存回草稿时用）
   path : String
   /// 原生请求 id；`None` = 非工作区请求（一次性入口导入的），只能存内存草稿
   id : String?
-  /// `n` 新建出来的：保存时新建一条原生请求
+  /// `a` 新建出来的：保存时新建一条原生请求
   is_new : Bool
   name : TextBuffer
   verb : TextBuffer
@@ -175,7 +175,7 @@ pub fn EditorState::from_prepared(
 }
 
 ///|
-/// `n` 新建请求时的空编辑器：方法 GET、url 留 `http://`、光标落在 name 上。
+/// `a` 新建请求时的空编辑器：方法 GET、url 留 `http://`、光标落在 name 上。
 pub fn EditorState::blank() -> EditorState {
   {
     path: "",

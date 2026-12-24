@@ -1,5 +1,5 @@
 ///|
-/// 工作区编辑（#40）：`n` 新建 / `d` 删除 / `i` 导入 / `v` env 的状态转移。
+/// 工作区编辑（#40）：`a` 新建 / `d` 删除 / `i` 导入 / `v` env 的状态转移。
 ///
 /// 这些都是纯状态机断言：挂 `pending_effect`、切模态态、改视图数据源；
 /// 真落盘在 `tests/workspace_cli_test.mbt` 的 pty 用例里钉。
@@ -11,9 +11,9 @@ fn plain_state() -> AppState {
 }
 
 ///|
-/// `n` 打开空编辑器：光标在 name、方法 GET、url 留 `http://`。
-async test "n opens a blank editor for a new request" {
-  let state = plain_state()
+/// `a` 打开空编辑器：光标在 name、方法 GET、url 留 `http://`。
+async test "a opens a blank editor for a new request" {
+  let state = workspace_state()
   assert_false(apply_action(Action::NewRequest, state))
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
@@ -66,7 +66,7 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
 }
 
 ///|
-/// `n` 新建 + `Ctrl+S`：`SaveRequest` 的 `id` 为空（后端新建一条）。
+/// `a` 新建 + `Ctrl+S`：`SaveRequest` 的 `id` 为空（后端新建一条）。
 async test "new request save queues SaveRequest with no id" {
   let state = workspace_state()
   ignore(apply_action(Action::NewRequest, state))
@@ -102,8 +102,8 @@ async test "d asks for confirmation before deleting" {
   ignore(apply_action(Action::DeleteRequest, state))
   assert_eq(state.confirm_delete, Some("req-1"))
   assert_true(state.pending_effect is None)
-  // 按 `n` 之类的其他键取消
-  ignore(handle_text_mode(key(@input.KeyCode::Char('n')), state))
+  // 按别的键（比如 `a`）取消
+  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
   assert_true(state.confirm_delete is None)
   assert_true(state.pending_effect is None)
   // 再来一次，`y` 确认
@@ -117,9 +117,37 @@ async test "d asks for confirmation before deleting" {
 }
 
 ///|
+/// 没有工作区（`mpost <file>` 一次性入口）时，写盘的键只在状态行说一句、
+/// 不开模态：`a` / `d` / `i` / `v` 都不偷偷留在内存里假装保存过。
+async test "workspace keys refuse to run without a workspace" {
+  for
+    (action, hint) in [
+      (Action::NewRequest, "new request"),
+      (Action::DeleteRequest, "delete"),
+      (Action::ImportFile, "import"),
+      (Action::EditEnv, "env"),
+    ] {
+    let state = plain_state()
+    ignore(apply_action(action, state))
+    assert_true(state.editor is None)
+    assert_true(state.confirm_delete is None)
+    assert_true(state.importer is None)
+    assert_true(state.env_editor is None)
+    assert_true(state.pending_effect is None)
+    assert_true(state.status.unwrap().contains(hint))
+    assert_true(state.status.unwrap().contains("no workspace"))
+    assert_true(state.status_error)
+  }
+}
+
+///|
 /// 有后端但没有 id 的项（导入来源 / 文件夹）不可删：状态行一句话，不挂确认。
 async test "d on a non-workspace row only reports a message" {
-  let state = plain_state()
+  let state = AppState::new(
+    test_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
   state.view.move_to(1)
   state.refresh_details_after_action()
   ignore(apply_action(Action::DeleteRequest, state))
@@ -289,7 +317,7 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("n new request"))
+  assert_true(text.contains("a new request"))
   assert_true(text.contains("i import"))
 }
 
