@@ -22,7 +22,7 @@
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
-| 一次性跑完并校验 | `run` 子命令批量执行 + 声明式断言，输出 text / JSON 报告 |
+| 一次性跑完并校验 | `run` 子命令批量执行（不带文件就跑当前工作区）+ 声明式断言，输出 text / JSON 报告 |
 
 **当前形态**：`mpost` 无参启动就是一个**工作区**（`.mpost/`，向上逐级查找、找不到就地建一个），
 请求可以新建（`a`）、编辑（`e` + `Ctrl+S` 真落盘）、删除（`d`）、导入（`i`）都写进工作区；
@@ -30,7 +30,7 @@
 Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost <file>` 或 `i` 导入），
 导入后按来源分组成文件夹。
 
-## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner + P5 导入源
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner + P5 导入源 + 工作区
 
 已交付：
 
@@ -85,15 +85,25 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `render.mbt` / `app.mbt`：数据源改读 collection；主循环用 `with_task_group`
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
+- `workspace/` 包（工作区，`.mpost/`，见 [design.md](docs/design.md) §4.7）：
+  - `layout.mbt`：目录布局与**向上查找**（从当前目录逐级向上找 `.mpost/`，同 git 语义）
+  - `workspace.mbt` / `io.mbt`：`workspace.json`（版本 1 + 名字 + collection 级变量 + `sources` 引用）、
+    读写与空工作区新建（`ensure_workspace`）
+  - `request.mbt`：原生请求 `requests/<id>.json` 的读写（一请求一文件，未知字段进 `extra` 原样保留），
+    `id` 规则锁死 `[A-Za-z0-9_-]`、长度 1..64
+  - `import.mbt` / `hash.mbt`：导入源原文快照 `imports/<sha256>.json` + 缓存引用；
+    启动时按 hash 对账（没变信快照、变了重导、源丢了走快照兜底）
+  - `build.mbt`：构造器（`NativeRequest::with_assertions` / `with_source` 等）
 - `cmd/main/`：CLI 入口
   - `import.mbt`：文本 → `Collection` 的分发 —— 有 `openapi`/`swagger` 走 `@openapi`，
     有 `info`+`item` 走 Postman v2.1，都不是就一句话列出支持格式（退出码 2）
   - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
   - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI），
     只读打开这份文档（不写工作区；要存进工作区在 TUI 里按 `i` 导入）
-  - `mpost run [file]` 仍要带文件（无参跑工作区是 #41）
-  - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
-    断言失败或请求出错退出码 1
+  - `mpost run [file] [--json] [--timeout ms]`：批量跑出报告，断言失败或请求出错退出码 1。
+    不带文件就跑当前工作区（原生请求 + 各导入源分组的请求），变量取 `workspace.json`
+    里的 collection 级变量，原生请求的 `assertions` 照常参与断言；找不到工作区时报错退 2、
+    不就地新建。带文件时跑一份 Postman Collection v2.1 / OpenAPI 文档
 - `tui/`（P3 体验）：
   - `detail_view.mbt`：详情面板的行构造 —— 请求区一行 `[方法] 协议://uri` + `- headers` 两列表 + `- body` + `- response`（状态码 / 耗时 / 大小）；
     响应视图 `body / headers / raw`（`r` 循环切换）、
@@ -101,8 +111,9 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
     响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
   - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
   - `editor.mbt`：请求编辑（`e` 打开）—— name / method（下拉）/ protocol（下拉）/ uri / headers / body，
-    `Ctrl+S` 保存：工作区原生请求直接写回 `.mpost/requests/<id>.json`，非工作区请求（一次性入口
-    导入的）仍只存内存草稿；编辑器里显示的是**未插值**原文，保存不会把 `{{var}}` 结果写进文件
+    `Ctrl+S` 保存：工作区请求直接写回 `.mpost/requests/<id>.json`；只有 `mpost <file>`
+    一次性入口的请求没有 id，才退回内存草稿（状态行说明）；编辑器里显示的是**未插值**原文，
+    保存不会把 `{{var}}` 结果写进文件
   - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
     与三块模态浮层——导入选择器、env 编辑器、删除确认；`tui` 包依旧不碰磁盘
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
@@ -134,7 +145,8 @@ tui/             TUI 包（沿用自有 moonbit_dive/tui + 请求树/数据源�
 scripts/         width_tables 生成脚本（随 width_tables.mbt 一起沿用）
 tests/           跑 fixture 的黑盒测试 + pty 界面单测（原生目标）
 docs/            方案与文档索引
-cmd/main/        CLI 入口（读 collection → 全屏 TUI）
+workspace/       .mpost/ 工作区：目录布局 / 向上查找 / 原生请求 / 导入源缓存
+cmd/main/        CLI 入口（工作区 / 文档 → 全屏 TUI；run 批量跑）
 ```
 
 ## 跑测试
@@ -148,13 +160,17 @@ moon fmt
 ## 用法
 
 ```bash
-# 无参启动：进当前工作区（没有 `.mpost/` 就在当前目录建一个）
+# 直接 mpost：进当前工作区（`.mpost/` 向上逐级查找，找不到就在当前目录建一个）
 moon run cmd/main --
+
+# 无参 run：跑当前工作区的全部请求，打印报告（断言失败退出码 1）
+moon run cmd/main -- run
+moon run cmd/main -- run --json --timeout 5000
 
 # 全屏 TUI，只读打开一份文档（不写工作区；要存进去按 `i` 导入）
 moon run cmd/main -- collection/fixtures/postman_collection.json
 
-# 批量跑整个 collection，打印报告（断言失败退出码 1）
+# 带文件 run：跑一份 collection / OpenAPI 文档（断言失败退出码 1）
 moon run cmd/main -- run collection/fixtures/postman_collection.json
 moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
 
@@ -173,6 +189,8 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 |---|---|
 | `↑↓ j k` | 请求列表 / 详情滚动（详情焦点下移光标，`←→` 折叠 JSON 节点） |
 | `←→ h l` | 折叠 / 展开（请求树上折文件夹、详情里折 JSON 节点），**不切焦点** |
+| `Space` | 折叠 / 展开当前项（`Ctrl+Space` 全折 / 全展） |
+| `pgup / pgdn`、`g / G` | 翻页、到顶 / 到底 |
 | `1` | 焦点直达左栏（工作区请求树） |
 | `2` | 焦点直达右栏（请求 / 响应详情） |
 | `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转） |
@@ -241,8 +259,9 @@ response_time < 500
 
 ## 演进方向
 
-当前从「导入 Postman Collection v2.1」起步，是为了复用现成的请求组织方式与测试资产；
-往「完整的类 Postman 终端工具」演进，计划补齐的方向包括：
+工作区（`.mpost/`：向上逐级查找、一请求一文件、导入源快照与缓存引用、`run` 无参跑工作区）
+已落地，见 [docs/design.md](docs/design.md) §4.7。往「完整的类 Postman 终端工具」演进，
+还计划补齐的方向包括：
 
 - 环境变量文件的**加载与切换**（当前只有工作区 `variables` 一份）、请求历史与响应回放
 - 更多导入来源（curl 命令、Insomnia / HAR 等；OpenAPI / Swagger 已落地）与认证方式

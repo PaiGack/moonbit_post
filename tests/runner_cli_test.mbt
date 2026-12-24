@@ -268,3 +268,159 @@ async test "cli run: 认不出的文档报错退 2" {
     fail("supported formats not listed: \{text}")
   }
 }
+
+///|
+/// 在工作区目录里写一份 `.mpost/`：collection 级变量 `baseUrl` + 两条原生请求
+/// （`login` 断言全过，`users` 断言失败，各带 `assertions`）。
+async fn write_run_workspace(root : String, port : Int32) -> Unit {
+  @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
+  let ws : Json = {
+    "version": Json::number(1),
+    "name": Json::string("runws"),
+    "variables": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string("http://127.0.0.1:" + port.to_string()),
+      },
+    ]),
+    "sources": Json::array([]),
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2) + "\n")
+  let login : Json = {
+    "id": Json::string("req-run0000000000001"),
+    "name": Json::string("login"),
+    "request": {
+      "method": Json::string("POST"),
+      "url": { "raw": Json::string("{{baseUrl}}/login") },
+    },
+    "assertions": Json::array([
+      Json::string("status == 200"),
+      Json::string("json_path $.token exists"),
+    ]),
+  }
+  let users : Json = {
+    "id": Json::string("req-run0000000000002"),
+    "name": Json::string("users"),
+    "request": {
+      "method": Json::string("GET"),
+      "url": { "raw": Json::string("{{baseUrl}}/users") },
+    },
+    "assertions": Json::array([Json::string("status == 200")]),
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-run0000000000001.json",
+    login.stringify(indent=2) + "\n",
+  )
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-run0000000000002.json",
+    users.stringify(indent=2) + "\n",
+  )
+}
+
+///|
+/// #41 验收一：`mpost run` 无参（工作区目录里）跑出报告，断言失败退 1。
+async test "cli run: 无参跑当前工作区，断言失败退 1" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let root = @fs.tmpdir(prefix="mpostrun")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  write_run_workspace(root, server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 2))
+      let (code, out) = @process.collect_stdout(app, ["run"], cwd=root, extra_env={
+        "MPOST_WORKSPACE": "",
+      })
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      if !text.contains("runws — 1 passed, 1 failed, 0 errored (2 total)") {
+        fail("report summary missing: \{text}")
+      }
+      if !text.contains("PASS   POST http://127.0.0.1:") {
+        fail("passed case missing: \{text}")
+      }
+      if !text.contains("status: expected 200, got 500") {
+        fail("failure reason missing: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// #41 验收二：无参 `run --json` 输出合法 JSON；变量来自 `workspace.json`
+/// （`{{baseUrl}}` 插值成功）。
+async test "cli run: 无参跑工作区 --json" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let root = @fs.tmpdir(prefix="mpostrun")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  write_run_workspace(root, server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 2))
+      let (code, out) = @process.collect_stdout(
+        app,
+        ["run", "--json"],
+        cwd=root,
+        extra_env={ "MPOST_WORKSPACE": "" },
+      )
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      guard @json.parse(text[:]) is Object(obj) else {
+        fail("output is not a JSON object: \{text}")
+      }
+      guard obj.get("summary") is Some(Object(summary)) else {
+        fail("missing summary: \{text}")
+      }
+      if summary.get("failed") != Some(@json.Json::number(1.0)) {
+        fail("unexpected failed count: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// #41 验收三：没有工作区的目录里 `mpost run` 无参 → stderr 一句话，退 2，
+/// 且不顺手建 `.mpost/`。
+async test "cli run: 没有工作区时报错退 2，不新建 .mpost/" {
+  let app = build_runner_app()
+  let root = @fs.tmpdir(prefix="mpostempty")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let err_path = "\{root}/run.stderr"
+  let err_out = @process.redirect_to_file(err_path)
+  let (code, _out) = @process.collect_stdout(
+    app,
+    ["run"],
+    cwd=root,
+    extra_env={ "MPOST_WORKSPACE": "" },
+    stderr=err_out,
+  )
+  let text = @fs.read_file(err_path).text()
+  if code != 2 {
+    fail("expected exit code 2, got \{code}: \{text}")
+  }
+  if !text.contains("no workspace found") {
+    fail("hint missing: \{text}")
+  }
+  if @fs.exists("\{root}/.mpost") {
+    fail("`run` created a workspace without being asked")
+  }
+}

@@ -133,3 +133,21 @@ test "script: 从 item.extra 取 test 脚本行" {
   let lines = @collection.test_script_lines(c.request_items()[0].extra)
   assert_eq(lines, ["status == 200"])
 }
+
+///|
+/// `Item::with_test_script`：工作区原生请求的 `assertions`（纯行列表）还原成
+/// `listen: test` 的脚本，`test_script_lines` 取得到；空行列表不加 `event`。
+test "script: with_test_script 还原成 event[listen=test]" {
+  let request = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://x/"),
+  )
+  let item = @collection.Item::new("r", Some(request)).with_test_script([
+    "status == 200", "json_path $.token exists",
+  ])
+  assert_eq(@collection.test_script_lines(item.extra), [
+    "status == 200", "json_path $.token exists",
+  ])
+  let bare = @collection.Item::new("r", Some(request)).with_test_script([])
+  assert_true(bare.extra.get("event") is None)
+}

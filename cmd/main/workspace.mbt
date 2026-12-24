@@ -78,6 +78,34 @@ async fn resolve_workspace_root() -> Result[String, String] {
 }
 
 ///|
+/// 找一个**已经存在**的工作区根目录（`mpost run` 无参用）：定位规则与
+/// `resolve_workspace_root` 完全一样（`$MPOST_WORKSPACE` → 逐级向上找），
+/// 差别只在「一路到根都没有」时不就地新建，而是返回一句话错误——
+/// 批量跑是只读动作，不该顺手在当前目录留一个空 `.mpost/`。
+async fn existing_workspace_root() -> Result[String, String] {
+  match env_workspace_root() {
+    Some(root) => Ok(root)
+    None =>
+      match @env.current_dir() {
+        None =>
+          Err(
+            "cannot locate the workspace: the current directory is unavailable",
+          )
+        Some(cwd) =>
+          match @workspace.find_root(cwd) {
+            Some(root) => Ok(root)
+            None =>
+              Err(
+                "no workspace found (no .mpost/ from " +
+                cwd +
+                "); run `mpost` here first, or pass a file: mpost run <file>",
+              )
+          }
+      }
+  }
+}
+
+///|
 /// 打开工作区：`workspace.json` 有就读，没有就建一个空工作区；同时给出
 /// 一份可喂给 TUI 的 `Collection`（工作区里的原生请求 + 变量）。
 async fn open_workspace_at(
@@ -161,7 +189,9 @@ async fn collection_of_workspace(
 ///|
 /// 一条原生请求 → 树上的一项（挂 id）。
 fn native_item(native : @workspace.NativeRequest) -> @collection.Item {
-  @collection.Item::new(native.name, Some(native.request)).with_id(native.id)
+  @collection.Item::new(native.name, Some(native.request))
+  .with_id(native.id)
+  .with_test_script(native.assertions)
 }
 
 ///|
