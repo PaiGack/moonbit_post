@@ -17,8 +17,8 @@
 | 想做的事 | 对应能力 |
 |---|---|
 | 组织、分组、查找请求 | 左侧请求树（折叠 / 展开、`/` 过滤、鼠标点击） |
-| 改 method / URL / header / body 再发 | `e` 打开请求编辑器，改完 `Ctrl+S` 保存，`Enter` 发送 |
-| 新建 / 删除请求、导入文档 | `a` 新建、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
+| 改 method / URL / header / body 再发 | `e` 打开请求编辑器（method / protocol 是下拉选择），改完 `Ctrl+S` 保存，`Enter` 发送 |
+| 新建 / 删除请求、导入文档 | `a` 新建（`n` 同义）、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
@@ -26,6 +26,7 @@
 
 **当前形态**：`mpost` 无参启动就是一个**工作区**（`.mpost/`，向上逐级查找、找不到就地建一个），
 请求可以新建（`a`）、编辑（`e` + `Ctrl+S` 真落盘）、删除（`d`）、导入（`i`）都写进工作区；
+新建 / 保存后光标直接落到那条请求上，按 `Enter` 就发出去；
 Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost <file>` 或 `i` 导入），
 导入后按来源分组成文件夹。
 
@@ -94,11 +95,12 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
     断言失败或请求出错退出码 1
 - `tui/`（P3 体验）：
-  - `detail_view.mbt`：详情面板的行构造 —— 响应视图 `body / headers / raw`（`r` 循环切换）、
+  - `detail_view.mbt`：详情面板的行构造 —— 请求区一行 `[方法] 协议://uri` + `- headers` 两列表 + `- body` + `- response`（状态码 / 耗时 / 大小）；
+    响应视图 `body / headers / raw`（`r` 循环切换）、
     JSON 格式化 + 树形折叠 + 语法着色（key 青 / string 绿 / number 黄 / bool 洋红）、
     响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
   - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
-  - `editor.mbt`：请求编辑（`e` 打开）—— name / URL / method / headers / body 五个字段，
+  - `editor.mbt`：请求编辑（`e` 打开）—— name / method（下拉）/ protocol（下拉）/ uri / headers / body，
     `Ctrl+S` 保存：工作区原生请求直接写回 `.mpost/requests/<id>.json`，非工作区请求（一次性入口
     导入的）仍只存内存草稿；编辑器里显示的是**未插值**原文，保存不会把 `{{var}}` 结果写进文件
   - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
@@ -173,8 +175,8 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 | `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
 | `Tab / Shift+Tab` | 切焦点 |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
-| `e` | 编辑请求（name / URL / method / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
-| `a` | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`） |
+| `e` | 编辑请求（name / method / protocol / uri / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
+| `a`（`n` 同义） | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`，保存后光标落到新请求上） |
 | `d` | 删除当前请求（二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI，敲路径或从候选文件里挑） |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |

@@ -354,8 +354,8 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let lines = [
     "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
     "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "request  e edit  ctrl+s save  esc cancel",
-    "work     a new  d delete  i import  v env (vars)", "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit",
-    "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
+    "edit     tab next  ←→ pick method/protocol  (a = new)", "work     a/n new  d delete  i import  v env (vars)",
+    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
@@ -483,13 +483,36 @@ fn draw_editor(
       )
     }
     row = row + 1
+    // 下拉字段：画成 `[ GET ▾ ]`，当前项加粗，不是文本输入所以不落光标
+    if field.is_select() {
+      if row > bottom {
+        break
+      }
+      let selected = editor.select_value(field)
+      let widget = "[ " + selected + " v ]"
+      let style = if active { style_active } else { style_default }
+      screen.write_styled(left, row, truncate_to_width(widget, width), style)
+      if active && width > display_width(widget) + 2 {
+        screen.write_styled(
+          left + display_width(widget) + 1,
+          row,
+          truncate_to_width(
+            "←→ change",
+            max(width - display_width(widget) - 1, 1),
+          ),
+          style_dim,
+        )
+      }
+      row = row + 1
+      continue
+    }
     let buffer = editor.buffer(field)
     let lines = match field {
       EditField::Body => buffer.text().split("\n").collect()
       _ => [buffer.text()]
     }
     let shown = if field == EditField::Body {
-      max(height - 8, 1)
+      max(height - 9, 1)
     } else if field == EditField::Headers {
       4
     } else {
@@ -525,7 +548,7 @@ fn draw_editor(
     }
   }
   if row <= bottom {
-    let hint = "tab next field  ctrl+s save  esc cancel"
+    let hint = "tab next field  ←→ change  ctrl+s save  esc cancel"
     screen.write_styled(left, bottom, truncate_to_width(hint, width), style_dim)
   }
   let _ = frame

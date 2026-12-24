@@ -116,7 +116,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
     @input.KeyCode::Char('e') => Action::Edit
-    @input.KeyCode::Char('a') => Action::NewRequest
+    // `a` = 新增（add），`n` 留作同义别名（老用例与老用户肌肉记忆）
+    @input.KeyCode::Char('a') | @input.KeyCode::Char('n') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
@@ -357,10 +358,27 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else {
             editor.next_field()
           }
+        @input.KeyCode::Left =>
+          if editor.active.is_select() {
+            editor.cycle_prev()
+          } else {
+            editor.active_buffer().move_left()
+          }
+        @input.KeyCode::Right =>
+          if editor.active.is_select() {
+            editor.cycle_next()
+          } else {
+            editor.active_buffer().move_right()
+          }
+        // 下拉字段里空格 = 换下一个候选；文本字段里空格就是空格
+        @input.KeyCode::Char(' ') =>
+          if editor.active.is_select() {
+            editor.cycle_next()
+          } else {
+            editor.active_buffer().insert(' ')
+          }
         @input.KeyCode::Backspace => editor.active_buffer().backspace()
         @input.KeyCode::Delete => editor.active_buffer().delete()
-        @input.KeyCode::Left => editor.active_buffer().move_left()
-        @input.KeyCode::Right => editor.active_buffer().move_right()
         @input.KeyCode::Home => editor.active_buffer().move_home()
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) => editor.active_buffer().insert(ch)

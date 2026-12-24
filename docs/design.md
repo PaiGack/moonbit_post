@@ -259,15 +259,19 @@ Postman 的坑都在这里：
 
 ```
 +--collection------------------+--request-----------------------------+
-| v auth                      | POST https://api.example.com/login    |
-|   > login                   | Authorization: Bearer ***            |
-|   v users                   | Content-Type: application/json       |
-|     > list                  | { "user": "a", "pass": "***" }       |
-+-----------------------------+--response----------------------------+
-| ? help                      | 200 OK  142ms  1.2 KB                |
-| / filter                    | {                                    |
+| v auth                      | [POST] https://api.example.com/login  |
+|   > login                   | - headers (2)                         |
+|   v users                   | Content-Type    application/json      |
+|     > list                  | Authorization   Bearer ***            |
+|                             |                                       |
+|                             | - body                                |
+|                             | { "user": "a", "pass": "***" }        |
+|                             |                                       |
+|                             | - response   [view: body] (r switch)  |
+|                             | 200 OK  142ms  1.2 KB                 |
 +-----------------------------+   "token": "..."                      |
-                              | }                                    |
+| ? help                      | }                                     |
+| / filter                    |                                       |
 +--status------------------------------------+  [1/12] [GET]  idle    |
 +--------------------------------------------------------------------+
 ```
@@ -276,16 +280,31 @@ Postman 的坑都在这里：
 `Collection / Request / Response / Status / Help / Popup`。**窄屏退化成单栏**（沿用它的
 `left_width() / right_width()` 规则）。
 
+右侧 `request` 面板是一行一条请求的接口视角：
+
+- 第一行 `[请求方式] 协议://uri`：方式在方括号里、加粗高亮；方式与协议都**从下拉里选**
+  （`GET POST PUT PATCH DELETE HEAD OPTIONS` / `https http (as-is)`），不接受自由文本
+- `- headers (n)`：两列表，key 列按最长的键补齐（上限 24 列），值里留着 `{{var}}` 标红
+- `- body`：正文；空 body 压成一行 `- body (empty)`
+- `- response   [view: …]`：状态码 + 耗时 + 大小，下面接响应体
+
+新建请求的默认值：方式 `GET`、协议 `https`、uri 空，拼出来就是 `https://`。
+编辑已有请求时，原 url 的 `http://` / `https://` 拆进协议下拉；没写协议的
+（`{{baseUrl}}/login`）协议是 `(as-is)`，不改写原文。
+
 键位（沿用它的 `action_of_key` 风格、一张表到底）：
 
 | 键 | 动作 |
 |---|---|
 | `↑↓ j k` | 请求列表 / 响应滚动 |
 | `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
-| `Tab / Shift+Tab` | 切焦点 |
-| `Enter` | 发送当前请求 |
-| `e` | 编辑请求（URL / headers / body） |
-| `a` | 新建请求（`d` 删除 / `i` 导入 / `v` 变量） |
+| `Tab / Shift+Tab` | 切焦点（编辑器里换字段） |
+| `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
+| `e` | 编辑请求（name / method / protocol / uri / headers / body） |
+| `a`（`n` 同义） | 新建请求 |
+| `d` | 删除请求（`y` 确认） |
+| `i` | 导入文件 |
+| `v` | 编辑环境变量 |
 | `r` | 切换响应视图（body / headers / raw） |
 | `/` | 过滤请求 |
 | `?` | 帮助 |
@@ -353,6 +372,8 @@ TUI 直接换数据源（省得自己维护一份与工作区并行的内存模�
 - 键位按常见软件的字母习惯：`a` 新增、`e` 编辑、`d` 删除、`i` 导入、`v` 变量，
   保存统一 `Ctrl+S`；响应视图切换用 `r`（`s` 只作保存语义，不抢键）
 - 所有失败的落盘都折成一句话在状态行标红，不 panic、不改退出码
+- 回执里的 `focus_id` 决定换树后光标落点：新建 / 保存后靠它把光标移到那条请求上，
+  否则光标留在原来那行，接着按 `Enter` 发出去的是旧请求（「新增了用不了」的根因）
 
 ## 五、里程碑
 

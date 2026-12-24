@@ -65,7 +65,8 @@ async fn save_draft(
   let collection = reload_collection(root)
   @tui.EffectOutcome::done(
     collection=Some(collection),
-    message="saved \{name} (\{id})",
+    message="saved \{name} (\{id}) · enter to send",
+    focus_id=Some(id),
   )
 }
 

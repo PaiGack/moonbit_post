@@ -13,6 +13,7 @@
 pub(all) enum EditField {
   Name
   Method
+  Scheme
   Url
   Headers
   Body
@@ -21,7 +22,16 @@ pub(all) enum EditField {
 ///|
 /// 字段顺序（Tab / ↑↓ 轮转用）。
 pub fn edit_field_order() -> Array[EditField] {
-  [Name, Method, Url, Headers, Body]
+  [Name, Method, Scheme, Url, Headers, Body]
+}
+
+///|
+/// 这个字段是不是下拉选择（不是文本输入）：`method` / `protocol`。
+pub fn EditField::is_select(self : EditField) -> Bool {
+  match self {
+    Method | Scheme => true
+    Name | Url | Headers | Body => false
+  }
 }
 
 ///|
@@ -29,10 +39,58 @@ pub fn EditField::label(self : EditField) -> String {
   match self {
     Name => "name"
     Method => "method"
-    Url => "url"
+    Scheme => "protocol"
+    Url => "uri"
     Headers => "headers"
     Body => "body"
   }
+}
+
+///|
+/// 请求方式的下拉候选（`←→` / `Space` 在这些里轮转）。
+pub fn http_method_options() -> Array[String] {
+  ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+}
+
+///|
+/// 协议的下拉候选。空串 = 「跟着 url 原文走」（url 里没写 scheme，比如
+/// `{{baseUrl}}/login`）：这时不改写原文，插值后原样发。
+pub fn scheme_options() -> Array[String] {
+  ["https", "http", ""]
+}
+
+///|
+/// 下拉候选里的显示文本。
+pub fn scheme_label(scheme : String) -> String {
+  if scheme == "" {
+    "(as-is)"
+  } else {
+    scheme
+  }
+}
+
+///|
+/// 在候选里轮转一个值：`delta` 为 1 下一个、-1 上一个；当前值不在候选里
+/// （手写进来的非常规值）从第一个 / 最后一个起。空串候选按「(as-is)」算一个位置。
+fn cycle_option(
+  options : Array[String],
+  current : String,
+  delta : Int32,
+) -> String {
+  let n = options.length()
+  if n == 0 {
+    return current
+  }
+  let mut index = -1
+  for i, option in options {
+    if option == current {
+      index = i
+    }
+  }
+  if index < 0 {
+    return if delta >= 0 { options[0] } else { options[n - 1] }
+  }
+  options[((index + delta) % n + n) % n]
 }
 
 ///|
@@ -125,24 +183,57 @@ pub fn TextBuffer::move_end(self : TextBuffer) -> Unit {
 }
 
 ///|
-/// 编辑器状态：五个字段 + 当前字段 + 正在编辑哪条请求（按路径回写）。
+/// 编辑器状态：名字 / 请求方式（下拉）/ 协议（下拉）/ uri / headers / body，
+/// 外加当前字段与正在编辑哪条请求（按路径回写）。
+///
+/// `method` / `scheme` 是**从候选里选**的（`←→` / `Space` 轮转），不是自由文本：
+/// 请求方式手打出来的 `get` / `Get` / `GETX` 只会让发出去的请求行变脏。
+/// `scheme` 为空串表示「跟 url 原文走」——`{{baseUrl}}/login` 这种没写协议的
+/// 请求保持原样，插值后再决定 http 还是 https。
 ///
 /// `id` 是工作区原生请求的身份（非空 = 真落盘到 `.mpost/requests/<id>.json`）；
-/// `is_new` 表示这是 `a` 新建的（`id` 为空但保存时要新建一条）。
+/// `is_new` 表示这是 `a` / `n` 新建的（`id` 为空但保存时要新建一条）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
   /// 正在编辑的请求的路径（存回草稿时用）
   path : String
   /// 原生请求 id；`None` = 非工作区请求（一次性入口导入的），只能存内存草稿
   id : String?
-  /// `a` 新建出来的：保存时新建一条原生请求
+  /// `a` / `n` 新建出来的：保存时新建一条原生请求
   is_new : Bool
   name : TextBuffer
-  verb : TextBuffer
+  mut verb : String
+  /// `""` = 不改写 url 原文里的协议
+  mut scheme : String
+  /// 协议之后的地址部分（`host[:port]/path?query`）
   url : TextBuffer
   headers : TextBuffer
   body : TextBuffer
   mut active : EditField
+}
+
+///|
+/// 把一段 url 拆成「协议 + 其余」：只认 `http://` / `https://` 开头，
+/// 别的一律按 `""` + 原文（比如 `{{baseUrl}}/login`）。
+pub fn split_url_scheme(url : String) -> (String, String) {
+  if url.has_prefix("https://") {
+    ("https", url[8:].to_owned())
+  } else if url.has_prefix("http://") {
+    ("http", url[7:].to_owned())
+  } else {
+    ("", url)
+  }
+}
+
+///|
+/// 「协议 + uri」→ 完整 url：选中的协议盖掉 uri 里可能手写的前缀；
+/// 协议是 `(as-is)` 时原样返回 uri。
+pub fn compose_url(scheme : String, uri : String) -> String {
+  if scheme == "" {
+    return uri
+  }
+  let (_, rest) = split_url_scheme(uri)
+  scheme + "://" + rest
 }
 
 ///|
@@ -161,13 +252,15 @@ pub fn EditorState::from_prepared(
   for (key, value) in request.headers {
     header_lines.push("\{key}: \{value}")
   }
+  let (scheme, uri) = split_url_scheme(request.url)
   {
     path,
     id,
     is_new,
     name: TextBuffer::from_string(name),
-    verb: TextBuffer::from_string(request.http_method),
-    url: TextBuffer::from_string(request.url),
+    verb: request.http_method.to_upper(),
+    scheme,
+    url: TextBuffer::from_string(uri),
     headers: TextBuffer::from_string(header_lines.join("\n")),
     body: TextBuffer::from_string(request.body.unwrap_or("")),
     active: EditField::Url,
@@ -175,15 +268,16 @@ pub fn EditorState::from_prepared(
 }
 
 ///|
-/// `a` 新建请求时的空编辑器：方法 GET、url 留 `http://`、光标落在 name 上。
+/// 新建请求时的空编辑器：方式 GET、协议默认 `https`、uri 空、光标落在 name 上。
 pub fn EditorState::blank() -> EditorState {
   {
     path: "",
     id: None,
     is_new: true,
     name: TextBuffer::from_string(""),
-    verb: TextBuffer::from_string("GET"),
-    url: TextBuffer::from_string("http://"),
+    verb: "GET",
+    scheme: "https",
+    url: TextBuffer::from_string(""),
     headers: TextBuffer::from_string(""),
     body: TextBuffer::from_string(""),
     active: EditField::Name,
@@ -191,11 +285,46 @@ pub fn EditorState::blank() -> EditorState {
 }
 
 ///|
-/// 取某个字段的缓冲。
+/// 下拉字段当前的选中值（渲染 `[ GET v ]` 与保存都用它）。
+pub fn EditorState::select_value(
+  self : EditorState,
+  field : EditField,
+) -> String {
+  match field {
+    Method => self.verb
+    Scheme => scheme_label(self.scheme)
+    _ => ""
+  }
+}
+
+///|
+/// 下一个候选（`→` / `Space`）：只对下拉字段有意义。
+pub fn EditorState::cycle_next(self : EditorState) -> Unit {
+  match self.active {
+    Method => self.verb = cycle_option(http_method_options(), self.verb, 1)
+    Scheme => self.scheme = cycle_option(scheme_options(), self.scheme, 1)
+    _ => ()
+  }
+}
+
+///|
+/// 上一个候选（`←`）：只对下拉字段有意义。
+pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
+  match self.active {
+    Method => self.verb = cycle_option(http_method_options(), self.verb, -1)
+    Scheme => self.scheme = cycle_option(scheme_options(), self.scheme, -1)
+    _ => ()
+  }
+}
+
+///|
+/// 取某个文本字段的缓冲。下拉字段（`Method` / `Scheme`）没有文本缓冲，
+/// 给一个空缓冲兜底（定位用；真正的取值走 `method` / `scheme` 字段）。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
     Name => self.name
-    Method => self.verb
+    Method => TextBuffer::from_string("")
+    Scheme => TextBuffer::from_string("")
     Url => self.url
     Headers => self.headers
     Body => self.body
@@ -206,6 +335,12 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
 /// 当前正在编辑的字段的缓冲。
 pub fn EditorState::active_buffer(self : EditorState) -> TextBuffer {
   self.buffer(self.active)
+}
+
+///|
+/// 编辑器里拼出来的完整 url（预览 / 保存 / 发送都走它）。
+pub fn EditorState::url_text(self : EditorState) -> String {
+  compose_url(self.scheme, self.url.text().trim().to_owned())
 }
 
 ///|
@@ -273,8 +408,8 @@ fn trim_line_end(view : StringView) -> String {
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_text = self.body.text()
   {
-    http_method: self.verb.text().trim().to_owned().to_upper(),
-    url: self.url.text().trim().to_owned(),
+    http_method: self.verb,
+    url: self.url_text(),
     headers: parse_header_lines(self.headers.text()),
     body: if body_text == "" {
       None

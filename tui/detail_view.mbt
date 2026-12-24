@@ -6,7 +6,7 @@
 /// 全部是纯函数（不碰终端）：`render.mbt` 拿结果画，`keys.mbt` 拿结果做折叠落点。
 
 ///|
-/// 响应视图：`body` / `headers` / `raw` 三档，`s` 循环切换。
+/// 响应视图：`body` / `headers` / `raw` 三档，`r` 循环切换。
 #derive(Eq, Debug)
 pub(all) enum ResponseView {
   Body
@@ -51,8 +51,8 @@ pub(all) struct ResponseRenderOptions {
 ///|
 /// 详情面板的文本行（带样式片段）。
 ///
-/// 排版：上半是请求（方法 + URL / 说明 / 未定义变量 / header / body），
-/// 中间一条 `--- response ---` 分界，下半是响应（状态行 + 视图内容）。
+/// 排版：`[方法] 协议://uri` 一行打头，下面按节摊开 `- headers` 表、`- body`、
+/// `- response`（状态码 / 耗时 / 大小 + 视图内容）。
 pub fn detail_lines_for(
   details : DetailSource,
   response : ResponseState,
@@ -66,9 +66,8 @@ pub fn detail_lines_for(
   }
   match details.request {
     Some(request) => {
-      lines.push(
-        DetailLine::plain("\{request.http_method} \{request.url}", warn),
-      )
+      // 第一行：`[请求方式] 协议://uri`
+      lines.push(request_line(request.http_method, request.url, warn))
       match request.description {
         Some(description) if description != "" =>
           lines.push(
@@ -77,11 +76,9 @@ pub fn detail_lines_for(
               style_default,
             ),
           )
-        _ => lines.push(DetailLine::empty())
+        _ => ()
       }
-      if details.undefined_vars.is_empty() {
-        lines.push(DetailLine::empty())
-      } else {
+      if !details.undefined_vars.is_empty() {
         lines.push(
           DetailLine::plain(
             "undefined vars: \{details.undefined_vars.join(", ")}",
@@ -89,37 +86,46 @@ pub fn detail_lines_for(
           ),
         )
       }
-      lines.push(DetailLine::empty())
-      for (key, value) in request.headers {
-        lines.push(DetailLine::plain("\{key}: \{value}", header_style(value)))
+      // `- headers (n)` + 两列对齐的表
+      lines.push(section_line("headers", request.headers.length()))
+      if request.headers.is_empty() {
+        lines.push(DetailLine::plain("(none)", style_dim))
+      } else {
+        for line in table_lines(request.headers) {
+          lines.push(line)
+        }
       }
+      lines.push(DetailLine::empty())
+      // `- body` + 正文（空 body 压成一行）
       match request.body {
-        Some(body) => {
-          lines.push(DetailLine::empty())
+        Some(body) if body != "" => {
+          lines.push(section_line("body", 0))
           for body_line in body.split("\n") {
             lines.push(DetailLine::plain(trim_cr(body_line), style_default))
           }
         }
-        None => ()
+        _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
       }
     }
     None =>
       match details.message {
         Some(message) => {
           lines.push(DetailLine::plain(details.name, style_title))
-          lines.push(DetailLine::empty())
           lines.push(DetailLine::plain(message, style_dim))
-          lines.push(DetailLine::empty())
         }
-        None => {
-          lines.push(DetailLine::plain(details.name, style_title))
-          lines.push(DetailLine::empty())
-        }
+        None => lines.push(DetailLine::plain(details.name, style_title))
       }
   }
-  lines.push(DetailLine::plain("--- response ---", style_title))
+  lines.push(DetailLine::empty())
+  // `- response` 一节：视图提示跟在标题后面，状态行 / 响应体往下摊
   lines.push(
-    DetailLine::plain("[view: \{opts.view.label()}] (s to switch)", style_dim),
+    DetailLine::new(
+      [
+        Span::new(section_line("response", 0).text(), style_title),
+        Span::new("   [view: \{opts.view.label()}] (r to switch)", style_dim),
+      ],
+      None,
+    ),
   )
   let status_style = response_style(response)
   match response {
@@ -142,6 +148,67 @@ pub fn detail_lines_for(
   }
   lines
 }
+
+///|
+/// 请求区第一行：`[POST] https://api.example.com/login`。
+///
+/// 方式放在方括号里、后面留一个空格接完整 url：详情面板一次只看一条请求，
+/// 不需要按最长方式补空格对齐——省下来的列留给 url。
+pub fn request_line(
+  http_method : String,
+  url : String,
+  style : Style,
+) -> DetailLine {
+  let label = "[" + http_method.to_upper() + "] "
+  DetailLine::new(
+    [
+      Span::new(
+        label,
+        if style == style_default {
+          style_active
+        } else {
+          style
+        },
+      ),
+      Span::new(url, style),
+    ],
+    None,
+  )
+}
+
+///|
+/// 一节的小标题：`- headers (2)` / `- body` / `- response`（`count` 为 0 时不带括号）。
+pub fn section_line(name : String, count : Int32) -> DetailLine {
+  let text = if count > 0 { "- \{name} (\{count})" } else { "- \{name}" }
+  DetailLine::plain(text, style_title)
+}
+
+///|
+/// 两列表格：左列 `key` 按最长的键补齐宽度（上限 24 列，太长的截断），
+/// 右列 `value` 紧跟其后。值里还留着 `{{var}}` 的标红。
+pub fn table_lines(rows : Array[(String, String)]) -> Array[DetailLine] {
+  let mut key_width = 0
+  for (key, _) in rows {
+    key_width = max(key_width, display_width(key))
+  }
+  key_width = min(key_width, max_table_key_width)
+  let pad_width = max(key_width + 2, 2)
+  let out : Array[DetailLine] = []
+  for (key, value) in rows {
+    let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+    out.push(
+      DetailLine::new(
+        [Span::new(head, style_key), Span::new(value, header_style(value))],
+        None,
+      ),
+    )
+  }
+  out
+}
+
+///|
+/// 表格左列最宽多少列（再长就截断，值那一列总要留地方）。
+let max_table_key_width : Int32 = 24
 
 ///|
 /// header 行样式：值里还留着 `{{var}}`（未定义变量原样保留）就标红。

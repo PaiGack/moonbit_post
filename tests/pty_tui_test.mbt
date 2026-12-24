@@ -353,12 +353,12 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
         if !drawn.contains("\"alpha\"") {
           fail("JSON response was not drawn: \{drawn}")
         }
-        // 左键点详情第 12 行（`"alpha": {` 那行）→ 详情光标落过去。
+        // 左键点详情第 13 行（`"alpha": {` 那行）→ 详情光标落过去。
         // 不用 SGR 字节（`\e[1m> `）认光标：Windows 的 ConPTY 是整屏重渲染，
         // 只回吐它认为画面变了的文本，样式那几字节根本不出现。改用语义副作用：
         // 光标真落到 `"alpha"` 这行后，按 `Space` 折叠的就是它（`{ ... }`）。
         let _ = pty_drain(pty)
-        pty_write(pty, "\u{1b}[<0;63;12M")
+        pty_write(pty, "\u{1b}[<0;63;13M")
         let _ = pty_drain(pty)
         pty_write(pty, " ")
         let clicked = pty_read_until(pty, "...")
@@ -372,14 +372,14 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
           fail("space did not unfold the JSON node: \{reopened}")
         }
 
-        // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
-        pty_write(pty, "\u{1b}[<2;63;11M")
+        // 右键点第 12 行的 JSON 根节点 → 折叠成 `+ { ... }`
+        pty_write(pty, "\u{1b}[<2;63;12M")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("+") || !folded.contains("...") {
           fail("right click did not fold the JSON node: \{folded}")
         }
         // 再右键一次 → 展开回来
-        pty_write(pty, "\u{1b}[<2;63;11M")
+        pty_write(pty, "\u{1b}[<2;63;12M")
         let unfolded = pty_read_until(pty, "\"beta\"")
         if !unfolded.contains("\"beta\"") {
           fail("right click again did not unfold the JSON node: \{unfolded}")

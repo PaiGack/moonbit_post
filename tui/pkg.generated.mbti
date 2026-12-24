@@ -24,6 +24,8 @@ pub fn clamp(Int32, Int32, Int32) -> Int32
 
 pub fn clear_pane(Screen, Pane) -> Unit
 
+pub fn compose_url(String, String) -> String
+
 pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
 
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
@@ -53,6 +55,8 @@ pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
 pub fn header_style(String) -> Style
 
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
+
+pub fn http_method_options() -> Array[String]
 
 pub fn human_size(Int32) -> String
 
@@ -84,6 +88,8 @@ pub async fn probe_terminal() -> String?
 
 pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
 
+pub fn request_line(String, String, Style) -> DetailLine
+
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
 pub fn response_style(ResponseState) -> Style
@@ -92,11 +98,19 @@ pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit]) -> Arra
 
 pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
 
+pub fn scheme_label(String) -> String
+
+pub fn scheme_options() -> Array[String]
+
 pub fn scroll_step() -> Int32
+
+pub fn section_line(String, Int32) -> DetailLine
 
 pub fn sgr_reset() -> String
 
 pub fn spaces(Int32) -> String
+
+pub fn split_url_scheme(String) -> (String, String)
 
 pub let style_active : Style
 
@@ -123,6 +137,8 @@ pub let style_string : Style
 pub let style_title : Style
 
 pub let style_warn : Style
+
+pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
 pub fn teardown_commands() -> Array[@tty.Command]
 
@@ -221,7 +237,7 @@ pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
-pub fn AppState::replace_collection(Self, @collection.Collection) -> Unit
+pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : String?) -> Unit
 pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
@@ -267,10 +283,12 @@ pub(all) struct Draft {
 pub(all) enum EditField {
   Name
   Method
+  Scheme
   Url
   Headers
   Body
 }
+pub fn EditField::is_select(Self) -> Bool
 pub fn EditField::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -279,7 +297,8 @@ pub(all) struct EditorState {
   id : String?
   is_new : Bool
   name : TextBuffer
-  verb : TextBuffer
+  mut verb : String
+  mut scheme : String
   url : TextBuffer
   headers : TextBuffer
   body : TextBuffer
@@ -288,12 +307,16 @@ pub(all) struct EditorState {
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::blank() -> Self
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
+pub fn EditorState::cycle_next(Self) -> Unit
+pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
+pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
+pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Effect {
@@ -309,8 +332,9 @@ pub(all) struct EffectOutcome {
   files : Array[String]
   message : String
   error : String?
+  focus_id : String?
 }
-pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String) -> Self
+pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?) -> Self
 pub fn EffectOutcome::failed(String) -> Self
 pub fn EffectOutcome::listing(Array[String]) -> Self
 

@@ -50,7 +50,8 @@ async test "draw paints header, list and detail" {
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
   // 详情面板：插值后的请求
-  assert_true(text.contains("POST http://127.0.0.1:8080/auth/login"))
+  assert_true(text.contains("[POST]"))
+  assert_true(text.contains("http://127.0.0.1:8080"))
 }
 
 ///|
@@ -204,4 +205,44 @@ fn rows_text(screen : Screen) -> String {
     buf.write_string("\n")
   }
   buf.to_string()
+}
+
+///|
+/// 编辑器浮层里的下拉字段画成 `[ GET v ]` / `[ https v ]`（不是文本输入框）。
+async test "editor overlay paints dropdown widgets" {
+  let state = AppState::new(
+    test_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::NewRequest, state))
+  let layout = Layout::compute(80, 24)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    folds: state.folds,
+    detail_cursor: state.detail_cursor,
+    editor: state.editor,
+    filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    importer: state.importer,
+    env_editor: state.env_editor,
+  })
+  let text = rows_text(screen)
+  assert_true(text.contains("[ GET v ]"))
+  assert_true(text.contains("[ https v ]"))
+  assert_true(text.contains("protocol"))
+  assert_true(text.contains("uri"))
 }
