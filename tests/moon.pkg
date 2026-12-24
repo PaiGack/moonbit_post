@@ -12,6 +12,8 @@ import {
 
 supported_targets = "+native"
 
+max_concurrent_tests = 1
+
 options(
   "native-stub": [ "pty_stub.c" ],
 )
