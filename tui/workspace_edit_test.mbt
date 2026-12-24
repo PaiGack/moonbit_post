@@ -19,8 +19,10 @@ async test "n opens a blank editor for a new request" {
   assert_true(editor.is_new)
   assert_true(editor.id is None)
   assert_eq(editor.active, EditField::Name)
-  assert_eq(editor.verb.text(), "GET")
-  assert_eq(editor.url.text(), "http://")
+  assert_eq(editor.verb, "GET")
+  assert_eq(editor.scheme, "https")
+  assert_eq(editor.url.text(), "")
+  assert_eq(editor.url_text(), "https://")
   assert_eq(editor.name.text(), "")
 }
 
@@ -51,7 +53,8 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
   assert_eq(state.details.unwrap().id, Some("req-1"))
   ignore(apply_action(Action::Edit, state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.url.text(), "http://127.0.0.1:1/one")
+  assert_eq(editor.scheme, "http")
+  assert_eq(editor.url.text(), "127.0.0.1:1/one")
   editor.url.move_end()
   editor.url.insert_text("/v2")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
@@ -80,7 +83,7 @@ async test "new request save queues SaveRequest with no id" {
   }
   assert_true(draft.id is None)
   assert_eq(draft.name, "fresh")
-  assert_eq(draft.url, "http://127.0.0.1:1/fresh")
+  assert_eq(draft.url, "https://127.0.0.1:1/fresh")
 }
 
 ///|
@@ -289,7 +292,7 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("n new request"))
+  assert_true(text.contains("a new request"))
   assert_true(text.contains("i import"))
 }
 
@@ -379,4 +382,75 @@ fn draw_text_of(state : AppState) -> String {
     env_editor: state.env_editor,
   })
   rows_text(screen)
+}
+
+///|
+/// 新建保存后光标落到新请求上（`focus_id`）：换树后右侧面板就是那条新请求，
+/// 接着按 Enter 发出去的是它，而不是原来选中那条。
+async test "save outcome focuses the newly created request" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  assert_eq(state.details.unwrap().name, "one")
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  name_into(editor, "fresh")
+  editor.url.move_end()
+  editor.url.insert_text("127.0.0.1:1/fresh")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(_)) else {
+    fail("expected SaveRequest effect")
+  }
+  // 后端落盘回来：新 collection 里多了 req-3，回执点名落到它上面
+  let next = workspace_collection_after(
+    [
+      ("req-1", "one", "http://127.0.0.1:1/one"),
+      ("req-2", "two", "http://127.0.0.1:1/two"),
+      ("req-3", "fresh", "https://127.0.0.1:1/fresh"),
+    ],
+    [("baseUrl", "http://127.0.0.1:8080")],
+  )
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      collection=Some(next),
+      message="saved fresh (req-3) · enter to send",
+      focus_id=Some("req-3"),
+    ),
+  )
+  assert_eq(state.view.cursor_path_from_visible(), Some("fresh"))
+  assert_eq(state.details.unwrap().name, "fresh")
+  assert_eq(state.details.unwrap().id, Some("req-3"))
+  // 按 Enter：发出去的就是这条新请求
+  ignore(apply_action(Action::Send, state))
+  let request = state.pending_request().unwrap()
+  assert_eq(request.url, "https://127.0.0.1:1/fresh")
+}
+
+///|
+/// `focus_id` 找不到（那条请求又被删了）时退到原光标位置，不崩。
+async test "unknown focus id falls back to the previous selection" {
+  let state = workspace_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let next = workspace_collection_after(
+    [("req-2", "two", "http://127.0.0.1:1/two")],
+    [],
+  )
+  state.apply_effect_outcome(
+    EffectOutcome::done(collection=Some(next), focus_id=Some("req-gone")),
+  )
+  assert_eq(state.view.visible.length(), 1)
+  assert_eq(state.details.unwrap().name, "two")
+}
+
+///|
+/// `a` 与 `n` 都是新增：键位表里两个都进 `NewRequest`。
+async test "a and n both open the new-request editor" {
+  assert_eq(action_of_key(key(@input.KeyCode::Char('a'))), Action::NewRequest)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('n'))), Action::NewRequest)
+  let state = plain_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  assert_true(editor.is_new)
+  assert_eq(editor.scheme, "https")
 }

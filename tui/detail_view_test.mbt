@@ -221,3 +221,81 @@ async test "narrow screen renders only the list" {
   assert_true(text.contains("auth"))
   assert_false(text.contains("--- response ---"))
 }
+
+///|
+/// 请求区按「一行 `[方法] 协议://uri` + `- headers` 表 + `- body` + `- response`」摊开。
+async test "request pane renders method+url line, headers table and sections" {
+  let state = detail_state(
+    response=ResponseState::Received(outcome_with("{\"a\":1}")),
+  )
+  let details = state.details.unwrap()
+  let lines = detail_lines_for(details, state.response, {
+    view: state.response_view,
+    folds: state.folds,
+  })
+  let texts = lines.map(fn(line) { line.text() })
+  // 第一行：请求方式与协议://uri 同行
+  assert_eq(texts[0], "[POST] http://127.0.0.1:8080/auth/login")
+  assert_eq(lines[0].spans[0].text, "[POST] ")
+  assert_eq(lines[0].spans[0].style, style_active)
+  // headers 一节：标题带计数，表里 key / value 分两段、key 列对齐
+  assert_true(texts.contains("- headers (1)"))
+  let header_row = lines.filter(fn(l) { l.text().contains("Content-Type") })[0]
+  assert_eq(header_row.spans[0].style, style_key)
+  assert_eq(header_row.spans[0].text, "Content-Type  ")
+  assert_eq(header_row.spans[1].text, "application/json")
+  // body 一节
+  assert_true(texts.contains("- body"))
+  assert_true(texts.contains("{ \"user\": \"a\" }"))
+  // response 一节：标题 + 视图提示在同一行，状态行 / 响应体在下面
+  let response_header = lines.filter(fn(l) { l.text().has_prefix("- response") })[0]
+  assert_true(response_header.text().contains("[view: body]"))
+  let status = lines.filter(fn(l) { l.text().contains("200 OK") })[0]
+  assert_eq(status.spans[0].style, style_added)
+}
+
+///|
+/// 两列表格：key 列按最长的键补齐宽度（超长截断到 24 列），空 headers 给 `(none)`。
+async test "headers table aligns the key column" {
+  let rows = table_lines([
+    ("Host", "example.com"),
+    ("X-Very-Long-Header-Name-Here", "1"),
+  ])
+  assert_eq(rows.length(), 2)
+  // key 列宽 = min(最长的键 28, 24) + 2 空格
+  assert_eq(rows[0].spans[0].text, "Host" + spaces(24 - 4 + 2))
+  // 超长键截断到 24 列（末尾 `...`，不会撑歪值那一列）
+  assert_eq(rows[1].spans[0].text, "X-Very-Long-Header-Na..." + "  ")
+  assert_false(rows[0].text().contains("\n"))
+}
+
+///|
+/// 没有 header / 没有 body 时用一句话占位，不画空表。
+async test "empty headers and body collapse to placeholders" {
+  let collection = @collection.Collection::new(
+    "bare",
+    [
+      @collection.Item::new(
+        "bare",
+        Some(
+          @collection.Request::new(
+            "GET",
+            @collection.Url::make("https://example.com/bare"),
+          ),
+        ),
+      ),
+    ],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let texts = detail_lines_for(state.details.unwrap(), state.response, {
+    view: ResponseView::Body,
+    folds: state.folds,
+  }).map(fn(line) { line.text() })
+  assert_eq(texts[0], "[GET] https://example.com/bare")
+  assert_true(texts.contains("- headers"))
+  assert_true(texts.contains("(none)"))
+  assert_true(texts.contains("- body (empty)"))
+}

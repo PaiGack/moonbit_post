@@ -295,7 +295,8 @@ pub fn AppState::apply_effect_outcome(
 ) -> Unit {
   self.pending_effect = None
   match outcome.collection {
-    Some(collection) => self.replace_collection(collection)
+    Some(collection) =>
+      self.replace_collection(collection, focus_id=outcome.focus_id)
     None => ()
   }
   // 候选文件是 `i` 要的：选择器还开着就填进去
@@ -317,10 +318,16 @@ pub fn AppState::apply_effect_outcome(
 pub fn AppState::replace_collection(
   self : AppState,
   collection : @collection.Collection,
+  focus_id~ : String? = None,
 ) -> Unit {
-  let previous_id = match self.details {
-    Some(details) => details.id
-    None => None
+  // 换树后的光标落点：后端点名的 id 优先（新建 / 保存的那条），否则按旧选中项找
+  let previous_id = match focus_id {
+    Some(id) => Some(id)
+    None =>
+      match self.details {
+        Some(details) => details.id
+        None => None
+      }
   }
   self.collection = collection
   self.vars = @collection.VarScope::from_collection(collection)

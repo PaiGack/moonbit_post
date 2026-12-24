@@ -18,8 +18,10 @@ async test "e opens the editor with the raw request filled in" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.path, "auth/login")
-  assert_eq(editor.verb.text(), "POST")
+  assert_eq(editor.verb, "POST")
+  assert_eq(editor.scheme, "")
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
+  assert_eq(editor.url_text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.headers.text(), "Content-Type: application/json")
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
 }
@@ -105,12 +107,10 @@ async test "draft with an undefined variable keeps it and reports it" {
   editor.url.insert_text("?t={{nope}}")
   editor.headers.move_end()
   editor.headers.insert_text("\nX-Trace: {{trace}}")
-  editor.verb.move_end()
-  editor.verb.insert_text("X")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   let details = state.details.unwrap()
   let request = details.request.unwrap()
-  assert_eq(request.http_method, "POSTX")
+  assert_eq(request.http_method, "POST")
   assert_true(request.url.contains("{{nope}}"))
   assert_eq(details.undefined_vars, ["nope", "trace"])
   assert_eq(request.headers.length(), 2)
@@ -202,5 +202,70 @@ async test "editor overlay is painted over the body" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("edit request"))
-  assert_true(text.contains("url"))
+  // 下拉字段画成 `[ GET v ]` / `[ (as-is) v ]`，文本字段是名字
+  assert_true(text.contains("[ POST v ]"))
+  assert_true(text.contains("uri"))
+}
+
+///|
+/// 下拉字段：`←→` / 空格在候选里轮转，不是在文本里塞字符。
+async test "method and protocol are dropdowns, not free text" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  // 打开编辑器时光标在 uri 上；Tab 到 method 之前先把它挪到 Method
+  editor.active = EditField::Method
+  assert_eq(editor.verb, "POST")
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.verb, "PUT")
+  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  assert_eq(editor.verb, "POST")
+  // 空格也是「换下一个」
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_eq(editor.verb, "PUT")
+  // 敲字母不写进 method（不是文本字段）
+  ignore(handle_text_mode(key(@input.KeyCode::Char('x')), state))
+  assert_eq(editor.verb, "PUT")
+  // 协议字段：候选是 https / http / (as-is)
+  editor.active = EditField::Scheme
+  assert_eq(editor.scheme, "")
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.scheme, "https")
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.scheme, "http")
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.scheme, "")
+}
+
+///|
+/// 协议 + uri 拼回完整 url：选中的协议盖掉 uri 里手写的前缀，`(as-is)` 不改原文。
+async test "protocol dropdown composes the url" {
+  assert_eq(compose_url("https", "example.com/x"), "https://example.com/x")
+  assert_eq(compose_url("http", "example.com/x"), "http://example.com/x")
+  assert_eq(
+    compose_url("https", "http://example.com/x"),
+    "https://example.com/x",
+  )
+  assert_eq(compose_url("", "{{baseUrl}}/login"), "{{baseUrl}}/login")
+  assert_eq(compose_url("", "http://example.com/x"), "http://example.com/x")
+  assert_eq(split_url_scheme("https://a/b"), ("https", "a/b"))
+  assert_eq(split_url_scheme("http://a/b"), ("http", "a/b"))
+  assert_eq(split_url_scheme("a/b"), ("", "a/b"))
+}
+
+///|
+/// 编辑器里的协议下拉改完，保存出去的 url 跟着变。
+async test "changing the protocol dropdown changes the saved url" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  // 原请求的 url 是 `{{baseUrl}}/auth/login`（没写协议，协议下拉是 (as-is)）
+  assert_eq(editor.scheme, "")
+  editor.active = EditField::Scheme
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.scheme, "https")
+  assert_eq(editor.url_text(), "https://{{baseUrl}}/auth/login")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  // 存成内存草稿：url 保留未插值原文，之后照常插值
+  guard state.draft is Some(draft) else { fail("expected a memory draft") }
+  assert_eq(draft.url, "https://{{baseUrl}}/auth/login")
+  assert_eq(draft.http_method, "POST")
 }

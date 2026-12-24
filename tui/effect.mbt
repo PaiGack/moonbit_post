@@ -39,29 +39,41 @@ pub(all) enum Effect {
 ///|
 /// 后端回执：能换掉数据源就把新 collection 带回来；`message` 是给状态行的一句话，
 /// 失败放 `error`（状态行标红）。
+///
+/// `focus_id` 是「换完数据源之后光标该落在哪条请求上」：新建 / 编辑保存时就是
+/// 那条请求的 id。没有它的话换树后只能按旧 id 找，新建的请求光标落不到自己身上，
+/// 接着按 Enter 发出去的是原来那一条——「新增了用不了」就是这么来的。
 pub(all) struct EffectOutcome {
   collection : @collection.Collection?
   files : Array[String]
   message : String
   error : String?
+  focus_id : String?
 }
 
 ///|
 pub fn EffectOutcome::done(
   collection~ : @collection.Collection? = None,
   message~ : String = "",
+  focus_id~ : String? = None,
 ) -> EffectOutcome {
-  { collection, files: [], message, error: None, }
+  { collection, files: [], message, error: None, focus_id, }
 }
 
 ///|
 pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
-  { collection: None, files: [], message: "", error: Some(message), }
+  {
+    collection: None,
+    files: [],
+    message: "",
+    error: Some(message),
+    focus_id: None,
+  }
 }
 
 ///|
 pub fn EffectOutcome::listing(files : Array[String]) -> EffectOutcome {
-  { collection: None, files, message: "", error: None, }
+  { collection: None, files, message: "", error: None, focus_id: None, }
 }
 
 ///|

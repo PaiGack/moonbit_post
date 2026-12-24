@@ -434,9 +434,9 @@ async test "ws: n 新建请求 + ctrl+s 真落盘" {
         if !editor.contains("edit request") {
           fail("n did not open the editor: \{editor}")
         }
-        // 填 name，Tab 到 method，Tab 到 url，把 `http://` 后面接上地址
+        // 填 name，Tab 过 method（下拉）/ protocol（下拉），落到 uri 上填地址
         ws_send(pty, "fresh")
-        ws_send(pty, "\t\t")
+        ws_send(pty, "\t\t\t")
         ws_send(pty, "127.0.0.1:1/fresh")
         ws_send(pty, "\u{13}")
         let saved = ws_read_until(pty, "fresh")
@@ -466,7 +466,7 @@ async test "ws: n 新建请求 + ctrl+s 真落盘" {
   guard req.get("url") is Some(Object(url)) else {
     fail("url missing: \{text}")
   }
-  if url.get("raw") != Some(Json::string("http://127.0.0.1:1/fresh")) {
+  if url.get("raw") != Some(Json::string("https://127.0.0.1:1/fresh")) {
     fail("url not written: \{text}")
   }
 }
@@ -687,5 +687,108 @@ async test "ws: i 导入文件进工作区" {
   }
   if imports.length() != 1 {
     fail("expected 1 import snapshot, got \{imports.length()}")
+  }
+}
+
+///|
+/// 读一条 HTTP 请求（读到 header 结束为止）。
+async fn ws_read_http_request(conn : @socket.Tcp) -> String {
+  let buf = StringBuilder()
+  let tmp : FixedArray[Byte] = FixedArray::make(4096, b'\x00')
+  for ;; {
+    let n = conn.read(tmp, offset=0, max_len=4096) catch { _ => 0 }
+    if n <= 0 {
+      break
+    }
+    buf.write_string(@utf8.decode_lossy(tmp.unsafe_reinterpret_as_bytes()[:n]))
+    if buf.to_string().contains("\r\n\r\n") {
+      break
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// #49 验收：`a` 新建 → 默认 `https` 协议 → 填 uri → `Ctrl+S` → 光标落回新请求上
+/// → 直接 `Enter` 发出去（本地环回服务端收到改过的路径）。
+async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let port = server.addr.port()
+  let paths : Array[String] = []
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        @async.with_task_group(group => {
+          group.spawn_bg(no_wait=true, () => {
+            for ;; {
+              let (conn, _addr) = server.accept() catch { _ => break }
+              let head = ws_read_http_request(conn)
+              paths.push(head)
+              let body = "fresh-hit"
+              let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+                body.length().to_string() +
+                "\r\nConnection: close\r\n\r\n" +
+                body
+              conn.write(response) catch {
+                _ => ()
+              }
+              conn.close()
+            }
+          })
+          let first = ws_read_until(pty, "empty workspace")
+          if !first.contains("empty workspace") {
+            fail("empty workspace hint not drawn: \{first}")
+          }
+          ignore(ws_drain(pty))
+          // `a` 新增：编辑器里协议默认 https，光标在 name
+          ws_send(pty, "a")
+          let editor = ws_read_until(pty, "edit request")
+          if !editor.contains("edit request") {
+            fail("a did not open the editor: \{editor}")
+          }
+          // 增量重绘会把一格一格的文本拆开吐，所以只认 `https` 这个子串
+          if !editor.contains("https") {
+            fail("new request does not default to https: \{editor}")
+          }
+          ws_send(pty, "fresh")
+          // Tab ×2 落到 protocol 下拉，→ 把 https 换成 http（本地环回没 TLS），
+          // 再 Tab 到 uri 填地址
+          ws_send(pty, "\t\t")
+          ws_send(pty, "\u{1b}[C")
+          ws_send(pty, "\t")
+          ws_send(pty, "127.0.0.1:\{port}/fresh")
+          ws_send(pty, "\u{13}")
+          let saved = ws_read_until(pty, "fresh")
+          if !saved.contains("fresh") {
+            fail("new request was not drawn after save: \{saved}")
+          }
+          // 保存完直接 Enter：光标已经在新请求上，发出去的是它
+          ws_send(pty, "\r")
+          let sent = ws_read_until(pty, "fresh-hit")
+          if !sent.contains("fresh-hit") {
+            fail("enter after save did not send the new request: \{sent}")
+          }
+          ignore(ws_drain(pty))
+          ws_send(pty, "q")
+          ignore(ws_drain(pty))
+        })
+      },
+    )
+  })
+  if paths.length() != 1 {
+    fail("expected 1 request on the server, got \{paths.join(" | ")}")
+  }
+  if !paths[0].contains("GET /fresh") {
+    fail("the new request was not sent: \{paths[0]}")
   }
 }
