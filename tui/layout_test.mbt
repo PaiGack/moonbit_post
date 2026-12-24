@@ -64,6 +64,8 @@ async test "panes carry rects, borders and focus flags" {
   assert_true(tree.focusable)
   assert_eq(tree.inner_width(), 38)
   assert_eq(tree.inner_height(), 20)
+  // 数据源已经是工作区：左栏标题写 workspace
+  assert_eq(tree.title, "workspace")
   let detail = layout.pane(PaneId::Detail).unwrap()
   assert_true(detail.focusable)
   // 状态行不画框、不接焦点：它只有一行，画了框就没内容了

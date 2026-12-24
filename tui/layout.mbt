@@ -216,7 +216,7 @@ pub fn Layout::compute(
       id: PaneId::List,
       rect: list_rect,
       bordered: with_border,
-      title: "collection",
+      title: "workspace",
       focusable: true,
     },
   ]

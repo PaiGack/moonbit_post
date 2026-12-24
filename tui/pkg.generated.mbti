@@ -170,6 +170,8 @@ pub(all) enum Action {
   Send
   NextFocus
   PrevFocus
+  FocusList
+  FocusDetail
   ToggleHelp
   Edit
   NewRequest
@@ -226,6 +228,8 @@ pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
+pub fn AppState::focus_detail_pane(Self) -> Unit
+pub fn AppState::focus_list_pane(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self

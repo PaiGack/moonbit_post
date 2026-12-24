@@ -34,6 +34,10 @@ pub(all) enum Action {
   NextFocus
   /// 切到上一个面板（`Shift+Tab`）
   PrevFocus
+  /// 焦点直达左栏（`1`，工作区请求树）
+  FocusList
+  /// 焦点直达右栏（`2`，请求 / 响应详情）
+  FocusDetail
   /// 开关帮助浮层（`?`）
   ToggleHelp
   /// 编辑当前请求（`e`）
@@ -63,8 +67,10 @@ pub(all) enum Action {
 /// | 键 | 动作 |
 /// |---|---|
 /// | `↑↓ j k` | 列表 / 响应滚动 |
-/// | `←→ h l` | 折叠 / 展开、下钻 |
-/// | `Tab / Shift+Tab` | 切焦点 |
+/// | `←→ h l` | 折叠 / 展开（不切焦点） |
+/// | `1` | 焦点直达左栏（工作区请求树） |
+/// | `2` | 焦点直达右栏（请求 / 响应详情） |
+/// | `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转） |
 /// | `Enter` | 发送当前请求 |
 /// | `Space` | 折叠 / 展开文件夹 |
 /// | `pgup/pgdn g/G` | 翻页 / 到顶到底 |
@@ -121,6 +127,9 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
+    // 数字键直达面板：`1` 请求树、`2` 详情
+    @input.KeyCode::Char('1') => Action::FocusList
+    @input.KeyCode::Char('2') => Action::FocusDetail
     @input.KeyCode::Char('r') => Action::SwitchView
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
@@ -130,7 +139,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
 ///|
 /// 把动作施加到状态上；返回是否要退出主循环。
 ///
-/// - **焦点相关**（切面板 / 帮助）：与焦点无关地生效
+/// - **焦点相关**（切面板 `Tab` / `1` / `2` / 帮助）：与焦点无关地生效
 /// - **走行 / 翻页 / 展开收起**：看焦点——焦点在详情面板时 `↑↓` 滚详情
 /// - **发送**：只在请求树上、且选中的是请求时起任务；任务本身在 `app.mbt` 里
 ///   `run_send_task` 执行，这里只把状态置成 `Sending`
@@ -206,6 +215,14 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     Action::PrevFocus => {
       state.focus = state.focus.prev()
+      return false
+    }
+    Action::FocusList => {
+      state.focus_list_pane()
+      return false
+    }
+    Action::FocusDetail => {
+      state.focus_detail_pane()
       return false
     }
     Action::Send => {

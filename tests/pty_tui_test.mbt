@@ -506,3 +506,82 @@ fn first_line_of(request : String) -> String {
     None => request
   }
 }
+
+///|
+/// #40 验收：`1` / `2` 切焦点后键位作用域跟着换。
+///
+/// 一次性入口（`mpost <file>`）同样走这套焦点键。用**语义副作用**钉住
+/// （增量重绘只吐变了的格子，整句文本会被拆开）：
+///
+/// - `2` 之后 `↓` 移的是详情光标：连按 10 下落进 JSON 的 `"alpha": {` 那行，
+///   `Space` 折叠出 `...`（焦点还在树上时 `↓` 只会改选中的请求，`...` 不出现）
+/// - `1` 之后 `k` 移的是树上光标：选中项换回 auth 文件夹 → `k`/`↓` 到 login
+///   （POST），`Enter` 发出去的请求行就是 `POST /auth/login`
+async test "pty: 1 and 2 switch panel focus and the key scope follows" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let sent : Array[String] = []
+  @async.with_timeout(25000, () => {
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          for ;; {
+            let (conn, _addr) = server.accept() catch { _ => break }
+            let request = read_http_request(conn)
+            sent.push(first_line_of(request))
+            let body = "{\"alpha\":{\"beta\":1}}"
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            conn.close()
+          }
+        })
+        // 光标落到 health（第 3 行）并 Enter 发出去：JSON 响应画出来
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\r")
+        let drawn = pty_read_until(pty, "\"alpha\"")
+        if !drawn.contains("\"alpha\"") {
+          fail("JSON response was not drawn: \{drawn}")
+        }
+        let _ = pty_drain(pty)
+        // `2` 焦点切到详情：树上光标不动，详情光标从第 1 行起
+        pty_write(pty, "2")
+        // 连按 10 下 `↓` 落到 `"alpha": {` 那行（详情光标），Space 折叠它
+        for i = 0; i < 10; i = i + 1 {
+          pty_write(pty, "\u{1b}[B")
+        }
+        pty_write(pty, " ")
+        let folded = pty_read_until(pty, "...")
+        if !folded.contains("...") {
+          fail("2 did not focus the detail pane: \{folded}")
+        }
+        let _ = pty_drain(pty)
+        // `1` 回请求树：`k` 移的是树上光标 → 从 health 抬到 login（POST）
+        pty_write(pty, "1")
+        pty_write(pty, "k")
+        let _ = pty_drain(pty)
+        pty_write(pty, "\r")
+        let mut posted = false
+        for i = 0; i < 100; i = i + 1 {
+          ignore(i)
+          if sent.length() >= 2 && sent[1].contains("POST /auth/login") {
+            posted = true
+            break
+          }
+          @async.sleep(50)
+        }
+        if !posted {
+          fail("1 did not bring focus back to the tree: \{sent.join(" | ")}")
+        }
+        let _ = pty_drain(pty)
+        pty_write(pty, "q")
+        let _ = pty_drain(pty)
+      })
+    })
+  })
+}

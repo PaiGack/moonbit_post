@@ -43,7 +43,7 @@ async test "draw paints header, list and detail" {
   draw(screen, frame)
   let text = rows_text(screen)
   assert_true(text.contains("mpost  moonbit_post demo"))
-  assert_true(text.contains("collection"))
+  assert_true(text.contains("workspace"))
   assert_true(text.contains("request"))
   // 请求树的文件夹与请求名
   assert_true(text.contains("auth"))
