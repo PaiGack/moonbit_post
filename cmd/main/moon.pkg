@@ -1,6 +1,7 @@
 import {
   "PaiGack/post/collection",
   "PaiGack/post/http_client",
+  "PaiGack/post/openapi",
   "PaiGack/post/runner",
   "PaiGack/post/tui",
   "moonbit-community/tty",

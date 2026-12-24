@@ -1,0 +1,97 @@
+openapi: 3.1.0
+info:
+  title: Petstore (OpenAPI 3.1)
+  version: "1.0"
+servers:
+  - url: https://petstore.example.com/v31
+security:
+  - apiKeyHeader: []
+paths:
+  /pets/{petId}:
+    get:
+      summary: Get a pet
+      operationId: getPetById
+      tags: [pets]
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 9
+        - name: trace
+          in: query
+          schema:
+            type:
+              - string
+              - "null"
+            default: on
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+  /pets:
+    get:
+      summary: List pets
+      tags: [pets]
+      parameters:
+        - name: q
+          in: query
+          content:
+            application/json:
+              schema:
+                type: string
+      responses:
+        "200":
+          description: ok
+    post:
+      summary: Create a pet
+      tags: [pets]
+      requestBody:
+        content:
+          application/json:
+            examples:
+              one:
+                value:
+                  id: 1
+                  name: FromExamples
+            schema:
+              $ref: "#/components/schemas/Pet"
+      responses:
+        "201":
+          description: created
+components:
+  securitySchemes:
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    apiKeyQuery:
+      type: apiKey
+      in: query
+      name: api_key
+  schemas:
+    Pet:
+      type: ["object", "null"]
+      required: [id]
+      properties:
+        id:
+          type: integer
+          exclusiveMinimum: 0
+        name:
+          type: [string, "null"]
+          example: Doudou
+        # 3.1 里 also 允许 oneOf 里嵌引用
+        owner:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: integer
+            - type: string
+        note:
+          type: string
+          nullable: true

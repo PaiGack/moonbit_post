@@ -63,6 +63,7 @@ pub struct Auth {
   params : Map[String, String]
   extra : Map[String, @json.Json]
 }
+pub fn Auth::make(String, Map[String, String]) -> Self
 
 pub struct Body {
   mode : String
@@ -73,6 +74,7 @@ pub struct Body {
   file_src : String?
   extra : Map[String, @json.Json]
 }
+pub fn Body::make(String, raw? : String, raw_language? : String, urlencoded? : Array[Param], formdata? : Array[Param]) -> Self
 pub fn Body::none() -> Self
 
 pub struct Collection {
@@ -86,7 +88,9 @@ pub struct Collection {
   info_extra : Map[String, @json.Json]
   raw : @json.Json
 }
+pub fn Collection::new(String, Array[Item], Array[Variable], @json.Json) -> Self
 pub fn Collection::request_items(Self) -> Array[Item]
+pub fn Collection::with_info_description(Self, String) -> Self
 
 pub struct Header {
   key : String
@@ -95,6 +99,7 @@ pub struct Header {
   description : String?
   extra : Map[String, @json.Json]
 }
+pub fn Header::make(String, String, disabled? : Bool) -> Self
 pub fn Header::new(String, String) -> Self
 
 pub struct Item {
@@ -106,6 +111,8 @@ pub struct Item {
   extra : Map[String, @json.Json]
 }
 pub fn Item::is_folder(Self) -> Bool
+pub fn Item::new(String, Request?) -> Self
+pub fn Item::new_folder(String, Array[Self]) -> Self
 
 pub struct Param {
   key : String
@@ -114,6 +121,7 @@ pub struct Param {
   description : String?
   extra : Map[String, @json.Json]
 }
+pub fn Param::make(String, String, disabled? : Bool) -> Self
 pub fn Param::new(String, String) -> Self
 
 pub struct Request {
@@ -125,6 +133,11 @@ pub struct Request {
   description : String?
   extra : Map[String, @json.Json]
 }
+pub fn Request::new(String, Url) -> Self
+pub fn Request::with_auth(Self, Auth) -> Self
+pub fn Request::with_body(Self, Body) -> Self
+pub fn Request::with_description(Self, String) -> Self
+pub fn Request::with_headers(Self, Array[Header]) -> Self
 
 pub struct Resolution {
   text : String
@@ -159,6 +172,7 @@ pub struct Url {
   extra : Map[String, @json.Json]
 }
 pub fn Url::empty() -> Self
+pub fn Url::make(String, protocol? : String, host? : String, port? : String, path? : Array[String], query? : Array[Param]) -> Self
 pub fn Url::to_string(Self) -> String
 
 pub struct VarScope {
@@ -179,6 +193,7 @@ pub struct Variable {
   disabled : Bool
   extra : Map[String, @json.Json]
 }
+pub fn Variable::new(String, String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Verdict {

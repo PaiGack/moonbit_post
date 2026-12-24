@@ -188,3 +188,83 @@ async test "cli run --json: 输出是合法 JSON" {
     })
   })
 }
+
+///|
+/// 写一份指向环回端口的 YAML OpenAPI 3.0 文档（故意用 YAML，钉住「YAML 也能跑」）。
+async fn write_openapi_yaml(port : Int32) -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let path = "\{cwd}/_build/openapi_cli.yaml"
+  let text = "openapi: 3.0.3\n" +
+    "info:\n" +
+    "  title: openapi cli demo\n" +
+    "servers:\n" +
+    "  - url: http://127.0.0.1:" +
+    port.to_string() +
+    "\n" +
+    "paths:\n" +
+    "  /login:\n" +
+    "    post:\n" +
+    "      summary: Login\n" +
+    "      tags: [auth]\n" +
+    "      responses:\n" +
+    "        \"200\":\n" +
+    "          description: ok\n" +
+    "  /users:\n" +
+    "    get:\n" +
+    "      summary: List users\n" +
+    "      tags: [auth]\n" +
+    "      responses:\n" +
+    "        \"200\":\n" +
+    "          description: ok\n"
+  @fs.write_file(path, text)
+  path
+}
+
+///|
+/// OpenAPI YAML 文档也能 `run`：按 tag 分组、地址来自 `servers`。
+async test "cli run: OpenAPI YAML 文档批量跑" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let doc = write_openapi_yaml(server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 2))
+      let (code, out) = @process.collect_stdout(app, ["run", doc])
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}: \{text}")
+      }
+      if !text.contains(
+          "openapi cli demo — 2 passed, 0 failed, 0 errored (2 total)",
+        ) {
+        fail("report summary missing: \{text}")
+      }
+      if !text.contains("POST http://127.0.0.1:") {
+        fail("request line missing: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// 认不出的文档：stderr 一句话说清支持哪几种，退出码 2。
+async test "cli run: 认不出的文档报错退 2" {
+  let app = build_runner_app()
+  let cwd = @env.current_dir().unwrap_or(".")
+  let path = "\{cwd}/_build/unknown_doc.json"
+  @fs.write_file(path, "{\"hello\": \"world\"}")
+  // 诊断信息走 stderr，得单独接出来看
+  let err_out = @process.redirect_to_file("\{cwd}/_build/unknown_doc.stderr")
+  let (code, _out) = @process.collect_stdout(app, ["run", path], stderr=err_out)
+  let text = @fs.read_file("\{cwd}/_build/unknown_doc.stderr").text()
+  if code != 2 {
+    fail("expected exit code 2, got \{code}: \{text}")
+  }
+  if !text.contains("not a supported document") {
+    fail("hint missing: \{text}")
+  }
+  if !text.contains("openapi 3.1") {
+    fail("supported formats not listed: \{text}")
+  }
+}

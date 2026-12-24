@@ -1,0 +1,39 @@
+// Generated file, DON'T EDIT IT
+package "PaiGack/post/openapi"
+
+import {
+  "PaiGack/post/collection",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn import_document(StringView) -> @collection.Collection raise DocumentError
+
+pub fn import_json(@json.Json) -> @collection.Collection raise DocumentError
+
+pub fn kind_of(@json.Json) -> DocKind? raise DocumentError
+
+pub fn parse_document(StringView) -> @json.Json raise DocumentError
+
+pub fn version_text(@json.Json) -> String
+
+// Errors
+pub suberror DocumentError {
+  InvalidDocument(String)
+  UnsupportedDocument(String)
+  BadDocument(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum DocKind {
+  Swagger2
+  OpenApi30
+  OpenApi31
+}
+pub fn DocKind::label(Self) -> String
+
+// Type aliases
+
+// Traits

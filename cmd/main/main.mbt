@@ -45,9 +45,9 @@ async fn main {
       return
     }
   }
-  let collection = @collection.parse_collection_json(text[:]) catch {
+  let collection = import_text(text[:]) catch {
     err => {
-      eprintln("cannot parse " + path + ": " + parse_error_text(err))
+      eprintln("cannot parse " + path + ": " + import_error_text(err))
       exit_process(exit_config_error)
       return
     }
@@ -136,14 +136,6 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
         truncated: false,
         elapsed_ms: 0,
       }
-  }
-}
-
-///|
-fn parse_error_text(err : @collection.ParseError) -> String {
-  match err {
-    InvalidJson(message) => "invalid JSON: " + message
-    NotCollection(message) => "not a postman collection: " + message
   }
 }
 
