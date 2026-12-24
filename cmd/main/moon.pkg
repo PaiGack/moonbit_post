@@ -4,10 +4,12 @@ import {
   "PaiGack/post/openapi",
   "PaiGack/post/runner",
   "PaiGack/post/tui",
+  "PaiGack/post/workspace",
   "moonbit-community/tty",
   "moonbitlang/async/fs" @async_fs,
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/path",
   "moonbitlang/core/string",
 }
 

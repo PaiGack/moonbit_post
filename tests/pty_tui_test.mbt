@@ -78,6 +78,14 @@ async fn build_app() -> String {
 }
 
 ///|
+/// `mpost <file>` 顺手写工作区缓存（#39）：pty 用例把工作区挪到 `_build/` 下的
+/// 独立目录，别往仓库里写 `.mpost/`。
+fn ws_env(port : Int32) -> Map[String, String] {
+  let cwd = @env.current_dir().unwrap_or(".")
+  { "MPOST_WORKSPACE": "\{cwd}/_build/pty_ws_\{port}" }
+}
+
+///|
 /// 写一份指向本地环回端口的临时 collection；返回路径。
 ///
 /// 路径按端口隔离：每个用例的监听端口唯一，避免并发时互相覆盖
@@ -128,39 +136,46 @@ async test "pty: enter sends the request and the response shows up" {
   let port = server.addr.port()
   let collection = write_temp_collection(port)
   @async.with_timeout(20000, () => {
-    @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
-      @async.with_task_group(group => {
-        group.spawn_bg(no_wait=true, () => {
-          let (conn, _addr) = server.accept() catch { _ => return }
-          defer conn.close()
-          let request = read_http_request(conn)
-          let body = "{\"token\":\"abc123\"}"
-          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-            body.length().to_string() +
-            "\r\nConnection: close\r\n\r\n" +
-            body
-          conn.write(response) catch {
-            _ => ()
+    @pty.with_pty(
+      app,
+      [collection],
+      rows=40,
+      cols=120,
+      extra_env=ws_env(port),
+      pty => {
+        @async.with_task_group(group => {
+          group.spawn_bg(no_wait=true, () => {
+            let (conn, _addr) = server.accept() catch { _ => return }
+            defer conn.close()
+            let request = read_http_request(conn)
+            let body = "{\"token\":\"abc123\"}"
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            let _ = request
+          })
+          // 首帧：请求树画出来
+          let first = pty_read_until(pty, "health")
+          if !first.contains("health") {
+            fail("first frame not drawn: \{first}")
           }
-          let _ = request
+          // 光标挪到 health（第 3 行，唯一能直接连到环回端口的请求）再 Enter
+          pty_write(pty, "\u{1b}[B\u{1b}[B")
+          pty_write(pty, "\r")
+          let after = pty_read_until(pty, "abc123")
+          if !after.contains("abc123") {
+            fail("response body not drawn: \{after}")
+          }
+          if !after.contains("200 OK") {
+            fail("response status not drawn: \{after}")
+          }
         })
-        // 首帧：请求树画出来
-        let first = pty_read_until(pty, "health")
-        if !first.contains("health") {
-          fail("first frame not drawn: \{first}")
-        }
-        // 光标挪到 health（第 3 行，唯一能直接连到环回端口的请求）再 Enter
-        pty_write(pty, "\u{1b}[B\u{1b}[B")
-        pty_write(pty, "\r")
-        let after = pty_read_until(pty, "abc123")
-        if !after.contains("abc123") {
-          fail("response body not drawn: \{after}")
-        }
-        if !after.contains("200 OK") {
-          fail("response status not drawn: \{after}")
-        }
-      })
-    })
+      },
+    )
   })
 }
 
@@ -170,42 +185,50 @@ async test "pty: q quits and restores the terminal" {
   let app = build_app()
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
-  let collection = write_temp_collection(server.addr.port())
+  let port = server.addr.port()
+  let collection = write_temp_collection(port)
   @async.with_timeout(20000, () => {
-    @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
-      let first = pty_read_until(pty, "health")
-      if !first.contains("health") {
-        fail("first frame not drawn: \{first}")
-      }
-      // 进 alt screen、开鼠标跟踪
-      // ConPTY 不转发「进 alternate screen」那一串：它自己切缓冲并把整屏重画
-      // 吐给客户端（退出时的 `1049l` 反而会转发），所以这条字节断言只在 Unix 上钉。
-      if !on_conpty() && !first.contains("\u{1b}[?1049h") {
-        fail("did not enter the alternate screen: \{first}")
-      }
-      pty_write(pty, "q")
-      let rest = pty_drain(pty)
-      // 退出序列：复位样式 → 显示光标 → 离开 alternate screen
-      if !rest.contains("\u{1b}[?1049l") {
-        fail("did not leave the alternate screen: \{rest}")
-      }
-      if !rest.contains("\u{1b}[?25h") {
-        fail("cursor was not restored: \{rest}")
-      }
-      // `\e[0m`（复位样式）只在 Unix 上断言：Windows 的 ConPTY 是整屏重渲染，
-      // 只回吐「画面变了」的文本，纯 SGR 复位没有视觉变化，字节不会出现。
-      if !on_conpty() && !rest.contains("\u{1b}[0m") {
-        fail("style was not reset: \{rest}")
-      }
-      // 关鼠标排在离开 alt screen 之前
-      let off = rest.find("\u{1b}[?1002l")
-      let leave = rest.find("\u{1b}[?1049l")
-      if off is Some(off) && leave is Some(leave) {
-        if off > leave {
-          fail("mouse tracking was disabled after leaving the alt screen")
+    @pty.with_pty(
+      app,
+      [collection],
+      rows=40,
+      cols=120,
+      extra_env=ws_env(port),
+      pty => {
+        let first = pty_read_until(pty, "health")
+        if !first.contains("health") {
+          fail("first frame not drawn: \{first}")
         }
-      }
-    })
+        // 进 alt screen、开鼠标跟踪
+        // ConPTY 不转发「进 alternate screen」那一串：它自己切缓冲并把整屏重画
+        // 吐给客户端（退出时的 `1049l` 反而会转发），所以这条字节断言只在 Unix 上钉。
+        if !on_conpty() && !first.contains("\u{1b}[?1049h") {
+          fail("did not enter the alternate screen: \{first}")
+        }
+        pty_write(pty, "q")
+        let rest = pty_drain(pty)
+        // 退出序列：复位样式 → 显示光标 → 离开 alternate screen
+        if !rest.contains("\u{1b}[?1049l") {
+          fail("did not leave the alternate screen: \{rest}")
+        }
+        if !rest.contains("\u{1b}[?25h") {
+          fail("cursor was not restored: \{rest}")
+        }
+        // `\e[0m`（复位样式）只在 Unix 上断言：Windows 的 ConPTY 是整屏重渲染，
+        // 只回吐「画面变了」的文本，纯 SGR 复位没有视觉变化，字节不会出现。
+        if !on_conpty() && !rest.contains("\u{1b}[0m") {
+          fail("style was not reset: \{rest}")
+        }
+        // 关鼠标排在离开 alt screen 之前
+        let off = rest.find("\u{1b}[?1002l")
+        let leave = rest.find("\u{1b}[?1049l")
+        if off is Some(off) && leave is Some(leave) {
+          if off > leave {
+            fail("mouse tracking was disabled after leaving the alt screen")
+          }
+        }
+      },
+    )
   })
 }
 
@@ -215,7 +238,7 @@ async test "pty: q quits and restores the terminal" {
 async fn with_app(port : Int32, body : async (@pty.Pty) -> Unit) -> Unit {
   let app = build_app()
   let collection = write_temp_collection(port)
-  @pty.with_pty(app, [collection], rows=40, cols=120, pty => {
+  @pty.with_pty(app, [collection], rows=40, cols=120, extra_env=ws_env(port), pty => {
     let first = pty_read_until(pty, "health")
     if !first.contains("health") {
       fail("first frame not drawn: \{first}")

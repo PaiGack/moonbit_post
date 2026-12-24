@@ -1,13 +1,14 @@
 ///|
-/// `mpost <collection.json>`：读一份 Postman Collection v2.1，
-/// 在全屏 TUI 里挑一条请求、按 Enter 发出去、看响应。
+/// `mpost`（无参）：进工作区那棵请求树；
+/// `mpost <collection.json>`：读一份文件（Postman v2.1 / OpenAPI，JSON 或 YAML），
+/// 顺手把这份源缓存进工作区；两者都落到全屏 TUI 里挑一条请求、按 Enter 发出去。
 ///
-/// 另有批量跑子命令：`mpost run <collection.json> [--json]`，
-/// 跑完打印报告，断言失败退 1（见 `cli.mbt`）。
+/// 另有批量跑子命令：`mpost run <file> [--json]`，跑完打印报告，断言失败退 1
+/// （见 `cli.mbt`）。
 ///
 /// 三条出口：
 ///
-/// 1. 参数不对 / 文件读不了 / JSON 解析失败 → stderr 一句话，退 2
+/// 1. 参数不对 / 文件读不了 / JSON 解析失败 / 工作区打不开 → stderr 一句话，退 2
 /// 2. 拿不到 `/dev/tty`（CI、重定向、容器无终端）→ **不切屏**，只打一行错误提示，退 2
 /// 3. 正常 → 进 alternate screen，退出后终端干净
 
@@ -18,9 +19,15 @@ let exit_ok : Int32 = 0
 let exit_config_error : Int32 = 2
 
 ///|
+fn usage() -> Unit {
+  eprintln("usage: mpost [file]")
+  eprintln("       mpost run [file] [--json] [--timeout ms]")
+}
+
+///|
 async fn main {
   let args = @env.args()
-  // 子命令：`run <collection.json> [--json] [--timeout ms]`
+  // 子命令：`run [file] [--json] [--timeout ms]`
   match args {
     [_, "run", .. rest] => {
       let code = run_batch(rest[:])
@@ -29,58 +36,95 @@ async fn main {
     }
     _ => ()
   }
-  let path = match args {
-    [_, path] => path
+  let collection = match args {
+    // 无参：进工作区（没有 `.mpost/` 就在当前目录建一个）
+    [_] => {
+      let root = match resolve_workspace_root() {
+        Ok(root) => root
+        Err(message) => {
+          eprintln(message)
+          exit_process(exit_config_error)
+          return
+        }
+      }
+      try open_workspace_at(root) catch {
+        err => {
+          eprintln(@workspace.error_text(err))
+          exit_process(exit_config_error)
+          return
+        }
+      } noraise {
+        (_ws, collection) => collection
+      }
+    }
+    // 一次性入口：文件进，工作区缓存顺手写一份
+    [_, path] => {
+      let text = @async_fs.read_file(path).text() catch {
+        err => {
+          eprintln("cannot read " + path + ": " + err.to_string())
+          exit_process(exit_config_error)
+          return
+        }
+      }
+      let collection = import_text(text[:]) catch {
+        err => {
+          eprintln("cannot parse " + path + ": " + import_error_text(err))
+          exit_process(exit_config_error)
+          return
+        }
+      }
+      cache_import(path, text, collection)
+      collection
+    }
     _ => {
-      eprintln("usage: mpost <collection.json>")
-      eprintln("       mpost run <collection.json> [--json] [--timeout ms]")
+      usage()
       exit_process(exit_config_error)
       return
     }
   }
-  let text = @async_fs.read_file(path).text() catch {
+  try launch_tui(collection) catch {
     err => {
-      eprintln("cannot read " + path + ": " + err.to_string())
+      eprintln("cannot run the interactive browser: " + err.to_string())
       exit_process(exit_config_error)
       return
     }
+  } noraise {
+    code => exit_process(code)
   }
-  let collection = import_text(text[:]) catch {
-    err => {
-      eprintln("cannot parse " + path + ": " + import_error_text(err))
-      exit_process(exit_config_error)
-      return
-    }
-  }
+}
+
+///|
+/// 进全屏 TUI，返回退出码。拿不到 `/dev/tty` 时不切屏，只打一行提示。
+async fn launch_tui(collection : @collection.Collection) -> Int32 {
   // 进 alt screen 之前先探 /dev/tty：拿不到就退化成一行错误提示、不切屏
   match @tui.probe_terminal() {
     Some(reason) => {
       eprintln(reason)
-      exit_process(exit_config_error)
-      return
+      return exit_config_error
     }
     None => ()
   }
   let tty = @tty.Tty::open() catch {
     err => {
       eprintln("cannot open /dev/tty: " + err.to_string())
-      exit_process(exit_config_error)
-      return
+      return exit_config_error
     }
   }
   let state = @tui.AppState::new(collection, start=@tui.StartConfig::new())
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
-  tty.with_raw_mode(() => @tui.run_app(tty, state, send_request)) catch {
+  let code : Int32 = try {
+    tty.with_raw_mode(() => @tui.run_app(tty, state, send_request))
+    exit_ok
+  } catch {
     err => {
       tty.close()
       eprintln("cannot run the interactive browser: " + err.to_string())
-      exit_process(exit_config_error)
-      return
+      exit_config_error
     }
   }
   tty.close()
-  exit_process(exit_ok)
+  code
 }
 
 ///|
