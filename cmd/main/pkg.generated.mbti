@@ -1,9 +1,21 @@
 // Generated file, DON'T EDIT IT
 package "PaiGack/post/cmd/main"
 
+import {
+  "PaiGack/post/collection",
+}
+
 // Values
+pub fn import_error_text(ImportError) -> String
+
+pub fn import_text(StringView) -> @collection.Collection raise ImportError
 
 // Errors
+pub suberror ImportError {
+  Unreadable(String)
+  Unsupported(String)
+  Malformed(String)
+}
 
 // Types and methods
 

@@ -9,10 +9,12 @@
 围绕这个目标，核心能力是：请求树的组织与查找、请求编辑、发送与响应查看、`{{var}}` 变量、
 以及批量执行与断言。
 
-**Postman Collection v2.1 是当前的数据入口 / 互通格式**：第一版从导入 `collection.json`
-起步，复用现成的请求组织方式和测试资产，但 Collection 不是工具的定义，也不是唯一可能的
-数据来源。后续演进方向（原生请求 / 工作区格式、环境变量文件与历史、更多导入来源、
-断言扩展）见第五节末尾；这些尚未实现，本方案其余章节描述的都是第一版已落地的架构。
+**Postman Collection v2.1 与 OpenAPI / Swagger 是当前的两个数据入口**：第一版从导入
+`collection.json` 起步，复用现成的请求组织方式和测试资产；OpenAPI / Swagger（含 YAML，
+三个版本）已作为第二个入口落地，见 [import.md](import.md)。模型仍是内部那一个
+`collection.Collection`——Collection 不是工具的定义，也不是唯一可能的数据来源。
+后续演进方向（原生请求 / 工作区格式、环境变量文件与历史、更多导入来源、断言扩展）
+见第五节末尾；这些尚未实现，本方案其余章节描述的都是已落地的架构。
 
 ## 一、约束（先钉死，后面所有取舍都从这三条推出）
 
@@ -21,6 +23,7 @@
 | **TUI 沿用自有的 `PaiGack/moonbit_dive/tui`** | 整个 `tui` 包直接搬过来用：画布 / 布局 / 面板 / 焦点 / 按键解码 / 鼠标 / alt-screen / 增量重绘，连鼠标都保留 | 这是自己项目里的代码，不算第三方依赖；不发明新的终端抽象，也不引 `rabbita_tui`、`mizchi/tui` |
 | **其余全部自己写** | Collection 解析、变量插值、HTTP 客户端、runner、断言、响应格式化、状态机、测试 | 不引 `moonpostman`、`moonfetch`、`curl` 绑定 |
 | **TUI 底座用 `moonbit-community/tty`** | 与 `moonbit_dive/tui` 同款依赖，直接复用它的 `Tty` / 事件 / 鼠标 / 命令序列 | 除 `moonbit-community/tty` 与 `moonbitlang/async` 外不加其它第三方模块；不引 `moonfetch` / `moonpostman` |
+| **YAML 用 `moonbit-community/yaml`** | OpenAPI 文档里的 `.yaml` 占绝大多数；这个库只当「YAML → Json」的前置步骤用 | 依赖表新增第三行 `moonbit-community/yaml@0.0.10`（MIT）；**只吃它的事件流**，不走 `Yaml::to_json`（详见 [import.md](import.md)） |
 
 `moonbit-community/tty` 是必须的：`moonbit_dive/tui` 的按键解码、鼠标、命令序列都长在它上面，
 换成 core 的 `async/tty` 反而要把这些重写一遍、并且会丢掉鼠标支持。所以**直接用它**。
@@ -145,9 +148,12 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
 
 ### 2.1 做什么（P0 必做）
 
-1. **Collection 导入（当前入口）**：读 Postman Collection v2.1 的 `collection.json`，
-   能读 `info / item(嵌套) / request(url/header/body/query/auth) / variable / 环境文件`。
-   这是第一版的数据入口与互通格式，不是产品的边界；见「定位」与第五节末尾的演进方向。
+1. **文档导入（两个入口，产物同一个模型）**：
+   - Postman Collection v2.1 的 `collection.json`，能读 `info / item(嵌套) /
+     request(url/header/body/query/auth) / variable / 环境文件`；
+   - OpenAPI / Swagger（swagger 2.0 / openapi 3.0 / 3.1，JSON 与 YAML 都认），
+     按 tag 分组、路径参数转 `{{var}}`、请求体按 schema 生成示例、认证转 collection auth。
+   两者都不是产品的边界；见「定位」、[import.md](import.md) 与第五节末尾的演进方向。
 2. **变量插值引擎**：`{{var}}` 替换、优先级（环境 > collection > 内置）、
    `{{$timestamp}}` 这类动态变量、`{{$guid}}`、未定义变量报错而不是静默替换成空。
 3. **请求树 UI**：左侧请求列表（可折叠、可搜索、上下走、`/` 过滤），右侧响应面板。
@@ -172,11 +178,18 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
 单仓库多包，一个包一个目录。与 `moonbit_dive` 同一套约定。
 
 ```
-collection/      v2.1 对象模型 + JSON 读写 + 环境文件
+collection/      公共对象模型（导入来源的公共产物）+ JSON 读写
   types.mbt      Collection / Item / Request / Url / Header / Body / Auth
-  parse.mbt      JSON → 模型（core/json，不引第三方）
+  parse.mbt      Postman Collection v2.1 的 JSON → 模型（core/json，不引第三方）
+  build.mbt      构造器（给 openapi 等其它导入包用；字段对外只读）
   variable.mbt   {{var}} 插值 + 作用域 + 动态变量
   script.mbt     断言脚本的解析与求值（子集）
+openapi/         OpenAPI / Swagger 文档 → Collection（第二个导入入口）
+  doc.mbt          parse_document（JSON / YAML → Json）+ kind_of（版本识别）
+  yaml.mbt         @yaml 事件流 → Json（绕开非字符串键报错与 BadValue panic）
+  ref.mbt          JSON 指针 + $ref 解析 + {var} → {{var}}
+  schema.mbt       schema → 示例值（example / default / enum / allOf / oneOf / 环检测）
+  to_collection.mbt  swagger 2.0 / openapi 3.0 / 3.1 → Collection
 http_client/     自研 HTTP 客户端（不引 moonfetch）
   url.mbt        URL 解析（scheme/host/port/path/query，含编码）
   request.mbt    组装请求行 + header + body（Content-Length / chunked）
@@ -196,10 +209,14 @@ tui/             沿用自有 moonbit_dive/tui（见 1.1），底座 moonbit-com
   model.mbt       「collection → 详情数据源」（替代原 model.mbt）
   render.mbt app.mbt                     ← 数据源改读 collection
 cmd/main/         CLI 入口（`mpost <collection.json>`）
+  import.mbt      文本 → Collection 的分发（认 JSON/YAML × Postman/OpenAPI）
 ```
 
 **依赖方向单向**：`collection` → `http_client` → `runner` → `cmd/main`
 （左边被右边依赖：collection 不依赖任何本仓包，http_client 依赖 collection 的数据类型，依此类推）。
+`openapi` 与 `http_client` 同层：**只依赖 `collection`**，不依赖 `http_client` / `runner`；
+`cmd/main` 同时依赖两者。反过来 `collection` **不认识** `openapi`——否则成环。
+于是「导入来源」是并列的适配器，模型只有一个，见 [import.md](import.md)。
 
 `tui` 是**旁支**：它依赖 `collection` / `runner` 的数据类型，但**不依赖 `http_client` 的实现**——
 发请求这件事由 `cmd/main` 以回调（或返回任务描述）的方式注入。这条是刻意的：
@@ -283,6 +300,28 @@ Postman 的坑都在这里：
 - **请求的发起是「返回一个待执行的任务描述」**，执行在 L4 里 —— 于是「按 Enter 之后
   状态变成 `Sending`」这件事本身可单测，不用真发请求
 
+### 4.6 导入与底层数据抽象
+
+两个入口（Postman v2.1 / OpenAPI 三代）汇流到同一个 `collection.Collection`：
+
+```
+文本 ──► parse_document ──► Json ──► kind_of ──┬─ openapi/swagger ─► openapi/ ─┐
+            (JSON 或 YAML)                     ├─ 有 info+item ────► collection/─┤─► Collection
+                                               └─ 都不是 ──────────► 报错退 2   ┘
+```
+
+**「抽象一层」的答案是：`Json` 就是那一层，不再造 `Value`。**
+
+- YAML 只是另一种写法的 JSON，解析完就是同一棵树；再包一层自有类型只会多出双向转换。
+- Postman Collection 的入口同样是 `Json`，三种来源汇到同一类型，下游只认它。
+- 真正要抽象的是「文本 → Json」这一步，落在 `openapi/doc.mbt` 的
+  `parse_document` / `kind_of` 两个函数上，各只做一次。
+
+YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Parser` +
+`MarkedEventReceiver`），自己拼 `Json`：这个库的 `Yaml::to_json()` 遇到非字符串键
+（OpenAPI 里 `responses: { 200: ... }` 很常见）会整份文档报错，`BadValue` 还会 panic。
+细节与全部转换口径见 [import.md](import.md)。
+
 ## 五、里程碑
 
 | 阶段 | 交付 | 验收 |
@@ -311,7 +350,9 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 - **原生请求 / 工作区格式**：脱离 `collection.json` 也能新建、组织、保存请求；把 `collection`
   包从「v2.1 导入层」逐步扩展成内部通用请求模型。
 - **环境变量文件与请求历史**：加载 / 切换环境文件；保存请求与响应，支持回放。
-- **更多导入来源**：curl 命令、OpenAPI 等，与 v2.1 导入并列为入口。
+- **更多导入来源**：OpenAPI / Swagger 已落地（含 YAML，见 [import.md](import.md)）；
+  下一步是 curl 命令、Insomnia / HAR 等，与 v2.1 / OpenAPI 并列为入口。
+  新增来源照 `openapi/` 的路子：只依赖 `collection`，产出同一个模型。
 - **断言与脚本能力扩展**：在声明式子集之外逐步增强，同时保持「不内嵌完整 JS 沙箱」的边界。
 
 这些方向均未排期，与 README 的「演进方向」一致；当前实现仍以第五节上表的 P0–P5 为准。
@@ -326,7 +367,8 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 - `width_tables.mbt` 是**生成文件**（用 `scripts/gen_width_tables.py` 生成），
   生成脚本一并沿用，不算第三方依赖。
 - 不引的第三方库：`rabbita_tui`、`mizchi/tui`、`moonfetch`、`moonpostman`。
-  本方案 `moon.mod` 只有 `moonbit-community/tty` + `moonbitlang/async` 两行依赖。
+  本方案 `moon.mod` 的依赖是 `moonbit-community/tty` + `moonbitlang/async` +
+  `moonbit-community/yaml@0.0.10`（MIT，只用于「YAML → Json」这一步）三行，版本全部钉死。
 
 ## 七、风险
 
@@ -338,6 +380,9 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 | **`moonbit-community/tty` API 变动** | 编译失败 | 版本在 `moon.mod` 里钉死；事件入口包一层薄封装隔离 |
 | **chunked / gzip / 重定向边界** | 响应解析错 | 每个模式都有 fixture 单测（手工构造字节流） |
 | **Postman collection 的方言** | 别人的 collection 读不了 | 只承诺读 v2.1；读不了的字段**保留原样不丢**（写回时还在） |
+| **OpenAPI 文档的方言**（`$ref` 环、外部引用、非字符串键、3.1 的 `type` 数组） | 导入失败或卡住 | `$ref` 带环检测与深度上限，外部引用不跟进；YAML 走事件流自己拼 `Json`（非字符串键照收）；三份 fixture 各一组断言钉住版本差异 |
+| **`moonbit-community/yaml` API 变动 / 行为变化** | 编译失败 | 版本钉死；只用 `Parser` + `MarkedEventReceiver` 事件流，隔离在 `openapi/yaml.mbt` 一个文件里 |
+| **导入的响应定义被误当断言** | 误报 / 假失败 | OpenAPI 的响应定义只写进请求 `description` 备注，**不生成断言** |
 
 **其它上游参考**（只对语义，不引代码）：`blackmann/go-gurl`、`HalfToothed/gostman`、
 `mustafasegf/neoman`（都是别的语言里的成熟 TUI HTTP 客户端），许可与版本各自核过、

@@ -1,0 +1,19 @@
+import {
+  "PaiGack/post/collection",
+  "moonbit-community/yaml",
+  "moonbitlang/core/double",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}
+
+import {
+  "PaiGack/post/collection",
+  "moonbitlang/async",
+  "moonbitlang/async/fs",
+} for "test"
+
+import {
+  "moonbitlang/core/json",
+} for "wbtest"
+
+supported_targets = "+native"

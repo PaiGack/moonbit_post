@@ -4,11 +4,13 @@
 在 TUI 里浏览、编辑、发送 HTTP 请求，看状态码 / header / 响应体 / 耗时，
 还能批量执行请求并做断言。
 
-它兼容 Postman Collection v2.1：可以把一份 `collection.json` 直接导入成请求列表，
-连变量插值和测试断言一起复用。但 **Collection 只是当前的导入格式 / 互通入口，
-不是这个工具的定义**——目标是做一个独立的、键盘与鼠标都顺手的 Postman 式终端调试器。
+它认两种文档：**Postman Collection v2.1**（`collection.json`，连变量插值和测试断言一起复用）
+和 **OpenAPI / Swagger**（swagger 2.0 / openapi 3.0 / 3.1，JSON 与 **YAML** 都行）。
+但 **这些只是导入格式 / 互通入口，不是这个工具的定义**——目标是做一个独立的、
+键盘与鼠标都顺手的 Postman 式终端调试器。
 
-整体方案见 [docs/design.md](docs/design.md)（约束、包划分、核心设计、里程碑、风险）。
+- 整体方案：[docs/design.md](docs/design.md)（约束、包划分、核心设计、里程碑、风险）
+- 导入细节：[docs/import.md](docs/import.md)（OpenAPI 三版本转换、YAML 载入、底层数据抽象）
 
 ## 定位
 
@@ -20,15 +22,15 @@
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
 | 一次性跑完并校验 | `run` 子命令批量执行 + 声明式断言，输出 text / JSON 报告 |
 
-**当前形态**：启动时读入一份 Postman Collection v2.1 作为请求列表，编辑只落在内存草稿、
-不写回原文件；后续演进方向见文末。
+**当前形态**：启动时读入一份 Postman Collection v2.1 或 OpenAPI / Swagger 文档
+（JSON / YAML）作为请求列表，编辑只落在内存草稿、不写回原文件；后续演进方向见文末。
 
-## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner
+## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner + P5 导入源
 
 已交付：
 
-- `moon.mod`：`PaiGack/post`，Apache-2.0，依赖只有 `moonbit-community/tty` 与
-  `moonbitlang/async`（版本钉死）
+- `moon.mod`：`PaiGack/post`，Apache-2.0，依赖 `moonbit-community/tty`、
+  `moonbitlang/async` 与 `moonbit-community/yaml`（只用于「YAML → Json」一步），版本钉死
 - `collection/` 包：
   - `types.mbt`：Collection / Item / Request / Url / Header / Body / Auth / Variable
   - `parse.mbt`：`core/json` 读 Postman Collection v2.1（`info / item(嵌套) /
@@ -36,6 +38,25 @@
   - `variable.mbt`：`{{var}}` 插值 + 作用域优先级（环境 > collection > 内置）、
     `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}` 动态变量、循环检测、未定义变量报出
 - `collection/fixtures/postman_collection.json`：一份真的 v2.1 fixture
+- `openapi/` 包（第二个导入源，见 [docs/import.md](docs/import.md)）：
+  - `doc.mbt`：底层数据抽象就两层函数 —— `parse_document`（文本 → `Json`，
+    先 JSON 后 YAML）与 `kind_of`（`swagger` / `openapi` 版本识别，认不出的版本报错）。
+    **不再造第三种 `Value` 类型**：`Json` 就是公共那层，Postman 与 OpenAPI 都汇到它
+  - `yaml.mbt`：吃 `moonbit-community/yaml` 的**事件流**自己拼 `Json` —— 这个库的
+    `Yaml::to_json()` 遇到非字符串键（`responses: { 200: ... }`）会整份文档报错、
+    `BadValue` 还会 panic；走事件流则数字键照收、锚点别名可用
+  - `ref.mbt`：JSON 指针 + `$ref` 解析（`#/components/...`、`#/definitions/...`、
+    `~0`/`~1` 反转义、环检测；外部文件引用不跟进）；`{petId}` → `{{petId}}`
+  - `schema.mbt`：schema → 示例值（`example` → `examples` → `default` → `enum[0]`，
+    `allOf` 合并、`oneOf`/`anyOf` 取第一支、数组给一个元素、环检测 + 深度上限）
+  - `to_collection.mbt`：三代版本 → `Collection`。`baseUrl` / 路径参数进 collection 变量；
+    `tags[0]` 分组；`summary` → `operationId` → `METHOD /path` 命名；
+    `application/json` → raw json、表单 → `urlencoded` / `formdata`；
+    `bearer`/`basic`/`apiKey` → collection auth（密钥写成 `{{token}}` 这类待填变量）；
+    全局 `security` 打底、operation 级覆盖、`security: []` 不带认证；
+    响应定义只写进请求 description 备注，**不生成断言**
+  - `fixtures/`：`swagger2.yaml` / `openapi30.yaml` / `openapi31.yaml` 三份真文档
+- `collection/build.mbt`：构造器（给 `openapi` 用；字段对外只读）
 - `http_client/` 包（全部自研，不引 `moonfetch`）：
   - `url.mbt`：URL 解析（scheme / host / port / path / query / userinfo，
     组件级百分号编码；`Host` 头非默认端口带端口号、IPv6 加方括号）
@@ -59,7 +80,9 @@
     让 `tty.read_event()` 与请求 task 共存，画帧路径上不做同步等待
   - 进 alt screen 之前先探 `/dev/tty`，拿不到就退化成一行错误提示、不切屏
 - `cmd/main/`：CLI 入口
-  - `mpost <collection.json>`：全屏 TUI（发送器改注入 `@http_client.send`）
+  - `import.mbt`：文本 → `Collection` 的分发 —— 有 `openapi`/`swagger` 走 `@openapi`，
+    有 `info`+`item` 走 Postman v2.1，都不是就一句话列出支持格式（退出码 2）
+  - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI）
   - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
     断言失败或请求出错退出码 1
 - `tui/`（P3 体验）：
@@ -88,7 +111,8 @@
 ## 目录
 
 ```
-collection/      v2.1 对象模型 + JSON 解析 + 变量插值(variable.mbt) + 断言脚本(script.mbt)
+collection/      公共对象模型 + v2.1 JSON 解析 + 构造器 + 变量插值 + 断言脚本
+openapi/         OpenAPI / Swagger（2.0 / 3.0 / 3.1）导入：YAML 载入 + $ref + schema 示例
 runner/          批量执行 + 断言求值 + text/JSON 报告
 http_client/     自研 HTTP 客户端（url / request / response / client）
 tui/             TUI 包（沿用自有 moonbit_dive/tui + 请求树/数据源改写）
@@ -115,7 +139,15 @@ moon run cmd/main -- collection/fixtures/postman_collection.json
 # 批量跑整个 collection，打印报告（断言失败退出码 1）
 moon run cmd/main -- run collection/fixtures/postman_collection.json
 moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
+
+# OpenAPI / Swagger 文档（JSON 或 YAML，三版本都认）直接跑 / 直接开 TUI
+moon run cmd/main -- openapi/fixtures/openapi30.yaml
+moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 ```
+
+导入的格式判别看文档自己的版本字段，不看后缀：`swagger: "2.0"` → 2.0；
+`openapi: "3.0.x"` / `"3.1.x"` → 3.x；有 `info` + `item` → Postman v2.1；
+都不是会打印 `not a supported document (…)` 并列出支持哪几种。
 
 键位（与 `docs/design.md` §4.4 一致）：
 
@@ -173,6 +205,8 @@ response_time < 500
 
 - 不实现完整的 Postman scripting（`pm.*` JS 沙箱），Runner 的断言只支持声明式子集
 - 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
+- 不生成 OpenAPI 的断言：响应定义只作 description 备注（语义对不上，硬凑会误报）
+- OpenAPI 的外部文件引用（`./other.yaml#/...`）不跟进，当缺省；`oneOf`/`anyOf` 取第一支
 - 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步 / workspace，本地文件一把梭
@@ -185,7 +219,7 @@ response_time < 500
 
 - 原生请求 / 工作区格式，脱离 `collection.json` 也能直接新建、保存请求
 - 环境变量文件的加载与切换、请求历史与响应回放
-- 更多导入来源（curl 命令、OpenAPI 等）与认证方式
+- 更多导入来源（curl 命令、Insomnia / HAR 等；OpenAPI / Swagger 已落地）与认证方式
 - 逐步扩展断言与脚本能力
 
 以上均为方向，尚未实现；具体取舍以 [docs/design.md](docs/design.md) 为准。

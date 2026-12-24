@@ -75,9 +75,9 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
       return exit_config_error
     }
   }
-  let collection = @collection.parse_collection_json(text[:]) catch {
+  let collection = import_text(text[:]) catch {
     err => {
-      eprintln("cannot parse " + path + ": " + parse_error_text(err))
+      eprintln("cannot parse " + path + ": " + import_error_text(err))
       return exit_config_error
     }
   }
