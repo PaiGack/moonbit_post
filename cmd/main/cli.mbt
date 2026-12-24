@@ -54,9 +54,7 @@ fn parse_run_flags(args : Array[String]) -> RunFlags? {
 /// 跑 `run` 子命令；返回退出码。
 async fn run_batch(args : ArrayView[String]) -> Int32 {
   guard args.length() >= 1 else {
-    eprintln(
-      "usage: mpost run <collection.json> [--json] [--timeout ms]",
-    )
+    eprintln("usage: mpost run <collection.json> [--json] [--timeout ms]")
     return exit_config_error
   }
   let path = args[0]
@@ -67,9 +65,7 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   let flags = match parse_run_flags(rest) {
     Some(f) => f
     None => {
-      eprintln(
-        "usage: mpost run <collection.json> [--json] [--timeout ms]",
-      )
+      eprintln("usage: mpost run <collection.json> [--json] [--timeout ms]")
       return exit_config_error
     }
   }

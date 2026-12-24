@@ -1,9 +1,9 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "PaiGack/post/http_client"
 
 import {
-  "moonbitlang/core/buffer",
   "PaiGack/post/collection",
+  "moonbitlang/core/buffer",
 }
 
 // Values

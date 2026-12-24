@@ -33,9 +33,7 @@ async fn main {
     [_, path] => path
     _ => {
       eprintln("usage: mpost <collection.json>")
-      eprintln(
-        "       mpost run <collection.json> [--json] [--timeout ms]",
-      )
+      eprintln("       mpost run <collection.json> [--json] [--timeout ms]")
       exit_process(exit_config_error)
       return
     }
