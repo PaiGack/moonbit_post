@@ -284,7 +284,7 @@ async test "failed effect outcome marks the status line as an error" {
 }
 
 ///|
-/// 空工作区的提示改成「按 n 新建 / 按 i 导入」，不再说 `(empty collection)`。
+/// 空工作区的提示改成「按 a 新建 / 按 i 导入」，不再说 `(empty collection)`。
 async test "empty workspace paints the new/import hint" {
   let collection = @collection.Collection::new(
     "empty ws",
@@ -472,10 +472,10 @@ async test "unknown focus id falls back to the previous selection" {
 }
 
 ///|
-/// `a` 与 `n` 都是新增：键位表里两个都进 `NewRequest`。
-async test "a and n both open the new-request editor" {
+/// 新增只有 `a` 一个键：`n` 不再作同义别名。
+async test "a opens the new-request editor, n is unbound" {
   assert_eq(action_of_key(key(@input.KeyCode::Char('a'))), Action::NewRequest)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('n'))), Action::NewRequest)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('n'))), Action::None)
   let state = workspace_state()
   ignore(apply_action(Action::NewRequest, state))
   let editor = state.editor.unwrap()

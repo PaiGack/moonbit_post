@@ -11,7 +11,7 @@
 | `Tab / Shift+Tab` | 切焦点 |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / method / protocol / uri / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
-| `a`（`n` 同义） | 新建请求（进编辑器，`Ctrl+S` 落到 `.mpost/requests/<id>.json`，保存后光标落到新请求上） |
+| `a` | 新建请求（进编辑器，`Ctrl+S` 落到 `.mpost/requests/<id>.json`，保存后光标落到新请求上） |
 | `d` | 删除当前请求（幂等二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI）：敲路径，或 `↑↓` 挑候选后 `Enter` |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |

@@ -18,7 +18,7 @@
 |---|---|
 | 组织、分组、查找请求 | 左侧请求树（折叠 / 展开、`/` 过滤、鼠标点击） |
 | 改 method / URL / header / body 再发 | `e` 打开请求编辑器（method / protocol 是下拉选择），改完 `Ctrl+S` 保存，`Enter` 发送 |
-| 新建 / 删除请求、导入文档 | `a` 新建（`n` 同义）、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
+| 新建 / 删除请求、导入文档 | `a` 新建、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
@@ -176,7 +176,7 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 | `Tab / Shift+Tab` | 切焦点 |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / method / protocol / uri / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
-| `a`（`n` 同义） | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`，保存后光标落到新请求上） |
+| `a` | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`，保存后光标落到新请求上） |
 | `d` | 删除当前请求（二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI，敲路径或从候选文件里挑） |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |

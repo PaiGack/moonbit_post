@@ -301,7 +301,7 @@ Postman 的坑都在这里：
 | `Tab / Shift+Tab` | 切焦点（编辑器里换字段） |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / method / protocol / uri / headers / body） |
-| `a`（`n` 同义） | 新建请求 |
+| `a` | 新建请求 |
 | `d` | 删除请求（`y` 确认） |
 | `i` | 导入文件 |
 | `v` | 编辑环境变量 |
