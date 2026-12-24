@@ -36,7 +36,7 @@ async fn main {
     }
     _ => ()
   }
-  let collection = match args {
+  let (collection, workspace_root) = match args {
     // 无参：进工作区（没有 `.mpost/` 就在当前目录建一个）
     [_] => {
       let root = match resolve_workspace_root() {
@@ -54,7 +54,7 @@ async fn main {
           return
         }
       } noraise {
-        (_ws, collection) => collection
+        (_ws, collection) => (collection, Some(root))
       }
     }
     // 一次性入口：文件进，工作区缓存顺手写一份
@@ -73,8 +73,8 @@ async fn main {
           return
         }
       }
-      cache_import(path, text, collection)
-      collection
+      let root = cache_import(path, text, collection)
+      (collection, root)
     }
     _ => {
       usage()
@@ -82,7 +82,7 @@ async fn main {
       return
     }
   }
-  try launch_tui(collection) catch {
+  try launch_tui(collection, workspace_root) catch {
     err => {
       eprintln("cannot run the interactive browser: " + err.to_string())
       exit_process(exit_config_error)
@@ -95,7 +95,14 @@ async fn main {
 
 ///|
 /// 进全屏 TUI，返回退出码。拿不到 `/dev/tty` 时不切屏，只打一行提示。
-async fn launch_tui(collection : @collection.Collection) -> Int32 {
+///
+/// `workspace_root` 有值就把工作区后端挂上：TUI 里的 `n` / `d` / `i` / `v` 与
+/// `e`+`Ctrl+S` 都真落盘（`n` / `d` 只有工作区原生请求才成立）；没值（一次性
+/// 入口连工作区都定位不到）就退化成纯内存，行为与之前一致。
+async fn launch_tui(
+  collection : @collection.Collection,
+  workspace_root : String?,
+) -> Int32 {
   // 进 alt screen 之前先探 /dev/tty：拿不到就退化成一行错误提示、不切屏
   match @tui.probe_terminal() {
     Some(reason) => {
@@ -110,7 +117,15 @@ async fn launch_tui(collection : @collection.Collection) -> Int32 {
       return exit_config_error
     }
   }
-  let state = @tui.AppState::new(collection, start=@tui.StartConfig::new())
+  let backend : @tui.Backend? = match workspace_root {
+    Some(root) => Some(workspace_backend(root))
+    None => None
+  }
+  let state = @tui.AppState::new(
+    collection,
+    start=@tui.StartConfig::new(),
+    backend~,
+  )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
   let code : Int32 = try {

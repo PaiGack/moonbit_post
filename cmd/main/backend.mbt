@@ -1,0 +1,190 @@
+///|
+/// 工作区后端（#40）：把 TUI 挂出来的 `Effect` 落成真的磁盘动作，做完把新的
+/// `Collection` 带回去。
+///
+/// 与发送器 `Sender` 一个路子：`tui` 包不碰 IO，这里拿根目录（`$MPOST_WORKSPACE`
+/// 已解析过）干活。每个动作的失败都折成 `EffectOutcome::failed` 的一句话，
+/// 由状态行标红显示，不 panic、不改主循环。
+
+///|
+/// 造一个绑定到工作区根目录的后端。
+fn workspace_backend(root : String) -> @tui.Backend {
+  async fn(effect) { handle_effect(root, effect) }
+}
+
+///|
+async fn handle_effect(
+  root : String,
+  effect : @tui.Effect,
+) -> @tui.EffectOutcome {
+  match effect {
+    @tui.Effect::ListFiles =>
+      list_import_candidates(root) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    @tui.Effect::SaveRequest(draft) =>
+      save_draft(root, draft) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    @tui.Effect::DeleteRequest(id) =>
+      delete_request(root, id) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    @tui.Effect::ImportFile(path) =>
+      import_into_workspace(root, path) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    @tui.Effect::SaveVariables(pairs) =>
+      save_variables(root, pairs) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+  }
+}
+
+///|
+/// 保存一条请求：`id` 有值就改原文件（保留 assertions / source / extra），
+/// 为空就新建一条。
+async fn save_draft(
+  root : String,
+  draft : @tui.RequestDraft,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let request = build_request(draft)
+  let (id, name) = match draft.id {
+    Some(id) => {
+      let existing = @workspace.load_request(root, id)
+      @workspace.save_request(root, existing.updated(draft.name, request))
+      (id, draft.name)
+    }
+    None => {
+      let id = @workspace.new_id()
+      let native = @workspace.NativeRequest::new(id, draft.name, request)
+      @workspace.save_request(root, native)
+      (id, draft.name)
+    }
+  }
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="saved \{name} (\{id})",
+  )
+}
+
+///|
+/// 编辑器字段 → `collection.Request`：url 拆出来的字段（host / path / query）
+/// 跟着 `raw` 走，不保留旧的拆分结果——编辑后的 `raw` 才是权威。
+fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
+  let headers : Array[@collection.Header] = []
+  for (key, value) in draft.headers {
+    headers.push(@collection.Header::make(key, value))
+  }
+  let request = @collection.Request::new(
+    draft.http_method,
+    @collection.Url::make(draft.url),
+  ).with_headers(headers)
+  match draft.body {
+    Some(body) if body != "" =>
+      request.with_body(@collection.Body::make("raw", raw=body))
+    _ => request
+  }
+}
+
+///|
+/// 删一条请求：删文件 + 从 `workspace.json` 的 `sources[].ids` 里摘掉它。
+async fn delete_request(
+  root : String,
+  id : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  @workspace.remove_request(root, id)
+  let ws = @workspace.ensure_workspace(root)
+  @workspace.save_workspace(root, ws.without_request_id(id))
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(collection=Some(collection), message="deleted \{id}")
+}
+
+///|
+/// 导入一份文件进工作区：读原文 → `import_text` → 与 `mpost <file>` 走同一条
+/// 缓存路径（`imports/<hash>.json` 快照 + 一请求一文件 + `sources` 引用）。
+async fn import_into_workspace(
+  root : String,
+  path : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let full = resolve_input_path(root, path)
+  let text = @async_fs.read_file(full).text() catch {
+    err =>
+      return @tui.EffectOutcome::failed(
+        "cannot read " + full + ": " + err.to_string(),
+      )
+  }
+  let collection = import_text(text[:]) catch {
+    err =>
+      return @tui.EffectOutcome::failed(
+        "cannot parse " + full + ": " + import_error_text(err),
+      )
+  }
+  cache_import_at(root, full, text, collection)
+  let reloaded = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(reloaded),
+    message="imported \{full} (\{collection.request_items().length()} requests)",
+  )
+}
+
+///|
+/// 文件路径相对工作区根解释；已经是绝对路径就用原样。
+fn resolve_input_path(root : String, path : String) -> String {
+  let raw : @path.Path = path
+  if raw.is_absolute() {
+    return raw.to_string()
+  }
+  @path.Path::join(@path.Path(root), raw).to_string()
+}
+
+///|
+/// 写工作区变量（env 编辑器）：替换 `workspace.json` 的 `variables`。
+async fn save_variables(
+  root : String,
+  pairs : Array[(String, String)],
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let variables : Array[@collection.Variable] = []
+  for (key, value) in pairs {
+    variables.push(@collection.Variable::new(key, value))
+  }
+  let ws = @workspace.ensure_workspace(root)
+  @workspace.save_workspace(root, ws.with_variables(variables))
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="saved \{variables.length()} variables",
+  )
+}
+
+///|
+/// 列导入候选：当前目录（工作区根）下的 `.json` / `.yaml` / `.yml`，加上
+/// `imports/` 里已有快照的源路径（方便重导）。按名字排序，最多 50 条。
+async fn list_import_candidates(
+  root : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let files : Array[String] = []
+  let names = @async_fs.readdir(root, sort=true) catch { _ => [] }
+  for name in names {
+    let lower = name.to_lower()
+    if lower.has_suffix(".json") ||
+      lower.has_suffix(".yaml") ||
+      lower.has_suffix(".yml") {
+      files.push(name)
+    }
+    if files.length() >= max_import_candidates {
+      break
+    }
+  }
+  let ws = @workspace.ensure_workspace(root)
+  for source in ws.sources {
+    if !files.contains(source.source) && files.length() < max_import_candidates {
+      files.push(source.source)
+    }
+  }
+  @tui.EffectOutcome::listing(files)
+}
+
+///|
+let max_import_candidates : Int32 = 50

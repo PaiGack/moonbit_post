@@ -90,6 +90,8 @@ pub(all) struct DetailSource {
   name : String
   /// 选中行的层级路径
   path : String
+  /// 工作区原生请求 id（非空 = 这条请求能真落盘，`e` 编辑后写回工作区）
+  id : String?
   /// 插值后的请求；文件夹为 `None`
   request : PreparedRequest?
   /// 插值里没定义到的变量名（渲染标红用）
@@ -129,6 +131,7 @@ pub fn detail_source_of(
               Some({
                 name: item.name,
                 path: row.path,
+                id: item.id,
                 request: None,
                 undefined_vars: [],
                 message: Some("(folder: pick a request under it)"),
@@ -138,6 +141,7 @@ pub fn detail_source_of(
               Some({
                 name: item.name,
                 path: row.path,
+                id: item.id,
                 request: Some(prepared),
                 undefined_vars,
                 message: None,
@@ -145,6 +149,46 @@ pub fn detail_source_of(
             }
           }
       }
+    }
+  }
+}
+
+///|
+/// 按层级路径取**未插值**的请求（编辑器用）：存回磁盘时得留着 `{{var}}` 原文，
+/// 不能把插值后的结果写进去。找不到 / 选中的是文件夹给 `None`。
+pub fn raw_request_of(
+  collection : @collection.Collection,
+  path : String,
+) -> PreparedRequest? {
+  let item = match find_item(collection.items, path) {
+    None => return None
+    Some(item) => item
+  }
+  match item.request {
+    None => None
+    Some(request) => {
+      let headers : Array[(String, String)] = []
+      for header in request.headers {
+        if header.disabled {
+          continue
+        }
+        headers.push((header.key, header.value))
+      }
+      let body = match request.body {
+        Some(body) =>
+          match body.raw {
+            Some(raw) => Some(raw)
+            None => None
+          }
+        None => None
+      }
+      Some({
+        http_method: request.http_method,
+        url: request.url.to_string(),
+        headers,
+        body,
+        description: request.description,
+      })
     }
   }
 }

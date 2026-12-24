@@ -38,6 +38,14 @@ pub(all) enum Action {
   ToggleHelp
   /// 编辑当前请求（`e`）
   Edit
+  /// 新建请求（`n`）
+  NewRequest
+  /// 删除当前请求（`d`）
+  DeleteRequest
+  /// 导入文件（`i`）
+  ImportFile
+  /// 编辑 env / 工作区变量（`v`）
+  EditEnv
   /// 切换响应视图 body / headers / raw（`s`）
   SwitchView
   /// 进入过滤输入（`/`）
@@ -105,6 +113,10 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
     @input.KeyCode::Char('e') => Action::Edit
+    @input.KeyCode::Char('n') => Action::NewRequest
+    @input.KeyCode::Char('d') => Action::DeleteRequest
+    @input.KeyCode::Char('i') => Action::ImportFile
+    @input.KeyCode::Char('v') => Action::EditEnv
     @input.KeyCode::Char('s') => Action::SwitchView
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
@@ -122,6 +134,9 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
 /// 这一层是纯状态机，唯一的「副作用」是把 `state.pending_send` 置真，
 /// 由 `run_app` 消费后 spawn 发送任务——因此这条状态转移可以单测。
 pub fn apply_action(action : Action, state : AppState) -> Bool {
+  // 状态行的临时消息只活到下一次动作为止：旧消息不该一直顶着键位提示
+  state.status = None
+  state.status_error = false
   if state.help_visible {
     match action {
       // 浮层开着时 `q` / `Esc` 只关浮层，不退出（方案 §4.4 的键位表）
@@ -143,6 +158,22 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     Action::Edit => {
       state.open_editor()
+      return false
+    }
+    Action::NewRequest => {
+      state.open_new_editor()
+      return false
+    }
+    Action::DeleteRequest => {
+      state.request_delete()
+      return false
+    }
+    Action::ImportFile => {
+      state.open_importer()
+      return false
+    }
+    Action::EditEnv => {
+      state.open_env_editor()
       return false
     }
     Action::SwitchView => {
@@ -214,17 +245,19 @@ pub extend Action with Eq::{equal, not_equal}
 pub extend Action with @debug.Debug::{to_repr}
 
 ///|
-/// 文本输入态（编辑器 / 过滤）的按键处理。
+/// 文本输入态（编辑器 / 过滤 / 导入选择器 / env 编辑器 / 删除确认）的按键处理。
 ///
 /// 返回 `Some(是否退出主循环)` 表示这一下被文本态吃掉（不再走 `action_of_key`）；
-/// `None` 表示不在文本态，按常规动作表走。
+/// `None` 表示不在任何文本态，按常规动作表走。
 ///
 /// 编辑器里：字符插入、`Backspace` / `Delete` / `←→` / `Home` / `End` 编辑当前字段、
 /// `Tab` / `↓` 下一字段、`Shift+Tab` / `↑` 上一字段、`Enter` 在 body 里换行、
-/// `Ctrl+S` 存成草稿、`Esc` 取消、`Ctrl+C` 退出。
+/// `Ctrl+S` 保存（有后端且是工作区请求 → 落盘，否则存内存草稿）、`Esc` 取消、
+/// `Ctrl+C` 退出。
 ///
-/// 过滤态里：字符追加过滤串、`Backspace` 删一格、`Enter` 收起输入框（保留过滤）、
-/// `Esc` 退出并清空过滤。
+/// 导入选择器：敲路径、`↑↓` 挑候选、`Enter` 确认、`Esc` 关掉。
+/// env 编辑器：多行文本、`Ctrl+S` 写回工作区、`Esc` 取消。
+/// 删除确认：`y` 确认，其它键取消。
 pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   match event.kind {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
@@ -233,13 +266,61 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   if event.modifiers.ctrl() {
     match event.code {
       @input.KeyCode::Char('c') => return Some(true)
+      _ => ()
+    }
+  }
+  // 删除确认：`y` 确认，别的键取消（`q` 也先取消，不顺手退出）
+  if state.confirm_delete is Some(_) {
+    let confirmed = event.code == @input.KeyCode::Char('y') &&
+      !event.modifiers.ctrl()
+    state.resolve_delete_confirm(confirmed)
+    return Some(false)
+  }
+  // env 编辑器
+  if state.env_editor is Some(editor) {
+    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
+      state.confirm_env()
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Escape => state.env_editor = None
+      @input.KeyCode::Enter => editor.buf.insert('\n')
+      @input.KeyCode::Backspace => editor.buf.backspace()
+      @input.KeyCode::Delete => editor.buf.delete()
+      @input.KeyCode::Left => editor.buf.move_left()
+      @input.KeyCode::Right => editor.buf.move_right()
+      @input.KeyCode::Home => editor.buf.move_home()
+      @input.KeyCode::End => editor.buf.move_end()
+      @input.KeyCode::Char(ch) => editor.buf.insert(ch)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 导入选择器
+  if state.importer is Some(importer) {
+    if event.modifiers.ctrl() {
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Escape => state.importer = None
+      @input.KeyCode::Enter => state.confirm_import()
+      @input.KeyCode::Up => importer.move_by(-1)
+      @input.KeyCode::Down => importer.move_by(1)
+      @input.KeyCode::Backspace => importer.query.backspace()
+      @input.KeyCode::Left => importer.query.move_left()
+      @input.KeyCode::Right => importer.query.move_right()
+      @input.KeyCode::Home => importer.query.move_home()
+      @input.KeyCode::End => importer.query.move_end()
+      @input.KeyCode::Char(ch) => importer.query.insert(ch)
+      _ => ()
+    }
+    return Some(false)
+  }
+  if event.modifiers.ctrl() {
+    match event.code {
       @input.KeyCode::Char('s') => {
         match state.editor {
-          Some(editor) => {
-            state.draft = Some(editor.to_draft())
-            state.editor = None
-            state.refresh_details()
-          }
+          Some(editor) => state.save_editor(editor)
           None => ()
         }
         return Some(false)

@@ -118,8 +118,57 @@ pub fn Request::with_description(
 }
 
 ///|
+/// 用编辑器给出的字段更新一条已有请求：method / url(raw) / headers / body 换掉，
+/// 其余（auth / description / extra / url 拆出来的字段）保留。
+///
+/// 旧的 `disabled` header 如果有同名 key 没在新列表里，原样补回末尾——
+/// 编辑器只展示启用的 header，别因为保存一次就把禁用项弄丢。
+pub fn Request::updated(
+  self : Request,
+  http_method~ : String,
+  url_raw~ : String,
+  headers~ : Array[Header],
+  body~ : String?,
+) -> Request {
+  let merged : Array[Header] = []
+  for header in headers {
+    merged.push(header)
+  }
+  for header in self.headers {
+    if !header.disabled {
+      continue
+    }
+    let covered = headers.any(fn(h) { h.key == header.key })
+    if !covered {
+      merged.push(header)
+    }
+  }
+  let next_body = match body {
+    Some(text) =>
+      match self.body {
+        Some(old) if old.mode == "raw" => Some({ ..old, raw: non_empty(text), })
+        _ => Some(Body::make("raw", raw=text))
+      }
+    None => None
+  }
+  {
+    ..self,
+    http_method,
+    url: { ..self.url, raw: url_raw, },
+    headers: merged,
+    body: next_body,
+  }
+}
+
+///|
 pub fn Item::new(name : String, request : Request?) -> Item {
   { id: None, name, description: None, request, items: [], extra: Map([]), }
+}
+
+///|
+/// 给 item 挂一个 id：工作区里的原生请求用 id 当身份（树上的行靠它找回请求文件）。
+pub fn Item::with_id(self : Item, id : String) -> Item {
+  { ..self, id: Some(id), }
 }
 
 ///|

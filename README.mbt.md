@@ -17,13 +17,17 @@
 | 想做的事 | 对应能力 |
 |---|---|
 | 组织、分组、查找请求 | 左侧请求树（折叠 / 展开、`/` 过滤、鼠标点击） |
-| 改 method / URL / header / body 再发 | `e` 打开请求编辑器，改内存草稿，`Enter` 发送 |
+| 改 method / URL / header / body 再发 | `e` 打开请求编辑器，改完 `Ctrl+S` 保存，`Enter` 发送 |
+| 新建 / 删除请求、导入文档 | `n` 新建、`d` 删除、`i` 导入 collection / OpenAPI 文件 |
+| 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`s` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
 | 一次性跑完并校验 | `run` 子命令批量执行 + 声明式断言，输出 text / JSON 报告 |
 
-**当前形态**：启动时读入一份 Postman Collection v2.1 或 OpenAPI / Swagger 文档
-（JSON / YAML）作为请求列表，编辑只落在内存草稿、不写回原文件；后续演进方向见文末。
+**当前形态**：`mpost` 无参启动就是一个**工作区**（`.mpost/`，向上逐级查找、找不到就地建一个），
+请求可以新建（`n`）、编辑（`e` + `Ctrl+S` 真落盘）、删除（`d`）、导入（`i`）都写进工作区；
+Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost <file>` 或 `i` 导入），
+导入后按来源分组成文件夹。
 
 ## 当前进度：P0 骨架 + P1 发请求 + P2 界面 + P3 体验 + P4 Runner + P5 导入源
 
@@ -83,7 +87,10 @@
 - `cmd/main/`：CLI 入口
   - `import.mbt`：文本 → `Collection` 的分发 —— 有 `openapi`/`swagger` 走 `@openapi`，
     有 `info`+`item` 走 Postman v2.1，都不是就一句话列出支持格式（退出码 2）
-  - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI）
+  - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
+  - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI），
+    顺手把这份源缓存进工作区（`imports/<hash>.json` 快照 + 一请求一文件 + `sources` 引用）
+  - `mpost run [file]` 仍要带文件（无参跑工作区是 #41）
   - `mpost run <collection.json> [--json] [--timeout ms]`：批量跑出报告，
     断言失败或请求出错退出码 1
 - `tui/`（P3 体验）：
@@ -91,10 +98,15 @@
     JSON 格式化 + 树形折叠 + 语法着色（key 青 / string 绿 / number 黄 / bool 洋红）、
     响应体只解析前 64KB 并给「…截断，共 N 字节」提示、二进制给前 512 字节十六进制 dump
   - `text_line.mbt`：带样式片段（`Span`）的行 + 按 grapheme 落格（控制字符换 `?`）
-  - `editor.mbt`：请求编辑（内存态，`e` 打开）—— URL / method / headers / body 四个字段，
-    `Ctrl+S` 存草稿按路径覆盖选中请求（不写回 `collection.json`），未定义变量照样原样保留并标红
+  - `editor.mbt`：请求编辑（`e` 打开）—— name / URL / method / headers / body 五个字段，
+    `Ctrl+S` 保存：工作区原生请求直接写回 `.mpost/requests/<id>.json`，非工作区请求（一次性入口
+    导入的）仍只存内存草稿；编辑器里显示的是**未插值**原文，保存不会把 `{{var}}` 结果写进文件
+  - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
+    与三块模态浮层——导入选择器、env 编辑器、删除确认；`tui` 包依旧不碰磁盘
+  - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
+  - 工作区键位：`n` 新建请求、`d` 删除（二次确认 `y`）、`i` 导入文件、`v` 编辑环境变量
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
-  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`s`、`/`、`?`、`q / Ctrl+C / Esc`
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`Tab / Shift+Tab`、`Enter`、`e`、`n`、`d`、`i`、`v`、`s`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
   - 鼠标点击：左键点请求树行落光标（文件夹行顺带折叠）、左键点详情行落详情光标、
     右键点详情 JSON 节点折叠 / 展开、滚轮移光标、帮助浮层 / 编辑器 / 过滤输入态不穿透；
@@ -134,7 +146,10 @@ moon fmt
 ## 用法
 
 ```bash
-# 全屏 TUI
+# 无参启动：进当前工作区（没有 `.mpost/` 就在当前目录建一个）
+moon run cmd/main --
+
+# 全屏 TUI，直接打开一份文档（顺手缓存进工作区）
 moon run cmd/main -- collection/fixtures/postman_collection.json
 
 # 批量跑整个 collection，打印报告（断言失败退出码 1）
@@ -158,7 +173,11 @@ moon run cmd/main -- run openapi/fixtures/swagger2.yaml
 | `←→ h l` | 折叠 / 展开、在面板间切换焦点 |
 | `Tab / Shift+Tab` | 切焦点 |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
-| `e` | 编辑请求（URL / method / headers / body，`Ctrl+S` 存草稿、`Esc` 取消） |
+| `e` | 编辑请求（name / URL / method / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
+| `n` | 新建请求（进编辑器，`Ctrl+S` 落盘到 `.mpost/requests/`） |
+| `d` | 删除当前请求（二次确认：`y` 确认，其它键取消） |
+| `i` | 导入文件（collection / OpenAPI，敲路径或从候选文件里挑） |
+| `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |
 | `s` | 切换响应视图（body / headers / raw） |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层 |
@@ -210,7 +229,7 @@ response_time < 500
 - OpenAPI 的外部文件引用（`./other.yaml#/...`）不跟进，当缺省；`oneOf`/`anyOf` 取第一支
 - 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
-- 不做多用户 / 云同步 / workspace，本地文件一把梭
+- 不做多用户 / 云同步；本地 `.mpost/` 工作区一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来
 
 ## 演进方向
@@ -218,8 +237,7 @@ response_time < 500
 当前从「导入 Postman Collection v2.1」起步，是为了复用现成的请求组织方式与测试资产；
 往「完整的类 Postman 终端工具」演进，计划补齐的方向包括：
 
-- 原生请求 / 工作区格式，脱离 `collection.json` 也能直接新建、保存请求
-- 环境变量文件的加载与切换、请求历史与响应回放
+- 环境变量文件的**加载与切换**（当前只有工作区 `variables` 一份）、请求历史与响应回放
 - 更多导入来源（curl 命令、Insomnia / HAR 等；OpenAPI / Swagger 已落地）与认证方式
 - 逐步扩展断言与脚本能力
 

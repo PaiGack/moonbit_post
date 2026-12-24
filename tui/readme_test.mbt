@@ -22,3 +22,30 @@ async test "readme example" {
   assert_eq(request.url, "http://127.0.0.1:8080/auth/login")
   assert_eq(request.http_method, "POST")
 }
+
+///|
+/// README 里的工作区键位：`n` 新建卡在 `SaveRequest` 上、`d` 要确认、`v` 铺出变量。
+async test "readme workspace keys" {
+  let state = workspace_state()
+  // `n` 新建请求 → 编辑器 → 填 name / url → Ctrl+S 挂 SaveRequest
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  name_into(editor, "smoke")
+  editor.url.move_end()
+  editor.url.insert_text("127.0.0.1:1/smoke")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.name, "smoke")
+  // `v` 打开 env 编辑器：铺成 KEY=VALUE
+  ignore(apply_action(Action::EditEnv, state))
+  let env = state.env_editor.unwrap()
+  assert_true(env.buf.text().contains("baseUrl=http://127.0.0.1:8080"))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  // `d` 要二次确认
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::DeleteRequest, state))
+  assert_eq(state.confirm_delete, Some("req-1"))
+}

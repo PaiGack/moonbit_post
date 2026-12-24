@@ -12,13 +12,14 @@ fn open_login_editor() -> AppState {
 }
 
 ///|
-/// `e` 打开编辑器，字段预填成当前插值后的请求。
-async test "e opens the editor with the prepared request filled in" {
+/// `e` 打开编辑器，字段预填成 collection 里的**原文**（`{{var}}` 留着）：
+/// 存回工作区时不能把插值结果写进文件。
+async test "e opens the editor with the raw request filled in" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.path, "auth/login")
   assert_eq(editor.verb.text(), "POST")
-  assert_eq(editor.url.text(), "http://127.0.0.1:8080/auth/login")
+  assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.headers.text(), "Content-Type: application/json")
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
 }
@@ -63,10 +64,7 @@ async test "typing edits the active field" {
   ignore(handle_text_mode(key(@input.KeyCode::Char('/')), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('v')), state))
   // 原 url 以 `login` 结尾：退格删掉 `n`，再敲 `/v` → `logi/v`
-  assert_eq(
-    state.editor.unwrap().url.text(),
-    "http://127.0.0.1:8080/auth/logi/v",
-  )
+  assert_eq(state.editor.unwrap().url.text(), "{{baseUrl}}/auth/logi/v")
   // Tab 到 headers 字段
   ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
   assert_eq(state.editor.unwrap().active, EditField::Headers)
@@ -196,6 +194,11 @@ async test "editor overlay is painted over the body" {
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    importer: state.importer,
+    env_editor: state.env_editor,
   })
   let text = rows_text(screen)
   assert_true(text.contains("edit request"))

@@ -89,22 +89,65 @@ async fn open_workspace_at(
 }
 
 ///|
-/// 把工作区里的原生请求排成一棵树交给 TUI。
+/// 把工作区里的原生请求排成一棵树交给 TUI（#40）。
 ///
-/// 顺序按 id 排（`list_request_ids` 是排序过的，输出稳定）；坏掉的请求文件跳过并
-/// 在 stderr 留一行 warning，不因为一条坏文件把整个工作区打不开。
+/// 层级：原生新建的请求（没有 `source`）排在最前面，一个导入源一个文件夹
+/// （文件夹名取源文件 basename，重名带 `#2` 后缀），里面是那次导入产生的请求。
+/// 每条请求都挂上自己的 `id`——TUI 靠它把「树上选中的那一行」映射回
+/// `requests/<id>.json`，`e` / `d` 才落得下去。
+///
+/// 坏掉的请求文件跳过并在 stderr 留一行 warning，不因为一条坏文件把整个
+/// 工作区打不开。
 async fn collection_of_workspace(
   root : String,
   ws : @workspace.Workspace,
 ) -> @collection.Collection raise @workspace.WorkspaceError {
   let ids = @workspace.list_request_ids(root)
-  let items : Array[@collection.Item] = []
+  let natives : Array[@workspace.NativeRequest] = []
   for id in ids {
     match load_request_quietly(root, id) {
-      Some(request) =>
-        items.push(@collection.Item::new(request.name, Some(request.request)))
+      Some(request) => natives.push(request)
       None => ()
     }
+  }
+  let items : Array[@collection.Item] = []
+  // 原生新建的（没有 source）先排：它们是「我的请求」，不是哪份文档的投影
+  for native in natives {
+    if native.source is None {
+      items.push(native_item(native))
+    }
+  }
+  // 按 source 分组，组的顺序跟 ws.sources 一致（导入的时间顺序），
+  // 组里没有请求的（全删了）就不建空文件夹
+  let seen : Array[String] = []
+  let sources : Array[String] = []
+  for source in ws.sources {
+    if !sources.contains(source.source) {
+      sources.push(source.source)
+    }
+  }
+  for native in natives {
+    match native.source {
+      Some(source) if !sources.contains(source) => sources.push(source)
+      _ => ()
+    }
+  }
+  for source in sources {
+    let children : Array[@collection.Item] = []
+    for native in natives {
+      match native.source {
+        Some(owner) if owner == source && !seen.contains(native.id) => {
+          seen.push(native.id)
+          children.push(native_item(native))
+        }
+        _ => ()
+      }
+    }
+    if children.is_empty() {
+      continue
+    }
+    let folder_name = source_folder_name(source, items)
+    items.push(@collection.Item::new_folder(folder_name, children))
   }
   let title = if ws.name != "" {
     ws.name
@@ -112,6 +155,48 @@ async fn collection_of_workspace(
     @path.Path(root).basename().to_owned()
   }
   @collection.Collection::new(title, items, ws.variables, ws.to_json())
+}
+
+///|
+/// 一条原生请求 → 树上的一项（挂 id）。
+fn native_item(native : @workspace.NativeRequest) -> @collection.Item {
+  @collection.Item::new(native.name, Some(native.request)).with_id(native.id)
+}
+
+///|
+/// 导入源 → 文件夹名：源文件的 basename；顶层重名时追加 `#2` / `#3`。
+fn source_folder_name(
+  source : String,
+  items : Array[@collection.Item],
+) -> String {
+  let base = @path.Path(source).basename().to_owned()
+  let name = if base == "" { source } else { base }
+  let mut candidate = name
+  let mut suffix = 2
+  while has_item_name(items, candidate) {
+    candidate = "\{name}#\{suffix}"
+    suffix = suffix + 1
+  }
+  candidate
+}
+
+///|
+fn has_item_name(items : Array[@collection.Item], name : String) -> Bool {
+  for item in items {
+    if item.name == name {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// 重新读一遍工作区 → 新的 `Collection`（每次落盘动作之后 TUI 拿它换数据源）。
+async fn reload_collection(
+  root : String,
+) -> @collection.Collection raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  collection_of_workspace(root, ws)
 }
 
 ///|
@@ -144,17 +229,19 @@ async fn cache_import(
   source : String,
   text : String,
   collection : @collection.Collection,
-) -> Unit {
+) -> String? {
   let root = match resolve_workspace_root() {
     Ok(root) => root
     Err(message) => {
       eprintln("warning: " + message)
-      return
+      return None
     }
   }
   cache_import_at(root, source, text, collection) catch {
     err => eprintln("warning: " + @workspace.error_text(err))
   }
+  // 缓存失败也照样把根给出来：TUI 里的 `i` / `v` 还能往上写工作区
+  Some(root)
 }
 
 ///|
