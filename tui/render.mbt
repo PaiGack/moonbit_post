@@ -38,6 +38,16 @@ pub(all) struct Frame {
   editor : EditorState?
   /// P3：过滤输入态
   filter_input : Bool
+  /// 状态行的临时消息（保存 / 导入 / 失败原因）
+  status : String?
+  /// 临时消息是不是错误（标红）
+  status_error : Bool
+  /// 等待确认删除的请求 id（`y` 确认）
+  confirm_delete : String?
+  /// 导入文件的选择器
+  importer : ImportState?
+  /// env 编辑器
+  env_editor : EnvEditorState?
 }
 
 ///|
@@ -59,6 +69,18 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   }
   match frame.editor {
     Some(editor) => draw_editor(screen, layout, frame, editor)
+    None => ()
+  }
+  match frame.importer {
+    Some(importer) => draw_importer(screen, layout, frame, importer)
+    None => ()
+  }
+  match frame.env_editor {
+    Some(editor) => draw_env_editor(screen, layout, frame, editor)
+    None => ()
+  }
+  match frame.confirm_delete {
+    Some(_) => draw_delete_confirm(screen, layout, frame)
     None => ()
   }
 }
@@ -133,8 +155,15 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     screen.write_text(
       origin_col,
       origin_row,
-      truncate_to_width("(empty collection)", width),
+      truncate_to_width("(empty workspace: n new request / i import)", width),
     )
+    if height > 1 {
+      screen.write_text(
+        origin_col,
+        origin_row + 1,
+        truncate_to_width("", width),
+      )
+    }
   }
   paint_overflow_hint(screen, pane, view.offset + height, view.visible.length())
 }
@@ -267,14 +296,16 @@ pub fn response_style(response : ResponseState) -> Style {
 /// 状态行：按键提示 + 光标位置。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.status_row)
-  let hint = if frame.filter_input {
+  let hint = if frame.confirm_delete is Some(_) {
+    "delete request?  y confirm  any other key cancel"
+  } else if frame.filter_input {
     "filter: /" + frame.view.query + "_   enter keep  esc clear"
   } else if frame.view.has_query() {
     "filter: /" + frame.view.query + "   / edit  esc quit"
   } else {
     match frame.focus {
       Focus::List =>
-        "↑↓ move  enter send  e edit  / filter  tab focus  ? keys  q quit"
+        "↑↓ move  enter send  n new  e edit  d delete  i import  v env  / filter  ? keys  q quit"
       Focus::Detail =>
         "↑↓ scroll  ←→ fold  s view  tab focus  ? keys  q quit"
     }
@@ -289,16 +320,27 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   if position_width < layout.cols {
     screen.write_text(position_start, layout.status_row, position)
   }
-  let hint_limit = if position_start <= 0 {
-    position_start
-  } else {
-    position_start
+  // 有临时消息（保存成功 / 失败 / 导入中）就替掉按键提示：状态行只有一行，
+  // 消息比键位表更值得让人看见；消息随下一次动作被新的覆盖。
+  match frame.status {
+    Some(message) =>
+      screen.write_styled(
+        0,
+        layout.status_row,
+        truncate_to_width(message, max(position_start - 1, 1)),
+        if frame.status_error {
+          style_removed
+        } else {
+          style_added
+        },
+      )
+    None =>
+      screen.write_text(
+        0,
+        layout.status_row,
+        truncate_to_width(hint, max(position_start - 1, 1)),
+      )
   }
-  screen.write_text(
-    0,
-    layout.status_row,
-    truncate_to_width(hint, max(hint_limit - 1, 1)),
-  )
 }
 
 ///|
@@ -311,8 +353,9 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
-    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  s view", "request  e edit  ctrl+s save draft  esc cancel",
-    "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit", "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
+    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  s view", "request  e edit  ctrl+s save  esc cancel",
+    "work     n new  d delete  i import  v env (vars)", "global   / filter  tab/shift+tab focus  ? help  q/ctrl+c/esc quit",
+    "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())

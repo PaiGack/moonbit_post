@@ -42,6 +42,8 @@ pub fn focus_order() -> Array[Focus]
 
 pub fn focus_pane_id(Focus) -> PaneId
 
+pub fn format_env_lines(Array[(String, String)]) -> String
+
 pub fn graphemes(StringView) -> Iter[StringView]
 
 pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
@@ -74,9 +76,13 @@ pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
 
 pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
+pub fn parse_env_lines(String) -> Array[(String, String)]
+
 pub fn parse_header_lines(String) -> Array[(String, String)]
 
 pub async fn probe_terminal() -> String?
+
+pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
 
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
@@ -150,6 +156,10 @@ pub(all) enum Action {
   PrevFocus
   ToggleHelp
   Edit
+  NewRequest
+  DeleteRequest
+  ImportFile
+  EditEnv
   SwitchView
   StartFilter
   Quit
@@ -185,21 +195,40 @@ pub(all) struct AppState {
   mut editor : EditorState?
   mut draft : Draft?
   mut filter_input : Bool
-  collection : @collection.Collection
-  vars : @collection.VarScope
+  mut pending_effect : Effect?
+  backend : (async (Effect) -> EffectOutcome)?
+  mut status : String?
+  mut status_error : Bool
+  mut confirm_delete : String?
+  mut importer : ImportState?
+  mut env_editor : EnvEditorState?
+  mut collection : @collection.Collection
+  mut vars : @collection.VarScope
 }
+pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
+pub fn AppState::confirm_env(Self) -> Unit
+pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
-pub fn AppState::new(@collection.Collection, start~ : StartConfig) -> Self
+pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
+pub fn AppState::open_env_editor(Self) -> Unit
+pub fn AppState::open_importer(Self) -> Unit
+pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
+pub fn AppState::replace_collection(Self, @collection.Collection) -> Unit
+pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
+pub fn AppState::save_editor(Self, EditorState) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
+pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
+pub fn AppState::set_status_now(Self, String) -> Unit
 pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 
@@ -218,6 +247,7 @@ pub fn DetailLine::text(Self) -> String
 pub(all) struct DetailSource {
   name : String
   path : String
+  id : String?
   request : PreparedRequest?
   undefined_vars : Array[String]
   message : String?
@@ -235,6 +265,7 @@ pub(all) struct Draft {
 
 #derive(Eq, @debug.Debug)
 pub(all) enum EditField {
+  Name
   Method
   Url
   Headers
@@ -245,6 +276,9 @@ pub fn EditField::label(Self) -> String
 #derive(Eq, @debug.Debug)
 pub(all) struct EditorState {
   path : String
+  id : String?
+  is_new : Bool
+  name : TextBuffer
   verb : TextBuffer
   url : TextBuffer
   headers : TextBuffer
@@ -252,12 +286,39 @@ pub(all) struct EditorState {
   mut active : EditField
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
+pub fn EditorState::blank() -> Self
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
-pub fn EditorState::from_prepared(String, PreparedRequest) -> Self
+pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::to_draft(Self) -> Draft
+pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Effect {
+  ListFiles
+  SaveRequest(RequestDraft)
+  DeleteRequest(String)
+  ImportFile(String)
+  SaveVariables(Array[(String, String)])
+}
+
+pub(all) struct EffectOutcome {
+  collection : @collection.Collection?
+  files : Array[String]
+  message : String
+  error : String?
+}
+pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String) -> Self
+pub fn EffectOutcome::failed(String) -> Self
+pub fn EffectOutcome::listing(Array[String]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvEditorState {
+  buf : TextBuffer
+}
+pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Focus {
@@ -285,8 +346,28 @@ pub(all) struct Frame {
   detail_cursor : Int32
   editor : EditorState?
   filter_input : Bool
+  status : String?
+  status_error : Bool
+  confirm_delete : String?
+  importer : ImportState?
+  env_editor : EnvEditorState?
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ImportState {
+  query : TextBuffer
+  mut files : Array[String]
+  mut cursor : Int32
+  mut offset : Int32
+  mut error : String?
+}
+pub fn ImportState::ensure_visible(Self, Int32) -> Unit
+pub fn ImportState::move_by(Self, Int32) -> Unit
+pub fn ImportState::new() -> Self
+pub fn ImportState::selected(Self) -> String
+pub fn ImportState::set_error(Self, String) -> Unit
+pub fn ImportState::set_files(Self, Array[String]) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Layout {
@@ -338,6 +419,7 @@ pub fn ListView::expand(Self) -> Unit
 pub fn ListView::from_collection(@collection.Collection) -> Self
 pub fn ListView::has_query(Self) -> Bool
 pub fn ListView::index_at_screen_row(Self, Int32) -> Int32?
+pub fn ListView::index_of_id(Self, String) -> Int32?
 pub fn ListView::index_of_path(Self, String) -> Int32?
 pub fn ListView::move_down(Self) -> Unit
 pub fn ListView::move_to(Self, Int32) -> Unit
@@ -434,6 +516,16 @@ pub fn Rect::not_equal(Self, Self) -> Bool
 pub fn Rect::to_repr(Self) -> @debug.Repr
 pub fn Rect::width(Self) -> Int32
 
+#derive(Eq, @debug.Debug)
+pub(all) struct RequestDraft {
+  id : String?
+  name : String
+  http_method : String
+  url : String
+  headers : Array[(String, String)]
+  body : String?
+}
+
 pub(all) struct ResponseRenderOptions {
   view : ResponseView
   folds : Map[String, Unit]
@@ -466,6 +558,7 @@ pub(all) struct Row {
   depth : Int32
   is_folder : Bool
   http_method : String
+  item_id : String?
 }
 pub fn Row::equal(Self, Self) -> Bool
 pub fn Row::not_equal(Self, Self) -> Bool
@@ -596,6 +689,8 @@ pub fn WindowSize::not_equal(Self, Self) -> Bool
 pub fn WindowSize::to_repr(Self) -> @debug.Repr
 
 // Type aliases
+pub type Backend = async (Effect) -> EffectOutcome
+
 pub type Sender = async (SendRequest) -> SendOutcome
 
 // Traits

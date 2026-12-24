@@ -82,3 +82,28 @@ pub fn NativeRequest::with_field(
   extra.set(key, value)
   { ..self, extra, }
 }
+
+///|
+/// 用新的名字 / 请求内容替换（`assertions` / `source` / `extra` 保留）。
+pub fn NativeRequest::updated(
+  self : NativeRequest,
+  name : String,
+  request : @collection.Request,
+) -> NativeRequest {
+  { ..self, name, request, }
+}
+
+///|
+/// 从导入源引用里摘掉一个 id（删请求后用，别留悬空引用）。
+pub fn SourceRef::without_id(self : SourceRef, id : String) -> SourceRef {
+  { ..self, ids: self.ids.filter(fn(x) { x != id }), }
+}
+
+///|
+/// 从每一处导入源引用里摘掉这个 id。
+pub fn Workspace::without_request_id(
+  self : Workspace,
+  id : String,
+) -> Workspace {
+  { ..self, sources: self.sources.map(fn(s) { s.without_id(id) }), }
+}

@@ -22,6 +22,8 @@ pub(all) struct Row {
   is_folder : Bool
   /// 请求行的 HTTP 方法（大写）；文件夹给空串
   http_method : String
+  /// 工作区原生请求 id（导入来源 / 非工作区的项为 `None`）
+  item_id : String?
 }
 
 ///|
@@ -85,6 +87,7 @@ fn walk_items(
           depth,
           is_folder: false,
           http_method: request.http_method,
+          item_id: item.id,
         })
       None => {
         rows.push({
@@ -93,6 +96,7 @@ fn walk_items(
           depth,
           is_folder: true,
           http_method: "",
+          item_id: item.id,
         })
         walk_items(item.items, path, depth + 1, rows)
       }
@@ -190,6 +194,17 @@ fn ListView::cursor_path(self : ListView) -> String? {
     return None
   }
   Some(self.visible[self.cursor].path)
+}
+
+///|
+/// 按原生请求 id 找可见行的下标（换数据源后把光标留在原来那条请求上）。
+pub fn ListView::index_of_id(self : ListView, id : String) -> Int32? {
+  for index, row in self.visible {
+    if row.item_id is Some(found) && found == id {
+      return Some(index)
+    }
+  }
+  None
 }
 
 ///|

@@ -27,6 +27,11 @@ fn frame_fixture(
       detail_cursor: 0,
       editor: None,
       filter_input: false,
+      status: None,
+      status_error: false,
+      confirm_delete: None,
+      importer: None,
+      env_editor: None,
     },
   )
 }
@@ -132,6 +137,11 @@ async test "narrow terminal drops the detail pane" {
     detail_cursor: 0,
     editor: None,
     filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
   })
   assert_true(rows_text(screen).contains("auth"))
 }
@@ -171,6 +181,11 @@ async test "undefined variables are highlighted" {
     detail_cursor: 0,
     editor: None,
     filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("undefined vars: missing"))

@@ -1,0 +1,200 @@
+///|
+/// 三块模态浮层：导入文件选择器（`i`）、env 编辑器（`v`）、删除确认（`d`）。
+///
+/// 与请求编辑器（`render.mbt` 的 `draw_editor`）同款：盖在主体区域上、不重算
+/// 布局，模态态下鼠标与常规键位都不穿透。
+
+///|
+/// 浮层矩形：铺满主体区（与 `draw_editor` 一个口径）。
+fn popup_pane(layout : Layout, title : String) -> Pane? {
+  let height_total = layout.body_bottom - layout.body_top + 1
+  if height_total < 4 || layout.cols < 20 {
+    return None
+  }
+  Some({
+    id: PaneId::Popup,
+    rect: {
+      left: 1,
+      top: layout.body_top,
+      right: layout.cols - 2,
+      bottom: layout.body_bottom,
+    },
+    bordered: true,
+    title,
+    focusable: false,
+  })
+}
+
+///|
+/// 导入选择器：上面一行路径输入框，下面是候选文件（`↑↓` 选、`Enter` 确认）。
+fn draw_importer(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  importer : ImportState,
+) -> Unit {
+  let pane = match popup_pane(layout, "import file") {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let height = pane.inner_height()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  screen.write_text(left, top, truncate_to_width("path: ", width))
+  let query = importer.query.text()
+  let line = if query == "" { "_" } else { query + "_" }
+  screen.write_styled(
+    left,
+    top,
+    truncate_to_width("path: " + line, width),
+    style_active,
+  )
+  let mut row = top + 1
+  if importer.files.is_empty() {
+    if row <= bottom {
+      screen.write_styled(
+        left,
+        row,
+        truncate_to_width("(no candidate files: type a path)", width),
+        style_dim,
+      )
+    }
+  } else {
+    importer.ensure_visible(max(height - 3, 1))
+    let mut index = importer.offset
+    while row <= bottom - 1 && index < importer.files.length() {
+      let selected = index == importer.cursor
+      let mark = if selected { ">" } else { " " }
+      let text = "\{mark} \{importer.files[index]}"
+      screen.write_styled(
+        left,
+        row,
+        truncate_to_width(text, width),
+        if selected {
+          style_title
+        } else {
+          style_default
+        },
+      )
+      row = row + 1
+      index = index + 1
+    }
+  }
+  if row <= bottom {
+    match importer.error {
+      Some(message) =>
+        screen.write_styled(
+          left,
+          bottom,
+          truncate_to_width(message, width),
+          style_removed,
+        )
+      None =>
+        screen.write_styled(
+          left,
+          bottom,
+          truncate_to_width("↑↓ pick  enter import  esc cancel", width),
+          style_dim,
+        )
+    }
+  }
+  let _ = frame
+}
+
+///|
+/// env 编辑器：一整块多行文本（`KEY=VALUE`），`Ctrl+S` 写回工作区。
+fn draw_env_editor(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  editor : EnvEditorState,
+) -> Unit {
+  let pane = match popup_pane(layout, "env / workspace variables") {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let mut row = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let last = max(bottom - 1, row)
+  let lines : Array[String] = editor.buf
+    .text()
+    .split("\n")
+    .map(fn(line) { line.to_owned() })
+    .collect()
+  let (caret_line, caret_col) = caret_line_and_col(editor.buf)
+  // 光标行要能看见：装不下就把前几行滚掉
+  let mut start = 0
+  if caret_line >= last - row + 1 {
+    start = caret_line - (last - row)
+  }
+  let mut line_index = start
+  while row <= last && line_index < lines.length() {
+    let text : String = lines[line_index]
+    if line_index == caret_line {
+      let chars : Array[Char] = text.to_array()
+      let caret = clamp(caret_col, 0, chars.length())
+      let before = slice_chars(chars, 0, caret)
+      let at = slice_chars(chars, caret, caret + 1)
+      let after = slice_chars(chars, caret + 1, chars.length())
+      let spans : Array[Span] = []
+      if before != "" {
+        spans.push(Span::new(before, style_default))
+      }
+      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+      if after != "" {
+        spans.push(Span::new(after, style_default))
+      }
+      write_spans(screen, left, row, width, spans)
+    } else {
+      screen.write_text(left, row, truncate_to_width(text, width))
+    }
+    row = row + 1
+    line_index = line_index + 1
+  }
+  if bottom >= pane.inner_top() {
+    screen.write_styled(
+      left,
+      bottom,
+      truncate_to_width("KEY=VALUE  ctrl+s save  esc cancel", width),
+      style_dim,
+    )
+  }
+  let _ = frame
+}
+
+///|
+/// 删除确认：一行提问压在主体中央。
+fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  let pane = match popup_pane(layout, "delete request") {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let name = match frame.details {
+    Some(details) => details.name
+    None => ""
+  }
+  screen.write_text(
+    left,
+    top,
+    truncate_to_width("delete \"\{name}\" from the workspace?", width),
+  )
+  screen.write_styled(
+    left,
+    top + 1,
+    truncate_to_width("y confirm   any other key cancel", width),
+    style_dim,
+  )
+}

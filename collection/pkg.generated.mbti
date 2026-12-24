@@ -120,6 +120,7 @@ pub struct Item {
 pub fn Item::is_folder(Self) -> Bool
 pub fn Item::new(String, Request?) -> Self
 pub fn Item::new_folder(String, Array[Self]) -> Self
+pub fn Item::with_id(Self, String) -> Self
 
 pub struct Param {
   key : String
@@ -143,6 +144,7 @@ pub struct Request {
 }
 pub fn Request::new(String, Url) -> Self
 pub fn Request::to_json(Self) -> @json.Json
+pub fn Request::updated(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], body~ : String?) -> Self
 pub fn Request::with_auth(Self, Auth) -> Self
 pub fn Request::with_body(Self, Body) -> Self
 pub fn Request::with_description(Self, String) -> Self

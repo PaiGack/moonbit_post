@@ -327,3 +327,365 @@ async test "ws: 参数错误时 usage 提示可以不带参数" {
     fail("run usage line missing: \{text}")
   }
 }
+
+///|
+/// 剥掉终端转义序列（CSI：`ESC [ ... 终结字节`）：增量重绘会把一句话拆成
+/// 好几段、中间插光标定位，比对文本前先去掉它们。
+fn strip_ansi(text : String) -> String {
+  let out = StringBuilder()
+  let chars = text.to_array()
+  let mut i = 0
+  while i < chars.length() {
+    if chars[i] == '\u{1b}' && i + 1 < chars.length() && chars[i + 1] == '[' {
+      i = i + 2
+      while i < chars.length() {
+        let code = chars[i].to_int()
+        i = i + 1
+        if code >= 0x40 && code <= 0x7E {
+          break
+        }
+      }
+      continue
+    }
+    out.write_char(chars[i])
+    i = i + 1
+  }
+  out.to_string()
+}
+
+///|
+/// 读输出直到**去掉转义序列后**出现 `expected`（3 秒超时）；返回剥好的文本。
+async fn ws_read_plain(pty : @pty.Pty, expected : String) -> String {
+  let buf = StringBuilder()
+  for ;; {
+    let next = @async.with_timeout_opt(3000, () => pty.read_some()) catch {
+      _ => break
+    }
+    match next {
+      Some(Some(bytes)) => {
+        buf.write_string(@utf8.decode_lossy(bytes))
+        if strip_ansi(buf.to_string()).contains(expected) {
+          break
+        }
+      }
+      _ => break
+    }
+  }
+  strip_ansi(buf.to_string())
+}
+
+///|
+/// 轮询一个条件（最多 5 秒，每 50ms 一次）：用在「界面只吐变了的格子」时
+/// 靠文件系统状态钉住结果。
+async fn wait_until(cond : async () -> Bool) -> Bool {
+  for i = 0; i < 100; i = i + 1 {
+    ignore(i)
+    if cond() {
+      return true
+    }
+    @async.sleep(50)
+  }
+  cond()
+}
+
+///|
+/// 在 pty 里敲一串按键并收回一段输出（等到出现 `expected` 或超时）。
+async fn ws_send(pty : @pty.Pty, keys : String) -> Unit {
+  pty.write(keys) catch {
+    _ => ()
+  }
+}
+
+///|
+/// 读 `requests/` 下的文件名（排序）。
+async fn request_files(root : String) -> Array[String] {
+  let dir = "\{root}/.mpost/requests"
+  if !@fs.exists(dir) {
+    return []
+  }
+  @fs.readdir(dir, sort=true) catch {
+    _ => []
+  }
+}
+
+///|
+/// #40 验收一：空工作区 `n` 新建 → 填 name / url → `Ctrl+S` → 退出后
+/// `.mpost/requests/` 下真有那个文件，且内容对得上。
+async test "ws: n 新建请求 + ctrl+s 真落盘" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "empty workspace")
+        if !first.contains("empty workspace") {
+          fail("empty workspace hint not drawn: \{first}")
+        }
+        // `n` 新建：编辑器打开，光标在 name 字段
+        ws_send(pty, "n")
+        let editor = ws_read_until(pty, "edit request")
+        if !editor.contains("edit request") {
+          fail("n did not open the editor: \{editor}")
+        }
+        // 填 name，Tab 到 method，Tab 到 url，把 `http://` 后面接上地址
+        ws_send(pty, "fresh")
+        ws_send(pty, "\t\t")
+        ws_send(pty, "127.0.0.1:1/fresh")
+        ws_send(pty, "\u{13}")
+        let saved = ws_read_until(pty, "fresh")
+        if !saved.contains("fresh") {
+          fail("new request was not drawn after save: \{saved}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let files = request_files(root)
+  if files.length() != 1 {
+    fail("expected 1 request file, got \{files.join(",")}")
+  }
+  let text = @fs.read_file("\{root}/.mpost/requests/\{files[0]}").text()
+  guard @json.parse(text[:]) is Object(m) else {
+    fail("request file is not an object: \{text}")
+  }
+  if m.get("name") != Some(Json::string("fresh")) {
+    fail("request name not written: \{text}")
+  }
+  guard m.get("request") is Some(Object(req)) else {
+    fail("request body missing: \{text}")
+  }
+  guard req.get("url") is Some(Object(url)) else {
+    fail("url missing: \{text}")
+  }
+  if url.get("raw") != Some(Json::string("http://127.0.0.1:1/fresh")) {
+    fail("url not written: \{text}")
+  }
+}
+
+///|
+/// #40 验收二：`e` 改已有工作区请求 + `Ctrl+S` 真写回同一个文件（不新增文件）。
+async test "ws: e 编辑工作区请求后 ctrl+s 写回原文件" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  let before = request_files(root)
+  if before.length() != 1 {
+    fail("planted request missing: \{before.join(",")}")
+  }
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        // 光标在第一条请求上：`e` 打开编辑器
+        ws_send(pty, "e")
+        let editor = ws_read_until(pty, "edit request")
+        if !editor.contains("edit request") {
+          fail("e did not open the editor: \{editor}")
+        }
+        // 光标默认在 url 末尾，追加 `/edited`
+        ws_send(pty, "/edited")
+        ws_send(pty, "\u{13}")
+        let saved = ws_read_until(pty, "/edited")
+        if !saved.contains("/edited") {
+          fail("edited url was not drawn after save: \{saved}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let after = request_files(root)
+  if after.length() != 1 {
+    fail("edit created an extra request file: \{after.join(",")}")
+  }
+  let text = @fs.read_file("\{root}/.mpost/requests/\{after[0]}").text()
+  if !text.contains("/edited") {
+    fail("edited url was not written back: \{text}")
+  }
+}
+
+///|
+/// #40 验收三：`d` + `y` 删掉当前请求，文件真没了。
+async test "ws: d 确认后删掉工作区请求文件" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "d")
+        let confirm = ws_read_plain(pty, "y confirm")
+        if !confirm.contains("y confirm") {
+          fail("d did not ask for confirmation: \{confirm}")
+        }
+        ws_send(pty, "y")
+        // 增量重绘只吐变了的格子，状态行那句 `deleted …` 会被拆开：直接钉文件
+        if !wait_until(async fn() { request_files(root).is_empty() }) {
+          fail("request file was not deleted after y")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let files = request_files(root)
+  if !files.is_empty() {
+    fail("request file was not deleted: \{files.join(",")}")
+  }
+}
+
+///|
+/// #40 验收四：`v` 改 env（工作区变量）→ `Ctrl+S` 写回 `workspace.json`，
+/// 重启后新地址生效（请求树详情里插值成新值）。
+async test "ws: v 编辑环境变量并写回 workspace.json" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "v")
+        // 增量重绘只吐变了的格子，一句话常被拆掉几个字：认「光标提示」这种
+        // 最长的整段（`KEY=VALUE` 那行是新画的）就够了
+        let env = ws_read_plain(pty, "KEY=VALUE")
+        if !env.contains("KEY=VALUE") {
+          fail("v did not open the env editor: \{env}")
+        }
+        // 编辑器是空的（工作区还没有变量）：写一行进去
+        ws_send(pty, "baseUrl=http://127.0.0.1:9")
+        ws_send(pty, "\u{13}")
+        if !wait_until(async fn() {
+            let path = "\{root}/.mpost/workspace.json"
+            @fs.exists(path) &&
+            @fs.read_file(path).text().contains("127.0.0.1:9")
+          }) {
+          fail("variables were not written to workspace.json")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let ws_text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+  if !ws_text.contains("baseUrl") || !ws_text.contains("127.0.0.1:9") {
+    fail("variables were not written to workspace.json: \{ws_text}")
+  }
+}
+
+///|
+/// #40 验收五：`i` 导入一份 collection 文件 → 请求出现在树里的新分组下，
+/// `requests/` 与 `imports/` 都写出来了。
+async test "ws: i 导入文件进工作区" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  let doc = "\{root}/api.json"
+  @fs.write_file(
+    doc,
+    "{\n" +
+    "  \"info\": { \"name\": \"imported api\" },\n" +
+    "  \"item\": [\n" +
+    "    { \"name\": \"ping\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/ping\" } } }\n" +
+    "  ]\n" +
+    "}\n",
+  )
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "i")
+        let picker = ws_read_plain(pty, "path: ")
+        if !picker.contains("path: ") {
+          fail("i did not open the importer: \{picker}")
+        }
+        // 候选文件是后端异步列的：等它画出来
+        let listed = ws_read_plain(pty, "api.json")
+        if !listed.contains("api.json") {
+          fail("candidate files were not listed: \{listed}")
+        }
+        ws_send(pty, "api.json")
+        ws_send(pty, "\r")
+        if !wait_until(async fn() { request_files(root).length() == 2 }) {
+          fail("imported request file did not land in .mpost/requests")
+        }
+        let drawn = ws_read_plain(pty, "api.json")
+        if !drawn.contains("api.json") {
+          fail("imported group was not drawn: \{drawn}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let files = request_files(root)
+  if files.length() != 2 {
+    fail(
+      "expected 2 request files (planted + imported), got \{files.join(",")}",
+    )
+  }
+  let imports = @fs.readdir("\{root}/.mpost/imports", sort=true) catch {
+    _ => []
+  }
+  if imports.length() != 1 {
+    fail("expected 1 import snapshot, got \{imports.length()}")
+  }
+}

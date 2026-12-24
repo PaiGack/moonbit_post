@@ -1,0 +1,382 @@
+///|
+/// 工作区编辑（#40）：`n` 新建 / `d` 删除 / `i` 导入 / `v` env 的状态转移。
+///
+/// 这些都是纯状态机断言：挂 `pending_effect`、切模态态、改视图数据源；
+/// 真落盘在 `tests/workspace_cli_test.mbt` 的 pty 用例里钉。
+
+///|
+/// 一个没有后端的 AppState（纯内存，模拟一次性入口）。
+fn plain_state() -> AppState {
+  AppState::new(test_collection(), start=StartConfig::new())
+}
+
+///|
+/// `n` 打开空编辑器：光标在 name、方法 GET、url 留 `http://`。
+async test "n opens a blank editor for a new request" {
+  let state = plain_state()
+  assert_false(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  assert_true(editor.is_new)
+  assert_true(editor.id is None)
+  assert_eq(editor.active, EditField::Name)
+  assert_eq(editor.verb.text(), "GET")
+  assert_eq(editor.url.text(), "http://")
+  assert_eq(editor.name.text(), "")
+}
+
+///|
+/// 没后端时 `Ctrl+S` 仍然只存内存草稿（一次性入口的老行为不回退）。
+async test "ctrl+s without a backend still saves a memory draft" {
+  let state = plain_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.url.move_end()
+  editor.url.insert_text("?x=1")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is None)
+  assert_true(state.pending_effect is None)
+  assert_true(state.draft is Some(_))
+  assert_true(state.details.unwrap().request.unwrap().url.contains("?x=1"))
+  assert_true(state.status.unwrap().contains("memory"))
+}
+
+///|
+/// 有后端 + 工作区请求（有 id）时 `Ctrl+S` 挂 `SaveRequest`，不落草稿。
+async test "ctrl+s on a workspace request queues SaveRequest" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  assert_eq(state.details.unwrap().id, Some("req-1"))
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.url.text(), "http://127.0.0.1:1/one")
+  editor.url.move_end()
+  editor.url.insert_text("/v2")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is None)
+  assert_true(state.draft is None)
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.id, Some("req-1"))
+  assert_eq(draft.name, "one")
+  assert_eq(draft.url, "http://127.0.0.1:1/one/v2")
+}
+
+///|
+/// `n` 新建 + `Ctrl+S`：`SaveRequest` 的 `id` 为空（后端新建一条）。
+async test "new request save queues SaveRequest with no id" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  name_into(editor, "fresh")
+  editor.url.move_end()
+  editor.url.insert_text("127.0.0.1:1/fresh")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_true(draft.id is None)
+  assert_eq(draft.name, "fresh")
+  assert_eq(draft.url, "http://127.0.0.1:1/fresh")
+}
+
+///|
+/// 把 name 字段填成 `text`（新建时它是空的）。
+fn name_into(editor : EditorState, text : String) -> Unit {
+  editor.name.move_end()
+  for ch in text {
+    editor.name.insert(ch)
+  }
+}
+
+///|
+/// `d` 要二次确认：第一次只挂 `confirm_delete`，`y` 才真的挂删除，
+/// 别的键当取消、不删。
+async test "d asks for confirmation before deleting" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::DeleteRequest, state))
+  assert_eq(state.confirm_delete, Some("req-1"))
+  assert_true(state.pending_effect is None)
+  // 按 `n` 之类的其他键取消
+  ignore(handle_text_mode(key(@input.KeyCode::Char('n')), state))
+  assert_true(state.confirm_delete is None)
+  assert_true(state.pending_effect is None)
+  // 再来一次，`y` 确认
+  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('y')), state))
+  assert_true(state.confirm_delete is None)
+  guard state.pending_effect is Some(Effect::DeleteRequest(id)) else {
+    fail("expected DeleteRequest effect")
+  }
+  assert_eq(id, "req-1")
+}
+
+///|
+/// 有后端但没有 id 的项（导入来源 / 文件夹）不可删：状态行一句话，不挂确认。
+async test "d on a non-workspace row only reports a message" {
+  let state = plain_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::DeleteRequest, state))
+  assert_true(state.confirm_delete is None)
+  assert_true(state.status.unwrap().contains("only workspace requests"))
+  assert_true(state.status_error)
+}
+
+///|
+/// `i` 打开选择器并让后端列候选文件；候选到了能 `↑↓` 挑。
+async test "i opens the importer and lists candidates" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  assert_true(state.importer is Some(_))
+  assert_true(state.pending_effect is Some(Effect::ListFiles))
+  state.apply_effect_outcome(EffectOutcome::listing(["a.json", "b.yaml"]))
+  let importer = state.importer.unwrap()
+  assert_eq(importer.files, ["a.json", "b.yaml"])
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(state.importer.unwrap().selected(), "b.yaml")
+  // 回车：用高亮的那条挂 ImportFile
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is None)
+  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+    fail("expected ImportFile effect")
+  }
+  assert_eq(path, "b.yaml")
+}
+
+///|
+/// 选择器里手敲路径优先于高亮候选；空输入 + 没候选时给一句错误、不关选择器。
+async test "importer prefers typed path and reports an empty confirm" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  // 后端回执（一个候选都没有）把 ListFiles 待办清掉
+  state.apply_effect_outcome(EffectOutcome::listing([]))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is Some(_))
+  assert_true(state.importer.unwrap().error is Some(_))
+  assert_true(state.pending_effect is None)
+  for ch in "docs/api.yaml" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+    fail("expected ImportFile effect")
+  }
+  assert_eq(path, "docs/api.yaml")
+}
+
+///|
+/// `Esc` 关掉导入选择器，什么都不做。
+async test "esc closes the importer without importing" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  state.apply_effect_outcome(EffectOutcome::listing(["a.json"]))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.importer is None)
+  assert_true(state.pending_effect is None)
+}
+
+///|
+/// `v` 打开 env 编辑器，铺成 `KEY=VALUE` 多行文本；`Ctrl+S` 挂 SaveVariables。
+async test "v opens the env editor and ctrl+s queues SaveVariables" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditEnv, state))
+  let editor = state.env_editor.unwrap()
+  assert_eq(editor.buf.text(), "baseUrl=http://127.0.0.1:8080\ntoken=t0ken")
+  // 追加一行变量
+  editor.buf.move_end()
+  editor.buf.insert_text("\npage=2")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.env_editor is None)
+  guard state.pending_effect is Some(Effect::SaveVariables(pairs)) else {
+    fail("expected SaveVariables effect")
+  }
+  assert_eq(pairs, [
+    ("baseUrl", "http://127.0.0.1:8080"),
+    ("token", "t0ken"),
+    ("page", "2"),
+  ])
+}
+
+///|
+/// env 文本解析：注释 / 空行 / 没 `=` 的行跳过，引号去掉，同 key 后写的赢。
+async test "env lines parse into pairs" {
+  let pairs = parse_env_lines(
+    "# comment\n\nbaseUrl=http://x\nnoequals\nquoted=\"v\"\nbaseUrl=http://y\n",
+  )
+  assert_eq(pairs, [("baseUrl", "http://y"), ("quoted", "v")])
+}
+
+///|
+/// 后端回执换数据源：新树画出来、变量作用域跟着换、光标留在原来那条请求上。
+async test "effect outcome replaces the collection and keeps the cursor" {
+  let state = workspace_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_eq(state.details.unwrap().name, "two")
+  let next = workspace_collection_after(
+    [("req-2", "two", "http://127.0.0.1:1/two-v2")],
+    [("baseUrl", "http://127.0.0.1:9")],
+  )
+  state.apply_effect_outcome(
+    EffectOutcome::done(collection=Some(next), message="saved two"),
+  )
+  assert_eq(state.status, Some("saved two"))
+  assert_false(state.status_error)
+  assert_true(state.pending_effect is None)
+  assert_eq(state.view.visible.map(fn(r) { r.name }), ["two"])
+  assert_eq(state.details.unwrap().name, "two")
+  assert_eq(
+    state.details.unwrap().request.unwrap().url,
+    "http://127.0.0.1:1/two-v2",
+  )
+  // 变量作用域跟着换（新的 baseUrl 生效）
+  let resolved = @collection.interpolate("{{baseUrl}}/x", state.vars)
+  assert_eq(resolved.text, "http://127.0.0.1:9/x")
+}
+
+///|
+/// 失败回执：状态行标红，数据源不动。
+async test "failed effect outcome marks the status line as an error" {
+  let state = workspace_state()
+  let before = state.view.visible.length()
+  state.apply_effect_outcome(EffectOutcome::failed("cannot write x"))
+  assert_eq(state.status, Some("cannot write x"))
+  assert_true(state.status_error)
+  assert_true(state.pending_effect is None)
+  assert_eq(state.view.visible.length(), before)
+}
+
+///|
+/// 空工作区的提示改成「按 n 新建 / 按 i 导入」，不再说 `(empty collection)`。
+async test "empty workspace paints the new/import hint" {
+  let collection = @collection.Collection::new(
+    "empty ws",
+    [],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(
+    collection,
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  let layout = Layout::compute(80, 24)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    folds: state.folds,
+    detail_cursor: state.detail_cursor,
+    editor: state.editor,
+    filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    importer: state.importer,
+    env_editor: state.env_editor,
+  })
+  let text = rows_text(screen)
+  assert_true(text.contains("n new request"))
+  assert_true(text.contains("i import"))
+}
+
+///|
+/// 三块新浮层都画得出来：导入选择器 / env 编辑器 / 删除确认。
+async test "importer, env editor and delete confirm overlays are painted" {
+  let state = workspace_state()
+  // 导入选择器
+  ignore(apply_action(Action::ImportFile, state))
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["api.json", "swagger.yaml"]),
+  )
+  let text = draw_text_of(state)
+  assert_true(text.contains("import file"))
+  assert_true(text.contains("api.json"))
+  assert_true(text.contains("swagger.yaml"))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  // env 编辑器
+  ignore(apply_action(Action::EditEnv, state))
+  let env_text = draw_text_of(state)
+  assert_true(env_text.contains("env / workspace variables"))
+  assert_true(env_text.contains("baseUrl="))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  // 删除确认
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::DeleteRequest, state))
+  let confirm_text = draw_text_of(state)
+  assert_true(confirm_text.contains("delete request"))
+  assert_true(confirm_text.contains("y confirm"))
+}
+
+///|
+/// env 编辑器里 `Esc` 取消、不挂 `SaveVariables`。
+async test "esc cancels the env editor" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditEnv, state))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.env_editor is None)
+  assert_true(state.pending_effect is None)
+}
+
+///|
+/// 模态态下鼠标与常规键位不穿透（编辑器 / 选择器 / env / 删除确认）。
+async test "modal states swallow the mouse" {
+  let state = workspace_state()
+  let click = @input.MouseEvent::MouseEvent(
+    @input.MouseEventKind::Press(@input.MouseButton::Left),
+    4,
+    4,
+  )
+  ignore(apply_action(Action::ImportFile, state))
+  assert_false(handle_mouse(click, state))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(apply_action(Action::EditEnv, state))
+  assert_false(handle_mouse(click, state))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::DeleteRequest, state))
+  assert_false(handle_mouse(click, state))
+}
+
+///|
+/// 把当前状态按 80x24 画一帧，返回整屏文本。
+fn draw_text_of(state : AppState) -> String {
+  let layout = Layout::compute(80, 24)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    folds: state.folds,
+    detail_cursor: state.detail_cursor,
+    editor: state.editor,
+    filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    importer: state.importer,
+    env_editor: state.env_editor,
+  })
+  rows_text(screen)
+}

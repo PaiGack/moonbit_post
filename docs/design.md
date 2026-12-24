@@ -323,6 +323,32 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 （OpenAPI 里 `responses: { 200: ... }` 很常见）会整份文档报错，`BadValue` 还会 panic。
 细节与全部转换口径见 [import.md](import.md)。
 
+### 4.7 工作区（`.mpost/`）与 TUI 的写路径
+
+工作区是**本地的、文件即数据库**的一层：`.mpost/` 放在项目根，向上逐级查找（同 git 语义），
+一路到根都没有就在当前目录建一个空工作区；`$MPOST_WORKSPACE` 是唯一旁路（测试 / CI 用）。
+
+```
+<ws>/.mpost/workspace.json      版本 1 + 名字 + collection 级变量 + 导入源引用
+<ws>/.mpost/requests/<id>.json  一条原生请求一个文件（id 内容无关、随文件存下来）
+<ws>/.mpost/imports/<hash>.json 导入源原文快照（sha256 命名，可读可 diff）
+<ws>/.mpost/env/                目录约定先留着（环境变量文件尚未落地）
+```
+
+**写路径的分工**：`tui` 包不碰 IO，所以新建 / 编辑 / 删除 / 导入 / 改变量都编成一个
+`Effect`（`effect.mbt`），由 `cmd/main` 注入的 `Backend` 去落盘——与发请求的 `Sender`
+一个路子。`apply_action` / 文本态只把 `pending_effect` 置上（纯状态机，可单测），
+`run_app` 消费它、在独立 task 里跑 `Backend`，回执带着**新的 `Collection`** 回到主循环，
+TUI 直接换数据源（省得自己维护一份与工作区并行的内存模型）。
+
+- 编辑器的数据来源是**未插值原文**（`raw_request_of`）：显示的是插值后的值、写回的是原文，
+  不然保存一次就把 `{{var}}` 换成真实地址了
+- 树上的行挂原生请求 id：`e` / `d` 靠它找回 `requests/<id>.json`；换数据源后光标按 id 找回原行
+- 导入的源按 `source` 分组（文件夹名取源文件 basename），原生新建的请求排在最前面
+- 非工作区的请求（`mpost <file>` 一次性入口的）没有 id，`Ctrl+S` 仍只落内存草稿，
+  状态行说明原因，不静默
+- 所有失败的落盘都折成一句话在状态行标红，不 panic、不改退出码
+
 ## 五、里程碑
 
 | 阶段 | 交付 | 验收 |
@@ -348,8 +374,8 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 第一版以「导入 Postman Collection v2.1」作为请求组织入口，是为了快速复用现成的请求
 资产与测试脚本。往「完整的类 Postman 终端工具」演进，后续可考虑：
 
-- **原生请求 / 工作区格式**：脱离 `collection.json` 也能新建、组织、保存请求；把 `collection`
-  包从「v2.1 导入层」逐步扩展成内部通用请求模型。
+- **工作区（`.mpost/`）**：已落地。目录布局与向上查找、一请求一文件、导入源快照引用见
+  §4.7；`collection` 包已是内部通用请求模型（`Collection` 只是它的容器）。
 - **环境变量文件与请求历史**：加载 / 切换环境文件；保存请求与响应，支持回放。
 - **更多导入来源**：OpenAPI / Swagger 已落地（含 YAML，见 [import.md](import.md)）；
   下一步是 curl 命令、Insomnia / HAR 等，与 v2.1 / OpenAPI 并列为入口。

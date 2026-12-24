@@ -48,9 +48,23 @@ pub(all) struct AppState {
   mut draft : Draft?
   /// P3：过滤输入态（`/` 之后）
   mut filter_input : Bool
+  /// 待办的工作区副作用（`apply_action` 置真、`run_app` 消费）
+  mut pending_effect : Effect?
+  /// 工作区后端（写盘 / 导入 / 列文件）；`None` 时只改内存、不落盘
+  backend : Backend?
+  /// 状态行的临时消息（保存成功 / 失败原因）
+  mut status : String?
+  /// 临时消息是不是错误（状态行标红）
+  mut status_error : Bool
+  /// 等待确认删除的请求 id（`d` 按一次挂上、再按 `y` 才删）
+  mut confirm_delete : String?
+  /// 导入文件的选择器（`i` 打开）
+  mut importer : ImportState?
+  /// env 编辑器（`v` 打开）
+  mut env_editor : EnvEditorState?
   /// collection 与插值作用域：选中项变化时重建 `details`
-  collection : @collection.Collection
-  vars : @collection.VarScope
+  mut collection : @collection.Collection
+  mut vars : @collection.VarScope
 }
 
 ///|
@@ -74,6 +88,7 @@ pub fn StartConfig::new() -> StartConfig {
 pub fn AppState::new(
   collection : @collection.Collection,
   start~ : StartConfig,
+  backend~ : Backend? = None,
 ) -> AppState {
   let vars = @collection.VarScope::from_collection(collection)
   let view = ListView::from_collection(collection)
@@ -93,6 +108,13 @@ pub fn AppState::new(
     editor: None,
     draft: None,
     filter_input: false,
+    pending_effect: None,
+    backend,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
     collection,
     vars,
   }
@@ -230,11 +252,190 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
 }
 
 ///|
-/// 打开请求编辑器（`e`）：草稿优先，没有就用当前插值后的请求。
+/// 打开请求编辑器（`e`）：喂**未插值**的原文（url 里的 `{{var}}` 留着），
+/// 这样工作区原生请求存回去时不会把插值结果写进文件。
 pub fn AppState::open_editor(self : AppState) -> Unit {
   guard self.details is Some(details) else { return }
-  guard details.request is Some(request) else { return }
-  self.editor = Some(EditorState::from_prepared(details.path, request))
+  guard details.request is Some(_) else { return }
+  guard raw_request_of(self.collection, details.path) is Some(request) else {
+    return
+  }
+  self.editor = Some(
+    EditorState::from_prepared(
+      details.path,
+      request,
+      name=details.name,
+      id=details.id,
+    ),
+  )
+}
+
+///|
+/// 编辑器 `Ctrl+S`：工作区请求（有后端 + 有 id 或新建）→ 落盘；
+/// 否则存内存草稿（`mpost <file>` 一次性入口的请求没有 id，只能存内存）。
+pub fn AppState::save_editor(self : AppState, editor : EditorState) -> Unit {
+  let can_persist = self.backend is Some(_) &&
+    (editor.id is Some(_) || editor.is_new)
+  self.editor = None
+  if can_persist {
+    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+    self.set_status_now("saving request...")
+  } else {
+    self.draft = Some(editor.to_draft())
+    self.refresh_details()
+    self.set_status_now("draft saved in memory only (not a workspace request)")
+  }
+}
+
+///|
+/// 后端回执落到状态上：换数据源、落状态行消息、结束待办。
+pub fn AppState::apply_effect_outcome(
+  self : AppState,
+  outcome : EffectOutcome,
+) -> Unit {
+  self.pending_effect = None
+  match outcome.collection {
+    Some(collection) => self.replace_collection(collection)
+    None => ()
+  }
+  // 候选文件是 `i` 要的：选择器还开着就填进去
+  if !outcome.files.is_empty() {
+    match self.importer {
+      Some(importer) => importer.set_files(outcome.files)
+      None => ()
+    }
+  }
+  match outcome.error {
+    Some(message) => self.set_status(message, error=true)
+    None => if outcome.message != "" { self.set_status_now(outcome.message) }
+  }
+}
+
+///|
+/// 换数据源（后端落盘 / 导入之后）：重建请求树与变量作用域，尽量把光标留在
+/// 原来那条请求上（按原生 id 找回，找不到就退首行），旧响应与草稿一并清掉。
+pub fn AppState::replace_collection(
+  self : AppState,
+  collection : @collection.Collection,
+) -> Unit {
+  let previous_id = match self.details {
+    Some(details) => details.id
+    None => None
+  }
+  self.collection = collection
+  self.vars = @collection.VarScope::from_collection(collection)
+  self.view = ListView::from_collection(collection)
+  self.details = None
+  self.response = ResponseState::Idle
+  self.draft = None
+  self.folds.clear()
+  self.detail_cursor = 0
+  match previous_id {
+    Some(id) =>
+      match self.view.index_of_id(id) {
+        Some(index) => self.view.move_to(index)
+        None => ()
+      }
+    None => ()
+  }
+  self.refresh_details()
+}
+
+///|
+/// `n` 新建请求：开一个空编辑器（方法 GET、url 留 `http://`，光标在 name）。
+pub fn AppState::open_new_editor(self : AppState) -> Unit {
+  self.editor = Some(EditorState::blank())
+}
+
+///|
+/// `d` 删除当前选中的原生请求：按一次挂确认，再按 `y` 才真的删。
+/// 选中的不是工作区原生请求（文件夹 / 导入来的只读项）→ 只在状态行说一句。
+pub fn AppState::request_delete(self : AppState) -> Unit {
+  match self.details {
+    Some(details) =>
+      match details.id {
+        Some(id) => self.confirm_delete = Some(id)
+        None =>
+          self.set_status(
+            "delete: only workspace requests can be deleted (press n to make one)",
+            error=true,
+          )
+      }
+    None => ()
+  }
+}
+
+///|
+/// 删除确认：`y` 确认、别的键取消。
+pub fn AppState::resolve_delete_confirm(
+  self : AppState,
+  confirmed : Bool,
+) -> Unit {
+  guard self.confirm_delete is Some(id) else { return }
+  self.confirm_delete = None
+  if confirmed {
+    self.pending_effect = Some(Effect::DeleteRequest(id))
+    self.set_status_now("deleting...")
+  }
+}
+
+///|
+/// `i` 导入文件：打开选择器并让后端列候选文件。
+pub fn AppState::open_importer(self : AppState) -> Unit {
+  self.importer = Some(ImportState::new())
+  self.pending_effect = Some(Effect::ListFiles)
+}
+
+///|
+/// 导入选择器里回车：有输入就用输入，没输入就用高亮候选。
+pub fn AppState::confirm_import(self : AppState) -> Unit {
+  guard self.importer is Some(importer) else { return }
+  let typed = importer.query.text().trim()
+  let path = if typed != "" { typed.to_owned() } else { importer.selected() }
+  if path == "" {
+    importer.set_error("type a path or pick a file below")
+    return
+  }
+  self.importer = None
+  self.pending_effect = Some(Effect::ImportFile(path))
+  self.set_status_now("importing " + path + " ...")
+}
+
+///|
+/// `v` 打开 env 编辑器：把工作区变量铺成 `KEY=VALUE` 多行文本。
+pub fn AppState::open_env_editor(self : AppState) -> Unit {
+  self.env_editor = Some(
+    EnvEditorState::from_variables(self.collection.variables),
+  )
+}
+
+///|
+/// env 编辑器保存：解析成键值对交给后端。
+pub fn AppState::confirm_env(self : AppState) -> Unit {
+  guard self.env_editor is Some(editor) else { return }
+  self.env_editor = None
+  self.pending_effect = Some(
+    Effect::SaveVariables(parse_env_lines(editor.buf.text())),
+  )
+  self.set_status_now("saving env...")
+}
+
+///|
+/// 状态行落一句临时消息（`error` 为真时标红）。
+pub fn AppState::set_status(
+  self : AppState,
+  text : String,
+  error~ : Bool = false,
+) -> Unit {
+  self.status = Some(text)
+  self.status_error = error
+}
+
+///|
+/// 立刻写状态行（不等后端回执）。
+pub fn AppState::set_status_now(self : AppState, text : String) -> Unit {
+  self.status = Some(text)
+  self.status_error = false
 }
 
 ///|
@@ -340,6 +541,7 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
         AppEvent::Terminal(@tty.Event::Resize(_)) => ()
         AppEvent::SendDone(outcome) => state.on_send_done(Some(outcome), None)
         AppEvent::SendFailed(message) => state.on_send_done(None, Some(message))
+        AppEvent::EffectDone(outcome) => state.apply_effect_outcome(outcome)
       }
       // 动作可能改了光标（换选中项），也可能要求发请求
       state.refresh_details_after_action()
@@ -349,6 +551,13 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           spawn_send(group, sender, request, events)
         }
         None => ()
+      }
+      match (state.pending_effect, state.backend) {
+        (Some(effect), Some(backend)) => {
+          state.pending_effect = None
+          spawn_effect(group, backend, effect, events)
+        }
+        _ => ()
       }
       if quit_now {
         quit = true
@@ -384,11 +593,37 @@ fn spawn_send(
 }
 
 ///|
-/// 主循环里传递的事件：终端事件 + 发送结果。
+/// 工作区副作用任务：在独立 task 里跑后端，回执送回 `EventQueue`。
+fn spawn_effect(
+  group : @async.TaskGroup[Unit],
+  backend : Backend,
+  effect : Effect,
+  events : @aqueue.Queue[AppEvent],
+) -> Unit {
+  group.spawn_bg(no_wait=true, allow_failure=true, () => {
+    let outcome = backend(effect) catch {
+      error => {
+        events.put(
+          AppEvent::EffectDone(EffectOutcome::failed(error.to_string())),
+        ) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    events.put(AppEvent::EffectDone(outcome)) catch {
+      _ => ()
+    }
+  })
+}
+
+///|
+/// 主循环里传递的事件：终端事件 + 发送结果 + 工作区副作用回执。
 priv enum AppEvent {
   Terminal(@tty.Event)
   SendDone(SendOutcome)
   SendFailed(String)
+  EffectDone(EffectOutcome)
 }
 
 ///|
@@ -449,6 +684,11 @@ async fn draw_frame(
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    importer: state.importer,
+    env_editor: state.env_editor,
   })
   tty.with_synchronized_update(() => painter.paint(tty, screen))
 }
@@ -461,7 +701,11 @@ async fn draw_frame(
 /// 三个模态态与键盘一个口径：编辑器开着时鼠标不穿透（编辑器里没有鼠标目标）；
 /// 过滤输入态同样不接（`Enter` 收输入框之后再点）；帮助浮层开着时单击只关浮层。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
-  if state.editor is Some(_) || state.filter_input {
+  if state.editor is Some(_) ||
+    state.filter_input ||
+    state.importer is Some(_) ||
+    state.env_editor is Some(_) ||
+    state.confirm_delete is Some(_) {
     return false
   }
   let action = action_of_mouse(event)

@@ -11,6 +11,7 @@
 /// 四个可编辑字段。
 #derive(Eq, Debug)
 pub(all) enum EditField {
+  Name
   Method
   Url
   Headers
@@ -20,12 +21,13 @@ pub(all) enum EditField {
 ///|
 /// 字段顺序（Tab / ↑↓ 轮转用）。
 pub fn edit_field_order() -> Array[EditField] {
-  [EditField::Method, EditField::Url, EditField::Headers, EditField::Body]
+  [Name, Method, Url, Headers, Body]
 }
 
 ///|
 pub fn EditField::label(self : EditField) -> String {
   match self {
+    Name => "name"
     Method => "method"
     Url => "url"
     Headers => "headers"
@@ -123,11 +125,19 @@ pub fn TextBuffer::move_end(self : TextBuffer) -> Unit {
 }
 
 ///|
-/// 编辑器状态：四个字段 + 当前字段 + 正在编辑哪条请求（按路径回写）。
+/// 编辑器状态：五个字段 + 当前字段 + 正在编辑哪条请求（按路径回写）。
+///
+/// `id` 是工作区原生请求的身份（非空 = 真落盘到 `.mpost/requests/<id>.json`）；
+/// `is_new` 表示这是 `n` 新建的（`id` 为空但保存时要新建一条）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
   /// 正在编辑的请求的路径（存回草稿时用）
   path : String
+  /// 原生请求 id；`None` = 非工作区请求（一次性入口导入的），只能存内存草稿
+  id : String?
+  /// `n` 新建出来的：保存时新建一条原生请求
+  is_new : Bool
+  name : TextBuffer
   verb : TextBuffer
   url : TextBuffer
   headers : TextBuffer
@@ -137,9 +147,15 @@ pub(all) struct EditorState {
 
 ///|
 /// 从插值后的请求建编辑器：headers 一行一条 `K: V`，body 为空串表示没有 body。
+///
+/// 编辑器里显示的 url / header / body 是**插值后**的值（与详情面板一致），
+/// 所以原生请求这里就拿未插值的原文——由调用方决定喂哪份（见 `open_editor`）。
 pub fn EditorState::from_prepared(
   path : String,
   request : PreparedRequest,
+  name~ : String = "",
+  id~ : String? = None,
+  is_new~ : Bool = false,
 ) -> EditorState {
   let header_lines : Array[String] = []
   for (key, value) in request.headers {
@@ -147,6 +163,9 @@ pub fn EditorState::from_prepared(
   }
   {
     path,
+    id,
+    is_new,
+    name: TextBuffer::from_string(name),
     verb: TextBuffer::from_string(request.http_method),
     url: TextBuffer::from_string(request.url),
     headers: TextBuffer::from_string(header_lines.join("\n")),
@@ -156,9 +175,26 @@ pub fn EditorState::from_prepared(
 }
 
 ///|
+/// `n` 新建请求时的空编辑器：方法 GET、url 留 `http://`、光标落在 name 上。
+pub fn EditorState::blank() -> EditorState {
+  {
+    path: "",
+    id: None,
+    is_new: true,
+    name: TextBuffer::from_string(""),
+    verb: TextBuffer::from_string("GET"),
+    url: TextBuffer::from_string("http://"),
+    headers: TextBuffer::from_string(""),
+    body: TextBuffer::from_string(""),
+    active: EditField::Name,
+  }
+}
+
+///|
 /// 取某个字段的缓冲。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
+    Name => self.name
     Method => self.verb
     Url => self.url
     Headers => self.headers
@@ -245,6 +281,25 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     } else {
       Some(body_text)
     },
+  }
+}
+
+///|
+/// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。
+pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
+  let send = self.to_send_request()
+  let name = self.name.text().trim()
+  {
+    id: self.id,
+    name: if name == "" {
+      "untitled"
+    } else {
+      name.to_owned()
+    },
+    http_method: send.http_method,
+    url: send.url,
+    headers: send.headers,
+    body: send.body,
   }
 }
 
