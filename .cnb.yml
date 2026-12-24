@@ -1,7 +1,8 @@
 # 全部流水线共用的构建环境
 #
 # by 必须列全 .ide/Dockerfile 里所有 COPY 的来源。
-env: &env
+# 以点开头命名，避免被平台当成全局环境变量或分支名。
+.env: &env
   runner:
     cpus: 8
   docker:
@@ -9,19 +10,6 @@ env: &env
       dockerfile: .ide/Dockerfile
       by:
         - scripts/mooncakes-ustc.json
-
-# ============ 事件 ============
-$:
-  # ---- 云原生开发环境 ----
-  vscode:
-    - <<: *env
-      services:
-        - vscode
-        - docker
-      stages:
-        - name: ps
-          script:
-            - ps -aux
 
 # MoonBit 工程 CI。
 #
@@ -34,8 +22,9 @@ $:
 # 缓存镜像：不再另造 CI 专用 Dockerfile，也不引用任何第三方镜像。
 #
 # CI 相关的命令集中放在 scripts/ci/；单行的 moon 命令直接写在这里。
-
 .moonbit-ci: &moonbit-ci
+  <<: *env
+  name: moonbit-ci
   stages:
     - name: moon version
       script:
@@ -63,12 +52,21 @@ $:
         - moon test --target all --release
 
 
-push:
-  - <<: *env
-    name: moonbit-ci
-    <<: *moonbit-ci
+# 顶层 key 必须是分支名 glob：`**` 覆盖所有分支，事件要挂在分支下面。
+"**":
+  # ---- 云原生开发环境 ----
+  vscode:
+    - <<: *env
+      services:
+        - vscode
+        - docker
+      stages:
+        - name: ps
+          script:
+            - ps -aux
 
-pull_request:
-  - <<: *env
-    name: moonbit-ci
-    <<: *moonbit-ci
+  push:
+    - <<: *moonbit-ci
+
+  pull_request:
+    - <<: *moonbit-ci
