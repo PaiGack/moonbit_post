@@ -1,0 +1,108 @@
+// Generated file, DON'T EDIT IT
+package "PaiGack/post/workspace"
+
+import {
+  "PaiGack/post/collection",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn check_id(String) -> Unit raise WorkspaceError
+
+pub async fn ensure_workspace(String, name? : String) -> Workspace raise WorkspaceError
+
+pub fn env_dir(String) -> String
+
+pub fn env_file_path(String, String) -> String
+
+pub fn error_text(WorkspaceError) -> String
+
+pub async fn find_root(String) -> String?
+
+pub fn import_snapshot_path(String, String) -> String
+
+pub fn imports_dir(String) -> String
+
+pub fn is_valid_id(String) -> Bool
+
+pub async fn list_request_ids(String) -> Array[String] raise WorkspaceError
+
+pub async fn load_request(String, String) -> NativeRequest raise WorkspaceError
+
+pub async fn load_workspace(String) -> Workspace raise WorkspaceError
+
+pub fn mpost_dir(String) -> String
+
+pub fn new_id() -> String
+
+pub async fn remove_request(String, String) -> Unit raise WorkspaceError
+
+pub fn request_path(String, String) -> String raise WorkspaceError
+
+pub fn requests_dir(String) -> String
+
+pub async fn save_request(String, NativeRequest) -> Unit raise WorkspaceError
+
+pub async fn save_workspace(String, Workspace) -> Unit raise WorkspaceError
+
+pub let version_current : Int32
+
+pub let workspace_dir_name : String
+
+pub fn workspace_json_path(String) -> String
+
+// Errors
+pub suberror WorkspaceError {
+  ReadFailed(path~ : String, message~ : String)
+  WriteFailed(path~ : String, message~ : String)
+  InvalidJson(path~ : String, message~ : String)
+  UnsupportedVersion(version~ : Int32)
+  InvalidId(id~ : String)
+}
+
+// Types and methods
+pub struct NativeRequest {
+  id : String
+  name : String
+  request : @collection.Request
+  assertions : Array[String]
+  source : String?
+  extra : Map[String, @json.Json]
+}
+pub fn NativeRequest::from_json(@json.Json) -> Self?
+pub fn NativeRequest::new(String, String, @collection.Request) -> Self
+pub fn NativeRequest::to_json(Self) -> @json.Json
+pub fn NativeRequest::with_assertions(Self, Array[String]) -> Self
+pub fn NativeRequest::with_field(Self, String, @json.Json) -> Self
+pub fn NativeRequest::with_source(Self, String) -> Self
+
+pub struct SourceRef {
+  source : String
+  hash : String
+  imported_at : Int64
+  ids : Array[String]
+  extra : Map[String, @json.Json]
+}
+pub fn SourceRef::from_json(@json.Json) -> Self
+pub fn SourceRef::new(String, String, Int64, Array[String]) -> Self
+pub fn SourceRef::to_json(Self) -> @json.Json
+pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
+
+pub struct Workspace {
+  version : Int32
+  name : String
+  variables : Array[@collection.Variable]
+  sources : Array[SourceRef]
+  extra : Map[String, @json.Json]
+}
+pub fn Workspace::from_json(@json.Json, String) -> Self raise WorkspaceError
+pub fn Workspace::new(String) -> Self
+pub fn Workspace::to_json(Self) -> @json.Json
+pub fn Workspace::with_field(Self, String, @json.Json) -> Self
+pub fn Workspace::with_name(Self, String) -> Self
+pub fn Workspace::with_sources(Self, Array[SourceRef]) -> Self
+pub fn Workspace::with_variables(Self, Array[@collection.Variable]) -> Self
+
+// Type aliases
+
+// Traits

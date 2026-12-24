@@ -1,0 +1,222 @@
+///|
+/// 工作区基础层单测：所有 IO 都落在临时目录（`@fs.tmpdir`），不碰任何全局路径。
+
+///|
+async fn temp_dir(prefix : String) -> String {
+  @fs.tmpdir(prefix~)
+}
+
+///|
+async fn cleanup(root : String) -> Unit {
+  @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+    _ => ()
+  }
+}
+
+///|
+async fn touch_dir(path : String) -> Unit {
+  @fs.mkdir(path, recursive=true, allow_exist=true) catch {
+    err => fail("mkdir " + path + ": " + err.to_string())
+  }
+}
+
+///|
+/// 在工作区根的 `.mpost/` 上打占位目录（模拟已经存在的工作区）。
+async fn plant_mpost(root : String) -> Unit {
+  touch_dir(@workspace.mpost_dir(root))
+}
+
+///|
+async fn kind_text(path : String) -> String {
+  try @fs.kind(path) catch {
+    _ => "missing"
+  } noraise {
+    kind =>
+      match kind {
+        Regular => "Regular"
+        Directory => "Directory"
+        SymLink => "SymLink"
+        _ => "Other"
+      }
+  }
+}
+
+///|
+async test "find_root: 子目录命中上层 .mpost/" {
+  let root = temp_dir("wfind")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  plant_mpost(root)
+  let nested = root + "/a/b/c"
+  touch_dir(nested)
+  assert_eq(@workspace.find_root(nested), Some(root))
+  assert_eq(@workspace.find_root(root), Some(root))
+}
+
+///|
+async test "find_root: 最近的 .mpost/ 优先" {
+  let root = temp_dir("wnear")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  plant_mpost(root)
+  let inner = root + "/sub"
+  plant_mpost(inner)
+  let deep = inner + "/x"
+  touch_dir(deep)
+  assert_eq(@workspace.find_root(deep), Some(inner))
+}
+
+///|
+async test "find_root: 一路到根都没有返回 None" {
+  let root = temp_dir("wnone")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let nested = root + "/a/b"
+  touch_dir(nested)
+  assert_eq(@workspace.find_root(nested), None)
+}
+
+///|
+async test "ensure_workspace: 空目录新建出 .mpost/ 与三套子目录" {
+  let root = temp_dir("wnew")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  assert_eq(@workspace.find_root(root), None)
+  let ws = @workspace.ensure_workspace(root, name="demo") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(ws.version, @workspace.version_current)
+  assert_eq(ws.name, "demo")
+  assert_true(ws.variables.is_empty())
+  assert_true(ws.sources.is_empty())
+  assert_true(@fs.exists(@workspace.workspace_json_path(root)))
+  assert_eq(kind_text(@workspace.requests_dir(root)), "Directory")
+  assert_eq(kind_text(@workspace.imports_dir(root)), "Directory")
+  assert_eq(kind_text(@workspace.env_dir(root)), "Directory")
+}
+
+///|
+async test "ensure_workspace: 已有工作区直接读回来（幂等）" {
+  let root = temp_dir("widem")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let ws = @workspace.Workspace::new("keep").with_variables([
+    @collection.Variable::new("baseUrl", "http://x"),
+  ])
+  @workspace.save_workspace(root, ws) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let again = @workspace.ensure_workspace(root, name="ignored") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(again.name, "keep")
+  assert_eq(again.variables.length(), 1)
+  assert_eq(again.variables[0].key, "baseUrl")
+}
+
+///|
+async test "workspace.json: 未知字段与 sources 往返" {
+  let root = temp_dir("wjson")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let ws = @workspace.Workspace::new("json")
+    .with_field("recent", Json::array([Json::string("req-1")]))
+    .with_sources([
+      @workspace.SourceRef::new(
+        "api/petstore.yaml",
+        "deadbeef",
+        1766000000000L,
+        ["req-1", "req-2"],
+      ),
+    ])
+  @workspace.save_workspace(root, ws) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let loaded = @workspace.load_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(loaded.name, "json")
+  assert_eq(loaded.sources.length(), 1)
+  assert_eq(loaded.sources[0].source, "api/petstore.yaml")
+  assert_eq(loaded.sources[0].hash, "deadbeef")
+  assert_eq(loaded.sources[0].imported_at, 1766000000000L)
+  assert_eq(loaded.sources[0].ids, ["req-1", "req-2"])
+  match loaded.extra.get("recent") {
+    Some(Array(items)) => assert_eq(items.length(), 1)
+    _ => fail("unknown field `recent` was dropped")
+  }
+}
+
+///|
+async test "workspace.json: 坏 json 报 InvalidJson 不 panic" {
+  let root = temp_dir("wbad")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  touch_dir(@workspace.mpost_dir(root))
+  @fs.write_file(@workspace.workspace_json_path(root), "{not json")
+  let got = try {
+    ignore(@workspace.load_workspace(root))
+    "no error"
+  } catch {
+    InvalidJson(..) => "InvalidJson"
+    err => @workspace.error_text(err)
+  }
+  assert_eq(got, "InvalidJson")
+}
+
+///|
+async test "workspace.json: 版本不支持报 UnsupportedVersion" {
+  let root = temp_dir("wver")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  touch_dir(@workspace.mpost_dir(root))
+  let json : Json = { "version": 99, "name": "future" }
+  @fs.write_file(@workspace.workspace_json_path(root), json.stringify())
+  let got = try {
+    ignore(@workspace.load_workspace(root))
+    "no error"
+  } catch {
+    UnsupportedVersion(version~) => "v" + version.to_string()
+    err => @workspace.error_text(err)
+  }
+  assert_eq(got, "v99")
+}
+
+///|
+async test "workspace.json: 缺文件报 ReadFailed" {
+  let root = temp_dir("wmiss")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let got = try {
+    ignore(@workspace.load_workspace(root))
+    "no error"
+  } catch {
+    ReadFailed(..) => "ReadFailed"
+    err => @workspace.error_text(err)
+  }
+  assert_eq(got, "ReadFailed")
+}
+
+///|
+async test "workspace.json: 缺 version 报 InvalidJson" {
+  let root = temp_dir("wnover")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  touch_dir(@workspace.mpost_dir(root))
+  let json : Json = { "name": "no version" }
+  @fs.write_file(@workspace.workspace_json_path(root), json.stringify())
+  let got = try {
+    ignore(@workspace.load_workspace(root))
+    "no error"
+  } catch {
+    InvalidJson(..) => "InvalidJson"
+    err => @workspace.error_text(err)
+  }
+  assert_eq(got, "InvalidJson")
+}
+
+///|
+async test "find_root: 相对路径也能命中上层 .mpost/" {
+  let rel_root = "_build/workspace_rel_find"
+  defer @async.protect_from_cancel(() => cleanup(rel_root))
+  touch_dir(rel_root + "/a/b")
+  plant_mpost(rel_root)
+  let hit = @workspace.find_root(rel_root + "/a/b")
+  match hit {
+    Some(root) => {
+      assert_true(root.has_suffix(rel_root))
+      assert_true(root.has_prefix("/"))
+    }
+    None => fail("relative path did not resolve to the real parent")
+  }
+}
