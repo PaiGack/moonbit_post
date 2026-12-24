@@ -21,6 +21,8 @@ pub async fn find_root(String) -> String?
 
 pub fn import_snapshot_path(String, String) -> String
 
+pub async fn import_source(String, String, String, @collection.Collection) -> Workspace raise WorkspaceError
+
 pub fn imports_dir(String) -> String
 
 pub fn is_valid_id(String) -> Bool
@@ -28,6 +30,8 @@ pub fn is_valid_id(String) -> Bool
 pub async fn list_request_ids(String) -> Array[String] raise WorkspaceError
 
 pub async fn load_request(String, String) -> NativeRequest raise WorkspaceError
+
+pub async fn load_snapshot(String, String) -> ImportSnapshot raise WorkspaceError
 
 pub async fn load_workspace(String) -> Workspace raise WorkspaceError
 
@@ -43,9 +47,13 @@ pub fn requests_dir(String) -> String
 
 pub async fn save_request(String, NativeRequest) -> Unit raise WorkspaceError
 
+pub async fn save_snapshot(String, ImportSnapshot) -> Unit raise WorkspaceError
+
 pub async fn save_workspace(String, Workspace) -> Unit raise WorkspaceError
 
 pub fn sha256_hex(BytesView) -> String
+
+pub async fn sync_sources(String, (String) -> Result[@collection.Collection, String]) -> SyncReport raise WorkspaceError
 
 pub let version_current : Int32
 
@@ -63,6 +71,17 @@ pub suberror WorkspaceError {
 }
 
 // Types and methods
+pub struct ImportSnapshot {
+  source : String
+  hash : String
+  imported_at : Int64
+  text : String
+  collection : @json.Json
+}
+pub fn ImportSnapshot::from_json(@json.Json) -> Self?
+pub fn ImportSnapshot::new(String, String, @collection.Collection, Int64) -> Self
+pub fn ImportSnapshot::to_json(Self) -> @json.Json
+
 pub struct NativeRequest {
   id : String
   name : String
@@ -92,6 +111,15 @@ pub fn SourceRef::to_json(Self) -> @json.Json
 pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
 pub fn SourceRef::without_id(Self, String) -> Self
 
+pub struct SyncReport {
+  cached : Array[String]
+  reimported : Array[String]
+  missing : Array[String]
+  failed : Array[(String, String)]
+}
+pub fn SyncReport::new() -> Self
+pub fn SyncReport::warnings(Self) -> Array[String]
+
 pub struct Workspace {
   version : Int32
   name : String
@@ -109,5 +137,6 @@ pub fn Workspace::with_variables(Self, Array[@collection.Variable]) -> Self
 pub fn Workspace::without_request_id(Self, String) -> Self
 
 // Type aliases
+pub type ImportParser = (String) -> Result[@collection.Collection, String]
 
 // Traits

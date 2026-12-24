@@ -96,6 +96,7 @@ pub struct Collection {
 }
 pub fn Collection::new(String, Array[Item], Array[Variable], @json.Json) -> Self
 pub fn Collection::request_items(Self) -> Array[Item]
+pub fn Collection::to_json(Self) -> @json.Json
 pub fn Collection::with_info_description(Self, String) -> Self
 
 pub struct Header {
@@ -120,6 +121,7 @@ pub struct Item {
 pub fn Item::is_folder(Self) -> Bool
 pub fn Item::new(String, Request?) -> Self
 pub fn Item::new_folder(String, Array[Self]) -> Self
+pub fn Item::to_json(Self) -> @json.Json
 pub fn Item::with_id(Self, String) -> Self
 
 pub struct Param {

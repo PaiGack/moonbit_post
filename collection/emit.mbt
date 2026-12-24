@@ -215,3 +215,58 @@ pub fn variable_from_json(json : Json) -> Variable? {
     _ => None
   }
 }
+
+///|
+/// `Item::to_json`：文件夹没有 `request`，只写 `item`；叶子请求只写 `request`。
+/// 两个都空时写出对象本身（不写空数组），读回来还是同一个 `Item`。
+pub fn Item::to_json(self : Item) -> Json {
+  let m : Map[String, Json] = Map([])
+  match self.id {
+    Some(id) => m.set("id", Json::string(id))
+    None => ()
+  }
+  m.set("name", Json::string(self.name))
+  match self.description {
+    Some(d) => m.set("description", Json::string(d))
+    None => ()
+  }
+  match self.request {
+    Some(request) => m.set("request", request.to_json())
+    None => ()
+  }
+  if self.items.length() > 0 {
+    m.set("item", Json::array(self.items.map(fn(i) { i.to_json() })))
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+/// `Collection::to_json`：把模型写回一份 Postman Collection v2.1 文档。
+/// 与 `parse_collection` 严格对称 —— 写出去的文档能被原样读回同一个模型
+/// （含 `extra` / `info_extra` 的未知字段）。`raw` 是解析时的原始文档，不参与写出。
+pub fn Collection::to_json(self : Collection) -> Json {
+  let info : Map[String, Json] = Map([])
+  info.set("name", Json::string(self.info_name))
+  match self.info_id {
+    Some(id) => info.set("_postman_id", Json::string(id))
+    None => ()
+  }
+  match self.schema {
+    Some(schema) => info.set("schema", Json::string(schema))
+    None => ()
+  }
+  match self.info_description {
+    Some(description) => info.set("description", Json::string(description))
+    None => ()
+  }
+  put_extra_json(info, self.info_extra)
+  let m : Map[String, Json] = Map([])
+  m.set("info", Json::object(info))
+  m.set("item", Json::array(self.items.map(fn(i) { i.to_json() })))
+  if self.variables.length() > 0 {
+    m.set("variable", Json::array(self.variables.map(fn(v) { v.to_json() })))
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
