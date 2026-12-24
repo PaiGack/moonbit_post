@@ -83,6 +83,7 @@ async fn resolve_workspace_root() -> Result[String, String] {
 async fn open_workspace_at(
   root : String,
 ) -> (@workspace.Workspace, @collection.Collection) raise @workspace.WorkspaceError {
+  sync_imports(root)
   let ws = @workspace.ensure_workspace(root)
   let collection = collection_of_workspace(root, ws)
   (ws, collection)
@@ -221,92 +222,39 @@ fn warn_skipped_request(id : String, err : @workspace.WorkspaceError) -> Unit {
 }
 
 ///|
-/// 导入落盘：原文快照 `imports/<hash>.json` + 每条请求一个 `requests/<id>.json` +
-/// `workspace.json` 的 `sources` 引用。
-///
-/// 同一个源、同一个 hash 已经在 `sources` 里 → 什么都不写；hash 变了就重导，
-/// 旧 id 的请求文件顺手删掉，别留孤儿。
+/// 导入落盘：交给 `@workspace.import_source`（原文快照 + `requests/<id>.json` +
+/// `workspace.json` 的 `sources` 引用），同源同 hash 时幂等。
 async fn cache_import_at(
   root : String,
   source : String,
   text : String,
   collection : @collection.Collection,
 ) -> Unit raise @workspace.WorkspaceError {
-  let ws = @workspace.ensure_workspace(root)
-  let hash = @workspace.sha256_hex(@utf8.encode(text))
-  for existing in ws.sources {
-    if existing.source == source && existing.hash == hash {
+  ignore(@workspace.import_source(root, source, text, collection))
+}
+
+///|
+/// 启动对账：`workspace.json` 里的每个导入源对着磁盘原文核一遍 hash ——
+/// 没变直接信快照（不重解析），变了重导，源没了走快照继续。
+/// warning 打到 stderr，不让工作区打不开。
+async fn sync_imports(root : String) -> Unit noraise {
+  let parser : @workspace.ImportParser = fn(text) {
+    let collection = import_text(text[:]) catch {
+      err => return Err(import_error_text(err))
+    }
+    Ok(collection)
+  }
+  let report = try @workspace.sync_sources(root, parser) catch {
+    err => {
+      eprintln(
+        "warning: cannot sync imported sources: " + @workspace.error_text(err),
+      )
       return
     }
+  } noraise {
+    report => report
   }
-  let imported_at = @env.now().reinterpret_as_int64()
-  let ids : Array[String] = []
-  for item in collection.request_items() {
-    guard item.request is Some(request) else { continue }
-    let id = @workspace.new_id()
-    let native = @workspace.NativeRequest::new(id, item.name, request)
-      .with_assertions(@collection.test_script_lines(item.extra))
-      .with_source(source)
-    @workspace.save_request(root, native)
-    ids.push(id)
+  for line in report.warnings() {
+    eprintln(line)
   }
-  // 同一个源的旧缓存：换掉 `sources` 里那条，旧 id 的文件删掉
-  let stale : Array[String] = []
-  let sources : Array[@workspace.SourceRef] = []
-  let next = @workspace.SourceRef::new(source, hash, imported_at, ids)
-  let mut replaced = false
-  for existing in ws.sources {
-    if existing.source == source {
-      if !replaced {
-        sources.push(next)
-        replaced = true
-      }
-      for id in existing.ids {
-        stale.push(id)
-      }
-    } else {
-      sources.push(existing)
-    }
-  }
-  if !replaced {
-    sources.push(next)
-  }
-  save_snapshot(root, source, hash, imported_at, text)
-  for id in stale {
-    @workspace.remove_request(root, id) catch {
-      _ => ()
-    }
-  }
-  @workspace.save_workspace(root, ws.with_sources(sources))
-}
-
-///|
-/// 导入源原文快照：`imports/<hash>.json`。可读、可 diff 的 JSON，不是二进制。
-/// 写不进去只打 warning：快照是缓存，丢了不该让主流程失败。
-async fn save_snapshot(
-  root : String,
-  source : String,
-  hash : String,
-  imported_at : Int64,
-  text : String,
-) -> Unit noraise {
-  let dir = @workspace.imports_dir(root)
-  let path = @workspace.import_snapshot_path(root, hash)
-  let json : Json = {
-    "source": Json::string(source),
-    "hash": Json::string(hash),
-    "imported_at": Json::number(imported_at.to_double()),
-    "text": Json::string(text),
-  }
-  try {
-    @async_fs.mkdir(dir, recursive=true, allow_exist=true)
-    @async_fs.write_file(path, json.stringify(indent=2) + "\n")
-  } catch {
-    err => warn_snapshot(path~, message=err.to_string())
-  }
-}
-
-///|
-fn warn_snapshot(path~ : String, message~ : String) -> Unit {
-  eprintln("warning: cannot write " + path + ": " + message)
 }

@@ -860,3 +860,122 @@ async test "ws: 帮助浮层之后、窄窗口里按 i 都有反应" {
     )
   })
 }
+
+///|
+/// 一份最小 collection 文档：一条请求，名字带版本号，好认出是哪次导入的。
+fn ws_doc_text(tag : String) -> String {
+  "{\n" +
+  "  \"info\": { \"name\": \"doc " +
+  tag +
+  "\" },\n" +
+  "  \"item\": [\n" +
+  "    { \"name\": \"req-" +
+  tag +
+  "\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/" +
+  tag +
+  "\" } } }\n" +
+  "  ]\n" +
+  "}\n"
+}
+
+///|
+/// 造一个「已经导入过 api.json」的工作区：源文件 + workspace.json（hash 故意写 stale，
+/// 触发一次重导）。
+async fn plant_import_source(root : String, tag : String) -> Unit {
+  ws_mkdir("\{root}/.mpost/requests")
+  ws_mkdir("\{root}/.mpost/imports")
+  @fs.write_file("\{root}/api.json", ws_doc_text(tag))
+  let ws_json : Json = {
+    "version": Json::number(1),
+    "name": Json::string("syncws"),
+    "variables": Json::array([]),
+    "sources": Json::array([
+      {
+        "source": Json::string("api.json"),
+        "hash": Json::string("stale"),
+        "imported_at": Json::number(1),
+        "ids": Json::array([Json::string("req-old-old-old-old0")]),
+      },
+    ]),
+  }
+  @fs.write_file(
+    "\{root}/.mpost/workspace.json",
+    ws_json.stringify(indent=2) + "\n",
+  )
+}
+
+///|
+/// 启动一次 TUI，等 `expected` 画出来，然后退出。返回整段输出。
+async fn ws_run_once(app : String, root : String, expected : String) -> String {
+  let seen : Array[String] = []
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_plain(pty, expected)
+        seen.push(first)
+        if !first.contains(expected) {
+          fail("expected `" + expected + "` not drawn: " + first)
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  match seen.get(0) {
+    Some(text) => text
+    None => ""
+  }
+}
+
+///|
+/// #38 验收：启动对账 —— 首次（hash 对不上）重导、写出快照；
+/// 二次（hash 没变）不重导，请求 id 不变；源文件删了仍能把快照里的请求画出来，
+/// 只报一条 warning。
+async test "ws: 启动同步导入源（重导 / 跳过 / 源丢失兜底）" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_import_source(root, "v1")
+  // 一：hash 对不上 → 重导，请求画出来，快照落盘
+  ignore(ws_run_once(app, root, "req-v1"))
+  let ws_path = "\{root}/.mpost/workspace.json"
+  let ws_text = @fs.read_file(ws_path).text()
+  if ws_text.contains("\"stale\"") {
+    fail("stale hash was not replaced: " + ws_text)
+  }
+  let ids1 = request_files(root)
+  if ids1.length() != 1 {
+    fail("reimport did not rebuild requests: " + ids1.join(","))
+  }
+  let imports = @fs.readdir("\{root}/.mpost/imports", sort=true) catch {
+    _ => []
+  }
+  if imports.length() != 1 {
+    fail("no import snapshot was written: " + imports.join(","))
+  }
+  // 二：源没变 → 跳过解析，不动请求文件
+  ignore(ws_run_once(app, root, "req-v1"))
+  let ids2 = request_files(root)
+  if ids2 != ids1 {
+    fail("unchanged source was re-imported: " + ids2.join(","))
+  }
+  // 三：源删了 → 报 warning，请求照旧画出来（走缓存，工作区不瘫）
+  @fs.remove("\{root}/api.json", allow_missing=true) catch {
+    _ => ()
+  }
+  let out = ws_run_once(app, root, "req-v1")
+  if !out.contains("warning: source file not found") {
+    fail("missing source warning was not printed: " + out)
+  }
+  let ids3 = request_files(root)
+  if ids3 != ids1 {
+    fail("deleting the source changed the requests: " + ids3.join(","))
+  }
+}

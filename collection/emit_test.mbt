@@ -83,3 +83,95 @@ test "emit: variable 写→读往返" {
   let off = @collection.variable_from_json(c.variables[1].to_json()).unwrap()
   assert_true(off.disabled)
 }
+
+///|
+/// 未知字段（`extra`）字典的相等：键集合一致，值按 JSON 文本逐个比。
+fn assert_json_map_eq(
+  a : Map[String, Json],
+  b : Map[String, Json],
+) -> Unit raise {
+  assert_eq(a.keys().to_array()..sort(), b.keys().to_array()..sort())
+  for key, value in a {
+    match b.get(key) {
+      Some(other) => assert_eq(value.stringify(), other.stringify())
+      None => fail("missing extra field `" + key + "`")
+    }
+  }
+}
+
+///|
+fn assert_item_eq(a : @collection.Item, b : @collection.Item) -> Unit raise {
+  assert_eq(a.id, b.id)
+  assert_eq(a.name, b.name)
+  assert_eq(a.description, b.description)
+  assert_eq(a.items.length(), b.items.length())
+  for i in 0..<a.items.length() {
+    assert_item_eq(a.items[i], b.items[i])
+  }
+  assert_json_map_eq(a.extra, b.extra)
+  match (a.request, b.request) {
+    (Some(ra), Some(rb)) =>
+      assert_eq(ra.to_json().stringify(), rb.to_json().stringify())
+    (None, None) => ()
+    _ => fail("item `" + a.name + "` request presence differs")
+  }
+}
+
+///|
+test "emit: collection 写→读往返，逐字段相等（含 extra）" {
+  let json : Json = {
+    "info": {
+      "name": "rw",
+      "_postman_id": "id-1",
+      "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+      "description": "demo",
+      "x_info": { "n": 1 },
+    },
+    "item": [
+      {
+        "name": "folder",
+        "description": "a folder",
+        "x_item": true,
+        "item": [
+          {
+            "name": "leaf",
+            "request": {
+              "method": "PATCH",
+              "url": { "raw": "{{baseUrl}}/u", "x_url": 1 },
+              "x_req": [1, 2],
+            },
+          },
+        ],
+      },
+      { "id": "i-2", "name": "top", "request": "http://x/y" },
+    ],
+    "variable": [{ "key": "baseUrl", "value": "http://x", "x_v": "keep" }],
+    "x_root": "root-extra",
+  }
+  let c = @collection.parse_collection(json)
+  let out = c.to_json()
+  let back = @collection.parse_collection(out)
+  assert_eq(back.info_name, c.info_name)
+  assert_eq(back.info_id, c.info_id)
+  assert_eq(back.schema, c.schema)
+  assert_eq(back.info_description, c.info_description)
+  assert_json_map_eq(back.extra, c.extra)
+  assert_json_map_eq(back.info_extra, c.info_extra)
+  assert_eq(back.items.length(), c.items.length())
+  for i in 0..<c.items.length() {
+    assert_item_eq(back.items[i], c.items[i])
+  }
+  assert_eq(back.variables.length(), c.variables.length())
+  for i in 0..<c.variables.length() {
+    assert_json_map_eq(back.variables[i].extra, c.variables[i].extra)
+  }
+  // 二次写出与第一次完全一致（输出稳定）
+  assert_eq(back.to_json().stringify(), out.stringify())
+  // 未知字段真的写出来了
+  let text = out.stringify()
+  assert_true(text.contains("\"x_root\""))
+  assert_true(text.contains("\"x_info\""))
+  assert_true(text.contains("\"x_item\""))
+  assert_true(text.contains("\"x_req\""))
+  assert_true(text.contains("\"x_v\""))
+}
