@@ -1,0 +1,217 @@
+///|
+/// 模型 → JSON 的写出层：与 `parse.mbt` 严格对称。
+///
+/// 约定：
+///
+/// - `parse` 认识的字段这里写出来；`None`、`false` 的 `disabled`、空数组不写，
+///   读回来是同一个模型
+/// - `extra` 里的未知字段原样写回，只补已知字段里没有的键；按键名排序，输出稳定
+/// - 字段顺序固定（按 `parse.mbt` 的读取顺序），diff 友好
+
+///|
+
+///|
+/// 把未知字段补进对象：跳过已知字段已占用的键，键名排序保证输出稳定。
+fn put_extra_json(m : Map[String, Json], extra : Map[String, Json]) -> Unit {
+  let keys = extra.keys().to_array()
+  keys.sort()
+  for key in keys {
+    if m.contains(key) {
+      continue
+    }
+    match extra.get(key) {
+      Some(value) => m.set(key, value)
+      None => ()
+    }
+  }
+}
+
+///|
+pub fn Param::to_json(self : Param) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("key", Json::string(self.key))
+  m.set("value", Json::string(self.value))
+  if self.disabled {
+    m.set("disabled", Json::boolean(true))
+  }
+  match self.description {
+    Some(d) => m.set("description", Json::string(d))
+    None => ()
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn Header::to_json(self : Header) -> Json {
+  Param::to_json({
+    key: self.key,
+    value: self.value,
+    disabled: self.disabled,
+    description: self.description,
+    extra: self.extra,
+  })
+}
+
+///|
+pub fn Url::to_json(self : Url) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("raw", Json::string(self.raw))
+  match self.protocol {
+    Some(p) => m.set("protocol", Json::string(p))
+    None => ()
+  }
+  if self.host != "" {
+    m.set("host", Json::string(self.host))
+  }
+  match self.port {
+    Some(p) => m.set("port", Json::string(p))
+    None => ()
+  }
+  if self.path.length() > 0 {
+    m.set("path", Json::array(self.path.map(fn(s) { Json::string(s) })))
+  }
+  if self.query.length() > 0 {
+    m.set("query", Json::array(self.query.map(fn(q) { q.to_json() })))
+  }
+  match self.hash {
+    Some(h) => m.set("hash", Json::string(h))
+    None => ()
+  }
+  match self.username {
+    Some(u) => m.set("username", Json::string(u))
+    None => ()
+  }
+  match self.password {
+    Some(p) => m.set("password", Json::string(p))
+    None => ()
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn Body::to_json(self : Body) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("mode", Json::string(self.mode))
+  match self.raw {
+    Some(raw) => m.set("raw", Json::string(raw))
+    None => ()
+  }
+  // v2.1 的 raw 语言放在 `options.raw.language`
+  match self.raw_language {
+    Some(language) => {
+      let raw : Map[String, Json] = Map([])
+      raw.set("language", Json::string(language))
+      let options : Map[String, Json] = Map([])
+      options.set("raw", Json::object(raw))
+      m.set("options", Json::object(options))
+    }
+    None => ()
+  }
+  if self.urlencoded.length() > 0 {
+    m.set("urlencoded", Json::array(self.urlencoded.map(fn(p) { p.to_json() })))
+  }
+  if self.formdata.length() > 0 {
+    m.set("formdata", Json::array(self.formdata.map(fn(p) { p.to_json() })))
+  }
+  match self.file_src {
+    Some(src) => {
+      let file : Map[String, Json] = Map([])
+      file.set("src", Json::string(src))
+      m.set("file", Json::object(file))
+    }
+    None => ()
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn Auth::to_json(self : Auth) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("type", Json::string(self.type_))
+  // 配置对象挂在 `type` 同名的键下；`extra` 里已经有这个键（比如 Postman 的数组写法）
+  // 就保留原文，不拿 `params` 去覆盖
+  if !self.extra.contains(self.type_) && self.params.length() > 0 {
+    let conf : Map[String, Json] = Map([])
+    let keys = self.params.keys().to_array()
+    keys.sort()
+    for key in keys {
+      match self.params.get(key) {
+        Some(value) => conf.set(key, Json::string(value))
+        None => ()
+      }
+    }
+    m.set(self.type_, Json::object(conf))
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn Request::to_json(self : Request) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("method", Json::string(self.http_method))
+  m.set("url", self.url.to_json())
+  if self.headers.length() > 0 {
+    m.set("header", Json::array(self.headers.map(fn(h) { h.to_json() })))
+  }
+  match self.body {
+    Some(body) => m.set("body", body.to_json())
+    None => ()
+  }
+  match self.auth {
+    Some(auth) => m.set("auth", auth.to_json())
+    None => ()
+  }
+  match self.description {
+    Some(description) => m.set("description", Json::string(description))
+    None => ()
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn Variable::to_json(self : Variable) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("key", Json::string(self.key))
+  m.set("value", Json::string(self.value))
+  match self.type_ {
+    Some(t) => m.set("type", Json::string(t))
+    None => ()
+  }
+  if self.disabled {
+    m.set("disabled", Json::boolean(true))
+  }
+  put_extra_json(m, self.extra)
+  Json::object(m)
+}
+
+///|
+/// JSON → `Request`。只认对象；类型不对的字段按 `parse.mbt` 的老规矩退回默认值，
+/// 未知字段进 `extra`。
+pub fn request_from_json(json : Json) -> Request? {
+  match json {
+    Object(_) => parse_request_opt(Some(json))
+    _ => None
+  }
+}
+
+///|
+/// JSON → `Variable`（结构不对返回 `None`，语义与 `parse.mbt` 的 `variable` 段一致）。
+pub fn variable_from_json(json : Json) -> Variable? {
+  match json {
+    Object(_) => {
+      let list : Array[Json] = [json]
+      let arr = parse_variables(Some(Json::array(list)))
+      if arr.length() == 1 {
+        Some(arr[0])
+      } else {
+        None
+      }
+    }
+    _ => None
+  }
+}

@@ -1,0 +1,144 @@
+///|
+/// `<ws>/.mpost/workspace.json` 的结构定版。
+///
+/// ```json
+/// {
+///   "version": 1,
+///   "name": "my workspace",
+///   "variables": [{ "key": "baseUrl", "value": "http://localhost:8080" }],
+///   "sources": [
+///     { "source": "api/postman_collection.json", "hash": "…", "imported_at": 1766…, "ids": ["…"] }
+///   ]
+/// }
+/// ```
+///
+/// 未知字段进 `extra` 原样保留（对齐 `collection` 的路子）；字段顺序固定。
+
+///|
+/// 当前 `workspace.json` 的版本号。读到的 `version` 不等于它 → `UnsupportedVersion`。
+pub let version_current : Int32 = 1
+
+///|
+/// 一个导入源的缓存引用：源路径、原文 hash、导入时间（毫秒时间戳）、
+/// 这个源过来的原生请求 id 列表。
+pub struct SourceRef {
+  source : String
+  hash : String
+  imported_at : Int64
+  ids : Array[String]
+  extra : Map[String, Json]
+}
+
+///|
+pub fn SourceRef::new(
+  source : String,
+  hash : String,
+  imported_at : Int64,
+  ids : Array[String],
+) -> SourceRef {
+  { source, hash, imported_at, ids, extra: Map([]), }
+}
+
+///|
+pub fn SourceRef::to_json(self : SourceRef) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("source", Json::string(self.source))
+  m.set("hash", Json::string(self.hash))
+  m.set("imported_at", Json::number(self.imported_at.to_double()))
+  m.set("ids", Json::array(self.ids.map(Json::string)))
+  put_extra(m, self.extra)
+  Json::object(m)
+}
+
+///|
+pub fn SourceRef::from_json(json : Json) -> SourceRef {
+  match json {
+    Object(m) =>
+      {
+        source: text_or(m, "source", ""),
+        hash: text_or(m, "hash", ""),
+        imported_at: int64_or(m, "imported_at", 0L),
+        ids: strings_of(m, "ids"),
+        extra: unknown_of(m, ["source", "hash", "imported_at", "ids"]),
+      }
+    _ => { source: "", hash: "", imported_at: 0L, ids: [], extra: Map([]), }
+  }
+}
+
+///|
+/// 整份 `workspace.json`。`name` 为空时算匿名工作区（新建的空工作区就是这种）。
+pub struct Workspace {
+  version : Int32
+  name : String
+  variables : Array[@collection.Variable]
+  sources : Array[SourceRef]
+  extra : Map[String, Json]
+}
+
+///|
+pub fn Workspace::new(name : String) -> Workspace {
+  {
+    version: version_current,
+    name,
+    variables: [],
+    sources: [],
+    extra: Map([]),
+  }
+}
+
+///|
+pub fn Workspace::to_json(self : Workspace) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("version", Json::number(self.version.to_double()))
+  m.set("name", Json::string(self.name))
+  m.set("variables", Json::array(self.variables.map(fn(v) { v.to_json() })))
+  m.set("sources", Json::array(self.sources.map(fn(s) { s.to_json() })))
+  put_extra(m, self.extra)
+  Json::object(m)
+}
+
+///|
+/// JSON → `Workspace`。`version` 缺失或不是本层认识的版本会抛错 ——
+/// 版本是硬门槛，不认识就别往下读，免得把别人的结构写坏。
+pub fn Workspace::from_json(
+  json : Json,
+  path : String,
+) -> Workspace raise WorkspaceError {
+  let m = match json {
+    Object(m) => m
+    _ => raise InvalidJson(path~, message="root is not an object")
+  }
+  if !has_number(m, "version") {
+    raise InvalidJson(path~, message="missing `version`")
+  }
+  let version = int_or(m, "version", 0)
+  if version != version_current {
+    raise UnsupportedVersion(version~)
+  }
+  let variables : Array[@collection.Variable] = array_or(m, "variables").map(fn(
+    v,
+  ) {
+    match @collection.variable_from_json(v) {
+      Some(variable) => variable
+      None => @collection.Variable::new("", "")
+    }
+  })
+  let sources : Array[SourceRef] = array_or(m, "sources").map(fn(s) {
+    SourceRef::from_json(s)
+  })
+  {
+    version,
+    name: text_or(m, "name", ""),
+    variables,
+    sources,
+    extra: unknown_of(m, ["version", "name", "variables", "sources"]),
+  }
+}
+
+///|
+fn int64_or(m : Map[String, Json], key : String, default : Int64) -> Int64 {
+  match m.get(key) {
+    Some(Number(d, ..)) => d.to_int64()
+    _ => default
+  }
+}
