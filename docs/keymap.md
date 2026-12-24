@@ -11,14 +11,19 @@
 | `Tab / Shift+Tab` | 切焦点 |
 | `Enter` | 发送当前请求（编辑器里是下一字段 / body 换行） |
 | `e` | 编辑请求（name / URL / method / headers / body，`Ctrl+S` 保存、`Esc` 取消） |
-| `n` | 新建请求（进编辑器，`Ctrl+S` 落到 `.mpost/requests/<id>.json`） |
+| `a` | 新建请求（进编辑器，`Ctrl+S` 落到 `.mpost/requests/<id>.json`） |
 | `d` | 删除当前请求（幂等二次确认：`y` 确认，其它键取消） |
 | `i` | 导入文件（collection / OpenAPI）：敲路径，或 `↑↓` 挑候选后 `Enter` |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
-| `s` | 切换响应视图（body / headers / raw） |
+| `r` | 切换响应视图（body / headers / raw） |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层 |
 | `q` / `Ctrl+C` / `Esc` | 退出（浮层 / 编辑器 / 过滤态下 `Esc` 只关那一层） |
+
+键位按常见软件的字母习惯来：`a` 新增、`e` 编辑、`d` 删除、`i` 导入、`v` 变量，
+保存一律 `Ctrl+S`（编辑器 / env 编辑器里都是）。`s` 不做别的动作，免得和「保存」抢键。
+
+`mpost <file>` 这种一次性入口没有工作区：`a` / `d` / `i` / `v` 都不落盘，只在状态行说一句。
 
 ## 鼠标
 
@@ -40,7 +45,7 @@
 
 | 场景 | 键 |
 |---|---|
-| 请求编辑器（`e` / `n`） | `Tab` `↑↓` 换字段、`Enter` 下一字段（body 里换行）、`Ctrl+S` 保存、`Esc` 取消 |
+| 请求编辑器（`e` / `a`） | `Tab` `↑↓` 换字段、`Enter` 下一字段（body 里换行）、`Ctrl+S` 保存、`Esc` 取消 |
 | 导入选择器（`i`） | 直接敲路径（优先于候选）、`↑↓` 挑候选、`Enter` 导入、`Esc` 取消 |
 | env 编辑器（`v`） | 多行文本、`Enter` 换行、`Ctrl+S` 保存、`Esc` 取消 |
 | 删除确认（`d`） | `y` 确认，其它键取消（`q` 也只取消、不退出） |

@@ -4,7 +4,7 @@
 /// - 没有工作区 → 在当前目录建 `.mpost/` 并进 TUI
 /// - 子目录启动 → 命中上层 `.mpost/`，把里面的原生请求画出来
 /// - `$MPOST_WORKSPACE` → 直接用它，不向上找
-/// - `mpost <file>` → 行为不回退，且顺手把导入源写进工作区缓存
+/// - `mpost <file>` → 行为不回退，且只读（不建工作区、不写缓存）
 /// - 参数错误 → usage 里能看出「可以不带参数」，退 2
 
 ///|
@@ -211,16 +211,15 @@ async test "ws: MPOST_WORKSPACE 直接指定工作区" {
 }
 
 ///|
-/// 验收三：`mpost <file>` 行为不回退（TUI 照旧画出来），且顺手把导入源写进
-/// 工作区缓存：`workspace.json` 里有 `sources` 引用、`requests/` 里一条请求一个文件、
-/// `imports/<sha256>.json` 是原文快照。
-async test "ws: mpost <file> 顺手写进工作区缓存" {
+/// 验收三：`mpost <file>` 行为不回退（TUI 照旧画出来），且**只读**——不在当前
+/// 目录建 `.mpost/`、不改工作区。要把文档存进工作区，走 TUI 里的 `i`。
+async test "ws: mpost <file> 只读打开，不写工作区" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
   let collection = "\{root}/demo.json"
   let text = "{\n" +
-    "  \"info\": { \"name\": \"ws cache demo\" },\n" +
+    "  \"info\": { \"name\": \"read only demo\" },\n" +
     "  \"item\": [\n" +
     "    { \"name\": \"ping\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/ping\" } } },\n" +
     "    { \"name\": \"pong\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/pong\" } } }\n" +
@@ -237,7 +236,7 @@ async test "ws: mpost <file> 顺手写进工作区缓存" {
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
         let first = ws_read_until(pty, "ping")
-        if !first.contains("ping") || !first.contains("ws cache demo") {
+        if !first.contains("ping") || !first.contains("read only demo") {
           fail("一次性入口的 TUI 画不出来: \{first}")
         }
         pty.write("q") catch {
@@ -247,39 +246,28 @@ async test "ws: mpost <file> 顺手写进工作区缓存" {
       },
     )
   })
-  let ws_text = @fs.read_file("\{root}/.mpost/workspace.json").text()
-  guard @json.parse(ws_text[:]) is Object(ws) else {
-    fail("workspace.json is not an object: \{ws_text}")
+  if @fs.exists("\{root}/.mpost") {
+    fail("mpost <file> created a workspace without being asked")
   }
-  guard ws.get("sources") is Some(Array(sources)) else {
-    fail("workspace.json has no sources: \{ws_text}")
-  }
-  if sources.length() != 1 {
-    fail("expected exactly one source, got \{sources.length()}: \{ws_text}")
-  }
-  guard sources[0] is Object(source) else { fail("source is not an object") }
-  if source.get("source") != Some(Json::string(collection)) {
-    fail("source path not recorded: \{ws_text}")
-  }
-  guard source.get("ids") is Some(Array(ids)) else {
-    fail("source has no ids: \{ws_text}")
-  }
-  if ids.length() != 2 {
-    fail("expected 2 cached requests, got \{ids.length()}: \{ws_text}")
-  }
-  let names = @fs.readdir("\{root}/.mpost/requests", sort=true) catch {
-    err => fail("requests/ unreadable: \{err.to_string()}")
-  }
-  if names.length() != 2 {
-    fail("expected 2 request files, got \{names.length()}: \{names.join(",")}")
-  }
-  let imports = @fs.readdir("\{root}/.mpost/imports", sort=true) catch {
-    err => fail("imports/ unreadable: \{err.to_string()}")
-  }
-  if imports.length() != 1 {
-    fail("expected 1 import snapshot, got \{imports.length()}")
-  }
-  // 缓存过了：第二次启动不该再多出一份 source / 请求文件（同源同 hash 跳过重导）
+}
+
+///|
+/// `mpost <file>` 一次性入口没有工作区：写盘的键（`a` / `i` / `v`）不偷偷落盘，
+/// 只在状态行说一句「本次会话没有工作区」。
+async test "ws: 一次性入口下写盘键不落盘" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  let collection = "\{root}/demo.json"
+  @fs.write_file(
+    collection,
+    "{\n" +
+    "  \"info\": { \"name\": \"read only demo\" },\n" +
+    "  \"item\": [\n" +
+    "    { \"name\": \"ping\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:1/ping\" } } }\n" +
+    "  ]\n" +
+    "}\n",
+  )
   @async.with_timeout(20000, () => {
     @pty.with_pty(
       app,
@@ -291,20 +279,25 @@ async test "ws: mpost <file> 顺手写进工作区缓存" {
       pty => {
         let first = ws_read_until(pty, "ping")
         if !first.contains("ping") {
-          fail("second launch did not draw: \{first}")
+          fail("一次性入口的 TUI 画不出来: \{first}")
         }
-        pty.write("q") catch {
-          _ => ()
+        ignore(ws_drain(pty))
+        ws_send(pty, "a")
+        let refused = ws_read_plain(pty, "no workspace")
+        if !refused.contains("no workspace") {
+          fail("a did not report the missing workspace: \{refused}")
         }
+        if refused.contains("edit request") {
+          fail("a opened the editor without a workspace: \{refused}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
         ignore(ws_drain(pty))
       },
     )
   })
-  let again = @fs.readdir("\{root}/.mpost/requests", sort=true) catch {
-    err => fail("requests/ unreadable: \{err.to_string()}")
-  }
-  if again.length() != 2 {
-    fail("re-launch duplicated cached requests: \{again.join(",")}")
+  if @fs.exists("\{root}/.mpost") {
+    fail("a write key created a workspace without being asked")
   }
 }
 
@@ -409,9 +402,9 @@ async fn request_files(root : String) -> Array[String] {
 }
 
 ///|
-/// #40 验收一：空工作区 `n` 新建 → 填 name / url → `Ctrl+S` → 退出后
+/// #40 验收一：空工作区 `a` 新建 → 填 name / url → `Ctrl+S` → 退出后
 /// `.mpost/requests/` 下真有那个文件，且内容对得上。
-async test "ws: n 新建请求 + ctrl+s 真落盘" {
+async test "ws: a 新建请求 + ctrl+s 真落盘" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -428,11 +421,11 @@ async test "ws: n 新建请求 + ctrl+s 真落盘" {
         if !first.contains("empty workspace") {
           fail("empty workspace hint not drawn: \{first}")
         }
-        // `n` 新建：编辑器打开，光标在 name 字段
-        ws_send(pty, "n")
+        // `a` 新建：编辑器打开，光标在 name 字段
+        ws_send(pty, "a")
         let editor = ws_read_until(pty, "edit request")
         if !editor.contains("edit request") {
-          fail("n did not open the editor: \{editor}")
+          fail("a did not open the editor: \{editor}")
         }
         // 填 name，Tab 到 method，Tab 到 url，把 `http://` 后面接上地址
         ws_send(pty, "fresh")

@@ -38,7 +38,7 @@ pub(all) enum Action {
   ToggleHelp
   /// 编辑当前请求（`e`）
   Edit
-  /// 新建请求（`n`）
+  /// 新建请求（`a`）
   NewRequest
   /// 删除当前请求（`d`）
   DeleteRequest
@@ -46,7 +46,7 @@ pub(all) enum Action {
   ImportFile
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
-  /// 切换响应视图 body / headers / raw（`s`）
+  /// 切换响应视图 body / headers / raw（`r`）
   SwitchView
   /// 进入过滤输入（`/`）
   StartFilter
@@ -69,6 +69,9 @@ pub(all) enum Action {
 /// | `Space` | 折叠 / 展开文件夹 |
 /// | `pgup/pgdn g/G` | 翻页 / 到顶到底 |
 /// | `?` | 帮助 |
+/// | `a` | 新建请求 |
+/// | `e` | 编辑当前请求 |
+/// | `r` | 切换响应视图 |
 /// | `q` / `Esc` / `Ctrl+C` | 退出 |
 ///
 /// `Enter` 在请求树上不折叠：它发给当前请求，折叠交给 `Space` / `←→`。
@@ -113,11 +116,11 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
     @input.KeyCode::Char('e') => Action::Edit
-    @input.KeyCode::Char('n') => Action::NewRequest
+    @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
-    @input.KeyCode::Char('s') => Action::SwitchView
+    @input.KeyCode::Char('r') => Action::SwitchView
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
   }
