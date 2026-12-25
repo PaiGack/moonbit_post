@@ -5,20 +5,27 @@
 ///|
 /// L1 分栏布局引擎。
 ///
-/// 一帧由若干**面板**（`Pane`）拼成：顶部标题 / 主体左右两块 / 底部状态行 /
-/// 帮助面板（可切换的浮层）。路径 A 里这一层只是「算几个数」，全屏形态要
-/// 支撑三件它当时不需要的事：
+/// 一帧由若干**面板**（`Pane`）拼成：顶部命令带 / 主体左栏 `workspace` 与右栏
+/// 上下两块（`request` + `response`）/ 底部状态行 / 帮助浮层。路径 A 里这一层
+/// 只是「算几个数」，全屏形态要支撑三件它当时不需要的事：
 ///
 /// - **边框**：全屏占的是 alternate screen，画一圈框才把「这是应用」和
 ///   「这是 shell 输出」分开；`Pane::inner_*` 把内容区从框里算出来
-/// - **焦点**：多面板要能 Tab 切换，每个面板得有自己的可聚焦标记与标题
-/// - **窄屏退化**：右栏挤不下就退成单栏，帮助浮层挤不下就只留一行提示
+/// - **焦点**：多面板要能 `1` / `2` / `3` 直达与 `Tab` 轮转，每个面板得有自己的
+///   可聚焦标记与标题
+/// - **窄屏退化**：右栏挤不下就退成单栏（键盘用 `1` / `2` / `3` 切树 / 请求 /
+///   响应三个视图），帮助浮层挤不下就只留一行提示
 ///
 /// 这一层是纯计算，不碰终端。`render.mbt` 按结果画，`app.mbt` 用
 /// `body_height()` 回填翻页步长。
 #derive(Eq, Debug)
 pub(all) enum PaneId {
   List
+  /// 右栏上段：要发出去的请求内容
+  Request
+  /// 右栏下段：响应状态与结果
+  Response
+  /// 兼容旧称：指向 `Request`
   Detail
   Status
   Help
@@ -111,10 +118,19 @@ pub fn Pane::inner_height(self : Pane) -> Int32 {
 }
 
 ///|
+/// 单栏下激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）。
+/// 双栏时三格同时可见，这个值只影响状态行提示与焦点语义。
+#derive(Eq, Debug)
+pub(all) enum SingleView {
+  Tree
+  Request
+  Response
+}
+
+///|
 /// 一帧的分栏结果。
 ///
-/// 字段仍是老的几个（`render.mbt` 里到处在用），但语义升级成「主面板矩形」，
-/// 另加 `panes` 给边框与焦点查询。`Layout::compute` 是唯一入口。
+/// `panes` 给边框与焦点查询，`Layout::compute` 是唯一入口。
 #derive(Eq, Debug)
 pub(all) struct Layout {
   /// 终端总列数 / 行数
@@ -139,19 +155,46 @@ pub(all) struct Layout {
   help_visible : Bool
   /// 主体区域的外框；窄屏退化时右边界收到左栏
   list_pane : Rect
-  /// 详情面板外框；退化时为 0 宽（`width() == 0`）
+  /// 右栏上段（请求）外框；退化时为 0 宽
+  request_pane : Rect
+  /// 右栏下段（响应）外框；退化时为 0 宽
+  response_pane : Rect
+  /// 旧称：与 `request_pane` 同值，保留给兼容代码
   detail_pane : Rect
   /// 帮助浮层外框；没展开时 0 高
   help_pane : Rect
+  /// 是否退化成单栏（右栏放不下）
+  single_column : Bool
+  /// 双栏时请求区固定占几行（`── response ───` 的行号因此绝对不漂移）
+  request_rows : Int32
 }
 
 ///|
-/// 最小可用列宽：再窄就只剩树，右栏退化掉，别把两个字宽的面板挤成竖条。
-let min_right_width : Int32 = 28
+/// 右栏最小可用列宽：再窄就只剩树，右栏退化掉，别把两个字符格宽的面板挤成竖条。
+let min_right_width : Int32 = 26
 
 ///|
-/// 分隔两栏的竖线所在的列数（左栏右端到右栏左端之间留 1 列）。
+/// 左栏在 80 列下的目标宽度：外层 22 列（内容 20 列），仅占 27%，
+/// 把 57 列（71%）让给右侧主体 request / response。
+let preferred_left_width : Int32 = 22
+
+///|
+/// 左栏宽度上限（120 列以上也不让树无限吃宽）。
+let max_left_width : Int32 = 24
+
+///|
+/// 分隔两栏的竖线所在的列数（左栏右竖线与右栏之间留 1 列）。
 let gap_width : Int32 = 1
+
+///|
+/// 80×24 下请求区固定 6 行，响应区拿剩下的 16 行（浏览态与编辑态一致）。
+/// 主体高度不同时按这个比例伸缩，但保底请求 5 行、响应 4 行。
+fn split_request_rows(body_height : Int32) -> Int32 {
+  if body_height <= 9 {
+    return max(body_height - 4, 1)
+  }
+  clamp(body_height / 3 - 1, 5, body_height - 4)
+}
 
 ///|
 /// 从终端尺寸算出分栏。
@@ -191,13 +234,22 @@ pub fn Layout::compute(
     }
     body_bottom = help_top - 1
   }
-  // 默认对半分；右栏太窄就整体让给左栏
-  let half = cols / 2
+  // 左栏优先 22 列（内容 20 列），封顶 24，至少给右栏留下 min_right_width。
+  // 窄到放不下两块就单栏：左栏占满，焦点用 1/2/3 切三视图。
   let has_right = cols >= min_right_width * 2 + gap_width && cols >= 40
-  let (left_end, right_start, right_end) = if has_right {
-    (half - 1, half + gap_width, cols - 1)
+  let left_end = if has_right {
+    clamp(
+      min(preferred_left_width, max_left_width) - 1,
+      0,
+      cols - min_right_width - gap_width - 1,
+    )
   } else {
-    (cols - 1, -1, -1)
+    cols - 1
+  }
+  let (right_start, right_end) = if has_right {
+    (left_end + gap_width + 1, cols - 1)
+  } else {
+    (-1, -1)
   }
   let list_rect : Rect = {
     left: 0,
@@ -205,12 +257,31 @@ pub fn Layout::compute(
     right: left_end,
     bottom: body_bottom,
   }
-  let detail_rect : Rect = if has_right {
-    { left: right_start, top: body_top, right: right_end, bottom: body_bottom, }
+  // 右栏上下分节：请求区行数固定（80×24 下 6 行），`── response ───` 落在
+  // 响应区第 0 行，绝对不随请求内容/标签选择漂移。
+  let right_height = body_bottom - body_top + 1
+  let request_height = if has_right {
+    split_request_rows(right_height)
   } else {
-    // 退化的空矩形：`width() == 0`，画的时候整块跳过
-    { left: 0, top: body_top, right: -1, bottom: body_top, }
+    0
   }
+  let split = body_top + request_height - 1
+  let (request_rect, response_rect) = if has_right {
+    (
+      { left: right_start, top: body_top, right: right_end, bottom: split, },
+      {
+        left: right_start,
+        top: split + 1,
+        right: right_end,
+        bottom: body_bottom,
+      },
+    )
+  } else {
+    let empty : Rect = { left: 0, top: body_top, right: -1, bottom: body_top, }
+    (empty, empty)
+  }
+  // 右栏不画双层方框：只画直角/横线分节（左栏画直角框），
+  // 所以右栏面板的 bordered=false，内容区从 right_start 起、宽满 57 列。
   let panes : Array[Pane] = [
     {
       id: PaneId::List,
@@ -222,10 +293,17 @@ pub fn Layout::compute(
   ]
   if has_right {
     panes.push({
-      id: PaneId::Detail,
-      rect: detail_rect,
-      bordered: with_border,
-      title: "request",
+      id: PaneId::Request,
+      rect: request_rect,
+      bordered: false,
+      title: "",
+      focusable: true,
+    })
+    panes.push({
+      id: PaneId::Response,
+      rect: response_rect,
+      bordered: false,
+      title: "",
       focusable: true,
     })
   }
@@ -262,16 +340,25 @@ pub fn Layout::compute(
     // 免得渲染层兴冲冲去画一块 0 高的框
     help_visible: help_pane.height() > 0,
     list_pane: list_rect,
-    detail_pane: detail_rect,
+    request_pane: request_rect,
+    response_pane: response_rect,
+    detail_pane: request_rect,
     help_pane,
+    single_column: !has_right,
+    request_rows: request_height,
   }
 }
 
 ///|
-/// 按 id 取面板；找不到给 `None`（比如窄屏下的详情栏）。
+/// 按 id 取面板；找不到给 `None`（比如窄屏下的右栏）。
+/// `Detail` 是 `Request` 的兼容别名。
 pub fn Layout::pane(self : Layout, id : PaneId) -> Pane? {
+  let wanted = match id {
+    PaneId::Detail => PaneId::Request
+    other => other
+  }
   for pane in self.panes {
-    if pane.id == id {
+    if pane.id == wanted {
       return Some(pane)
     }
   }
@@ -296,7 +383,7 @@ pub fn Layout::right_width(self : Layout) -> Int32 {
   if self.right_start < 0 {
     return 0
   }
-  match self.pane(PaneId::Detail) {
+  match self.pane(PaneId::Request) {
     Some(pane) => pane.inner_width()
     None => 0
   }
@@ -321,12 +408,27 @@ pub fn Layout::list_inner_origin(self : Layout) -> (Int32, Int32) {
 }
 
 ///|
-/// 详情内容区的首行 / 首列。
-pub fn Layout::detail_inner_origin(self : Layout) -> (Int32, Int32) {
-  match self.pane(PaneId::Detail) {
+/// 请求区内容区的首行 / 首列。
+pub fn Layout::request_inner_origin(self : Layout) -> (Int32, Int32) {
+  match self.pane(PaneId::Request) {
     Some(pane) => (pane.inner_left(), pane.inner_top())
     None => (self.right_start, self.body_top)
   }
+}
+
+///|
+/// 响应区内容区的首行 / 首列。
+pub fn Layout::response_inner_origin(self : Layout) -> (Int32, Int32) {
+  match self.pane(PaneId::Response) {
+    Some(pane) => (pane.inner_left(), pane.inner_top())
+    None => (self.right_start, self.body_top)
+  }
+}
+
+///|
+/// 详情内容区的首行 / 首列（兼容旧称，指向请求区）。
+pub fn Layout::detail_inner_origin(self : Layout) -> (Int32, Int32) {
+  self.request_inner_origin()
 }
 
 ///|
@@ -340,6 +442,42 @@ pub fn Layout::help_inner_origin(self : Layout) -> (Int32, Int32)? {
     None => None
   }
 }
+
+///|
+/// 单栏下当前视图对应的面板 id（`1` 树 / `2` 请求 / `3` 响应）。
+pub fn single_view_pane_id(view : SingleView) -> PaneId {
+  match view {
+    Tree => PaneId::List
+    Request => PaneId::Request
+    Response => PaneId::Response
+  }
+}
+
+///|
+/// 单栏下视图对应的焦点。
+pub fn single_view_focus(view : SingleView) -> Focus {
+  match view {
+    Tree => Focus::List
+    Request => Focus::Request
+    Response => Focus::Response
+  }
+}
+
+///|
+/// 焦点对应的单栏视图。
+pub fn single_view_of_focus(focus : Focus) -> SingleView {
+  match focus.canonical() {
+    Focus::List => Tree
+    Focus::Request | Focus::Detail => Request
+    Focus::Response => Response
+  }
+}
+
+///|
+pub extend SingleView with Eq::{equal, not_equal}
+
+///|
+pub extend SingleView with @debug.Debug::{to_repr}
 
 ///|
 pub extend PaneId with Eq::{equal, not_equal}

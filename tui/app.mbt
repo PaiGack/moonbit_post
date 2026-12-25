@@ -24,11 +24,17 @@ pub(all) struct AppState {
   mut view : ListView
   /// 选中项的详情（每帧按光标现算）
   mut details : DetailSource?
-  /// 上一次响应
+  /// 当前选中请求的响应状态（由 `responses` 按路径同步）
   mut response : ResponseState
-  /// 当前焦点
+  /// 每条请求最近一次的响应（按层级路径绑定，切回时恢复）
+  mut responses : Map[String, ResponseState]
+  /// 当前焦点（List / Request / Response；Detail 兼容 Request）
   mut focus : Focus
-  /// 详情面板的滚动位置
+  /// 请求区（右栏上段）的滚动位置
+  request_scroll : Viewport
+  /// 响应区（右栏下段）的滚动位置
+  response_scroll : Viewport
+  /// 兼容旧称：指向 `request_scroll`
   detail_scroll : Viewport
   /// 帮助浮层是否展开
   mut help_visible : Bool
@@ -39,11 +45,19 @@ pub(all) struct AppState {
   /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
   /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
   mut send_after_commit : Bool
-  /// P3：响应视图（body / headers / raw）
+  /// 响应视图（body / headers / raw）
   mut response_view : ResponseView
+  /// 请求内容标签（body / headers，组内单选展开）
+  mut request_tab : RequestTab
+  /// 单栏下当前激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）
+  mut single_view : SingleView
   /// P3：折叠的 JSON 节点路径
   folds : Map[String, Unit]
-  /// P3：详情面板光标所在行（相对内容，不是屏幕行）
+  /// 请求区光标所在行（相对内容）
+  mut request_cursor : Int32
+  /// 响应区光标所在行（相对内容）
+  mut response_cursor : Int32
+  /// P3：详情面板光标所在行（兼容旧称，指向 `request_cursor`）
   mut detail_cursor : Int32
   /// P3：请求编辑（非空表示模态编辑器开着）
   mut editor : EditorState?
@@ -100,14 +114,21 @@ pub fn AppState::new(
     view,
     details: None,
     response: ResponseState::Idle,
+    responses: Map([]),
     focus: start.focus,
+    request_scroll: Viewport::new(0, 1),
+    response_scroll: Viewport::new(0, 1),
     detail_scroll: Viewport::new(0, 1),
     help_visible: false,
     last_layout: None,
     pending_send: false,
     send_after_commit: false,
     response_view: ResponseView::Body,
+    request_tab: RequestTab::Body,
+    single_view: Tree,
     folds: {},
+    request_cursor: 0,
+    response_cursor: 0,
     detail_cursor: 0,
     editor: None,
     draft: None,
@@ -155,89 +176,225 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 /// `1`：焦点直达左栏（工作区请求树）。树上光标不动。
 pub fn AppState::focus_list_pane(self : AppState) -> Unit {
   self.focus = Focus::List
+  self.single_view = Tree
 }
 
 ///|
-/// `2`：焦点直达右栏（请求 / 响应详情）。树上光标不动，详情光标保留原位
-/// （首次为第 1 行）；已在详情上时是空操作（幂等，不重置光标 / 滚动）。
+/// `2`：焦点直达右栏请求区。树上光标不动，请求区光标保留原位。
 ///
-/// 窄屏右栏退化（`Layout::compute` 没建出详情面板）时不静默：焦点不动，
-/// 状态行红字说一句。还没画过一帧（`last_layout` 空）时按放得下算。
+/// 窄屏右栏退化时不静默：焦点不动，状态行红字说一句。还没画过一帧时按放得下算。
 pub fn AppState::focus_detail_pane(self : AppState) -> Unit {
-  if self.focus == Focus::Detail {
-    return
-  }
-  let detail_shown = match self.last_layout {
-    Some(layout) => layout.pane(PaneId::Detail) is Some(_)
-    None => true
-  }
-  if !detail_shown {
-    self.set_status(
-      "2: detail pane hidden (terminal too narrow, widen the window)",
-      error=true,
-    )
-    return
-  }
-  self.focus = Focus::Detail
-  self.ensure_detail_cursor_visible()
+  self.focus_right_pane(Focus::Request)
 }
 
 ///|
-/// 按当前光标行重建右侧详情数据源。光标移动后调用；换选中项时把响应清回 Idle。
+/// `3`：焦点直达右栏响应区。树上光标不动，响应区光标保留原位。
+pub fn AppState::focus_response_pane(self : AppState) -> Unit {
+  self.focus_right_pane(Focus::Response)
+}
+
+///|
+/// 右栏聚焦的共用实现。
+fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
+  if self.focus.canonical() == target {
+    return
+  }
+  let single = match self.last_layout {
+    Some(layout) => layout.single_column
+    None => false
+  }
+  if single {
+    // 单栏：`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图，
+    // 状态行明确显示，不再只是「右栏被隐藏」红字。
+    self.single_view = single_view_of_focus(target)
+  }
+  self.focus = target
+  if self.last_layout is Some(layout) && layout.single_column {
+    self.single_view = single_view_of_focus(target)
+  }
+  let pane = focus_pane_id(target)
+  if pane == PaneId::Response {
+    let len = response_lines_for(self.details, self.response, {
+      view: self.response_view,
+      folds: self.folds,
+    }).length()
+    self.response_scroll.set_content(max(len - 4, 0))
+  } else {
+    ignore(self.pane_content_length(pane))
+  }
+  self.ensure_pane_cursor_visible(pane)
+}
+
+///|
+/// 按当前光标行重建右侧详情数据源，并同步到该请求的缓存响应。
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
   self.details = apply_draft(next, self.draft, self.vars)
+  self.sync_response()
+  self.request_tab = RequestTab::Body
+  self.request_scroll.to_top()
+  self.response_scroll.to_top()
+  self.request_cursor = 0
+  self.response_cursor = 0
   self.detail_scroll.to_top()
   self.detail_cursor = 0
 }
 
 ///|
-/// 详情面板当前的行数（按当前响应视图 + 折叠态现算，渲染与导航共用）。
-pub fn AppState::detail_content_length(self : AppState) -> Int32 {
-  match self.details {
-    Some(details) =>
-      detail_lines_for(details, self.response, {
+/// 把 `responses` 里当前选中请求的缓存响应同步到 `response`。
+/// 没有响应过的请求显示 `Idle`，绝不把别的请求的响应错配过来。
+pub fn AppState::sync_response(self : AppState) -> Unit {
+  let path = self.view.cursor_path_from_visible()
+  let cached = match path {
+    Some(path) => self.responses.get(path)
+    None => None
+  }
+  self.response = match cached {
+    Some(response) => response
+    None => ResponseState::Idle
+  }
+}
+
+///|
+/// 某个右栏面板当前的行数（按当前响应视图 + 折叠态现算，渲染与导航共用）。
+pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
+  match pane {
+    PaneId::Request | PaneId::Detail =>
+      match self.editor {
+        Some(editor) => editor_lines(editor).length()
+        None =>
+          match self.details {
+            Some(details) =>
+              request_lines_for(details, tab=self.request_tab).length()
+            None => 1
+          }
+      }
+    PaneId::Response =>
+      response_lines_for(self.details, self.response, {
         view: self.response_view,
         folds: self.folds,
       }).length()
-    None => 1
+    _ => 1
   }
 }
 
 ///|
-/// 详情面板光标移动 `delta` 行（夹在内容范围内），并把视口滚到能看见它。
+/// 详情面板当前的行数（兼容旧称，指向请求区）。
+pub fn AppState::detail_content_length(self : AppState) -> Int32 {
+  self.pane_content_length(PaneId::Request)
+}
+
+///|
+/// 某个右栏面板的滚动视口。
+pub fn AppState::pane_viewport(self : AppState, pane : PaneId) -> Viewport {
+  match pane {
+    PaneId::Response => self.response_scroll
+    _ => self.request_scroll
+  }
+}
+
+///|
+/// 某个右栏面板的光标行。
+pub fn AppState::pane_cursor(self : AppState, pane : PaneId) -> Int32 {
+  match pane {
+    PaneId::Response => self.response_cursor
+    _ => self.request_cursor
+  }
+}
+
+///|
+/// 直接设置某个右栏面板的光标行。
+pub fn AppState::set_pane_cursor(
+  self : AppState,
+  pane : PaneId,
+  value : Int32,
+) -> Unit {
+  match pane {
+    PaneId::Response => self.response_cursor = value
+    _ => {
+      self.request_cursor = value
+      self.detail_cursor = value
+    }
+  }
+}
+
+///|
+/// 右栏面板光标移动 `delta` 行（夹在内容范围内）。
+pub fn AppState::move_pane_cursor(
+  self : AppState,
+  pane : PaneId,
+  delta : Int32,
+) -> Unit {
+  let length = self.pane_content_length(pane)
+  let next = clamp(self.pane_cursor(pane) + delta, 0, max(length - 1, 0))
+  self.set_pane_cursor(pane, next)
+  self.ensure_pane_cursor_visible(pane)
+}
+
+///|
+/// 保证右栏面板光标在视口内。
+pub fn AppState::ensure_pane_cursor_visible(
+  self : AppState,
+  pane : PaneId,
+) -> Unit {
+  let length = self.pane_content_length(pane)
+  let cursor = clamp(self.pane_cursor(pane), 0, max(length - 1, 0))
+  self.set_pane_cursor(pane, cursor)
+  let viewport = self.pane_viewport(pane)
+  let window = max(viewport.window, 1)
+  if cursor < viewport.offset {
+    viewport.offset = cursor
+  }
+  let bottom = viewport.offset + window - 1
+  if cursor > bottom {
+    viewport.offset = cursor - window + 1
+  }
+  viewport.clamp()
+}
+
+///|
+/// 详情面板光标移动 `delta` 行（兼容旧称，指向请求区）。
 pub fn AppState::move_detail_cursor(self : AppState, delta : Int32) -> Unit {
-  let length = self.detail_content_length()
-  self.detail_cursor = clamp(self.detail_cursor + delta, 0, max(length - 1, 0))
-  self.ensure_detail_cursor_visible()
+  self.move_pane_cursor(PaneId::Request, delta)
 }
 
 ///|
-/// 保证详情光标在视口内（`detail_cursor` 相对内容）。
+/// 保证详情光标在视口内（兼容旧称）。
 pub fn AppState::ensure_detail_cursor_visible(self : AppState) -> Unit {
-  let length = self.detail_content_length()
-  self.detail_cursor = clamp(self.detail_cursor, 0, max(length - 1, 0))
-  let window = max(self.detail_scroll.window, 1)
-  if self.detail_cursor < self.detail_scroll.offset {
-    self.detail_scroll.offset = self.detail_cursor
-  }
-  let bottom = self.detail_scroll.offset + window - 1
-  if self.detail_cursor > bottom {
-    self.detail_scroll.offset = self.detail_cursor - window + 1
-  }
-  self.detail_scroll.clamp()
+  self.ensure_pane_cursor_visible(PaneId::Request)
 }
 
 ///|
-/// 详情面板光标所在行对应的可折叠 JSON 节点 → 切折叠态。
-pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
+/// 全折 / 全展响应区 JSON 节点（`z` / `Z`）。
+pub fn AppState::fold_json_all(self : AppState) -> Unit {
   guard self.details is Some(details) else { return }
-  let lines = detail_lines_for(details, self.response, {
+  let lines = response_lines_for(Some(details), self.response, {
     view: self.response_view,
     folds: self.folds,
   })
-  let index = self.detail_cursor
+  for line in lines {
+    match line.fold_path {
+      Some(path) => self.folds.set(path, ())
+      None => ()
+    }
+  }
+}
+
+///|
+pub fn AppState::unfold_json_all(self : AppState) -> Unit {
+  self.folds.clear()
+}
+
+///|
+/// 响应区光标所在行对应的可折叠 JSON 节点 → 切折叠态。
+pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
+  guard self.details is Some(details) else { return }
+  let lines = response_lines_for(Some(details), self.response, {
+    view: self.response_view,
+    folds: self.folds,
+  })
+  let index = self.response_cursor + 4
   if index < 0 || index >= lines.length() {
     return
   }
@@ -253,37 +410,66 @@ pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
 }
 
 ///|
-/// 点击详情面板的第 `screen_row` 行（内容区相对行）：落详情光标 + 切焦点。
+/// 点击右栏某面板的第 `screen_row` 行（内容区相对行）：落光标 + 切焦点。
 ///
 /// 点在内容区空白处（越过最后一行）只切焦点、不动光标，返回 `false`。
-/// `screen_row` 是视口内的相对行，换算成内容下标要加上当前滚动偏移。
-pub fn AppState::select_detail_at_screen_row(
+pub fn AppState::select_pane_at_screen_row(
   self : AppState,
+  pane : PaneId,
   screen_row : Int32,
 ) -> Bool {
-  self.focus = Focus::Detail
+  self.focus = match pane {
+    PaneId::Response => Focus::Response
+    _ => Focus::Request
+  }
   if screen_row < 0 {
     return false
   }
-  let index = self.detail_scroll.offset + screen_row
-  if index < 0 || index >= self.detail_content_length() {
+  let viewport = self.pane_viewport(pane)
+  let index = viewport.offset + screen_row
+  if index < 0 || index >= self.pane_content_length(pane) {
     return false
   }
-  self.detail_cursor = index
+  if pane == PaneId::Response {
+    self.response_cursor = max(index - 4, 0)
+    return true
+  }
+  self.set_pane_cursor(pane, index)
   true
 }
 
 ///|
-/// 右键点详情行：落光标 + 切该行 JSON 节点的折叠态（不可折叠的行只落光标）。
+/// 点击详情面板的第 `screen_row` 行（兼容旧称，指向请求区）。
+pub fn AppState::select_detail_at_screen_row(
+  self : AppState,
+  screen_row : Int32,
+) -> Bool {
+  self.select_pane_at_screen_row(PaneId::Request, screen_row)
+}
+
+///|
+/// 右键点右栏行：落光标 + 切该行 JSON 节点的折叠态（不可折叠的行只落光标）。
+pub fn AppState::toggle_pane_fold_at_screen_row(
+  self : AppState,
+  pane : PaneId,
+  screen_row : Int32,
+) -> Bool {
+  if !self.select_pane_at_screen_row(pane, screen_row) {
+    return false
+  }
+  if pane == PaneId::Response {
+    self.toggle_fold_at_cursor()
+  }
+  true
+}
+
+///|
+/// 右键点详情行（兼容旧称）。
 pub fn AppState::toggle_detail_fold_at_screen_row(
   self : AppState,
   screen_row : Int32,
 ) -> Bool {
-  if !self.select_detail_at_screen_row(screen_row) {
-    return false
-  }
-  self.toggle_fold_at_cursor()
-  true
+  self.toggle_pane_fold_at_screen_row(PaneId::Request, screen_row)
 }
 
 ///|
@@ -406,8 +592,11 @@ pub fn AppState::replace_collection(
   self.view = ListView::from_collection(collection)
   self.details = None
   self.response = ResponseState::Idle
+  self.responses.clear()
   self.draft = None
   self.folds.clear()
+  self.request_cursor = 0
+  self.response_cursor = 0
   self.detail_cursor = 0
   match previous_id {
     Some(id) =>
@@ -451,11 +640,47 @@ fn AppState::editor_pane_fits(self : AppState) -> Bool {
 /// 不退出的话就成了「键被编辑态吃掉、屏幕上看不见在改什么」，所以这时直接提交
 /// 并退出编辑模式 —— 改过的内容不会丢。
 pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit {
+  let layout = Layout::compute(cols, rows)
   match self.editor {
     Some(editor) =>
-      if !editor_pane_fits_in(Layout::compute(cols, rows)) {
+      if !editor_pane_fits_in(layout) {
         self.commit_editor(editor)
       }
+    None => ()
+  }
+  // 单栏时若焦点停在右栏，挪回树，别让 ↑↓ 没有可见落点
+  if layout.pane(PaneId::Request) is None && self.focus != Focus::List {
+    self.focus = Focus::List
+  }
+  self.single_view = single_view_of_focus(self.focus)
+  match layout.pane(PaneId::Request) {
+    Some(pane) => {
+      self.request_scroll.window = max(
+        if layout.single_column {
+          pane.inner_height()
+        } else {
+          layout.request_rows - 3
+        },
+        1,
+      )
+      self.request_scroll.clamp()
+      self.ensure_pane_cursor_visible(PaneId::Request)
+    }
+    None => ()
+  }
+  match layout.pane(PaneId::Response) {
+    Some(pane) => {
+      self.response_scroll.window = max(
+        if layout.single_column {
+          pane.inner_height()
+        } else {
+          pane.inner_height() - 4
+        },
+        1,
+      )
+      self.response_scroll.clamp()
+      self.ensure_pane_cursor_visible(PaneId::Response)
+    }
     None => ()
   }
 }
@@ -643,13 +868,19 @@ pub fn AppState::on_send_done(
   outcome : SendOutcome?,
   error : String?,
 ) -> Unit {
-  match outcome {
-    Some(outcome) => self.response = ResponseState::Received(outcome)
+  let state = match outcome {
+    Some(outcome) => ResponseState::Received(outcome)
     None =>
       match error {
-        Some(message) => self.response = ResponseState::Failed(message)
-        None => self.response = ResponseState::Idle
+        Some(message) => ResponseState::Failed(message)
+        None => ResponseState::Idle
       }
+  }
+  self.response = state
+  // 与当前选中请求绑定缓存，切走再切回来时恢复最近一次响应
+  match self.view.cursor_path_from_visible() {
+    Some(path) => self.responses.set(path, state)
+    None => ()
   }
   self.pending_send = false
 }
@@ -824,9 +1055,10 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
     None => true
   }
   if changed {
-    self.response = ResponseState::Idle
-    // 换了请求：上一条的折叠路径与详情光标不再有意义（路径按子下标编号）
+    // 换了请求：响应从缓存恢复（没有则 Idle），折叠路径与光标不再有意义
     self.folds.clear()
+    self.request_cursor = 0
+    self.response_cursor = 0
     self.detail_cursor = 0
     self.refresh_details()
   }
@@ -851,7 +1083,35 @@ async fn draw_frame(
   // 鼠标的坐标反查要用「画面上那一版」布局，与渲染共用同一份
   state.last_layout = Some(layout)
   state.view.clamp_offset()
-  state.detail_scroll.window = layout.body_height()
+  match layout.pane(PaneId::Request) {
+    Some(pane) => {
+      state.request_scroll.window = max(
+        if layout.single_column {
+          pane.inner_height()
+        } else {
+          pane.inner_height() - 3
+        },
+        1,
+      )
+      state.request_scroll.clamp()
+    }
+    None => ()
+  }
+  match layout.pane(PaneId::Response) {
+    Some(pane) => {
+      state.response_scroll.window = max(
+        if layout.single_column {
+          pane.inner_height()
+        } else {
+          pane.inner_height() - 4
+        },
+        1,
+      )
+      state.response_scroll.clamp()
+    }
+    None => ()
+  }
+  state.detail_scroll.window = layout.request_rows
   state.detail_scroll.clamp()
   let screen = Screen::new(layout.cols, layout.rows)
   draw(screen, {
@@ -861,10 +1121,15 @@ async fn draw_frame(
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: layout.help_visible,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -880,10 +1145,8 @@ async fn draw_frame(
 ///|
 /// 把一次鼠标事件落到「哪个面板、哪一行」，再施加到状态上。
 ///
-/// 返回是否要退出主循环——鼠标本身不能退出，签名与键盘那侧保持一致。
-///
-/// 三个模态态与键盘一个口径：编辑器开着时鼠标不穿透（编辑器里没有鼠标目标）；
-/// 过滤输入态同样不接（`Enter` 收输入框之后再点）；帮助浮层开着时单击只关浮层。
+/// 滚轮只滚鼠标所在面板、**不抢焦点**（修「滚一下响应，键盘焦点被抢」）；
+/// 内容标签点击走组内单选展开，命中即消费这次点击。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.editor is Some(_) ||
     state.filter_input ||
@@ -897,8 +1160,6 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     return false
   }
   if state.help_visible {
-    // 帮助浮层开着：单击 / Ctrl+点击 关掉浮层（与键盘 `Esc` 一个口径），
-    // 折叠与滚轮不穿透到浮层底下
     if action == MouseAction::Select ||
       action == MouseAction::SetFocus ||
       action == MouseAction::SetFocusBack {
@@ -906,51 +1167,196 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     return false
   }
-  let size = state.last_layout
-  let target = match size {
-    Some(layout) => hit_test(layout, event.row, event.col)
-    None => None
+  // 命令带右端 `[SEND]` 按钮：始终显示且可点击
+  let layout = match state.last_layout {
+    Some(layout) => layout
+    None => return false
   }
+  if action == MouseAction::Select && event.row == 1 {
+    let buttons = "[SEND]"
+    let start = layout.cols - display_width(buttons) + 1
+    if event.col >= start {
+      state.request_send()
+      return false
+    }
+  }
+  let target = hit_test(layout, event.row, event.col)
   let (pane_id, row_in_pane) = match target {
     Some(target) => target
     None => return false
   }
-  match action {
-    MouseAction::Select =>
-      if pane_id == PaneId::List {
-        if state.view.toggle_fold_at_screen_row(row_in_pane) {
-          state.focus = Focus::List
-        }
-      } else if pane_id == PaneId::Detail {
-        ignore(state.select_detail_at_screen_row(row_in_pane))
+  // 单栏下按 content 视图命中：左栏占满时 row_in_pane 要扣掉过滤条
+  if action == MouseAction::Select {
+    if pane_id == PaneId::Request &&
+      row_in_pane == 1 &&
+      state.select_request_tab_at_col(event.col) {
+      return false
+    }
+    if pane_id == PaneId::Response &&
+      row_in_pane == 2 &&
+      state.select_response_tab_at_col(event.col) {
+      return false
+    }
+    if pane_id == PaneId::List {
+      let filter_rows = if state.view.has_query() { 1 } else { 0 }
+      if state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows) {
+        state.focus = Focus::List
+        state.single_view = Tree
       }
+    } else if pane_id == PaneId::Request {
+      ignore(state.select_pane_at_screen_row(PaneId::Request, row_in_pane - 3))
+    } else if pane_id == PaneId::Response {
+      ignore(state.select_pane_at_screen_row(PaneId::Response, row_in_pane - 4))
+    }
+    return false
+  }
+  match action {
+    MouseAction::Select => ()
     MouseAction::SetFocus =>
       match pane_id {
-        PaneId::List => state.focus = Focus::List
-        PaneId::Detail => state.focus = Focus::Detail
+        PaneId::List => {
+          state.focus = Focus::List
+          state.single_view = Tree
+        }
+        PaneId::Request => {
+          state.focus = Focus::Request
+          state.single_view = Request
+        }
+        PaneId::Response => {
+          state.focus = Focus::Response
+          state.single_view = Response
+        }
         _ => ()
       }
-    MouseAction::SetFocusBack => state.focus = state.focus.prev()
+    MouseAction::SetFocusBack => {
+      state.focus = state.focus.prev()
+      state.single_view = single_view_of_focus(state.focus)
+    }
     MouseAction::ToggleFold =>
       if pane_id == PaneId::List {
         state.focus = Focus::List
-        ignore(state.view.toggle_fold_at_screen_row(row_in_pane))
-      } else if pane_id == PaneId::Detail {
-        ignore(state.toggle_detail_fold_at_screen_row(row_in_pane))
+        state.single_view = Tree
+        let filter_rows = if state.view.has_query() { 1 } else { 0 }
+        ignore(state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows))
+      } else if pane_id == PaneId::Response {
+        state.focus = Focus::Response
+        state.response_cursor = max(row_in_pane - 4, 0)
+        state.toggle_fold_at_cursor()
+        state.response_scroll.set_content(
+          max(
+            response_lines_for(state.details, state.response, {
+              view: state.response_view,
+              folds: state.folds,
+            }).length() -
+            4,
+            0,
+          ),
+        )
+      } else if pane_id == PaneId::Request {
+        ignore(state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - 3))
       }
     MouseAction::ScrollUp =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor - scroll_step())
-      } else if pane_id == PaneId::Detail {
-        state.move_detail_cursor(-scroll_step())
+      } else if pane_id == PaneId::Request {
+        state.request_scroll.scroll_by(-scroll_step())
+      } else if pane_id == PaneId::Response {
+        state.response_scroll.scroll_by(-scroll_step())
       }
     MouseAction::ScrollDown =>
       if pane_id == PaneId::List {
         state.view.move_to(state.view.cursor + scroll_step())
-      } else if pane_id == PaneId::Detail {
-        state.move_detail_cursor(scroll_step())
+      } else if pane_id == PaneId::Request {
+        state.request_scroll.scroll_by(scroll_step())
+      } else if pane_id == PaneId::Response {
+        state.response_scroll.scroll_by(scroll_step())
       }
     MouseAction::None => ()
+  }
+  false
+}
+
+///|
+/// 点击请求内容标签 `[- body]` / `[+ headers (n)]`：单选展开、不抢焦点。
+pub fn AppState::select_request_tab_at_col(
+  self : AppState,
+  col : Int32,
+) -> Bool {
+  let layout = match self.last_layout {
+    Some(layout) => layout
+    None => return false
+  }
+  let pane = match layout.pane(PaneId::Request) {
+    Some(pane) => pane
+    None => return false
+  }
+  if col < pane.inner_left() || col > pane.inner_right() {
+    return false
+  }
+  let col_in_pane = col - pane.inner_left()
+  let body = tab_label(self.request_tab == RequestTab::Body, "body", None)
+  let headers = tab_label(
+    self.request_tab == RequestTab::Headers,
+    "headers",
+    Some(self.details.unwrap().request.unwrap().headers.length()),
+  )
+  let offset_body = 1
+  if col_in_pane >= offset_body &&
+    col_in_pane < offset_body + display_width(body) {
+    self.request_tab = RequestTab::Body
+    self.request_cursor = 0
+    self.request_scroll.to_top()
+    return true
+  }
+  let offset_headers = offset_body + display_width(body) + 2
+  if col_in_pane >= offset_headers &&
+    col_in_pane < offset_headers + display_width(headers) {
+    self.request_tab = RequestTab::Headers
+    self.request_cursor = 0
+    self.request_scroll.to_top()
+    return true
+  }
+  false
+}
+
+///|
+/// 点击响应标签行 `[- body]` / `[+ headers (n)]` / `[+ raw]`：单选展开、不抢焦点。
+pub fn AppState::select_response_tab_at_col(
+  self : AppState,
+  col : Int32,
+) -> Bool {
+  let layout = match self.last_layout {
+    Some(layout) => layout
+    None => return false
+  }
+  let pane = match layout.pane(PaneId::Response) {
+    Some(pane) => pane
+    None => return false
+  }
+  if col < pane.inner_left() || col > pane.inner_right() {
+    return false
+  }
+  let col_in_pane = col - pane.inner_left()
+  let header_count = match self.response {
+    Received(outcome) => Some(outcome.headers.length())
+    _ => None
+  }
+  let mut offset = 1
+  for view in response_view_tabs() {
+    let count : Int32? = match view {
+      Body => Option::None
+      Headers => header_count
+      Raw => Option::None
+    }
+    let label = tab_label(view == self.response_view, view.label(), count)
+    if col_in_pane >= offset && col_in_pane < offset + display_width(label) {
+      self.response_view = view
+      self.folds.clear()
+      self.response_cursor = 0
+      self.response_scroll.to_top()
+      return true
+    }
+    offset = offset + display_width(label) + 2
   }
   false
 }
@@ -966,7 +1372,7 @@ pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   if row < 0 || col < 0 {
     return None
   }
-  let panes : Array[PaneId] = [PaneId::List, PaneId::Detail]
+  let panes : Array[PaneId] = [PaneId::List, PaneId::Request, PaneId::Response]
   for id in panes {
     match layout.pane(id) {
       Some(pane) => {

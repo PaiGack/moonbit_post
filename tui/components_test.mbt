@@ -3,84 +3,74 @@
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|
-/// 造一块带框面板，坐标固定在 10x6 的屏幕里。
-fn pane_fixture(focused~ : Bool = false) -> (Screen, Pane) {
-  let screen = Screen::new(10, 6)
-  let pane : Pane = {
+fn pane_fixture() -> Pane {
+  {
     id: PaneId::List,
-    rect: { left: 0, top: 0, right: 9, bottom: 5, },
+    rect: { left: 0, top: 1, right: 21, bottom: 10, },
     bordered: true,
-    title: "files",
+    title: "workspace",
     focusable: true,
   }
-  let _ = focused
-  (screen, pane)
 }
 
 ///|
-/// 边框四角是 `+`、横边 `-`、竖边 `|`。
+/// 左栏用制表符直角框 `┌ ┬ │ └ ┴ ─` 画边框 + 左上角标题。
 async test "paint_pane draws a box around the pane" {
-  let (screen, pane) = pane_fixture()
+  let screen = Screen::new(80, 24)
+  let pane = pane_fixture()
   paint_pane(screen, pane, false)
-  assert_eq(screen.get(0, 0), "+")
-  assert_eq(screen.get(9, 0), "+")
-  assert_eq(screen.get(0, 5), "+")
-  assert_eq(screen.get(9, 5), "+")
-  // 顶边：`+- files +`——标题从第 3 列起，占住中间的横线
-  assert_eq(screen.get(1, 0), "-")
-  assert_eq(screen.get(2, 0), " ")
-  assert_eq(screen.get(8, 0), " ")
-  assert_eq(screen.get(0, 3), "|")
-  assert_eq(screen.get(9, 3), "|")
+  assert_eq(screen.get(0, 1), "┌")
+  assert_eq(screen.get(21, 1), "┬")
+  assert_eq(screen.get(0, 10), "└")
+  assert_eq(screen.get(21, 10), "┴")
+  assert_eq(screen.get(0, 5), "│")
+  assert_eq(screen.get(21, 5), "│")
+  assert_eq(screen.get(18, 1), "─")
+  assert_eq(screen.get(10, 10), "─")
+  assert_true(screen.row_string(1).contains("workspace"))
 }
 
 ///|
-/// 标题画在顶边上；聚焦时前面多一个 `>`。
+/// 聚焦面板的标题前加 `>` 标记。
 async test "paint_pane marks the focused pane in its title" {
-  let (screen, pane) = pane_fixture()
-  paint_pane(screen, pane, false)
-  let plain = screen.row_string(0)
-  assert_true(plain.contains("files"))
-  assert_false(plain.contains(">files"))
-  let (focused_screen, focused_pane) = pane_fixture(focused=true)
-  paint_pane(focused_screen, focused_pane, true)
-  assert_true(focused_screen.row_string(0).contains(">files"))
+  let screen = Screen::new(80, 24)
+  paint_pane(screen, pane_fixture(), true)
+  assert_true(screen.row_string(1).contains(">workspace"))
 }
 
 ///|
-/// 内容区不被边框覆盖：清空只动内圈。
+/// 面板内容区逐行清空，边框不动。
 async test "clear_pane keeps the border intact" {
-  let (screen, pane) = pane_fixture()
+  let screen = Screen::new(80, 24)
+  let pane = pane_fixture()
   paint_pane(screen, pane, false)
-  screen.set(4, 3, "x")
+  screen.write_text(1, 2, "hello")
   clear_pane(screen, pane)
-  assert_eq(screen.get(4, 3), " ")
-  assert_eq(screen.get(0, 0), "+")
-  assert_eq(screen.get(0, 3), "|")
+  assert_eq(screen.get(0, 1), "┌")
+  assert_eq(screen.get(1, 2), " ")
+  assert_eq(screen.row_string(2).trim(), "│" + spaces(20) + "│")
 }
 
 ///|
-/// 退化到 1 列 / 1 行时不画框（画出来只剩一条线，比不画更难看）。
+/// 1 列 × 1 行的退化框直接跳过。
 async test "paint_pane skips boxes that cannot hold a border" {
-  let screen = Screen::new(1, 1)
+  let screen = Screen::new(80, 24)
   let pane : Pane = {
-    id: PaneId::Popup,
+    ..pane_fixture(),
     rect: { left: 0, top: 0, right: 0, bottom: 0, },
-    bordered: true,
-    title: "x",
-    focusable: false,
   }
   paint_pane(screen, pane, false)
-  assert_eq(screen.row_string(0), " ")
+  assert_eq(screen.get(0, 0), " ")
 }
 
 ///|
-/// 行数提示只在内容超出窗口时出现，落在右下角。
+/// 面板内容区放不下的行数提示（`3/120`），画在右下角。
 async test "paint_overflow_hint shows how much was cut" {
-  let (screen, pane) = pane_fixture()
-  paint_pane(screen, pane, false)
-  paint_overflow_hint(screen, pane, 4, 4)
-  assert_false(screen.row_string(4).contains("4/4"))
-  paint_overflow_hint(screen, pane, 4, 20)
-  assert_true(screen.row_string(4).contains("4/20"))
+  let screen = Screen::new(80, 24)
+  let pane = pane_fixture()
+  paint_overflow_hint(screen, pane, 10, 120)
+  assert_true(screen.row_string(9).contains("10/120"))
+  let screen2 = Screen::new(80, 24)
+  paint_overflow_hint(screen2, pane, 120, 120)
+  assert_eq(screen2.row_string(9).trim(), "")
 }

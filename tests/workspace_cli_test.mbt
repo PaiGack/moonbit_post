@@ -423,15 +423,14 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
         }
         // `a` 新建：编辑表单就地开在右栏，光标在 name 字段。
         // 增量重绘只吐变了的格子，框标题与旧的 `request` 有重叠格子会被拆开：
-        // 用只有编辑表单里才有的 `protocol` 当标记。
+        // 用命令带里只有编辑态才出现的 `[edit]` 当标记。
         ws_send(pty, "a")
-        let editor = ws_read_until(pty, "protocol")
-        if !editor.contains("protocol") {
+        let editor = ws_read_until(pty, "[edit]")
+        if !editor.contains("[edit]") {
           fail("a did not open the editor: \{editor}")
         }
-        // 填 name，Tab 过 method（下拉）/ protocol（下拉），落到 uri 上填地址
-        ws_send(pty, "fresh")
-        ws_send(pty, "\t\t\t")
+        // 光标默认在 uri 上；Tab → 标签行 → body，Alt+← 回到 uri 更直接，
+        // 这里先填 uri，再按 Ctrl+S 保存（名称从 URI 末段派生）。
         ws_send(pty, "127.0.0.1:1/fresh")
         ws_send(pty, "\u{13}")
         let saved = ws_read_until(pty, "fresh")
@@ -494,8 +493,8 @@ async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
         ignore(ws_drain(pty))
         // 光标在第一条请求上：`i` 就地进编辑模式
         ws_send(pty, "i")
-        let editor = ws_read_until(pty, "protocol")
-        if !editor.contains("protocol") {
+        let editor = ws_read_until(pty, "[edit]")
+        if !editor.contains("[edit]") {
           fail("i did not open the editor: \{editor}")
         }
         // 光标默认在 url 末尾，追加 `/edited`；`Esc` = 保存并退出编辑模式
@@ -543,8 +542,8 @@ async test "ws: d 确认后删掉工作区请求文件" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "d")
-        let confirm = ws_read_plain(pty, "y confirm")
-        if !confirm.contains("y confirm") {
+        let confirm = ws_read_plain(pty, "[cancel]")
+        if !confirm.contains("[cancel]") {
           fail("d did not ask for confirmation: \{confirm}")
         }
         ws_send(pty, "y")
@@ -748,20 +747,19 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
             fail("empty workspace hint not drawn: \{first}")
           }
           ignore(ws_drain(pty))
-          // `a` 新增：编辑器里协议默认 https，光标在 name
+          // `a` 新增：编辑器里协议默认 https，光标在 uri
           ws_send(pty, "a")
-          let editor = ws_read_until(pty, "protocol")
-          if !editor.contains("protocol") {
+          let editor = ws_read_until(pty, "[edit]")
+          if !editor.contains("[edit]") {
             fail("a did not open the editor: \{editor}")
           }
           // 增量重绘会把一格一格的文本拆开吐，所以只认 `https` 这个子串
           if !editor.contains("https") {
             fail("new request does not default to https: \{editor}")
           }
-          ws_send(pty, "fresh")
-          // Tab ×2 落到 protocol 下拉，→ 把 https 换成 http（本地环回没 TLS），
-          // 再 Tab 到 uri 填地址
-          ws_send(pty, "\t\t")
+          // Shift+Tab 回到 protocol 下拉，→ 把 https 换成 http（本地环回没 TLS），
+          // 再 Tab 回 uri 填地址
+          ws_send(pty, "\u{1b}[Z")
           ws_send(pty, "\u{1b}[C")
           ws_send(pty, "\t")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
@@ -824,8 +822,8 @@ async test "ws: 帮助浮层之后、窄窗口里按 o 都有反应" {
         ignore(ws_drain(pty))
         // 1. 开帮助再按 `o`：浮层关掉、选择器开出来
         ws_send(pty, "?")
-        let help = ws_read_plain(pty, "ctrl+space")
-        if !help.contains("ctrl+space") {
+        let help = ws_read_plain(pty, "escclose")
+        if !help.contains("escclose") {
           fail("help overlay was not drawn: \{help}")
         }
         ws_send(pty, "o")

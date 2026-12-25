@@ -100,15 +100,15 @@ async test "detail focus scrolls the detail pane instead of the list" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   ignore(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.focus, Focus::Request)
   // 画帧时会把内容行数回填进视口，这里补上
-  state.detail_scroll.set_content(40)
+  state.request_scroll.set_content(40)
   let before = state.view.cursor
   ignore(apply_action(Action::MoveDown, state))
   assert_eq(state.view.cursor, before)
-  assert_eq(state.detail_scroll.offset, 1)
+  assert_eq(state.request_cursor, 1)
   ignore(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, Focus::Response)
 }
 
 ///|

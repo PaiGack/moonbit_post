@@ -1,17 +1,13 @@
 // Derived from PaiGack/moonbit_dive tui/keys.mbt
 // https://github.com/PaiGack/dive/blob/main/tui/keys.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
-// 改写：动作表换成请求树语义（Enter = 发送），去掉 layer / diff / 删除列表等 dive 专属动作
+// 改写：动作表换成请求树语义（Enter / Space = 发送），三焦点统一
 
 ///|
 /// L3 键盘动作：把 tty 的原始按键翻译成「看请求树、发请求」这一个语义层。
 ///
 /// 抽这一层是为了能测：`Tty::read_event` 要真终端，但「哪颗键 → 哪个动作」
 /// 是纯函数，单测直接喂 `KeyEvent` 就行，不用起伪终端。
-///
-/// 全屏形态下动作分两类：**焦点相关**的（切面板、开关帮助）与**焦点无关**的
-/// （走行、折叠、退出）。同一颗 `↑` 在请求树上是「下一行」、在详情面板上是
-/// 「往下滚」，所以动作表本身与焦点无关，「动作 → 状态」这一步才看焦点。
 #derive(Eq, Debug)
 pub(all) enum Action {
   MoveUp
@@ -24,11 +20,13 @@ pub(all) enum Action {
   Expand
   /// 收起文件夹 / 回到父文件夹（`←` / `h`）
   Collapse
-  /// 折叠 / 展开（`Space`）
+  /// 折叠 / 展开（`Space`，非编辑态已改为发送；折叠归 `←→` / `z` / `Z`）
   Toggle
-  /// 全折叠 / 全展开（`Ctrl+Space`）
+  /// 全折叠 / 全展开（`z` / `Z`，`Ctrl+Space` 保留为备选）
   ToggleCollapseAll
-  /// 发送当前请求（`Enter`）
+  FoldAll
+  UnfoldAll
+  /// 发送当前请求（`Enter` / `Space`，三焦点一致）
   Send
   /// 切到下一个面板（`Tab`）
   NextFocus
@@ -36,8 +34,10 @@ pub(all) enum Action {
   PrevFocus
   /// 焦点直达左栏（`1`，工作区请求树）
   FocusList
-  /// 焦点直达右栏（`2`，请求 / 响应详情）
+  /// 焦点直达右栏请求区（`2`）
   FocusDetail
+  /// 焦点直达右栏响应区（`3`）
+  FocusResponse
   /// 开关帮助浮层（`?`）
   ToggleHelp
   /// 进入请求编辑模式（`i`）：右栏 `request` 面板就地变成表单
@@ -54,37 +54,17 @@ pub(all) enum Action {
   SwitchView
   /// 进入过滤输入（`/`）
   StartFilter
+  /// 切到请求内容标签 body / headers（`Ctrl+B` / `Ctrl+H` 编辑态；`b` 浏览态）
+  RequestTabBody
+  RequestTabHeaders
   Quit
   /// 没绑定的键
   None
 }
 
 ///|
-/// 把一次按键翻成动作。
-///
-/// 键位（与 `docs/tui-postman.md` §4.4 的键位表对齐，P2 先落这些）：
-///
-/// | 键 | 动作 |
-/// |---|---|
-/// | `↑↓ j k` | 列表 / 响应滚动 |
-/// | `←→ h l` | 折叠 / 展开（不切焦点） |
-/// | `1` | 焦点直达左栏（工作区请求树） |
-/// | `2` | 焦点直达右栏（请求 / 响应详情） |
-/// | `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转） |
-/// | `Enter` | 发送当前请求 |
-/// | `Space` | 折叠 / 展开文件夹 |
-/// | `pgup/pgdn g/G` | 翻页 / 到顶到底 |
-/// | `?` | 帮助 |
-/// | `a` | 新建请求 |
-/// | `i` | 进入编辑模式（vim 的 insert：右栏就地变表单，`Esc` 退出、`Enter` 发送） |
-/// | `o` | 导入文件 |
-/// | `r` | 切换响应视图 |
-/// | `q` / `Esc` / `Ctrl+C` | 退出 |
-///
-/// `Enter` 在请求树上不折叠：它发给当前请求，折叠交给 `Space` / `←→`。
-/// `Esc` 在帮助浮层开着时只关浮层（见 `apply_action`）。
+/// 把一次按键翻成动作（方案 §4.2）。
 pub fn action_of_key(event : @input.KeyEvent) -> Action {
-  // 只在按下 / 重复时响应：松开（Release）会重复触发
   match event.kind {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
     @input.KeyEventKind::Release => return Action::None
@@ -99,6 +79,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     return match event.code {
       @input.KeyCode::Char('c') => Action::Quit
       @input.KeyCode::Char(' ') => Action::ToggleCollapseAll
+      @input.KeyCode::Char('b') => Action::RequestTabBody
+      @input.KeyCode::Char('h') => Action::RequestTabHeaders
       _ => Action::None
     }
   }
@@ -112,28 +94,29 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Left => Action::Collapse
     @input.KeyCode::Right => Action::Expand
     @input.KeyCode::Enter => Action::Send
+    @input.KeyCode::Char(' ') => Action::Send
     @input.KeyCode::Escape => Action::Quit
     @input.KeyCode::Char('q') => Action::Quit
     @input.KeyCode::Char('j') => Action::MoveDown
     @input.KeyCode::Char('k') => Action::MoveUp
     @input.KeyCode::Char('h') => Action::Collapse
     @input.KeyCode::Char('l') => Action::Expand
-    @input.KeyCode::Char(' ') => Action::Toggle
     @input.KeyCode::Char('g') => Action::Home
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
-    // `a` = 新增（add）
     @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
-    // `i` = 进编辑模式（insert）：与 vim 一个直觉，编辑态里 `Esc` 退出、`Enter` 发送
     @input.KeyCode::Char('i') => Action::Edit
-    // `o` = 导入文件（open）：`i` 让给编辑之后，导入挪到这儿
     @input.KeyCode::Char('o') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
-    // 数字键直达面板：`1` 请求树、`2` 详情
     @input.KeyCode::Char('1') => Action::FocusList
     @input.KeyCode::Char('2') => Action::FocusDetail
+    @input.KeyCode::Char('3') => Action::FocusResponse
     @input.KeyCode::Char('r') => Action::SwitchView
+    @input.KeyCode::Char('b') => Action::RequestTabBody
+    @input.KeyCode::Char('H') => Action::RequestTabHeaders
+    @input.KeyCode::Char('z') => Action::FoldAll
+    @input.KeyCode::Char('Z') => Action::UnfoldAll
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
   }
@@ -142,20 +125,12 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
 ///|
 /// 把动作施加到状态上；返回是否要退出主循环。
 ///
-/// - **焦点相关**（切面板 `Tab` / `1` / `2` / 帮助）：与焦点无关地生效
-/// - **走行 / 翻页 / 展开收起**：看焦点——焦点在详情面板时 `↑↓` 滚详情
-/// - **发送**：只在请求树上、且选中的是请求时起任务；任务本身在 `app.mbt` 里
-///   `run_send_task` 执行，这里只把状态置成 `Sending`
-///
-/// 这一层是纯状态机，唯一的「副作用」是把 `state.pending_send` 置真，
-/// 由 `run_app` 消费后 spawn 发送任务——因此这条状态转移可以单测。
+/// `Enter` / `Space` 三焦点统一发送；`Esc` 层级化（先由文本态消费，栈空才退出）。
 pub fn apply_action(action : Action, state : AppState) -> Bool {
-  // 状态行的临时消息只活到下一次动作为止：旧消息不该一直顶着键位提示
   state.status = None
   state.status_error = false
   if state.help_visible {
     match action {
-      // 浮层开着时 `q` / `Esc` 只关浮层，不退出（方案 §4.4 的键位表）
       Action::Quit | Action::ToggleHelp => {
         state.help_visible = false
         return false
@@ -168,9 +143,6 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         state.focus = state.focus.prev()
         return false
       }
-      // 其它键：先关浮层，再把这一下照常施加下去。
-      // 早先这里是 `_ => ()` 然后直接 return：`?` 开过帮助之后按 `i` / `a` / `o`
-      // 全被静默吃掉，画面上浮层还开着、什么都没有发生——「按 i 没反应」。
       _ => state.help_visible = false
     }
   }
@@ -203,8 +175,20 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     Action::SwitchView => {
       state.response_view = state.response_view.next()
       state.folds.clear()
-      state.detail_cursor = 0
-      state.detail_scroll.to_top()
+      state.response_cursor = 0
+      state.response_scroll.to_top()
+      return false
+    }
+    Action::RequestTabBody => {
+      state.request_tab = RequestTab::Body
+      state.request_cursor = 0
+      state.request_scroll.to_top()
+      return false
+    }
+    Action::RequestTabHeaders => {
+      state.request_tab = RequestTab::Headers
+      state.request_cursor = 0
+      state.request_scroll.to_top()
       return false
     }
     Action::StartFilter => {
@@ -214,18 +198,28 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     Action::NextFocus => {
       state.focus = state.focus.next()
+      state.single_view = single_view_of_focus(state.focus)
+      state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
     Action::PrevFocus => {
       state.focus = state.focus.prev()
+      state.single_view = single_view_of_focus(state.focus)
+      state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
     Action::FocusList => {
       state.focus_list_pane()
+      state.single_view = Tree
+      state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
     Action::FocusDetail => {
       state.focus_detail_pane()
+      return false
+    }
+    Action::FocusResponse => {
+      state.focus_response_pane()
       return false
     }
     Action::Send => {
@@ -234,22 +228,58 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     _ => ()
   }
-  if state.focus == Focus::Detail {
-    // 详情面板：↑↓ 移光标（滚视口跟着走），←→ / Space 折叠光标所在 JSON 节点
+  if state.focus.canonical() == Focus::Response {
+    // 响应焦点：↑↓ 移响应区光标，←→ / Space 折叠响应区 JSON 节点
+    let pane = PaneId::Response
     match action {
-      Action::MoveUp => state.move_detail_cursor(-1)
-      Action::MoveDown => state.move_detail_cursor(1)
+      Action::MoveUp => state.move_pane_cursor(pane, -1)
+      Action::MoveDown => state.move_pane_cursor(pane, 1)
       Action::PageUp =>
-        state.move_detail_cursor(-max(state.detail_scroll.window - 1, 1))
+        state.move_pane_cursor(
+          pane,
+          -max(state.pane_viewport(pane).window - 1, 1),
+        )
       Action::PageDown =>
-        state.move_detail_cursor(max(state.detail_scroll.window - 1, 1))
-      Action::Home => state.detail_cursor = 0
-      Action::End => state.detail_cursor = state.detail_content_length()
+        state.move_pane_cursor(
+          pane,
+          max(state.pane_viewport(pane).window - 1, 1),
+        )
+      Action::Home => state.set_pane_cursor(pane, 0)
+      Action::End =>
+        state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
       Action::Collapse | Action::Expand | Action::Toggle =>
         state.toggle_fold_at_cursor()
+      Action::FoldAll => state.fold_json_all()
+      Action::UnfoldAll => state.unfold_json_all()
       _ => ()
     }
-    state.ensure_detail_cursor_visible()
+    state.ensure_pane_cursor_visible(pane)
+    return false
+  }
+  if state.focus.canonical() == Focus::Request {
+    // 请求焦点：↑↓ 逐行读请求内容，←→ 不动
+    let pane = PaneId::Request
+    match action {
+      Action::MoveUp => state.move_pane_cursor(pane, -1)
+      Action::MoveDown => state.move_pane_cursor(pane, 1)
+      Action::PageUp =>
+        state.move_pane_cursor(
+          pane,
+          -max(state.pane_viewport(pane).window - 1, 1),
+        )
+      Action::PageDown =>
+        state.move_pane_cursor(
+          pane,
+          max(state.pane_viewport(pane).window - 1, 1),
+        )
+      Action::Home => state.set_pane_cursor(pane, 0)
+      Action::End =>
+        state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
+      Action::FoldAll => state.fold_json_all()
+      Action::UnfoldAll => state.unfold_json_all()
+      _ => ()
+    }
+    state.ensure_pane_cursor_visible(pane)
     return false
   }
   let view = state.view
@@ -264,7 +294,11 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     Action::Expand => view.expand()
     Action::Collapse => view.collapse()
     Action::Toggle => view.toggle()
-    Action::ToggleCollapseAll => view.toggle_collapse_all()
+    Action::ToggleCollapseAll | Action::FoldAll => view.toggle_collapse_all()
+    Action::UnfoldAll => {
+      view.collapsed = Map([])
+      view.refresh()
+    }
     _ => ()
   }
   false
@@ -282,14 +316,8 @@ pub extend Action with @debug.Debug::{to_repr}
 /// 返回 `Some(是否退出主循环)` 表示这一下被文本态吃掉（不再走 `action_of_key`）；
 /// `None` 表示不在任何文本态，按常规动作表走。
 ///
-/// 编辑态里：字符插入、`Backspace` / `Delete` / `←→` / `Home` / `End` 编辑当前字段、
-/// `Tab` / `↓` 下一字段、`Shift+Tab` / `↑` 上一字段、`Enter` 在 body 里换行、
-/// **`Esc` 退出编辑模式并提交**（退出后 `Enter` 就是发送，见 #53）、
-/// `Ctrl+Enter` 提交并立刻发送、`Ctrl+S` 与 `Esc` 等价（留着的老习惯）、`Ctrl+C` 退出程序。
-///
-/// 导入选择器：敲路径、`↑↓` 挑候选、`Enter` 确认、`Esc` 关掉。
-/// env 编辑器：多行文本、`Ctrl+S` 写回工作区、`Esc` 取消。
-/// 删除确认：`y` 确认，其它键取消。
+/// `Esc` 层级化：删除确认 / env / 导入 / 编辑 / 过滤各只退一层；栈空时
+/// `action_of_key(Escape) = Quit` 才退出程序。
 pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   match event.kind {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
@@ -301,7 +329,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       _ => ()
     }
   }
-  // 删除确认：`y` 确认，别的键取消（`q` 也先取消，不顺手退出）
+  // 删除确认：`cancel` 是默认高亮，`Enter` / `Esc` / 任意非 `y` 键取消
   if state.confirm_delete is Some(_) {
     let confirmed = event.code == @input.KeyCode::Char('y') &&
       !event.modifiers.ctrl()
@@ -350,7 +378,6 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   }
   if event.modifiers.ctrl() {
     match event.code {
-      // `Ctrl+S` 与 `Esc` 等价：提交改动、退出编辑模式
       @input.KeyCode::Char('s') => {
         match state.editor {
           Some(editor) => state.commit_editor(editor)
@@ -358,10 +385,34 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      // `Ctrl+Enter`：编辑态里直接发一次（提交完就发，不用先 Esc 再 Enter）
       @input.KeyCode::Enter => {
         match state.editor {
           Some(editor) => state.commit_editor(editor, then_send=true)
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('b') => {
+        match state.editor {
+          Some(editor) => editor.set_tab(RequestTab::Body)
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('h') => {
+        match state.editor {
+          Some(editor) => editor.set_tab(RequestTab::Headers)
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('d') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active == EditField::HeaderKey ||
+              editor.active == EditField::HeaderValue {
+              editor.remove_current_header()
+            }
           None => ()
         }
         return Some(false)
@@ -371,8 +422,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   }
   match state.editor {
     Some(editor) => {
+      if event.modifiers.alt() {
+        match event.code {
+          @input.KeyCode::Left => editor.prev_field()
+          @input.KeyCode::Right => editor.next_field()
+          _ => ()
+        }
+        return Some(false)
+      }
       match event.code {
-        // `Esc` 提交并退出编辑模式（不再「取消」）：退出后 `Enter` 发出去的就是刚改过的内容
         @input.KeyCode::Escape => state.commit_editor(editor)
         @input.KeyCode::Tab =>
           if event.modifiers.shift() {
@@ -380,13 +438,25 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else {
             editor.next_field()
           }
-        @input.KeyCode::Up => editor.prev_field()
-        @input.KeyCode::Down => editor.next_field()
+        // ↑↓ 在标签行 / 请求行 / header 行之间上下移动；body 里上下移动光标行
+        @input.KeyCode::Up => editor_move_up(editor)
+        @input.KeyCode::Down => editor_move_down(editor)
+        // Enter：标签行聚焦时切换当前标签；请求行聚焦时移到标签行；
+        // headers k/v 表中新增一条空 header；body 里换行
         @input.KeyCode::Enter =>
-          if editor.active == EditField::Body {
-            editor.body.insert('\n')
-          } else {
-            editor.next_field()
+          match editor.active {
+            EditField::Tab =>
+              editor.set_tab(
+                if editor.tab == RequestTab::Body {
+                  RequestTab::Headers
+                } else {
+                  RequestTab::Body
+                },
+              )
+            EditField::Method | EditField::Scheme | EditField::Url =>
+              editor.active = EditField::Tab
+            EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
+            EditField::Body => editor.body.insert('\n')
           }
         @input.KeyCode::Left =>
           if editor.active.is_select() {
@@ -400,7 +470,6 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else {
             editor.active_buffer().move_right()
           }
-        // 下拉字段里空格 = 换下一个候选；文本字段里空格就是空格
         @input.KeyCode::Char(' ') =>
           if editor.active.is_select() {
             editor.cycle_next()
@@ -439,5 +508,69 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       } else {
         None
       }
+  }
+}
+
+///|
+/// 编辑态 `↑`：标签行 → 请求行 method；请求行 → 标签行；
+/// headers 表内上下移动 header 行；body 内上移光标行。
+fn editor_move_up(editor : EditorState) -> Unit {
+  match editor.active {
+    EditField::Tab => editor.active = EditField::Method
+    EditField::Method | EditField::Scheme | EditField::Url =>
+      editor.active = EditField::Tab
+    EditField::HeaderKey | EditField::HeaderValue =>
+      editor.header_index = max(editor.header_index - 1, 0)
+    EditField::Body => {
+      // 光标跳到上一行的行首
+      let caret = editor.body.caret
+      if caret > 0 {
+        let mut pos = caret - 1
+        while pos > 0 && editor.body.chars[pos] != '\n' {
+          pos = pos - 1
+        }
+        if editor.body.chars[pos] == '\n' {
+          pos = pos + 1
+        }
+        editor.body.caret = pos
+      }
+    }
+  }
+}
+
+///|
+/// 编辑态 `↓`：标签行 → body / headers 内容；请求行 → 标签行；
+/// headers 表内下移 header 行；body 内下移光标行。
+fn editor_move_down(editor : EditorState) -> Unit {
+  match editor.active {
+    EditField::Tab =>
+      if editor.tab == RequestTab::Headers {
+        if editor.headers.is_empty() {
+          editor.add_header()
+        } else {
+          editor.active = EditField::HeaderKey
+        }
+      } else {
+        editor.active = EditField::Body
+      }
+    EditField::Method | EditField::Scheme | EditField::Url =>
+      editor.active = EditField::Tab
+    EditField::HeaderKey | EditField::HeaderValue =>
+      editor.header_index = min(
+        editor.header_index + 1,
+        max(editor.headers.length() - 1, 0),
+      )
+    EditField::Body => {
+      let len = editor.body.chars.length()
+      let mut pos = editor.body.caret
+      while pos < len && editor.body.chars[pos] != '\n' {
+        pos = pos + 1
+      }
+      if pos < len {
+        editor.body.caret = pos + 1
+      } else {
+        editor.body.caret = len
+      }
+    }
   }
 }

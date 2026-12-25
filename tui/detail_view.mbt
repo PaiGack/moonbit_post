@@ -6,7 +6,7 @@
 /// 全部是纯函数（不碰终端）：`render.mbt` 拿结果画，`keys.mbt` 拿结果做折叠落点。
 
 ///|
-/// 响应视图：`body` / `headers` / `raw` 三档，`r` 循环切换。
+/// 响应视图：`body` / `headers` / `raw` 三档，`r` 按此顺序循环切换。
 #derive(Eq, Debug)
 pub(all) enum ResponseView {
   Body
@@ -33,6 +33,70 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
+/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`body` / `headers`）。
+#derive(Eq, Debug)
+pub(all) enum RequestTab {
+  Body
+  Headers
+}
+
+///|
+pub fn RequestTab::label(self : RequestTab) -> String {
+  match self {
+    Body => "body"
+    Headers => "headers"
+  }
+}
+
+///|
+/// 三个响应视图在标签行上的顺序。
+pub fn response_view_tabs() -> Array[ResponseView] {
+  [ResponseView::Body, ResponseView::Headers, ResponseView::Raw]
+}
+
+///|
+/// `[- 当前显示] [+ 未显示]` 标签：请求区与响应区共用同一套语法，
+/// 组内单选展开，点击其中一个即显示它、隐藏其它。
+///
+/// `count` 为 `Some(n)` 时附 `(n)`（如 `headers (5)`）；`body` 空时显示 `body (empty)`。
+pub fn tab_label(shown : Bool, name : String, count : Int32?) -> String {
+  let mark = if shown { "-" } else { "+" }
+  let suffix = match count {
+    Some(n) if n > 0 => " (\{n})"
+    Some(_) => " (empty)"
+    None => ""
+  }
+  "[\{mark} \{name}\{suffix}]"
+}
+
+///|
+/// 标签行：`[- body]  [+ headers (2)]` / `[- body]  [+ headers (5)]  [+ raw]`。
+/// 已显示的标签用 `style_active`，未显示用 `style_dim`，标签之间空 2 列。
+pub fn tab_line(tabs : Array[(String, Bool)]) -> DetailLine {
+  let spans : Array[Span] = []
+  for (label, shown) in tabs {
+    if !spans.is_empty() {
+      spans.push(Span::new("  ", style_dim))
+    }
+    spans.push(Span::new(label, if shown { style_active } else { style_dim }))
+  }
+  DetailLine::new(spans, None)
+}
+
+///|
+/// 标签行下方的横线，把标签与内容视觉隔开。
+pub fn separator_line(width : Int32) -> DetailLine {
+  DetailLine::plain(String::make(max(width, 1), '─'), style_dim)
+}
+
+///|
+/// 响应区第 0 行固定分隔线：`── response ───────────...`。
+/// 位置由 `Layout` 固定，不随请求/响应标签选择漂移。
+pub fn response_divider_line(_leading_space : Bool) -> DetailLine {
+  DetailLine::plain("── response ──", style_title)
+}
+
+///|
 /// 只解析 / 展示响应体的前 64KB（方案 §4.3）。
 pub let max_body_preview_bytes : Int32 = 65536
 
@@ -49,35 +113,89 @@ pub(all) struct ResponseRenderOptions {
 }
 
 ///|
-/// 详情面板的文本行（带样式片段）。
+/// 请求区文本行（`request` 面板）：`── [METHOD] url ──` 请求行 + 标签行 +
+/// 横线 + 当前标签内容（单选展开，隐藏的内容不占行）。
 ///
-/// 排版：`[方法] 协议://uri` 一行打头，下面按节摊开 `- headers` 表、`- body`、
-/// `- response`（状态码 / 耗时 / 大小 + 视图内容）。
-pub fn detail_lines_for(
+/// `tab` 指定当前显示的标签；`max_rows` 是请求区可视行数（窄屏时 headers 折叠到 2 行）。
+pub fn request_lines_for(
   details : DetailSource,
-  response : ResponseState,
-  opts : ResponseRenderOptions,
+  tab~ : RequestTab = RequestTab::Body,
+  max_rows~ : Int32 = 6,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
-  let warn = if details.undefined_vars.is_empty() {
-    style_default
-  } else {
-    style_warn
-  }
   match details.request {
     Some(request) => {
-      // 第一行：`[请求方式] 协议://uri`
-      lines.push(request_line(request.http_method, request.url, warn))
-      match request.description {
-        Some(description) if description != "" =>
-          lines.push(
-            DetailLine::plain(
-              truncate_to_width(description, 200),
-              style_default,
-            ),
-          )
-        _ => ()
+      // 第 0 行：请求行（横线 `── ... ──`），超宽保留尾部；未定义变量标红
+      lines.push(
+        request_banner_line(
+          request.http_method,
+          request.url,
+          style=if details.undefined_vars.is_empty() {
+            style_title
+          } else {
+            style_warn
+          },
+        ),
+      )
+      // 第 1 行：`[- body]  [+ headers (n)]` 标签行
+      let body_empty = match request.body {
+        Some(body) => body == ""
+        None => true
       }
+      let body_count = if body_empty { Some(0) } else { None }
+      let header_count = if request.headers.is_empty() {
+        Some(0)
+      } else {
+        Some(request.headers.length())
+      }
+      lines.push(
+        tab_line(
+          if tab == RequestTab::Body {
+            [
+              (tab_label(true, "body", body_count), true),
+              (tab_label(false, "headers", header_count), false),
+            ]
+          } else {
+            [
+              (tab_label(false, "body", body_count), false),
+              (tab_label(true, "headers", header_count), true),
+            ]
+          },
+        ),
+      )
+      // 第 2 行：横线分隔标签与内容
+      lines.push(separator_line(1))
+      // 第 3 行起：当前标签内容
+      match tab {
+        RequestTab::Headers =>
+          if request.headers.is_empty() {
+            lines.push(DetailLine::plain("(none)", style_dim))
+          } else {
+            let table = table_lines(request.headers)
+            let limit = if max_rows <= 6 { 2 } else { max_header_rows }
+            let shown = min(table.length(), limit)
+            for i = 0; i < shown; i = i + 1 {
+              lines.push(table[i])
+            }
+            if table.length() > shown {
+              lines.push(
+                DetailLine::plain(
+                  "… +\{table.length() - shown} more",
+                  style_dim,
+                ),
+              )
+            }
+          }
+        RequestTab::Body =>
+          match request.body {
+            Some(body) if body != "" =>
+              for body_line in body.split("\n") {
+                lines.push(DetailLine::plain(trim_cr(body_line), style_default))
+              }
+            _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
+          }
+      }
+      // 未定义变量告警压成 dim 单行放在内容末尾，不抢标签位置
       if !details.undefined_vars.is_empty() {
         lines.push(
           DetailLine::plain(
@@ -85,26 +203,6 @@ pub fn detail_lines_for(
             style_warn,
           ),
         )
-      }
-      // `- headers (n)` + 两列对齐的表
-      lines.push(section_line("headers", request.headers.length()))
-      if request.headers.is_empty() {
-        lines.push(DetailLine::plain("(none)", style_dim))
-      } else {
-        for line in table_lines(request.headers) {
-          lines.push(line)
-        }
-      }
-      lines.push(DetailLine::empty())
-      // `- body` + 正文（空 body 压成一行）
-      match request.body {
-        Some(body) if body != "" => {
-          lines.push(section_line("body", 0))
-          for body_line in body.split("\n") {
-            lines.push(DetailLine::plain(trim_cr(body_line), style_default))
-          }
-        }
-        _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
       }
     }
     None =>
@@ -116,35 +214,124 @@ pub fn detail_lines_for(
         None => lines.push(DetailLine::plain(details.name, style_title))
       }
   }
-  lines.push(DetailLine::empty())
-  // `- response` 一节：视图提示跟在标题后面，状态行 / 响应体往下摊
-  lines.push(
-    DetailLine::new(
-      [
-        Span::new(section_line("response", 0).text(), style_title),
-        Span::new("   [view: \{opts.view.label()}] (r to switch)", style_dim),
-      ],
-      None,
-    ),
-  )
+  lines
+}
+
+///|
+/// 请求行：`── [POST] http://127.0.0.1:8080/auth/login ───`（超宽保留尾部）。
+pub fn request_banner_line(
+  http_method : String,
+  url : String,
+  style~ : Style = style_title,
+) -> DetailLine {
+  let label = "[\{http_method.to_upper()}] \{truncate_keep_tail(url, 200)}"
+  let banner = "── \{label} ──"
+  DetailLine::plain(banner, style)
+}
+
+///|
+/// 请求 headers 最多直接显示几行。
+pub let max_header_rows : Int32 = 4
+
+///|
+/// 响应区文本行（`response` 面板）：
+/// 第 0 行固定分隔线 `── response ───`，第 1 行状态行（三态常驻，不重复键位提示），
+/// 第 2 行 `[- body]  [+ headers (n)]  [+ raw]` 标签行，第 3 行横线，其后是内容。
+/// 分隔线位置由 `Layout` 固定，不随请求/响应标签选择漂移。
+pub fn response_lines_for(
+  details : DetailSource?,
+  response : ResponseState,
+  opts : ResponseRenderOptions,
+  leading_space~ : Bool = true,
+) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  let prefix = ""
+  lines.push(response_divider_line(leading_space))
   let status_style = response_style(response)
   match response {
-    Idle => lines.push(DetailLine::plain("(press Enter to send)", style_dim))
-    Sending => lines.push(DetailLine::plain("sending...", style_default))
+    Idle => {
+      let text = match details {
+        Some(details) =>
+          if details.request is Some(_) {
+            "● idle"
+          } else {
+            "● idle  (no selection)"
+          }
+        None => "● idle  (no selection)"
+      }
+      lines.push(DetailLine::plain(prefix + text, style_dim))
+    }
+    Sending =>
+      lines.push(DetailLine::plain(prefix + "◌ sending...", style_modified))
     Failed(message) =>
-      lines.push(DetailLine::plain("failed: \{message}", style_removed))
-    Received(outcome) => {
       lines.push(
-        DetailLine::plain(
-          "\{outcome.status} \{outcome.reason}  \{outcome.elapsed_ms}ms  \{human_size(outcome.size())}",
-          status_style,
+        DetailLine::plain(prefix + "✗ failed: \{message}", style_removed),
+      )
+    Received(outcome) => {
+      let status = "\{outcome.status} \{outcome.reason}"
+      let metrics = pad_to_width("\{outcome.elapsed_ms}ms", 8) +
+        "  " +
+        human_size(outcome.size())
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(prefix + "● ", status_style),
+            Span::new(pad_to_width(status, 14), status_style),
+            Span::new(metrics, style_dim),
+          ],
+          None,
         ),
       )
-      lines.push(DetailLine::empty())
-      for line in response_view_lines(outcome, opts.view, opts.folds) {
-        lines.push(line)
-      }
     }
+  }
+  let header_count = match response {
+    Received(outcome) => Some(outcome.headers.length())
+    _ => None
+  }
+  let body_count = match response {
+    Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
+    _ => None
+  }
+  let tabs : Array[(String, Bool)] = []
+  for view in response_view_tabs() {
+    let count = match view {
+      Body => body_count
+      Headers => header_count
+      Raw => None
+    }
+    tabs.push(
+      (tab_label(view == opts.view, view.label(), count), view == opts.view),
+    )
+  }
+  lines.push(tab_line(tabs))
+  lines.push(separator_line(1))
+  match response {
+    Received(outcome) =>
+      for line in response_view_lines(outcome, opts.view, opts.folds) {
+        lines.push(
+          DetailLine::new(
+            [Span::new(prefix, style_default), ..line.spans],
+            line.fold_path,
+          ),
+        )
+      }
+    _ => ()
+  }
+  lines
+}
+
+///|
+/// 兼容旧入口：请求区 + 响应区拼成一段行（给旧调用点 / 单测）。
+pub fn detail_lines_for(
+  details : DetailSource,
+  response : ResponseState,
+  opts : ResponseRenderOptions,
+) -> Array[DetailLine] {
+  let lines = request_lines_for(details)
+  lines.push(DetailLine::empty())
+  lines.push(DetailLine::plain("- response", style_title))
+  for line in response_lines_for(Some(details), response, opts) {
+    lines.push(line)
   }
   lines
 }
@@ -170,11 +357,15 @@ pub fn request_line(
           style
         },
       ),
-      Span::new(url, style),
+      Span::new(truncate_keep_tail(url, max_url_width), style),
     ],
     None,
   )
 }
+
+///|
+/// 请求 URL 最多显示多少列（超长保留尾部路径）。
+let max_url_width : Int32 = 200
 
 ///|
 /// 一节的小标题：`- headers (2)` / `- body` / `- response`（`count` 为 0 时不带括号）。

@@ -18,7 +18,7 @@ async test "a opens a blank editor for a new request" {
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
   assert_true(editor.id is None)
-  assert_eq(editor.active, EditField::Name)
+  assert_eq(editor.active, EditField::Url)
   assert_eq(editor.verb, "GET")
   assert_eq(editor.scheme, "https")
   assert_eq(editor.url.text(), "")
@@ -326,10 +326,15 @@ async test "empty workspace paints the new/import hint" {
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -340,8 +345,7 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("a new request"))
-  assert_true(text.contains("o import"))
+  assert_true(text.contains("(empty workspace:"))
 }
 
 ///|
@@ -370,7 +374,8 @@ async test "importer, env editor and delete confirm overlays are painted" {
   ignore(apply_action(Action::DeleteRequest, state))
   let confirm_text = draw_text_of(state)
   assert_true(confirm_text.contains("delete request"))
-  assert_true(confirm_text.contains("y confirm"))
+  assert_true(confirm_text.contains("[cancel]"))
+  assert_true(confirm_text.contains("y delete"))
 }
 
 ///|
@@ -416,10 +421,15 @@ fn draw_text_of(state : AppState) -> String {
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,

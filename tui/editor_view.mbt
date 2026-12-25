@@ -1,110 +1,209 @@
 ///|
-/// 请求编辑的**就地**表单视图（#53）：编辑态下右栏 `request` 面板不再是响应详情，
-/// 而是这几行可编辑字段 —— 左栏请求树照旧可见，`Esc` 退出后响应区原样回来。
+/// 请求编辑的**就地**表单视图（#53 + 方案 §3.5）：编辑态下右栏 `request` 面板
+/// 是「请求行 + 标签行 + 横线 + 当前标签内容」，与浏览态同位置、同视觉。
 ///
-/// 行构造是纯函数（不碰终端）：`render.mbt` 拿它画，`app.mbt` 拿它算
-/// 「光标在哪一行」把视口滚过去。
+/// 行构造是纯函数（不碰终端）：`render.mbt` 拿它画，`app.mbt` 拿它算旋转位置。
 
 ///|
-/// 字段名那一列的宽度：最长的是 `protocol`（8 列），补一格分隔。
-let field_label_width : Int32 = 9
-
-///|
-/// 一个字段占几行：下拉字段 1 行，文本字段按换行数算。
-fn editor_field_line_count(editor : EditorState, field : EditField) -> Int32 {
-  if field.is_select() {
-    return 1
+/// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
+pub fn editor_caret_line(editor : EditorState) -> Int32 {
+  match editor.active {
+    EditField::Method | EditField::Scheme | EditField::Url | EditField::Tab => 1
+    EditField::Body =>
+      if editor.tab == RequestTab::Body {
+        3 + caret_line_offset(editor.body)
+      } else {
+        1
+      }
+    EditField::HeaderKey | EditField::HeaderValue =>
+      if editor.tab == RequestTab::Headers {
+        3 + clamp(editor.header_index, 0, max(editor.headers.length() - 1, 0))
+      } else {
+        1
+      }
   }
-  let mut count = 1
-  for ch in editor.buffer(field).text() {
-    if ch == '\n' {
-      count = count + 1
-    }
-  }
-  count
 }
 
 ///|
-/// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）——
-/// 视口要滚到这一行才看得见在改哪儿。
-pub fn editor_caret_line(editor : EditorState) -> Int32 {
-  let mut line = 0
-  for field in edit_field_order() {
-    if field == editor.active {
-      if field.is_select() {
-        return line
-      }
-      let (caret_line, _) = caret_line_and_col(editor.buffer(field))
-      return line + caret_line
-    }
-    line = line + editor_field_line_count(editor, field)
-  }
+/// 文本缓冲里光标对应的行号（从 0 起）。
+fn caret_line_offset(buffer : TextBuffer) -> Int32 {
+  let (line, _) = caret_line_and_col(buffer)
   line
 }
 
 ///|
-/// 编辑态右栏要画的行：六个字段，现行字段标题高亮、文本字段画出反白光标，
-/// 下拉字段画成 `[ GET v ]` 并附一句 `←→ change`。
-///
-/// 第一行是字段名那一列（`method` / `name` / `protocol` / `uri` / `headers` / `body`），
-/// 现行字段前面加 `>` 当行标记——与详情面板的光标标记同一个视觉语言。
+/// 请求编辑态要画的行：
+/// 第 0 行 `── [POST v] [https v] /auth/login ──`；
+/// 第 1 行 `[+ body]  [- headers (2)]`（内容标签单选展开）；
+/// 第 2 行横线；第 3 行起是当前标签内容（body 多行文本 / headers k/v 表）。
 pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
-  for field in edit_field_order() {
-    let active = field == editor.active
-    let gutter = if active { "> " } else { "  " }
-    let label = pad_to_width(field.label(), field_label_width)
-    let head_style = if active { style_active } else { style_dim }
-    if field.is_select() {
-      let selected = editor.select_value(field)
-      let spans : Array[Span] = [
-        Span::new(gutter, head_style),
-        Span::new(label, head_style),
-        Span::new("[ ", style_default),
-        Span::new(selected, if active { style_active } else { style_default }),
-        Span::new(" v ]", style_default),
-      ]
-      if active {
-        spans.push(Span::new("   ←→ change", style_dim))
+  let method_sel = editor.active == EditField::Method
+  let scheme_sel = editor.active == EditField::Scheme
+  let url_sel = editor.active == EditField::Url
+  // 第 0 行：method / protocol / uri 同行
+  let banner : Array[Span] = [
+    Span::new("── [", style_title),
+    Span::new(editor.verb, if method_sel { style_cursor } else { style_active }),
+    Span::new(" v] [", style_title),
+    Span::new(
+      scheme_label(editor.scheme),
+      if scheme_sel {
+        style_cursor
+      } else {
+        style_active
+      },
+    ),
+    Span::new(" v] ", style_title),
+  ]
+  let (caret_line, caret_col) = caret_line_and_col(editor.url)
+  let uri_chars = editor.url.text().to_array()
+  let url_caret = clamp(caret_col, 0, uri_chars.length())
+  if url_sel && caret_line == 0 {
+    banner.push(Span::new(slice_chars(uri_chars, 0, url_caret), style_default))
+    let at = slice_chars(uri_chars, url_caret, url_caret + 1)
+    banner.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+    banner.push(
+      Span::new(
+        slice_chars(uri_chars, url_caret + 1, uri_chars.length()),
+        style_default,
+      ),
+    )
+  } else {
+    banner.push(Span::new(editor.url.text(), style_default))
+  }
+  banner.push(
+    Span::new(
+      " ──────────────────────────────────────────",
+      style_title,
+    ),
+  )
+  lines.push(DetailLine::new(banner, None))
+  // 第 1 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法）
+  let body_label = tab_label(
+    editor.tab == RequestTab::Body,
+    "body",
+    if editor.body.is_empty() {
+      Some(0)
+    } else {
+      None
+    },
+  )
+  let headers_label = tab_label(
+    editor.tab == RequestTab::Headers,
+    "headers",
+    if editor.headers.is_empty() {
+      Some(0)
+    } else {
+      Some(editor.headers.length())
+    },
+  )
+  lines.push(
+    tab_line([
+      (body_label, editor.tab == RequestTab::Body),
+      (headers_label, editor.tab == RequestTab::Headers),
+    ]),
+  )
+  // 第 2 行：横线
+  lines.push(separator_line(1))
+  // 第 3 行起：当前标签内容
+  match editor.tab {
+    RequestTab::Body => {
+      let text_lines = editor.body
+        .text()
+        .split("\n")
+        .map(fn(line) { line.to_owned() })
+        .collect()
+      let active = editor.active == EditField::Body
+      for index, text_line in text_lines {
+        let spans : Array[Span] = []
+        if active && index == caret_line {
+          let chars : Array[Char] = text_line.to_array()
+          let caret = clamp(caret_col, 0, chars.length())
+          let before = slice_chars(chars, 0, caret)
+          let at = slice_chars(chars, caret, caret + 1)
+          let after = slice_chars(chars, caret + 1, chars.length())
+          if before != "" {
+            spans.push(Span::new(before, style_default))
+          }
+          spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+          if after != "" {
+            spans.push(Span::new(after, style_default))
+          }
+        } else {
+          spans.push(Span::new(text_line, style_default))
+        }
+        lines.push(DetailLine::new(spans, None))
       }
-      lines.push(DetailLine::new(spans, None))
-      continue
     }
-    let buffer = editor.buffer(field)
-    let (caret_line, caret_col) = caret_line_and_col(buffer)
-    let text_lines = buffer
-      .text()
-      .split("\n")
-      .map(fn(line) { line.to_owned() })
-      .collect()
-    let mut index = 0
-    for text_line in text_lines {
-      let spans : Array[Span] = []
-      if index == 0 {
-        spans.push(Span::new(gutter, head_style))
-        spans.push(Span::new(label, head_style))
-      } else {
-        spans.push(Span::new(spaces(2 + field_label_width), style_default))
+    RequestTab::Headers => {
+      let key_width = max_header_key_width(editor)
+      let pad_width = max(key_width + 2, 2)
+      for index, row in editor.headers {
+        let selected = index == editor.header_index
+        let key_active = selected && editor.active == EditField::HeaderKey
+        let val_active = selected && editor.active == EditField::HeaderValue
+        let mark = if selected { "> " } else { "  " }
+        let key = row.key.text()
+        let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+        let spans : Array[Span] = [
+          Span::new(mark, style_title),
+          Span::new(
+            pad_to_width(head, pad_width),
+            if key_active {
+              style_cursor
+            } else {
+              style_key
+            },
+          ),
+          Span::new(":", style_dim),
+          Span::new(" ", style_default),
+          Span::new(
+            caret_text(row.value, val_active),
+            if val_active {
+              style_active
+            } else {
+              style_default
+            },
+          ),
+        ]
+        lines.push(DetailLine::new(spans, None))
       }
-      if active && index == caret_line {
-        let chars : Array[Char] = text_line.to_array()
-        let caret = clamp(caret_col, 0, chars.length())
-        let before = slice_chars(chars, 0, caret)
-        let at = slice_chars(chars, caret, caret + 1)
-        let after = slice_chars(chars, caret + 1, chars.length())
-        if before != "" {
-          spans.push(Span::new(before, style_default))
-        }
-        spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-        if after != "" {
-          spans.push(Span::new(after, style_default))
-        }
-      } else {
-        spans.push(Span::new(text_line, style_default))
+      if editor.headers.is_empty() {
+        lines.push(
+          DetailLine::plain(
+            if editor.active == EditField::Tab {
+              "> add header"
+            } else {
+              "  add header"
+            },
+            style_dim,
+          ),
+        )
       }
-      lines.push(DetailLine::new(spans, None))
-      index = index + 1
     }
   }
   lines
+}
+
+///|
+/// 结构化 k/v 表对齐用的 key 列宽。
+fn max_header_key_width(editor : EditorState) -> Int32 {
+  let mut width = 14
+  for row in editor.headers {
+    width = max(width, display_width(row.key.text()))
+  }
+  min(width, 24)
+}
+
+///|
+/// 带反白光标的文本（value 格用）。
+fn caret_text(buffer : TextBuffer, active : Bool) -> String {
+  let text = buffer.text()
+  if !active {
+    return text
+  }
+  let chars = text.to_array()
+  let caret = clamp(buffer.caret, 0, chars.length())
+  "\{slice_chars(chars, 0, caret)}\{if caret < chars.length() { chars[caret].to_string() } else { " " }}\{slice_chars(chars, caret + 1, chars.length())}"
 }

@@ -1,5 +1,6 @@
 ///|
-/// P3 详情 / 响应渲染单测。
+/// 请求区 / 响应区分节渲染单测：固定锚点、`[- 已显示] [+ 未显示]` 标签、
+/// JSON 折叠与语法着色、二进制十六进制 dump、大响应截断提示。
 
 ///|
 fn outcome_with(
@@ -31,13 +32,49 @@ fn detail_state(response~ : ResponseState = ResponseState::Idle) -> AppState {
 }
 
 ///|
-/// 响应区展开后的所有行文本。
+/// 响应区文本行（不含前 4 行固定锚点）。
 fn response_texts(state : AppState) -> Array[String] {
-  let details = state.details.unwrap()
-  detail_lines_for(details, state.response, {
+  let lines = response_lines_for(state.details, state.response, {
     view: state.response_view,
     folds: state.folds,
-  }).map(fn(line) { line.text() })
+  })
+  lines[4:].map(fn(line) { line.text() })
+}
+
+///|
+/// 响应区固定锚点：第 0 行 `── response ───`、第 1 行状态行、
+/// 第 2 行标签行、第 3 行横线，不随请求/响应标签选择漂移。
+async test "response anchors stay fixed across tabs and request headers" {
+  let state = detail_state(
+    response=ResponseState::Received(outcome_with("{\"a\":1}")),
+  )
+  let details = state.details.unwrap()
+  let base = response_lines_for(Some(details), state.response, {
+    view: ResponseView::Body,
+    folds: state.folds,
+  })
+  assert_true(base[0].text().has_prefix("── response ──"))
+  assert_true(base[1].text().contains("200 OK"))
+  assert_true(base[1].text().contains("12ms"))
+  assert_eq(base[2].text(), "[- body]  [+ headers (1)]  [+ raw]")
+  assert_true(base[3].text().contains("─"))
+  let switched = response_lines_for(Some(details), state.response, {
+    view: ResponseView::Headers,
+    folds: state.folds,
+  })
+  assert_eq(switched[0].text(), base[0].text())
+  assert_eq(switched[1].text(), base[1].text())
+  assert_eq(switched[2].text(), "[+ body]  [- headers (1)]  [+ raw]")
+  assert_eq(switched[3].text(), base[3].text())
+  // 请求标签切换不影响响应锚点
+  let _ = request_lines_for(details, tab=RequestTab::Headers)
+  assert_eq(
+    response_lines_for(Some(details), state.response, {
+      view: ResponseView::Headers,
+      folds: state.folds,
+    })[0].text(),
+    base[0].text(),
+  )
 }
 
 ///|
@@ -46,7 +83,7 @@ async test "json body is formatted with syntax colors" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1,\"b\":\"x\"}")),
   )
-  let lines = detail_lines_for(state.details.unwrap(), state.response, {
+  let lines = response_lines_for(state.details, state.response, {
     view: state.response_view,
     folds: state.folds,
   })
@@ -54,7 +91,6 @@ async test "json body is formatted with syntax colors" {
   assert_true(texts.contains("- {"))
   assert_true(texts.contains("    \"a\": 1,"))
   assert_true(texts.contains("    \"b\": \"x\""))
-  // 着色：key 行里分别有 key / number 样式的片段
   let key_line = lines.filter(fn(l) { l.text() == "    \"a\": 1," })[0]
   let styles = key_line.spans.map(fn(sp) { sp.style })
   assert_true(styles.contains(style_key))
@@ -64,17 +100,16 @@ async test "json body is formatted with syntax colors" {
 }
 
 ///|
-/// 折叠：`←` / `Space` 在详情光标所在的可折叠节点上切折叠态，子行消失。
+/// 折叠：响应焦点下 `←→` / `Space` 在响应光标所在的可折叠节点上切折叠态。
 async test "collapsing a json node hides its children" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1,\"b\":[1,2]}")),
   )
-  ignore(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Detail)
-  state.detail_scroll.window = 20
-  // 光标落在顶层对象那一行（响应区第一行是状态行、空行 + 视图提示）
+  ignore(apply_action(Action::FocusResponse, state))
+  assert_eq(state.focus, Focus::Response)
+  state.response_scroll.window = 20
   let details = state.details.unwrap()
-  let lines = detail_lines_for(details, state.response, {
+  let lines = response_lines_for(Some(details), state.response, {
     view: state.response_view,
     folds: state.folds,
   })
@@ -82,13 +117,12 @@ async test "collapsing a json node hides its children" {
     Some(index) => index
     None => fail("top-level object is not foldable")
   }
-  state.detail_cursor = fold_row
+  state.response_cursor = fold_row - 4
   ignore(apply_action(Action::Toggle, state))
   assert_true(state.folds.contains("$"))
   let after = response_texts(state)
   assert_true(after.join("\n").contains("+ { ... }"))
   assert_false(after.join("\n").contains("\"a\": 1,"))
-  // 再按一次展开
   ignore(apply_action(Action::Toggle, state))
   assert_false(state.folds.contains("$"))
   assert_true(response_texts(state).contains("    \"a\": 1,"))
@@ -96,7 +130,7 @@ async test "collapsing a json node hides its children" {
 
 ///|
 /// `r` 切换响应视图：body → headers → raw → body。
-async test "s cycles the response view" {
+async test "r cycles the response view" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1}")),
   )
@@ -115,18 +149,19 @@ async test "s cycles the response view" {
 }
 
 ///|
-/// 状态码着色：2xx 绿、3xx 黄、4xx/5xx 红；耗时与大小写在状态行。
+/// 状态码着色：2xx 绿、3xx 黄、4xx/5xx 红；耗时与大小定宽写在状态行。
 async test "status line shows elapsed, size and status color" {
   let state = detail_state(
     response=ResponseState::Received(
       outcome_with("hello", content_type="text/plain"),
     ),
   )
-  let lines = detail_lines_for(state.details.unwrap(), state.response, {
+  let lines = response_lines_for(state.details, state.response, {
     view: ResponseView::Body,
     folds: state.folds,
   })
-  let status_line = lines.filter(fn(l) { l.text().contains("200 OK") })[0]
+  let status_line = lines[1]
+  assert_true(status_line.text().contains("200 OK"))
   assert_true(status_line.text().contains("12ms"))
   assert_true(status_line.text().contains("5 B"))
   assert_eq(status_line.spans[0].style, style_added)
@@ -144,14 +179,13 @@ async test "large response is truncated at 64KB with a notice" {
   let state = detail_state(response=ResponseState::Received(outcome))
   let text = response_texts(state).join("\n")
   assert_true(text.contains("…截断，共"))
-  // 只解析了前 64KB：超出部分没有被整段吐出来
   assert_true(text.length() < big.length())
-  let lines = detail_lines_for(state.details.unwrap(), state.response, {
+  let lines = response_lines_for(state.details, state.response, {
     view: ResponseView::Body,
     folds: state.folds,
   })
   let last = lines[lines.length() - 1].text()
-  assert_true(last.has_prefix("…截断，共"))
+  assert_true(last.contains("…截断，共"))
   assert_true(last.contains(big.length().to_string()))
 }
 
@@ -169,7 +203,6 @@ async test "binary response shows a hex dump of the first 512 bytes" {
   assert_false(
     looks_binary(outcome_with("plain text", content_type="text/plain")),
   )
-  // 超过 512 字节只 dump 512
   let many = Bytes::make(1024, b'\x00')
   let bigger : SendOutcome = {
     ..outcome,
@@ -192,7 +225,7 @@ async test "nested nodes get distinct fold paths" {
     ),
   )
   let details = state.details.unwrap()
-  let lines = detail_lines_for(details, state.response, {
+  let lines = response_lines_for(Some(details), state.response, {
     view: ResponseView::Body,
     folds: state.folds,
   })
@@ -219,39 +252,34 @@ async test "narrow screen renders only the list" {
   draw(screen, { ..frame, layout, })
   let text = rows_text(screen)
   assert_true(text.contains("auth"))
-  assert_false(text.contains("--- response ---"))
+  assert_false(text.contains("── response ───"))
 }
 
 ///|
-/// 请求区按「一行 `[方法] 协议://uri` + `- headers` 表 + `- body` + `- response`」摊开。
-async test "request pane renders method+url line, headers table and sections" {
+/// 请求区按「请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前标签内容」渲染，
+/// 组内单选展开，隐藏内容不占行。
+async test "request pane renders banner, single-select tabs and active content" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1}")),
   )
   let details = state.details.unwrap()
-  let lines = detail_lines_for(details, state.response, {
-    view: state.response_view,
-    folds: state.folds,
-  })
-  let texts = lines.map(fn(line) { line.text() })
-  // 第一行：请求方式与协议://uri 同行
-  assert_eq(texts[0], "[POST] http://127.0.0.1:8080/auth/login")
-  assert_eq(lines[0].spans[0].text, "[POST] ")
-  assert_eq(lines[0].spans[0].style, style_active)
-  // headers 一节：标题带计数，表里 key / value 分两段、key 列对齐
-  assert_true(texts.contains("- headers (1)"))
-  let header_row = lines.filter(fn(l) { l.text().contains("Content-Type") })[0]
+  let body_lines = request_lines_for(details, tab=RequestTab::Body)
+  let body_texts = body_lines.map(fn(line) { line.text() })
+  assert_true(body_texts[0].contains("[POST] http://127.0.0.1:8080/auth/login"))
+  assert_eq(body_texts[1], "[- body]  [+ headers (1)]")
+  assert_true(body_texts[2].contains("─"))
+  assert_eq(body_texts[3], "{ \"user\": \"a\" }")
+  let headers_lines = request_lines_for(details, tab=RequestTab::Headers)
+  let headers_texts = headers_lines.map(fn(line) { line.text() })
+  assert_eq(headers_texts[0], body_texts[0])
+  assert_eq(headers_texts[1], "[+ body]  [- headers (1)]")
+  assert_eq(headers_texts[2], body_texts[2])
+  assert_true(headers_texts[3].contains("Content-Type"))
+  assert_eq(headers_texts.length(), 4)
+  let header_row = headers_lines[3]
   assert_eq(header_row.spans[0].style, style_key)
   assert_eq(header_row.spans[0].text, "Content-Type  ")
   assert_eq(header_row.spans[1].text, "application/json")
-  // body 一节
-  assert_true(texts.contains("- body"))
-  assert_true(texts.contains("{ \"user\": \"a\" }"))
-  // response 一节：标题 + 视图提示在同一行，状态行 / 响应体在下面
-  let response_header = lines.filter(fn(l) { l.text().has_prefix("- response") })[0]
-  assert_true(response_header.text().contains("[view: body]"))
-  let status = lines.filter(fn(l) { l.text().contains("200 OK") })[0]
-  assert_eq(status.spans[0].style, style_added)
 }
 
 ///|
@@ -262,9 +290,7 @@ async test "headers table aligns the key column" {
     ("X-Very-Long-Header-Name-Here", "1"),
   ])
   assert_eq(rows.length(), 2)
-  // key 列宽 = min(最长的键 28, 24) + 2 空格
   assert_eq(rows[0].spans[0].text, "Host" + spaces(24 - 4 + 2))
-  // 超长键截断到 24 列（末尾 `...`，不会撑歪值那一列）
   assert_eq(rows[1].spans[0].text, "X-Very-Long-Header-Na..." + "  ")
   assert_false(rows[0].text().contains("\n"))
 }
@@ -290,12 +316,10 @@ async test "empty headers and body collapse to placeholders" {
   )
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
-  let texts = detail_lines_for(state.details.unwrap(), state.response, {
-    view: ResponseView::Body,
-    folds: state.folds,
-  }).map(fn(line) { line.text() })
-  assert_eq(texts[0], "[GET] https://example.com/bare")
-  assert_true(texts.contains("- headers"))
-  assert_true(texts.contains("(none)"))
-  assert_true(texts.contains("- body (empty)"))
+  let texts = request_lines_for(state.details.unwrap()).map(fn(line) {
+    line.text()
+  })
+  assert_true(texts[0].contains("[GET] https://example.com/bare"))
+  assert_eq(texts[1], "[- body (empty)]  [+ headers (empty)]")
+  assert_eq(texts[3], "- body (empty)")
 }

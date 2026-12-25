@@ -34,6 +34,8 @@ pub fn display_width(StringView) -> Int32
 
 pub fn draw(Screen, Frame) -> Unit
 
+pub fn draw_header(Screen, Layout, Frame) -> Unit
+
 pub fn edit_field_order() -> Array[EditField]
 
 pub fn editor_caret_line(EditorState) -> Int32
@@ -72,6 +74,8 @@ pub let max_binary_preview_bytes : Int32
 
 pub let max_body_preview_bytes : Int32
 
+pub let max_header_rows : Int32
+
 pub fn min(Int32, Int32) -> Int32
 
 pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode
@@ -86,19 +90,27 @@ pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
 pub fn parse_env_lines(String) -> Array[(String, String)]
 
-pub fn parse_header_lines(String) -> Array[(String, String)]
-
 pub async fn probe_terminal() -> String?
 
 pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
 
+pub fn request_banner_line(String, String, style? : Style) -> DetailLine
+
 pub fn request_line(String, String, Style) -> DetailLine
 
+pub fn request_lines_for(DetailSource, tab? : RequestTab, max_rows? : Int32) -> Array[DetailLine]
+
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
+
+pub fn response_divider_line(Bool) -> DetailLine
+
+pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool) -> Array[DetailLine]
 
 pub fn response_style(ResponseState) -> Style
 
 pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit]) -> Array[DetailLine]
+
+pub fn response_view_tabs() -> Array[ResponseView]
 
 pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
 
@@ -110,7 +122,15 @@ pub fn scroll_step() -> Int32
 
 pub fn section_line(String, Int32) -> DetailLine
 
+pub fn separator_line(Int32) -> DetailLine
+
 pub fn sgr_reset() -> String
+
+pub fn single_view_focus(SingleView) -> Focus
+
+pub fn single_view_of_focus(Focus) -> SingleView
+
+pub fn single_view_pane_id(SingleView) -> PaneId
 
 pub fn spaces(Int32) -> String
 
@@ -142,6 +162,10 @@ pub let style_title : Style
 
 pub let style_warn : Style
 
+pub fn tab_label(Bool, String, Int32?) -> String
+
+pub fn tab_line(Array[(String, Bool)]) -> DetailLine
+
 pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
 pub fn teardown_commands() -> Array[@tty.Command]
@@ -171,11 +195,14 @@ pub(all) enum Action {
   Collapse
   Toggle
   ToggleCollapseAll
+  FoldAll
+  UnfoldAll
   Send
   NextFocus
   PrevFocus
   FocusList
   FocusDetail
+  FocusResponse
   ToggleHelp
   Edit
   NewRequest
@@ -184,6 +211,8 @@ pub(all) enum Action {
   EditEnv
   SwitchView
   StartFilter
+  RequestTabBody
+  RequestTabHeaders
   Quit
   None
 }
@@ -206,14 +235,21 @@ pub(all) struct AppState {
   mut view : ListView
   mut details : DetailSource?
   mut response : ResponseState
+  mut responses : Map[String, ResponseState]
   mut focus : Focus
+  request_scroll : Viewport
+  response_scroll : Viewport
   detail_scroll : Viewport
   mut help_visible : Bool
   mut last_layout : Layout?
   mut pending_send : Bool
   mut send_after_commit : Bool
   mut response_view : ResponseView
+  mut request_tab : RequestTab
+  mut single_view : SingleView
   folds : Map[String, Unit]
+  mut request_cursor : Int32
+  mut response_cursor : Int32
   mut detail_cursor : Int32
   mut editor : EditorState?
   mut draft : Draft?
@@ -234,10 +270,14 @@ pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
+pub fn AppState::ensure_pane_cursor_visible(Self, PaneId) -> Unit
 pub fn AppState::focus_detail_pane(Self) -> Unit
 pub fn AppState::focus_list_pane(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
+pub fn AppState::focus_response_pane(Self) -> Unit
+pub fn AppState::fold_json_all(Self) -> Unit
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
+pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
@@ -245,6 +285,9 @@ pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
+pub fn AppState::pane_content_length(Self, PaneId) -> Int32
+pub fn AppState::pane_cursor(Self, PaneId) -> Int32
+pub fn AppState::pane_viewport(Self, PaneId) -> Viewport
 pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
@@ -253,10 +296,17 @@ pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
+pub fn AppState::select_pane_at_screen_row(Self, PaneId, Int32) -> Bool
+pub fn AppState::select_request_tab_at_col(Self, Int32) -> Bool
+pub fn AppState::select_response_tab_at_col(Self, Int32) -> Bool
+pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
+pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
+pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
+pub fn AppState::unfold_json_all(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DetailLine {
@@ -291,11 +341,12 @@ pub(all) struct Draft {
 
 #derive(Eq, @debug.Debug)
 pub(all) enum EditField {
-  Name
   Method
   Scheme
   Url
-  Headers
+  Tab
+  HeaderKey
+  HeaderValue
   Body
 }
 pub fn EditField::is_select(Self) -> Bool
@@ -310,25 +361,32 @@ pub(all) struct EditorState {
   mut verb : String
   mut scheme : String
   url : TextBuffer
-  headers : TextBuffer
+  mut tab : RequestTab
+  headers : Array[HeaderRow]
+  mut header_index : Int32
   body : TextBuffer
   mut active : EditField
   mut original : String
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
+pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::blank() -> Self
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
+pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
+pub fn EditorState::remove_current_header(Self) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
+pub fn EditorState::set_tab(Self, RequestTab) -> Unit
 pub fn EditorState::snapshot(Self) -> String
 pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
+pub fn EditorState::toggle_header_side(Self) -> Unit
 pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -360,8 +418,11 @@ pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
 #derive(Eq, @debug.Debug)
 pub(all) enum Focus {
   List
+  Request
+  Response
   Detail
 }
+pub fn Focus::canonical(Self) -> Self
 pub fn Focus::equal(Self, Self) -> Bool
 pub fn Focus::next(Self) -> Self
 pub fn Focus::not_equal(Self, Self) -> Bool
@@ -376,10 +437,15 @@ pub(all) struct Frame {
   details : DetailSource?
   response : ResponseState
   mut focus : Focus
+  request_scroll : Viewport
+  response_scroll : Viewport
   detail_scroll : Viewport
   help_visible : Bool
   response_view : ResponseView
+  request_tab : RequestTab
   folds : Map[String, Unit]
+  request_cursor : Int32
+  response_cursor : Int32
   detail_cursor : Int32
   editor : EditorState?
   filter_input : Bool
@@ -390,6 +456,14 @@ pub(all) struct Frame {
   env_editor : EnvEditorState?
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HeaderRow {
+  key : TextBuffer
+  value : TextBuffer
+}
+pub fn HeaderRow::from_pair(String, String) -> Self
+pub fn HeaderRow::snapshot(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportState {
@@ -421,8 +495,12 @@ pub(all) struct Layout {
   panes : Array[Pane]
   help_visible : Bool
   list_pane : Rect
+  request_pane : Rect
+  response_pane : Rect
   detail_pane : Rect
   help_pane : Rect
+  single_column : Bool
+  request_rows : Int32
 }
 pub fn Layout::body_height(Self) -> Int32
 pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String) -> Self
@@ -433,6 +511,8 @@ pub fn Layout::left_width(Self) -> Int32
 pub fn Layout::list_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::not_equal(Self, Self) -> Bool
 pub fn Layout::pane(Self, PaneId) -> Pane?
+pub fn Layout::request_inner_origin(Self) -> (Int32, Int32)
+pub fn Layout::response_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::right_width(Self) -> Int32
 pub fn Layout::to_repr(Self) -> @debug.Repr
 
@@ -518,6 +598,8 @@ pub fn Pane::to_repr(Self) -> @debug.Repr
 #derive(Eq, @debug.Debug)
 pub(all) enum PaneId {
   List
+  Request
+  Response
   Detail
   Status
   Help
@@ -562,6 +644,13 @@ pub(all) struct RequestDraft {
   headers : Array[(String, String)]
   body : String?
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RequestTab {
+  Body
+  Headers
+}
+pub fn RequestTab::label(Self) -> String
 
 pub(all) struct ResponseRenderOptions {
   view : ResponseView
@@ -648,6 +737,16 @@ pub(all) struct SendRequest {
 pub fn SendRequest::equal(Self, Self) -> Bool
 pub fn SendRequest::not_equal(Self, Self) -> Bool
 pub fn SendRequest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SingleView {
+  Tree
+  Request
+  Response
+}
+pub fn SingleView::equal(Self, Self) -> Bool
+pub fn SingleView::not_equal(Self, Self) -> Bool
+pub fn SingleView::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Span {

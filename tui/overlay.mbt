@@ -181,30 +181,43 @@ fn draw_env_editor(
 }
 
 ///|
-/// 删除确认：一行提问压在主体中央。
+/// 删除确认：小型居中确认框（宽 `min(48, cols-4)`、高 5），默认高亮 `cancel`。
+/// `Enter` / `Esc` / 任意非 `y` 键取消，只有明确按 `y` 才删除（方案 §3.9）。
 fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane = match popup_pane(layout, "delete request") {
-    Some(pane) => pane
-    None => return
+  let width = min(48, layout.cols - 4)
+  if width < 16 || layout.body_bottom - layout.body_top + 1 < 5 {
+    return
+  }
+  let box_width = width + 2
+  let left = (layout.cols - box_width) / 2
+  let top = (layout.body_top + layout.body_bottom) / 2 - 2
+  let pane : Pane = {
+    id: PaneId::Popup,
+    rect: { left, top, right: left + box_width - 1, bottom: top + 4, },
+    bordered: true,
+    title: "delete request",
+    focusable: false,
   }
   clear_pane(screen, pane)
   paint_pane(screen, pane, true)
-  let width = pane.inner_width()
-  let left = pane.inner_left()
-  let top = pane.inner_top()
+  let inner = pane.inner_width()
+  let x = pane.inner_left()
+  let y = pane.inner_top()
   let name = match frame.details {
     Some(details) => details.name
     None => ""
   }
   screen.write_text(
-    left,
-    top,
-    truncate_to_width("delete \"\{name}\" from the workspace?", width),
+    x,
+    y,
+    truncate_to_width("delete \"\{name}\" from the workspace?", inner),
   )
+  screen.write_styled(x, y + 1, "[cancel]", style_active)
+  screen.write_styled(x + 10, y + 1, "  y delete", style_dim)
   screen.write_styled(
-    left,
-    top + 1,
-    truncate_to_width("y confirm   any other key cancel", width),
+    x,
+    y + 2,
+    truncate_to_width("enter / esc cancels", inner),
     style_dim,
   )
 }

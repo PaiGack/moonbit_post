@@ -20,10 +20,15 @@ fn frame_fixture(
       details: state.details,
       response,
       focus: Focus::List,
+      request_scroll: state.request_scroll,
+      response_scroll: state.response_scroll,
       detail_scroll: state.detail_scroll,
       help_visible: false,
       response_view: ResponseView::Body,
+      request_tab: state.request_tab,
       folds: Map([]),
+      request_cursor: 0,
+      response_cursor: 0,
       detail_cursor: 0,
       editor: None,
       filter_input: false,
@@ -37,21 +42,22 @@ fn frame_fixture(
 }
 
 ///|
-/// 一整帧：标题行、左栏请求树、右栏请求详情都在。
-async test "draw paints header, list and detail" {
+/// 一整帧：命令带、左栏直角框、右侧请求与响应分节都在。
+async test "draw paints header, list, request and response" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let text = rows_text(screen)
-  assert_true(text.contains("mpost  moonbit_post demo"))
+  assert_true(screen.row_string(0).contains("mpost · login"))
+  assert_true(screen.row_string(0).contains("[SEND]"))
   assert_true(text.contains("workspace"))
-  assert_true(text.contains("request"))
-  // 请求树的文件夹与请求名
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
-  // 详情面板：插值后的请求
-  assert_true(text.contains("[POST]"))
-  assert_true(text.contains("http://127.0.0.1:8080"))
+  assert_true(text.contains("[POST] http://127.0.0.1:8080/auth/login"))
+  assert_true(text.contains("[- body]  [+ headers (1)]"))
+  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
+  assert_true(screen.row_string(23).contains("↵/space send"))
 }
 
 ///|
@@ -59,9 +65,8 @@ async test "draw paints header, list and detail" {
 async test "cursor row is marked by arrow or colon" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
-  let focused = screen.row_string(3)
-  assert_true(focused.contains(">"))
-  let unfocused_frame = { ..frame, focus: Focus::Detail, }
+  assert_true(screen.row_string(3).contains(">"))
+  let unfocused_frame = { ..frame, focus: Focus::Request, }
   let (screen2, _) = frame_fixture()
   draw(screen2, unfocused_frame)
   assert_true(screen2.row_string(3).contains(":"))
@@ -76,7 +81,6 @@ async test "folders carry fold markers" {
   frame.view.move_to(0)
   frame.view.toggle()
   let (screen2, frame2) = frame_fixture()
-  // 重新用折叠后的 view 画
   frame2.view.collapsed.set("auth", ())
   frame2.view.refresh()
   draw(screen2, frame2)
@@ -84,7 +88,7 @@ async test "folders carry fold markers" {
 }
 
 ///|
-/// 响应区：状态码、耗时、body 都画出来；2xx 绿。
+/// 响应区：状态码、耗时、body 都画出来；2xx 绿；命令带不再重复状态。
 async test "received response is painted with status and body" {
   let (screen, frame) = frame_fixture(
     response=ResponseState::Received(test_outcome()),
@@ -93,10 +97,8 @@ async test "received response is painted with status and body" {
   let text = rows_text(screen)
   assert_true(text.contains("200 OK"))
   assert_true(text.contains("12ms"))
-  // P3：JSON 响应格式化后带缩进与空格
   assert_true(text.contains("\"token\": \"abc\""))
-  // 标题行右侧的状态标记
-  assert_true(screen.row_string(0).contains("200"))
+  assert_false(screen.row_string(0).contains("200 OK"))
 }
 
 ///|
@@ -118,7 +120,7 @@ async test "response rows are colored by status class" {
 }
 
 ///|
-/// 窗口太小退化成单栏：详情面板不画，树照常。
+/// 窄窗口退化成单栏：右侧面板不画，树照常。
 async test "narrow terminal drops the detail pane" {
   let layout = Layout::compute(30, 10)
   assert_true(layout.pane(PaneId::Detail) is None)
@@ -131,10 +133,15 @@ async test "narrow terminal drops the detail pane" {
     details: state.details,
     response: state.response,
     focus: Focus::List,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: ResponseView::Body,
+    request_tab: state.request_tab,
     folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
     detail_cursor: 0,
     editor: None,
     filter_input: false,
@@ -148,18 +155,18 @@ async test "narrow terminal drops the detail pane" {
 }
 
 ///|
-/// 帮助浮层：`?` 打开时画在主体之上。
+/// 帮助浮层：分组两列，顶部一行 `esc close (never quits)`。
 async test "help overlay is drawn over the body" {
   let (screen, frame) = frame_fixture()
   let layout = Layout::compute(80, 24, help_visible=true, overlay_title="keys")
   draw(screen, { ..frame, layout, help_visible: true, })
   let text = rows_text(screen)
   assert_true(text.contains("keys"))
-  assert_true(text.contains("enter send"))
+  assert_true(text.contains("esc close (never quits)"))
 }
 
 ///|
-/// 未定义变量标红：请求行前四行用 `style_warn`。
+/// 未定义变量标红：请求行用 `style_warn`。
 async test "undefined variables are highlighted" {
   let collection = test_collection()
   let state = AppState::new(collection, start=StartConfig::new())
@@ -175,10 +182,15 @@ async test "undefined variables are highlighted" {
     details: state.details,
     response: ResponseState::Idle,
     focus: Focus::List,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: ResponseView::Body,
+    request_tab: state.request_tab,
     folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
     detail_cursor: 0,
     editor: None,
     filter_input: false,
@@ -190,10 +202,43 @@ async test "undefined variables are highlighted" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("undefined vars: missing"))
-  // 详情面板第一行（请求行）带 warn 样式
-  let origin_col = layout.detail_inner_origin().0
-  let origin_row = layout.detail_inner_origin().1
+  let origin_col = layout.request_inner_origin().0
+  let origin_row = layout.request_inner_origin().1
   assert_eq(screen.style_at(origin_col, origin_row), style_warn)
+}
+
+///|
+/// 80 列状态行完整可读、无 `...` 截断；消息出现时不抹掉键位提示。
+async test "status bar fits 80 columns and keeps hints with a message" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let row = screen.row_string(23)
+  assert_false(row.contains("..."))
+  assert_true(row.contains("↵/space send"))
+  assert_true(row.contains("/ find"))
+  assert_true(row.contains("? keys"))
+  assert_true(row.contains("[5/5]"))
+  let (screen2, _) = frame_fixture()
+  draw(screen2, { ..frame, status: Some("saved"), })
+  let with_message = screen2.row_string(23)
+  assert_true(with_message.contains("saved"))
+  assert_true(with_message.contains("↵/space send"))
+  assert_true(with_message.contains("? keys"))
+}
+
+///|
+/// 三焦点状态行提示与位置计数切换。
+async test "status bar hints follow focus" {
+  for
+    (focus, expected) in [
+      (Focus::List, "↵/space send  / find"),
+      (Focus::Request, "↑↓ move  i edit"),
+      (Focus::Response, "r view  ↵/space send"),
+    ] {
+    let (screen, frame) = frame_fixture()
+    draw(screen, { ..frame, focus, })
+    assert_true(screen.row_string(23).contains(expected))
+  }
 }
 
 ///|
@@ -208,8 +253,8 @@ fn rows_text(screen : Screen) -> String {
 }
 
 ///|
-/// 编辑器浮层里的下拉字段画成 `[ GET v ]` / `[ https v ]`（不是文本输入框）。
-async test "editor overlay paints dropdown widgets" {
+/// 编辑态请求行同行画成 `[GET v] [https v]`，标签行同位置。
+async test "editor paints request row and tabs in place" {
   let state = AppState::new(
     test_collection(),
     start=StartConfig::new(),
@@ -227,10 +272,15 @@ async test "editor overlay paints dropdown widgets" {
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -241,8 +291,11 @@ async test "editor overlay paints dropdown widgets" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("[ GET v ]"))
-  assert_true(text.contains("[ https v ]"))
-  assert_true(text.contains("protocol"))
-  assert_true(text.contains("uri"))
+  assert_true(screen.row_string(0).contains("[edit] [SEND]"))
+  assert_true(screen.row_string(1).contains("[GET v]"))
+  assert_true(screen.row_string(1).contains("[https v]"))
+  assert_true(screen.row_string(2).contains("[- body (empty)]"))
+  assert_true(screen.row_string(2).contains("[+ headers (empty)]"))
+  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(text.contains("esc save"))
 }

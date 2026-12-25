@@ -1,5 +1,5 @@
 ///|
-/// P3 请求编辑（内存态）单测。
+/// P3 请求编辑（内存态）单测：请求行同行 + 结构化 k/v headers + 单选标签。
 
 ///|
 /// 造一个编辑器：选中 login 那条请求（光标在 `visible` 第 1 行）。
@@ -13,7 +13,7 @@ fn open_login_editor() -> AppState {
 
 ///|
 /// `i` 进入编辑模式，字段预填成 collection 里的**原文**（`{{var}}` 留着）：
-/// 存回工作区时不能把插值结果写进文件。
+/// headers 拆成独立 k/v 缓冲，不是一整段字符串。
 async test "i opens the editor with the raw request filled in" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
@@ -22,8 +22,11 @@ async test "i opens the editor with the raw request filled in" {
   assert_eq(editor.scheme, "")
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.url_text(), "{{baseUrl}}/auth/login")
-  assert_eq(editor.headers.text(), "Content-Type: application/json")
+  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.headers[0].key.text(), "Content-Type")
+  assert_eq(editor.headers[0].value.text(), "application/json")
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
+  assert_eq(editor.tab, RequestTab::Body)
 }
 
 ///|
@@ -61,16 +64,13 @@ async test "text buffer editing" {
 /// 字符插入与编辑键：在 url 字段里改字、Tab 切字段、Backspace 删字。
 async test "typing edits the active field" {
   let state = open_login_editor()
-  // 光标在 url 末尾，退格删掉一格再敲一个
   ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('/')), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('v')), state))
-  // 原 url 以 `login` 结尾：退格删掉 `n`，再敲 `/v` → `logi/v`
   assert_eq(state.editor.unwrap().url.text(), "{{baseUrl}}/auth/logi/v")
-  // Tab 到 headers 字段
+  // Tab 从 Url 到标签行后的内容字段
   ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
-  assert_eq(state.editor.unwrap().active, EditField::Headers)
-  // Shift+Tab 回到 url
+  assert_eq(state.editor.unwrap().active, EditField::Body)
   ignore(handle_text_mode(key(@input.KeyCode::Tab, shift=true), state))
   assert_eq(state.editor.unwrap().active, EditField::Url)
 }
@@ -79,10 +79,8 @@ async test "typing edits the active field" {
 /// `Ctrl+S` 存草稿：详情面板换成草稿内容，`pending_request` 也走草稿。
 async test "ctrl+s saves the draft and overrides the request" {
   let state = open_login_editor()
-  // 把 url 改成带变量的（`{{baseUrl}}` 会插值成真实地址）
   let editor = state.editor.unwrap()
   editor.url.move_end()
-  // 删光后重打
   for i = 0; i < 200; i = i + 1 {
     editor.url.backspace()
   }
@@ -92,7 +90,6 @@ async test "ctrl+s saves the draft and overrides the request" {
   let details = state.details.unwrap()
   let request = details.request.unwrap()
   assert_eq(request.url, "http://127.0.0.1:8080/auth/v2_login")
-  // 发出去的也是改过的那条
   ignore(apply_action(Action::Send, state))
   let send = state.pending_request().unwrap()
   assert_eq(send.url, "http://127.0.0.1:8080/auth/v2_login")
@@ -105,8 +102,8 @@ async test "draft with an undefined variable keeps it and reports it" {
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("?t={{nope}}")
-  editor.headers.move_end()
-  editor.headers.insert_text("\nX-Trace: {{trace}}")
+  editor.set_tab(RequestTab::Headers)
+  editor.headers.push(HeaderRow::from_pair("X-Trace", "{{trace}}"))
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   let details = state.details.unwrap()
   let request = details.request.unwrap()
@@ -130,15 +127,13 @@ async test "draft only applies to its own path" {
   state.refresh_details_after_action()
   assert_eq(state.details.unwrap().name, "list users")
   assert_false(state.details.unwrap().request.unwrap().url.contains("?x=1"))
-  // 回到 login：草稿还在
   state.view.move_to(1)
   state.refresh_details_after_action()
   assert_true(state.details.unwrap().request.unwrap().url.contains("?x=1"))
 }
 
 ///|
-/// #53：`Esc` 是**保存并退出**编辑模式，不是取消 —— 退出之后 `Enter` 直接发送，
-/// 发出去的就是刚改过的内容。
+/// #53：`Esc` 是**保存并退出**编辑模式，不是取消。
 async test "escape commits the edit and enter then sends it" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
@@ -153,7 +148,7 @@ async test "escape commits the edit and enter then sends it" {
 }
 
 ///|
-/// 没改过就按 `Esc`：只退出编辑模式，不挂落盘（不该因为常常按 Esc 反复写文件）。
+/// 没改过就按 `Esc`：只退出编辑模式，不挂落盘。
 async test "escape on an unchanged editor queues nothing" {
   let state = workspace_state()
   state.view.move_to(0)
@@ -167,8 +162,7 @@ async test "escape on an unchanged editor queues nothing" {
 }
 
 ///|
-/// `Ctrl+Enter`：编辑态里提交并立刻发一次；工作区请求要等落盘回执回来才发
-/// （不然发出去的是改之前的旧请求）。
+/// `Ctrl+Enter`：编辑态里提交并立刻发一次；工作区请求要等落盘回执回来才发。
 async test "ctrl+enter commits and sends after the save lands" {
   let state = workspace_state()
   state.view.move_to(0)
@@ -182,7 +176,6 @@ async test "ctrl+enter commits and sends after the save lands" {
   guard state.pending_effect is Some(Effect::SaveRequest(_)) else {
     fail("expected SaveRequest effect")
   }
-  // 落盘回执还没回来：请求先不发
   assert_true(state.pending_request() is None)
   assert_true(state.send_after_commit)
   let next = workspace_collection_after(
@@ -196,14 +189,13 @@ async test "ctrl+enter commits and sends after the save lands" {
       focus_id=Some("req-1"),
     ),
   )
-  // 回执到了：自动发那一条（内容是新落盘的）
   let send = state.pending_request().unwrap()
   assert_eq(send.url, "http://127.0.0.1:1/one/v2")
   assert_eq(state.response, ResponseState::Sending)
 }
 
 ///|
-/// `Ctrl+Enter` 在一次性入口（没有后端，只能存内存草稿）上：提交完直接发。
+/// `Ctrl+Enter` 在一次性入口（没有后端）上：提交完直接发。
 async test "ctrl+enter without a backend sends right away" {
   let state = plain_state()
   state.view.move_to(1)
@@ -225,7 +217,6 @@ async test "editor swallows keys that would otherwise quit" {
   let quit = handle_text_mode(key(@input.KeyCode::Char('q')), state)
   assert_eq(quit, Some(false))
   assert_true(state.editor.unwrap().url.text().has_suffix("q"))
-  // `Ctrl+C` 才退出
   assert_eq(
     handle_text_mode(key(@input.KeyCode::Char('c'), ctrl=true), state),
     Some(true),
@@ -233,19 +224,57 @@ async test "editor swallows keys that would otherwise quit" {
 }
 
 ///|
-/// headers 文本按行拆：`K: V`，空行与没冒号的行跳过。
-async test "header lines parse into pairs" {
-  let pairs = parse_header_lines(
-    "Accept: application/json\n\n  X-A : 1 : 2 \nnonsense",
-  )
-  assert_eq(pairs.length(), 2)
-  assert_eq(pairs[0], ("Accept", "application/json"))
-  assert_eq(pairs[1], ("X-A", "1 : 2"))
+/// 结构化 k/v 编辑：key 与 value 各自独立缓冲，`Tab` 在两格间移动，
+/// `Ctrl+D` 删当前 header 行，`d` 与 `Backspace` 都是普通输入/退格。
+async test "structured header key value editing" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.active, EditField::Url)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.active, EditField::Tab)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::HeaderKey)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('X')), state))
+  assert_eq(editor.headers[0].key.text(), "Content-TypeX")
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderValue)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('!')), state))
+  assert_eq(editor.headers[0].value.text(), "application/json!")
+  // `d` 是普通字符，不删行
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
+  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.headers[0].value.text(), "application/json!d")
+  // `Ctrl+D` 才删整行
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  assert_eq(editor.headers.length(), 0)
+  assert_eq(editor.active, EditField::Tab)
 }
 
 ///|
-/// 编辑是**就地**的（#53）：编辑态下右栏 `request` 面板的标题换成 `edit request`，
-/// 表单画在那块面板里；左栏请求树照旧可见（不像浮层那样盖住整屏）。
+/// 标签切换不丢内容：`Ctrl+B` / `Ctrl+H` 在 body 与 headers 间切换，
+/// 各自缓冲独立保留。
+async test "content tab switching keeps both buffers" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.headers[0].key.text(), "Content-Type")
+  editor.headers[0].value.insert_text("; charset=utf-8")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('b'), ctrl=true), state))
+  assert_eq(editor.tab, RequestTab::Body)
+  assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
+  editor.body.insert('\n')
+  editor.body.insert_text("more")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
+  assert_eq(editor.headers[0].value.text(), "application/json; charset=utf-8")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('b'), ctrl=true), state))
+  assert_eq(editor.body.text(), "{ \"user\": \"a\" }\nmore")
+}
+
+///|
+/// 编辑是**就地**的（#53）：编辑态下右栏请求区变成表单，左栏请求树照旧可见。
 async test "editor is painted in place in the right pane" {
   let state = open_login_editor()
   let layout = Layout::compute(80, 24)
@@ -257,10 +286,15 @@ async test "editor is painted in place in the right pane" {
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -271,41 +305,40 @@ async test "editor is painted in place in the right pane" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  // 右栏标题换成 `edit request`
-  assert_true(text.contains("edit request"))
-  // 左栏请求树还在：编辑不是一块盖住整屏的浮层
+  assert_true(text.contains("[edit] [SEND]"))
   assert_true(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
-  // 下拉字段画成 `[ POST v ]` / `[ (as-is) v ]`，文本字段是名字
-  assert_true(text.contains("[ POST v ]"))
-  assert_true(text.contains("uri"))
-  assert_true(text.contains("headers"))
-  assert_true(text.contains("body"))
-  // 状态行给的是编辑模式的专属键位
-  assert_true(text.contains("esc save & exit"))
+  // 请求行 method / protocol / uri 同行
+  assert_true(screen.row_string(1).contains("[POST v]"))
+  assert_true(screen.row_string(1).contains("(as-is) v]"))
+  assert_true(screen.row_string(1).contains("{{baseUrl}}/auth/login"))
+  // 标签行
+  assert_true(screen.row_string(2).contains("[- body]"))
+  assert_true(screen.row_string(2).contains("[+ headers (1)]"))
+  assert_true(text.contains("esc save"))
 }
 
 ///|
-/// 编辑态里字段逐行摊开：六个字段各占一段，光标落在现行字段那一行。
-async test "in-place editor lays out the six fields" {
+/// 编辑态里 method / protocol / uri 在同一行，headers 是结构化 k/v 表。
+async test "in-place editor lays out the request row and kv table" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   let lines = editor_lines(editor)
-  let text = lines.map(fn(line) { line.text() }).join("\n")
-  for label in ["name", "method", "protocol", "uri", "headers", "body"] {
-    assert_true(text.contains(label))
-  }
-  // 打开编辑器时光标在 uri 上：带 `>` 行标记的那一行就是它
-  let caret = editor_caret_line(editor)
-  assert_true(lines[caret].text().has_prefix("> uri"))
-  // Tab 到 headers：行标记与光标行一起换过去
-  editor.next_field()
-  let caret2 = editor_caret_line(editor)
-  assert_true(caret2 > caret)
-  let moved = editor_lines(editor)
-  assert_true(moved[caret2].text().has_prefix("> headers"))
-  assert_true(moved[caret].text().has_prefix("  uri"))
+  assert_true(lines[0].text().contains("[POST v]"))
+  assert_true(lines[0].text().contains("(as-is) v]"))
+  assert_true(lines[0].text().contains("{{baseUrl}}/auth/login"))
+  assert_true(lines[1].text().contains("[- body]"))
+  assert_true(lines[1].text().contains("[+ headers (1)]"))
+  assert_eq(lines[3].text(), "{ \"user\": \"a\" }")
+  editor.set_tab(RequestTab::Headers)
+  editor.active = EditField::HeaderKey
+  let kv = editor_lines(editor)
+  assert_true(kv[1].text().contains("[+ body]"))
+  assert_true(kv[1].text().contains("[- headers (1)]"))
+  assert_true(kv[3].text().contains("Content-Type"))
+  assert_true(kv[3].text().contains("application/json"))
+  assert_eq(editor_caret_line(editor), 3)
 }
 
 ///|
@@ -313,20 +346,16 @@ async test "in-place editor lays out the six fields" {
 async test "method and protocol are dropdowns, not free text" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
-  // 打开编辑器时光标在 uri 上；Tab 到 method 之前先把它挪到 Method
   editor.active = EditField::Method
   assert_eq(editor.verb, "POST")
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.verb, "PUT")
   ignore(handle_text_mode(key(@input.KeyCode::Left), state))
   assert_eq(editor.verb, "POST")
-  // 空格也是「换下一个」
   ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
   assert_eq(editor.verb, "PUT")
-  // 敲字母不写进 method（不是文本字段）
   ignore(handle_text_mode(key(@input.KeyCode::Char('x')), state))
   assert_eq(editor.verb, "PUT")
-  // 协议字段：候选是 https / http / (as-is)
   editor.active = EditField::Scheme
   assert_eq(editor.scheme, "")
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
@@ -338,7 +367,7 @@ async test "method and protocol are dropdowns, not free text" {
 }
 
 ///|
-/// 协议 + uri 拼回完整 url：选中的协议盖掉 uri 里手写的前缀，`(as-is)` 不改原文。
+/// 协议 + uri 拼回完整 url。
 async test "protocol dropdown composes the url" {
   assert_eq(compose_url("https", "example.com/x"), "https://example.com/x")
   assert_eq(compose_url("http", "example.com/x"), "http://example.com/x")
@@ -358,26 +387,22 @@ async test "protocol dropdown composes the url" {
 async test "changing the protocol dropdown changes the saved url" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
-  // 原请求的 url 是 `{{baseUrl}}/auth/login`（没写协议，协议下拉是 (as-is)）
   assert_eq(editor.scheme, "")
   editor.active = EditField::Scheme
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.scheme, "https")
   assert_eq(editor.url_text(), "https://{{baseUrl}}/auth/login")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  // 存成内存草稿：url 保留未插值原文，之后照常插值
   guard state.draft is Some(draft) else { fail("expected a memory draft") }
   assert_eq(draft.url, "https://{{baseUrl}}/auth/login")
   assert_eq(draft.http_method, "POST")
 }
 
 ///|
-/// 就地编辑在 80×24 下画得下六个字段；字段内容多到超出右栏时，光标所在行
-/// 会被滚进视口（不然「在改哪儿」看不见）。
-async test "in-place editor fits in 80x24 and scrolls the caret into view" {
+/// 就地编辑在 80×24 下画得下；`── response ───` 分隔行仍在固定行。
+async test "in-place editor keeps the fixed response divider" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
-  // 把 body 撑成 30 行：远超右栏高度，光标挪到 body 末尾时那一行必须看得见
   editor.body.move_end()
   for i = 0; i < 30; i = i + 1 {
     editor.body.insert('\n')
@@ -393,10 +418,15 @@ async test "in-place editor fits in 80x24 and scrolls the caret into view" {
     details: state.details,
     response: state.response,
     focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
     response_view: state.response_view,
+    request_tab: state.request_tab,
     folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -407,8 +437,6 @@ async test "in-place editor fits in 80x24 and scrolls the caret into view" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("edit request"))
-  assert_true(text.contains("esc save & exit"))
-  // 光标在 body 最后一行：那一行滚进了视口
-  assert_true(text.contains("line 29"))
+  assert_true(text.contains("esc save"))
+  assert_true(screen.row_string(7).contains("── response ──"))
 }

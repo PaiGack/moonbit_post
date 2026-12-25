@@ -321,9 +321,9 @@ async test "pty: esc sequences and mouse events drive the list" {
 /// Windows 的 ConPTY 是整屏重渲染，只回吐它认为画面变了的文本，纯样式几字节
 /// 根本不发，Unix 与 Windows 上同一份断言只能立在一处。
 ///
-/// 行号来自 40x120 下的固定布局：详情内容区从终端第 3 行起，
-/// 请求区 5 行 + `--- response ---` + 视图提示 + 状态行 + 空行后，
-/// 第 11 行是 JSON 根 `{`，第 12 行是它的第一个子行。
+/// 行号来自 40x120 下的固定布局：左栏 22 列，请求区固定 13 行，
+/// `── response ───` 在终端第 13 行，状态行第 14 行，标签行第 15 行，
+/// 横线第 16 行，JSON 根 `{` 在第 17 行，`"alpha": {` 在第 18 行。
 async test "pty: mouse clicks move the detail cursor and fold JSON" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
@@ -353,12 +353,12 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
         if !drawn.contains("\"alpha\"") {
           fail("JSON response was not drawn: \{drawn}")
         }
-        // 左键点详情第 13 行（`"alpha": {` 那行）→ 详情光标落过去。
+        // 左键点响应第 17 行（`"alpha": {` 那行）→ 响应光标落过去。
         // 不用 SGR 字节（`\e[1m> `）认光标：Windows 的 ConPTY 是整屏重渲染，
         // 只回吐它认为画面变了的文本，样式那几字节根本不出现。改用语义副作用：
         // 光标真落到 `"alpha"` 这行后，按 `Space` 折叠的就是它（`{ ... }`）。
         let _ = pty_drain(pty)
-        pty_write(pty, "\u{1b}[<0;63;13M")
+        pty_write(pty, "\u{1b}[<0;63;17M")
         let _ = pty_drain(pty)
         pty_write(pty, " ")
         let clicked = pty_read_until(pty, "...")
@@ -372,14 +372,14 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
           fail("space did not unfold the JSON node: \{reopened}")
         }
 
-        // 右键点第 12 行的 JSON 根节点 → 折叠成 `+ { ... }`
-        pty_write(pty, "\u{1b}[<2;63;12M")
+        // 右键点第 16 行的 JSON 根节点 → 折叠成 `+ { ... }`
+        pty_write(pty, "\u{1b}[<2;63;16M")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("+") || !folded.contains("...") {
           fail("right click did not fold the JSON node: \{folded}")
         }
         // 再右键一次 → 展开回来
-        pty_write(pty, "\u{1b}[<2;63;12M")
+        pty_write(pty, "\u{1b}[<2;63;16M")
         let unfolded = pty_read_until(pty, "\"beta\"")
         if !unfolded.contains("\"beta\"") {
           fail("right click again did not unfold the JSON node: \{unfolded}")
@@ -438,8 +438,8 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         })
         // `?` 帮助浮层
         pty_write(pty, "?")
-        let help = pty_read_until(pty, "ctrl+space")
-        if !help.contains("ctrl+space") {
+        let help = pty_read_until(pty, "close")
+        if !help.contains("close") {
           fail("help overlay was not drawn: \{help}")
         }
         pty_write(pty, "?")
@@ -460,14 +460,13 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
           fail("r did not switch the response view: \{switched}")
         }
         // `i` 进编辑模式（右栏就地变表单），把 url 改成 /edited 再 `Esc` 保存退出
-        // 增量重绘只吐变了的格子，而框标题 `edit request` 与旧的 `request` 有重叠
-        // 格子，整句会被拆开：用只有编辑表单里才有的 `protocol` 当标记。
+        // 命令带里只有编辑态才显示 `[edit]`，用它当标记。
         pty_write(pty, "i")
-        let editor = pty_read_until(pty, "protocol")
-        if !editor.contains("protocol") {
+        let editor = pty_read_until(pty, "[edit]")
+        if !editor.contains("[edit]") {
           fail("i did not open the editor: \{editor}")
         }
-        // 光标默认在 url 字段末尾：退格删掉 `/health` 再敲 `/edited`
+        // 光标默认在 uri 字段末尾：退格删掉 `/health` 再敲 `/edited`
         for i = 0; i < 7; i = i + 1 {
           pty_write(pty, "\u{7f}")
         }
@@ -552,16 +551,14 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
           fail("JSON response was not drawn: \{drawn}")
         }
         let _ = pty_drain(pty)
-        // `2` 焦点切到详情：树上光标不动，详情光标从第 1 行起
-        pty_write(pty, "2")
-        // 连按 10 下 `↓` 落到 `"alpha": {` 那行（详情光标），Space 折叠它
-        for i = 0; i < 10; i = i + 1 {
-          pty_write(pty, "\u{1b}[B")
-        }
+        // `3` 焦点切到响应区：树上光标不动，响应光标从第 1 行起
+        pty_write(pty, "3")
+        // 响应光标从第 1 行（JSON 根 `- {`）起，按 1 下 `↓` 落到 `"alpha": {` 那行，Space 折叠它
+        pty_write(pty, "\u{1b}[B")
         pty_write(pty, " ")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("...") {
-          fail("2 did not focus the detail pane: \{folded}")
+          fail("3 did not focus the response pane: \{folded}")
         }
         let _ = pty_drain(pty)
         // `1` 回请求树：`k` 移的是树上光标 → 从 health 抬到 login（POST）
@@ -570,9 +567,9 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
         let _ = pty_drain(pty)
         pty_write(pty, "\r")
         let mut posted = false
-        for i = 0; i < 100; i = i + 1 {
+        for i = 0; i < 200; i = i + 1 {
           ignore(i)
-          if sent.length() >= 2 && sent[1].contains("POST /auth/login") {
+          if sent.length() >= 3 && sent[2].contains("POST /auth/login") {
             posted = true
             break
           }

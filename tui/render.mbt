@@ -6,35 +6,45 @@
 ///|
 /// L2 画一帧。
 ///
-/// 几何全部来自 `Layout`（分栏 + 边框 + 内容区），一块面板交给 `components.mbt`
-/// 里的一个组件画；这一层只负责「按什么顺序画、画什么内容」。
+/// 几何全部来自 `Layout`，一块面板交给 `components.mbt` 里的一个组件画；
+/// 这一层只负责「按什么顺序画、画什么内容」。
 ///
-/// 「画什么」和「数据从哪来」仍然分开：视图状态（光标、折叠）来自 `ListView`，
-/// 右侧面板的内容来自 `DetailSource`（选中项 + 插值后的请求 + 响应状态）。
-/// 渲染函数只读这两份，不改动它们。
+/// 视觉骨架（方案 §3.1）：行 0 命令带（请求名/完整 URL + `[edit]` + `[SEND]`）、
+/// 行 1..22 左栏 `workspace` 直角框（22 列）+ 右侧横线分节的 request / response
+/// （57 列，`── response ───` 固定分隔行）、行 23 状态行。
 #derive(Debug)
 pub(all) struct Frame {
   layout : Layout
   view : ListView
-  /// collection 的名字（标题行用）
+  /// collection 的名字（兼容旧调用点）
   title : String
   /// 详情面板数据源；空表示没有选中项
   details : DetailSource?
-  /// 上一次响应的状态
+  /// 上一次响应的状态（由 `responses` 按路径同步）
   response : ResponseState
   /// 当前聚焦的面板
   mut focus : Focus
-  /// 详情面板的滚动位置
+  /// 请求区（右栏上段）的滚动位置
+  request_scroll : Viewport
+  /// 响应区（右栏下段）的滚动位置
+  response_scroll : Viewport
+  /// 兼容旧称：指向 `request_scroll`
   detail_scroll : Viewport
   /// 帮助浮层是否展开（`layout.help_visible` 已经收了「放不下」的情况）
   help_visible : Bool
-  /// P3：响应视图（body / headers / raw）
+  /// 响应视图（body / headers / raw）
   response_view : ResponseView
-  /// P3：折叠的 JSON 节点路径
+  /// 请求内容标签（body / headers，浏览态与编辑态共用）
+  request_tab : RequestTab
+  /// 折叠的 JSON 节点路径
   folds : Map[String, Unit]
-  /// P3：详情面板光标所在行
+  /// 请求区光标所在行
+  request_cursor : Int32
+  /// 响应区光标所在行
+  response_cursor : Int32
+  /// P3：详情面板光标所在行（兼容旧称）
   detail_cursor : Int32
-  /// P3：编辑器（非空时画模态浮层）
+  /// P3：编辑器（非空时画就地表单）
   editor : EditorState?
   /// P3：过滤输入态
   filter_input : Bool
@@ -52,22 +62,15 @@ pub(all) struct Frame {
 
 ///|
 /// 画一整帧。
-///
-/// 顺序：标题行 → 两个主面板的框 → 主体内容 → 状态行 → 帮助浮层（最后画，
-/// 压在别的面板之上）。
 pub fn draw(screen : Screen, frame : Frame) -> Unit {
   let layout = frame.layout
   draw_header(screen, layout, frame)
   for pane in layout.panes {
-    // 编辑态（#53）：右栏就地变表单，框标题跟着换成 `edit request`
-    let pane = match (frame.editor, pane.id) {
-      (Some(_), PaneId::Detail) => { ..pane, title: "edit request", }
-      _ => pane
-    }
     paint_pane(screen, pane, is_focused_pane(frame, pane.id))
   }
   draw_list_pane(screen, layout, frame)
-  draw_detail_pane(screen, layout, frame)
+  draw_request_pane(screen, layout, frame)
+  draw_response_pane(screen, layout, frame)
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
@@ -87,50 +90,123 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
 }
 
 ///|
-/// 该面板是不是当前焦点所在。编辑态（`i`）下键盘归编表单，所以右栏算聚焦
-/// —— 标题前那个 `>` 标记指的正是「现在谁在听键盘」。
+/// 绘制分节横线：左栏右竖线 `│` 接 `├` 或 `└`，右栏横线铺到屏幕右缘。
+fn draw_section_rule(
+  screen : Screen,
+  row : Int32,
+  left_end : Int32,
+  cols : Int32,
+  top~ : Bool,
+) -> Unit {
+  if left_end >= 0 && left_end < cols {
+    screen.set(left_end, row, if top { "├" } else { "└" })
+  }
+  for col = left_end + 1; col < cols; col = col + 1 {
+    screen.set(col, row, "─")
+  }
+}
+
+///|
+/// 该面板是不是当前焦点所在。编辑态（`i`）下键盘归请求表单，所以请求区算聚焦。
 fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
   match frame.editor {
-    Some(_) => id == PaneId::Detail
+    Some(_) => id == PaneId::Request
     None => id == focus_pane_id(frame.focus)
   }
 }
 
 ///|
-/// 标题行：左对齐工具名与数据源名，右对齐当前响应状态。
-fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+/// 命令带（行 0）：左为 `[请求名称，无名称时显示完整 URL]`，
+/// 右为始终显示且可点击的 `[SEND]`，编辑态额外显示小写 `[edit]`。
+/// 空间不足时按「按钮区 > 请求名称/URL」裁切，名称/URL 超长保留尾部。
+pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.header_row)
-  let mark = status_mark(frame)
-  let mark_width = display_width(mark)
-  if mark_width >= layout.cols {
-    screen.write_text(
+  let cols = layout.cols
+  let buttons = match frame.editor {
+    Some(_) => "[edit] [SEND]"
+    None => "[SEND]"
+  }
+  let button_width = display_width(buttons)
+  if button_width >= cols {
+    screen.write_styled(
       0,
       layout.header_row,
-      truncate_to_width(mark, layout.cols),
+      truncate_to_width(buttons, cols),
+      style_active,
     )
     return
   }
-  let title_width = layout.cols - mark_width - 1
-  let title = "mpost  \{frame.title}"
-  screen.write_text(0, layout.header_row, pad_to_width(title, title_width))
-  screen.write_text(layout.cols - mark_width, layout.header_row, mark)
-}
-
-///|
-/// 标题行右侧那句话。
-fn status_mark(frame : Frame) -> String {
-  match frame.response {
-    Idle => "idle"
-    Sending => "sending..."
-    Received(outcome) =>
-      "\{outcome.status}  \{outcome.elapsed_ms}ms  \{human_size(outcome.size())}"
-    Failed(_) => "failed"
+  let button_start = cols - button_width
+  let name : String = match frame.details {
+    Some(details) =>
+      if details.name.trim() != "" {
+        details.name.trim().to_owned()
+      } else {
+        match details.request {
+          Some(request) => request.url
+          None => "(no selection)"
+        }
+      }
+    None => "(no selection)"
+  }
+  let desc : String = match frame.details {
+    Some(details) =>
+      match details.request {
+        Some(request) =>
+          match request.description {
+            Some(text) => text
+            None => ""
+          }
+        None => ""
+      }
+    None => ""
+  }
+  let left : String = if desc != "" {
+    "mpost · \{name} \{desc}"
+  } else {
+    "mpost · \{name}"
+  }
+  let left : String = if frame.title != "" && !left.contains(frame.title) {
+    "\{left} \{frame.title}"
+  } else {
+    left
+  }
+  let budget = max(button_start - 2, 0)
+  screen.write_styled(
+    0,
+    layout.header_row,
+    truncate_keep_tail(left, min(budget, cols)),
+    style_title,
+  )
+  // `[edit]` 用 modified 黄加粗，`[SEND]` 非编辑态高亮加粗
+  match frame.editor {
+    Some(_) => {
+      screen.write_styled(
+        button_start,
+        layout.header_row,
+        "[edit]",
+        style_modified,
+      )
+      screen.write_styled(
+        button_start + 7,
+        layout.header_row,
+        "[SEND]",
+        style_active,
+      )
+    }
+    None =>
+      screen.write_styled(
+        button_start,
+        layout.header_row,
+        "[SEND]",
+        style_active,
+      )
   }
 }
 
 ///|
-/// 左栏：请求树。光标行左侧 `>`，文件夹前带 `-`/`+`（展开/收起），
-/// 请求行右侧对齐 HTTP 方法。
+/// 左栏：请求树。光标行左侧 `>`（焦点在树）/ `:`（焦点不在树），
+/// 文件夹前带 `-`/`+`（展开/收起），请求行右侧定宽 4 列右对齐方法徽标。
 fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = match layout.pane(PaneId::List) {
     Some(pane) => pane
@@ -141,9 +217,49 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let width = pane.inner_width()
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
-  let focused = frame.focus == Focus::List
-  for row = 0; row < height; row = row + 1 {
-    let index = view.offset + row
+  let focused = frame.focus.canonical() == Focus::List
+  if view.has_query() {
+    let filter_line = "/ filter: \{view.query}   \{view.visible.length()} matches"
+    screen.write_styled(
+      origin_col,
+      origin_row,
+      truncate_to_width(filter_line, width),
+      style_active,
+    )
+    if frame.filter_input {
+      screen.set(
+        min(
+          origin_col + display_width("/ filter: ") + display_width(view.query),
+          origin_col + width - 1,
+        ),
+        origin_row,
+        "_",
+      )
+    }
+  }
+  // 过滤态顶部预留 1 行过滤条（仅当 query 非空时出现）（仅当 query 非空时出现）
+  if view.has_query() {
+    let filter_line = "/ filter: \{view.query}   \{view.visible.length()} matches"
+    screen.write_styled(
+      origin_col,
+      origin_row,
+      truncate_to_width(filter_line, width),
+      style_active,
+    )
+    if frame.filter_input {
+      // 光标位置：过滤串末尾
+      screen.set(
+        min(
+          origin_col + display_width("/ filter: ") + display_width(view.query),
+          origin_col + width - 1,
+        ),
+        origin_row,
+        "_",
+      )
+    }
+  }
+  for row = (if view.has_query() { 1 } else { 0 }); row < height; row = row + 1 {
+    let index = view.offset + (if view.has_query() { row - 1 } else { row })
     if index < 0 || index >= view.visible.length() {
       continue
     }
@@ -159,25 +275,20 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   if view.visible.length() == 0 {
     screen.write_text(
       origin_col,
-      origin_row,
-      truncate_to_width("(empty workspace: a new request / o import)", width),
+      origin_row + (if view.has_query() { 1 } else { 0 }),
+      truncate_to_width("(empty workspace: a new request · o import)", width),
     )
-    if height > 1 {
-      screen.write_text(
-        origin_col,
-        origin_row + 1,
-        truncate_to_width("", width),
-      )
-    }
   }
-  paint_overflow_hint(screen, pane, view.offset + height, view.visible.length())
+  paint_overflow_hint(
+    screen,
+    pane,
+    view.offset + height - (if view.has_query() { 1 } else { 0 }),
+    view.visible.length(),
+  )
 }
 
 ///|
-/// 行上色：文件夹用标题色（加粗），请求行默认。
-///
-/// 光标行不换色：光标位置已经由 `>` / `:` 标出来，再叠一层颜色只会让
-/// 「光标在哪」和「这行是什么」互相盖住。
+/// 行上色：文件夹用标题色（加粗），请求行默认。光标行不换色。
 fn row_style(item : Row, selected : Bool) -> Style {
   if selected {
     return style_default
@@ -190,7 +301,7 @@ fn row_style(item : Row, selected : Bool) -> Style {
 }
 
 ///|
-/// 单行文本：`> ` + 缩进 + 折叠标记 + 名称 …… 右对齐方法。
+/// 单行文本：`<cursor> <缩进><折叠标记><名称> <定宽 4 列方法徽标>`。
 fn format_row(
   item : Row,
   view : ListView,
@@ -198,14 +309,7 @@ fn format_row(
   selected : Bool,
   focused : Bool,
 ) -> String {
-  let cursor = if !selected {
-    " "
-  } else if focused {
-    ">"
-  } else {
-    // 焦点不在树上：光标行仍在，但不再宣称「按下去就动它」
-    ":"
-  }
+  let cursor = if !selected { " " } else if focused { ">" } else { ":" }
   let indent = spaces(max((item.depth - 1) * 2, 0))
   let marker = if item.is_folder {
     if view.collapsed.contains(item.path) {
@@ -218,72 +322,178 @@ fn format_row(
   }
   let lead = "\{cursor} \{indent}\{marker}"
   let lead_width = display_width(lead)
-  let tail = if item.is_folder { "" } else { item.http_method }
+  let tail = if item.is_folder { "" } else { pad_to_width(item.http_method, 4) }
   let tail_width = display_width(tail)
   let name_budget = max(width - lead_width - tail_width - 1, 1)
   let name = pad_to_width(
-    truncate_to_width(item.name, name_budget),
+    truncate_keep_tail(item.name, name_budget),
     name_budget,
   )
   pad_to_width("\{lead}\{name} \{tail}", width)
 }
 
 ///|
-/// 右栏：选中项 + 插值后的请求 + 响应，按 `frame.detail_scroll` 滚动。
-///
-/// 行由 `detail_view.mbt` 现算（带样式片段 + 折叠路径），这里只负责把片段
-/// 落到画布上；焦点在详情面板时，光标行左侧多一个 `>`。
-fn draw_detail_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane = match layout.pane(PaneId::Detail) {
+/// 右栏上段 `request`：请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 +
+/// 当前标签内容；编辑态下就地切成结构化表单（响应区仍在下段正常显示）。
+fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  let pane = match layout.pane(PaneId::Request) {
     Some(pane) => pane
     None => return
   }
-  // 编辑态（`i`）：右栏就地变成请求表单（框与标题在 `draw` 里已经按编辑态画过）
+  let height = pane.inner_height()
+  let width = pane.inner_width()
+  let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
+  let focused = frame.focus.canonical() == Focus::Request
   match frame.editor {
     Some(editor) => {
-      clear_pane(screen, pane)
-      draw_editor_pane(screen, pane, frame, editor)
+      draw_request_section(
+        screen,
+        origin_col,
+        origin_row,
+        width,
+        height,
+        editor_lines(editor),
+        focused,
+        frame.request_cursor,
+      )
       return
     }
     None => ()
   }
-  clear_pane(screen, pane)
   let lines = match frame.details {
     Some(details) =>
-      detail_lines_for(details, frame.response, {
-        view: frame.response_view,
-        folds: frame.folds,
-      })
+      request_lines_for(details, tab=frame.request_tab, max_rows=height)
     None => [DetailLine::plain("(no selection)", style_default)]
   }
-  frame.detail_scroll.set_content(lines.length())
+  draw_request_section(
+    screen,
+    origin_col,
+    origin_row,
+    width,
+    height,
+    lines,
+    focused,
+    frame.request_cursor,
+  )
+  if layout.single_column {
+    // 单栏时请求区占满主体，底边画 `└────` 收口
+    draw_section_rule(
+      screen,
+      pane.rect.bottom,
+      layout.left_end,
+      layout.cols,
+      top=false,
+    )
+  }
+}
+
+///|
+/// 把一组请求行画到指定区域（浏览态与编辑态共用）。
+fn draw_request_section(
+  screen : Screen,
+  origin_col : Int32,
+  origin_row : Int32,
+  width : Int32,
+  height : Int32,
+  lines : Array[DetailLine],
+  focused : Bool,
+  cursor : Int32,
+) -> Unit {
+  for row = 0; row < height; row = row + 1 {
+    if origin_row + row >= screen.rows {
+      break
+    }
+    if row < lines.length() {
+      let line = lines[row]
+      let selected = focused && row == cursor && row >= 3
+      if selected {
+        let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
+        write_spans(screen, origin_col, origin_row + row, width, marker)
+      } else {
+        write_spans(screen, origin_col, origin_row + row, width, line.spans)
+      }
+    }
+  }
+
+  // 横线延伸到屏幕右缘，视觉上把标签与内容隔开（不动帧首的 `├` 与 `┬` 衔接）
+  if height > 2 {
+    let left_end = screen.cols - width - 1
+    for col = left_end + 1; col < screen.cols; col = col + 1 {
+      screen.set(col, origin_row + 2, "─")
+    }
+  }
+}
+
+///|
+/// 右栏下段 `response`：第 0 行 `── response ───` 固定分隔线，第 1 行状态行，
+/// 第 2 行标签行，第 3 行横线，其后是响应内容（独立视口与光标）。
+fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  let pane = match layout.pane(PaneId::Response) {
+    Some(pane) => pane
+    None => return
+  }
   let height = pane.inner_height()
   let width = pane.inner_width()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
-  let focused = frame.focus == Focus::Detail
+  let focused = frame.focus.canonical() == Focus::Response
+  let lines = response_lines_for(frame.details, frame.response, {
+    view: frame.response_view,
+    folds: frame.folds,
+  })
+  frame.response_scroll.set_content(max(lines.length() - 4, 0))
+  frame.response_scroll.window = max(
+    if layout.single_column {
+      height
+    } else {
+      pane.rect.height() - 4
+    },
+    1,
+  )
+  frame.response_scroll.clamp()
   for row = 0; row < height; row = row + 1 {
-    match frame.detail_scroll.line_at(row) {
-      Some(index) => {
-        let line = lines[index]
-        let selected = focused && index == frame.detail_cursor
-        if selected {
-          let marker : Array[Span] = [
-            Span::new("> ", style_title),
-            ..line.spans,
-          ]
-          write_spans(screen, origin_col, origin_row + row, width, marker)
-        } else {
-          write_spans(screen, origin_col, origin_row + row, width, line.spans)
-        }
+    if origin_row + row >= screen.rows {
+      break
+    }
+    if row < lines.length() {
+      let line = lines[row]
+      let selected = focused && row - 4 == frame.response_cursor && row >= 4
+      if selected {
+        let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
+        write_spans(screen, origin_col, origin_row + row, width, marker)
+      } else {
+        write_spans(screen, origin_col, origin_row + row, width, line.spans)
       }
-      None => ()
+    }
+  }
+  if !layout.single_column {
+    // 底边 `└────┴` 收口
+    draw_section_rule(
+      screen,
+      pane.rect.bottom,
+      layout.left_end,
+      layout.cols,
+      top=false,
+    )
+  } else {
+    draw_section_rule(
+      screen,
+      pane.rect.bottom,
+      layout.left_end,
+      layout.cols,
+      top=false,
+    )
+  }
+  if height > 3 {
+    let left_end = screen.cols - width - 1
+    for col = left_end + 1; col < screen.cols; col = col + 1 {
+      screen.set(col, origin_row + 3, "─")
     }
   }
   paint_overflow_hint(
     screen,
     pane,
-    frame.detail_scroll.offset + height,
-    lines.length(),
+    frame.response_scroll.offset + height - 4,
+    max(lines.length() - 4, 0),
   )
 }
 
@@ -307,60 +517,148 @@ pub fn response_style(response : ResponseState) -> Style {
 }
 
 ///|
-/// 状态行：按键提示 + 光标位置。
+/// 状态行（行 23）：5~6 组焦点相关提示 + 消息前缀 + 右侧位置计数。
+/// 80 列内完整可读，消息出现时不抹掉全部键位。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.status_row)
-  let hint = if frame.editor is Some(_) {
-    "edit  tab/↑↓ field  ←→ change  esc save & exit  ctrl+enter send"
-  } else if frame.confirm_delete is Some(_) {
-    "delete request?  y confirm  any other key cancel"
-  } else if frame.filter_input {
-    "filter: /" + frame.view.query + "_   enter keep  esc clear"
-  } else if frame.view.has_query() {
-    "filter: /" + frame.view.query + "   / edit  esc quit"
+  let hints = status_hints(frame)
+  let position = status_position(frame)
+  let right = if frame.focus.canonical() == Focus::List {
+    position + "  " + status_method_badge(frame)
+  } else if frame.focus.canonical() == Focus::Response {
+    position + "  " + status_code_badge(frame)
   } else {
-    match frame.focus {
-      Focus::List =>
-        "↑↓ move  enter send  i edit  a new  d delete  o import  v env  2 detail  / filter  ? keys  q quit"
-      Focus::Detail =>
-        "↑↓ scroll  ←→ fold  r view  1 list  ? keys  q quit"
-    }
+    position + "  " + status_method_badge(frame)
   }
-  let position = if frame.view.visible.length() == 0 {
-    "0/0"
-  } else {
-    "\{frame.view.cursor + 1}/\{frame.view.visible.length()}"
+  let right_width = display_width(right)
+  let left_budget = max(layout.cols - right_width - 2, 1)
+  // 先画右侧固定信息
+  if right_width < layout.cols {
+    screen.write_styled(
+      layout.cols - right_width,
+      layout.status_row,
+      right,
+      style_dim,
+    )
   }
-  let position_width = display_width(position)
-  let position_start = layout.cols - position_width
-  if position_width < layout.cols {
-    screen.write_text(position_start, layout.status_row, position)
-  }
-  // 有临时消息（保存成功 / 失败 / 导入中）就替掉按键提示：状态行只有一行，
-  // 消息比键位表更值得让人看见；消息随下一次动作被新的覆盖。
+  // 临时消息占前缀、替换 1~2 组低优先提示，不整行抹掉键位
   match frame.status {
-    Some(message) =>
-      screen.write_styled(
-        0,
-        layout.status_row,
-        truncate_to_width(message, max(position_start - 1, 1)),
-        if frame.status_error {
-          style_removed
-        } else {
-          style_added
-        },
-      )
+    Some(message) => {
+      let style = if frame.status_error { style_removed } else { style_added }
+      let msg = truncate_to_width("✓ " + message, left_budget)
+      screen.write_styled(0, layout.status_row, msg, style)
+      let used = display_width(msg) + 2
+      if used < left_budget {
+        screen.write_text(
+          used,
+          layout.status_row,
+          truncate_to_width(hints, left_budget - used),
+        )
+      }
+    }
     None =>
       screen.write_text(
         0,
         layout.status_row,
-        truncate_to_width(hint, max(position_start - 1, 1)),
+        truncate_to_width(hints, left_budget),
       )
   }
 }
 
 ///|
-/// 帮助浮层：一段固定说明，按面板高度截断。
+/// 状态行左侧的按键提示（按模式与焦点切换，80 列内 ≤ 60 列）。
+fn status_hints(frame : Frame) -> String {
+  if frame.editor is Some(_) {
+    "tab move  esc save  ctrl+enter send  ctrl+h/ctrl+b tab"
+  } else if frame.confirm_delete is Some(_) {
+    "y delete  enter/esc cancel"
+  } else if frame.filter_input {
+    "type filter  enter keep  esc clear"
+  } else if frame.view.has_query() {
+    "/ filter: \{frame.view.query}  esc clear  ? keys"
+  } else if layout_is_single(frame.layout) {
+    "1 tree  2 req  3 resp  ↵/space send  / find  ? keys"
+  } else {
+    match frame.focus.canonical() {
+      Focus::List => "↵/space send  / find  i edit  a new  ? keys"
+      Focus::Request => "↑↓ move  i edit  ↵/space send  1 tree  3 resp"
+      Focus::Response =>
+        "↑↓ move  ←→ fold  r view  ↵/space send  1 tree"
+      Focus::Detail => "↵/space send  / find  i edit  a new  ? keys"
+    }
+  }
+}
+
+///|
+fn layout_is_single(layout : Layout) -> Bool {
+  layout.single_column
+}
+
+///|
+fn status_position(frame : Frame) -> String {
+  let length = match frame.focus.canonical() {
+    Focus::List => frame.view.visible.length()
+    Focus::Request | Focus::Detail => frame.request_cursor + 1
+    Focus::Response => frame.response_cursor + 1
+  }
+  let total = match frame.focus.canonical() {
+    Focus::List => frame.view.visible.length()
+    Focus::Request | Focus::Detail => frame.pane_content_len(PaneId::Request)
+    Focus::Response => frame.pane_content_len(PaneId::Response)
+  }
+  "[\{length}/\{total}]"
+}
+
+///|
+fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
+  match pane {
+    PaneId::Request =>
+      match self.editor {
+        Some(editor) => editor_lines(editor).length()
+        None =>
+          match self.details {
+            Some(details) =>
+              request_lines_for(
+                details,
+                tab=self.request_tab,
+                max_rows=self.layout.request_rows,
+              ).length()
+            None => 1
+          }
+      }
+    PaneId::Response =>
+      response_lines_for(self.details, self.response, {
+        view: self.response_view,
+        folds: self.folds,
+      }).length()
+    _ => 1
+  }
+}
+
+///|
+fn status_method_badge(frame : Frame) -> String {
+  match frame.details {
+    Some(details) =>
+      match details.request {
+        Some(request) => "[\{request.http_method.to_upper()}]"
+        None => ""
+      }
+    None => ""
+  }
+}
+
+///|
+fn status_code_badge(frame : Frame) -> String {
+  match frame.response {
+    Received(outcome) => "[\{outcome.status}]"
+    Failed(_) => "[!]"
+    Idle | Sending => ""
+  }
+}
+
+///|
+/// 帮助浮层：分组两列（请求树 / 请求区 / 响应区 / 工作区 / 全局 / 鼠标），
+/// 顶部一行「Esc 关闭（不退出）」。
 fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = match layout.pane(PaneId::Help) {
     Some(pane) => pane
@@ -368,13 +666,13 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   clear_pane(screen, pane)
   let lines = [
-    "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     2 detail  ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
-    "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "detail   1 list  (r = next view)",
-    "request  i edit (in place)  esc save-exit  enter send", "edit     tab next  ←→ pick method/protocol  ctrl+s save  ctrl+enter send",
-    "work     a new  d delete  o import  v env (vars)", "global   1 list  2 detail  tab/shift+tab rotate  / filter  ? help  q quit",
-    "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
+    "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
+    "request  2 focus  i edit  ↵/space send  ←→ nudge", "response 3 focus  ↑↓ move  ←→/space fold json  r view",
+    "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
+    "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
+  let width = pane.inner_width()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   for index, line in lines {
     if index >= height {
@@ -383,7 +681,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     screen.write_text(
       origin_col,
       origin_row + index,
-      truncate_to_width(line, pane.inner_width()),
+      truncate_to_width(line, width),
     )
   }
   let _ = frame
@@ -448,50 +746,6 @@ pub fn truncate_keep_tail(text : String, width : Int32) -> String {
 
 ///|
 pub extend Frame with @debug.Debug::{to_repr}
-
-///|
-/// 编辑态右栏：把 `editor_lines` 的行落到画布上，光标所在行滚进视口。
-fn draw_editor_pane(
-  screen : Screen,
-  pane : Pane,
-  frame : Frame,
-  editor : EditorState,
-) -> Unit {
-  let lines = editor_lines(editor)
-  frame.detail_scroll.set_content(lines.length())
-  let height = pane.inner_height()
-  let width = pane.inner_width()
-  let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
-  // 光标行必须看得见：装不下就把上面的行滚掉
-  let caret = editor_caret_line(editor)
-  if caret < frame.detail_scroll.offset {
-    frame.detail_scroll.offset = caret
-  }
-  let bottom = frame.detail_scroll.offset + height - 1
-  if caret > bottom {
-    frame.detail_scroll.offset = caret - height + 1
-  }
-  frame.detail_scroll.clamp()
-  for row = 0; row < height; row = row + 1 {
-    match frame.detail_scroll.line_at(row) {
-      Some(index) =>
-        write_spans(
-          screen,
-          origin_col,
-          origin_row + row,
-          width,
-          lines[index].spans,
-        )
-      None => ()
-    }
-  }
-  paint_overflow_hint(
-    screen,
-    pane,
-    frame.detail_scroll.offset + height,
-    lines.length(),
-  )
-}
 
 ///|
 /// 光标落在第几行、该行第几个字符（body 多行字段用；光标按整段字符下标算）。

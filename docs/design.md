@@ -258,62 +258,32 @@ Postman 的坑都在这里：
 
 ### 4.4 TUI 布局
 
+80×24 主目标画面（设计方案见 [tui-redesign.md](tui-redesign.md)）：
+
 ```
-+--workspace-------------------+--request-----------------------------+
-| v auth                      | [POST] https://api.example.com/login  |
-|   > login                   | - headers (2)                         |
-|   v users                   | Content-Type    application/json      |
-|     > list                  | Authorization   Bearer ***            |
-|                             |                                       |
-|                             | - body                                |
-|                             | { "user": "a", "pass": "***" }        |
-|                             |                                       |
-|                             | - response   [view: body] (r switch)  |
-|                             | 200 OK  142ms  1.2 KB                 |
-+-----------------------------+   "token": "..."                      |
-| ? help                      | }                                     |
-| / filter                    |                                       |
-+--status------------------------------------+  [1/12] [GET]  idle    |
-+--------------------------------------------------------------------+
+行 0   mpost · login                                                             [SEND]
+行 1   ┌─ >workspace───────┬ ── [POST] http://127.0.0.1:8080/auth/login ──
+行 2   │  - auth            │ [- body]  [+ headers (1)]
+行 3   │>     login     POST│ ─────────────────────────────────────────────────────────
+行 4   │  - users           │ { "user": "a" }
+...
+行 7   │                    │ ── response ──
+行 8   │                    │ ● 200 OK        12ms      5 B
+行 9   │                    │ [- body]  [+ headers (1)]  [+ raw]
+行 10  │                    │ ─────────────────────────────────────────────────────────
+行 11  │                    │ - "token": "abc"
+...
+行 22  └────────────────────└──────────────────────────────────────────────────────────
+行 23  ↵/space send  / find  i edit  a new  ? keys                        [3/3]  [POST]
 ```
 
-面板与 `moonbit_dive/tui` 的 `Layout` / `Pane` / `Focus` 完全同构，只是 PaneId 换成
-`Collection / Request / Response / Status / Help / Popup`。**窄屏退化成单栏**（沿用它的
-`left_width() / right_width()` 规则）。
+- 左栏 `workspace` 22 列（外层，内容 20 列，占 27%），画直角框 `┌ ┬ │ └ ┴ ─`；右侧主体 57 列（71%），用横线分节替代双层方框
+- `PaneId` / `Focus` 均有 `List / Request / Response` 三格（`Detail` 保留为 `Request` 兼容别名）；右栏在 `Layout` 里按固定行数切分（80×24 下请求 6 行、响应 16 行，浏览态与编辑态一致），`── response ───` 锚点绝对不漂移
+- 请求与响应共用 `[- 当前显示] [+ 未显示]` 单选标签语法；请求编辑态 `method / protocol / uri` 同行，`headers` 为结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），`Esc` 保存退出、`Ctrl+Enter` 保存并发送
+- 命令带行 0 左为请求名（无名称显示完整 URL），右为始终可见可点击的 `[SEND]`，编辑态额外显示 `[edit]`；状态行 80 列内完整可读，临时消息占前缀而不抹掉键位提示
+- 窄屏（< 57 列）退化成单栏：左栏占满，`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图；删除确认改小居中框且默认高亮 `cancel`
 
-右侧 `request` 面板是一行一条请求的接口视角：
-
-- 第一行 `[请求方式] 协议://uri`：方式在方括号里、加粗高亮；方式与协议都**从下拉里选**
-  （`GET POST PUT PATCH DELETE HEAD OPTIONS` / `https http (as-is)`），不接受自由文本
-- `- headers (n)`：两列表，key 列按最长的键补齐（上限 24 列），值里留着 `{{var}}` 标红
-- `- body`：正文；空 body 压成一行 `- body (empty)`
-- `- response   [view: …]`：状态码 + 耗时 + 大小，下面接响应体
-
-新建请求的默认值：方式 `GET`、协议 `https`、uri 空，拼出来就是 `https://`。
-编辑已有请求时，原 url 的 `http://` / `https://` 拆进协议下拉；没写协议的
-（`{{baseUrl}}/login`）协议是 `(as-is)`，不改写原文。
-
-键位（沿用它的 `action_of_key` 风格、一张表到底）：
-
-| 键 | 动作 |
-|---|---|
-| `↑↓ j k` | 请求列表 / 响应滚动 |
-| `←→ h l` | 折叠 / 展开（不切焦点） |
-| `Space` | 折叠 / 展开当前项（`Ctrl+Space` 全折 / 全展） |
-| `pgup / pgdn`、`g / G` | 翻页、到顶 / 到底 |
-| `1` | 焦点直达左栏（工作区请求树） |
-| `2` | 焦点直达右栏（请求 / 响应详情） |
-| `Tab / Shift+Tab` | 切焦点（与 `1` / `2` 等价的轮转；编辑器里换字段） |
-| `Enter` | 发送当前请求（编辑模式下是下一字段 / body 换行） |
-| `i` | 进编辑模式（insert，就地改 name / method / protocol / uri / headers / body；`Esc` 保存退出、退出后 `Enter` 发送） |
-| `a` | 新建请求 |
-| `d` | 删除请求（`y` 确认） |
-| `o` | 导入文件 |
-| `v` | 编辑环境变量 |
-| `r` | 切换响应视图（body / headers / raw） |
-| `/` | 过滤请求 |
-| `?` | 帮助 |
-| `q` / `Ctrl+C` / `Esc` | 退出（`Esc` 在浮层开着时只关浮层；编辑模式里是保存并退出） |
+完整键位表见 [keymap.md](keymap.md)。
 
 ### 4.5 状态机与可测性
 

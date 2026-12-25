@@ -3,37 +3,51 @@
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|
-/// 标准 80x24：顶部标题、底部状态、左右分栏、每栏带边框。
+/// 标准 80x24：行 0 命令带、行 23 状态行；左栏 22 列直角框，右侧 57 列横线分节。
 async test "layout splits a standard terminal into header body footer" {
   let layout = Layout::compute(80, 24)
   assert_eq(layout.header_row, 0)
   assert_eq(layout.status_row, 23)
   assert_eq(layout.body_top, 1)
   assert_eq(layout.body_bottom, 22)
-  // 边框占掉上下各一行，内容区 20 行
-  assert_eq(layout.body_height(), 20)
-  // 左右各半，中间留一列分隔
+  assert_eq(layout.single_column, false)
+  // 左栏外层 22 列（内容 20 列），右侧 57 列（占 71%）
   assert_eq(layout.left_start, 0)
-  assert_eq(layout.left_end, 39)
-  assert_eq(layout.right_start, 41)
+  assert_eq(layout.left_end, 21)
+  assert_eq(layout.right_start, 23)
   assert_eq(layout.right_end, 79)
-  // 内容区再各缩一列边框
-  assert_eq(layout.left_width(), 38)
-  assert_eq(layout.right_width(), 37)
-  // 内容起笔处跳掉边框
+  assert_eq(layout.left_width(), 20)
+  assert_eq(layout.right_width(), 57)
   assert_eq(layout.list_inner_origin(), (1, 2))
-  assert_eq(layout.detail_inner_origin(), (42, 2))
+  assert_eq(layout.request_inner_origin(), (23, 1))
+  assert_eq(layout.response_inner_origin(), (23, 7))
+  // 80×24 主体 22 行：请求区固定 6 行，响应区 16 行
+  assert_eq(layout.request_rows, 6)
+  assert_eq(layout.request_pane, { left: 23, top: 1, right: 79, bottom: 6, })
+  assert_eq(layout.response_pane, { left: 23, top: 7, right: 79, bottom: 22, })
 }
 
 ///|
-/// 窄终端退化单栏：右栏不给，左栏吃满。
+/// 窄终端退化单栏：右栏不给，左栏吃满，状态行提示三视图。
 async test "layout degrades to a single pane on narrow terminals" {
   let layout = Layout::compute(30, 20)
   assert_eq(layout.right_start, -1)
   assert_eq(layout.right_width(), 0)
-  // 单栏也要留边框，内容区比总列数少两列
+  assert_eq(layout.single_column, true)
   assert_eq(layout.left_width(), 28)
   assert_true(layout.pane(PaneId::Detail) is None)
+  assert_true(layout.pane(PaneId::Request) is None)
+  assert_true(layout.pane(PaneId::Response) is None)
+}
+
+///|
+/// 57~79 列：双栏仍可用，左栏同样 22 列，右栏保底 26 列。
+async test "layout keeps two columns at 57 columns" {
+  let layout = Layout::compute(57, 24)
+  assert_eq(layout.single_column, false)
+  assert_eq(layout.left_end, 21)
+  assert_eq(layout.right_start, 23)
+  assert_eq(layout.right_width(), 34)
 }
 
 ///|
@@ -44,6 +58,7 @@ async test "layout survives tiny terminals" {
   assert_true(layout.rows >= 1)
   assert_true(layout.body_height() >= 1)
   assert_true(layout.left_width() >= 1)
+  assert_eq(layout.single_column, true)
 }
 
 ///|
@@ -55,20 +70,22 @@ async test "layout clamps non-positive sizes" {
 }
 
 ///|
-/// 面板矩形：外框落在屏幕内，内容区不越过外框。
+/// 面板矩形：左栏带直角框，右栏不带框（用横线分节），焦点标记正确。
 async test "panes carry rects, borders and focus flags" {
   let layout = Layout::compute(80, 24)
   let tree = layout.pane(PaneId::List).unwrap()
-  assert_eq(tree.rect, { left: 0, top: 1, right: 39, bottom: 22, })
+  assert_eq(tree.rect, { left: 0, top: 1, right: 21, bottom: 22, })
   assert_true(tree.bordered)
   assert_true(tree.focusable)
-  assert_eq(tree.inner_width(), 38)
+  assert_eq(tree.inner_width(), 20)
   assert_eq(tree.inner_height(), 20)
-  // 数据源已经是工作区：左栏标题写 workspace
   assert_eq(tree.title, "workspace")
-  let detail = layout.pane(PaneId::Detail).unwrap()
-  assert_true(detail.focusable)
-  // 状态行不画框、不接焦点：它只有一行，画了框就没内容了
+  let request = layout.pane(PaneId::Request).unwrap()
+  assert_false(request.bordered)
+  assert_true(request.focusable)
+  let response = layout.pane(PaneId::Response).unwrap()
+  assert_false(response.bordered)
+  assert_true(response.focusable)
   let status = layout.pane(PaneId::Status).unwrap()
   assert_false(status.bordered)
   assert_false(status.focusable)
@@ -84,10 +101,8 @@ async test "help overlay takes the lower half of the body" {
   let help = with_help.pane(PaneId::Help).unwrap()
   assert_true(help.bordered)
   assert_true(help.rect.height() >= 3)
-  // 主体让位：帮助面板顶边在主体最后一行之后
   assert_true(with_help.body_bottom < help.rect.top)
   assert_eq(with_help.body_bottom, help.rect.top - 1)
-  // 没展开时不留浮层
   assert_true(plain.pane(PaneId::Help) is None)
   assert_false(plain.help_visible)
   assert_eq(with_help.help_inner_origin(), Some((1, help.rect.top + 1)))
@@ -103,11 +118,11 @@ async test "help overlay is dropped when the body is too short" {
 }
 
 ///|
-/// 关边框时内容区吃满整块矩形——`with_border=false` 是给测试与极窄屏留的退路。
+/// 关边框时内容区吃满整块矩形。
 async test "borderless layout gives the whole rect to the content" {
   let layout = Layout::compute(80, 24, with_border=false)
-  assert_eq(layout.left_width(), 40)
-  assert_eq(layout.right_width(), 39)
+  assert_eq(layout.left_width(), 22)
+  assert_eq(layout.right_width(), 57)
   assert_eq(layout.body_height(), 22)
   let tree = layout.pane(PaneId::List).unwrap()
   assert_false(tree.bordered)
@@ -115,11 +130,21 @@ async test "borderless layout gives the whole rect to the content" {
 }
 
 ///|
-/// 矩形退化时不出现负宽高（负数会顺着渲染层传下去，容易在 `truncate` 里出事）。
+/// 矩形退化时不出现负宽高。
 async test "degenerate rects report zero size" {
   let empty : Rect = { left: 0, top: 1, right: -1, bottom: 1, }
   assert_eq(empty.width(), 0)
   assert_eq(empty.height(), 1)
   let layout = Layout::compute(20, 10)
   assert_eq(layout.detail_pane.width(), 0)
+}
+
+///|
+/// 单栏三视图映射：`1` 树、`2` 请求、`3` 全屏响应。
+async test "single column view maps to pane and focus" {
+  assert_eq(single_view_pane_id(Tree), PaneId::List)
+  assert_eq(single_view_pane_id(Request), PaneId::Request)
+  assert_eq(single_view_pane_id(Response), PaneId::Response)
+  assert_eq(single_view_focus(Response), Focus::Response)
+  assert_eq(single_view_of_focus(Focus::Detail), Request)
 }

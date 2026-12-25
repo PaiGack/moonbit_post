@@ -10,24 +10,27 @@
 /// 存成一份 `Draft` 挂在 `AppState` 上——`draft` 按路径匹配，只有当前选中的请求会
 /// 用它覆盖插值后的请求。**不写回 collection.json**（方案 §8 第 4 条）。
 ///
-/// 这一层是纯数据 + 纯函数，单测直接喂字符就行。
+/// 重排要点（方案 §3.5）：`method / protocol / uri` 在同一行；`name` 移出主表单；
+/// `headers` 是结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），
+/// 与 `body` 共同受 `[- body] [+ headers (n)]` 单选标签控制。
 
 ///|
-/// 四个可编辑字段。
+/// 编辑焦点：请求行三格、`[- body] [+ headers]` 标签行、headers 的 key / value 格、body。
 #derive(Eq, Debug)
 pub(all) enum EditField {
-  Name
   Method
   Scheme
   Url
-  Headers
+  Tab
+  HeaderKey
+  HeaderValue
   Body
 }
 
 ///|
-/// 字段顺序（Tab / ↑↓ 轮转用）。
+/// 标签行 / 请求行 / k/v 字段的顺序（`Tab` / `Alt+←→` 用）。
 pub fn edit_field_order() -> Array[EditField] {
-  [Name, Method, Scheme, Url, Headers, Body]
+  [Tab, Method, Scheme, Url, Body]
 }
 
 ///|
@@ -35,18 +38,19 @@ pub fn edit_field_order() -> Array[EditField] {
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
     Method | Scheme => true
-    Name | Url | Headers | Body => false
+    Tab | Url | HeaderKey | HeaderValue | Body => false
   }
 }
 
 ///|
 pub fn EditField::label(self : EditField) -> String {
   match self {
-    Name => "name"
     Method => "method"
     Scheme => "protocol"
     Url => "uri"
-    Headers => "headers"
+    Tab => "tab"
+    HeaderKey => "key"
+    HeaderValue => "value"
     Body => "body"
   }
 }
@@ -188,16 +192,27 @@ pub fn TextBuffer::move_end(self : TextBuffer) -> Unit {
 }
 
 ///|
-/// 编辑器状态：名字 / 请求方式（下拉）/ 协议（下拉）/ uri / headers / body，
-/// 外加当前字段与正在编辑哪条请求（按路径回写）。
-///
-/// `method` / `scheme` 是**从候选里选**的（`←→` / `Space` 轮转），不是自由文本：
-/// 请求方式手打出来的 `get` / `Get` / `GETX` 只会让发出去的请求行变脏。
-/// `scheme` 为空串表示「跟 url 原文走」——`{{baseUrl}}/login` 这种没写协议的
-/// 请求保持原样，插值后再决定 http 还是 https。
-///
-/// `id` 是工作区原生请求的身份（非空 = 真落盘到 `.mpost/requests/<id>.json`）；
-/// `is_new` 表示这是 `a` / `n` 新建的（`id` 为空但保存时要新建一条）。
+/// 一条结构化 header：key 与 value 各自独立的编辑缓冲，切换标签或切到 body
+/// 再回来都不丢内容。
+#derive(Eq, Debug)
+pub(all) struct HeaderRow {
+  key : TextBuffer
+  value : TextBuffer
+}
+
+///|
+pub fn HeaderRow::from_pair(key : String, value : String) -> HeaderRow {
+  { key: TextBuffer::from_string(key), value: TextBuffer::from_string(value), }
+}
+
+///|
+pub fn HeaderRow::snapshot(self : HeaderRow) -> String {
+  "\{self.key.text()}\t\{self.value.text()}"
+}
+
+///|
+/// 编辑器状态：请求行三字段 + 单选内容标签 + 结构化 headers + body，
+/// 外加当前字段、当前 header 行与正在编辑哪条请求（按路径回写）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
   /// 正在编辑的请求的路径（存回草稿时用）
@@ -206,13 +221,19 @@ pub(all) struct EditorState {
   id : String?
   /// `a` / `n` 新建出来的：保存时新建一条原生请求
   is_new : Bool
+  /// `name` 保留给 `to_request_draft` 用（新建请求的名称从 URI 末段派生）
   name : TextBuffer
   mut verb : String
   /// `""` = 不改写 url 原文里的协议
   mut scheme : String
   /// 协议之后的地址部分（`host[:port]/path?query`）
   url : TextBuffer
-  headers : TextBuffer
+  /// 当前显示的内容标签（单选展开：body 或 headers）
+  mut tab : RequestTab
+  /// 结构化 k/v 表；key/value 各自独立缓冲
+  headers : Array[HeaderRow]
+  /// 当前选中的 header 行下标
+  mut header_index : Int32
   body : TextBuffer
   mut active : EditField
   /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
@@ -245,10 +266,7 @@ pub fn compose_url(scheme : String, uri : String) -> String {
 }
 
 ///|
-/// 从插值后的请求建编辑器：headers 一行一条 `K: V`，body 为空串表示没有 body。
-///
-/// 编辑器里显示的 url / header / body 是**插值后**的值（与详情面板一致），
-/// 所以原生请求这里就拿未插值的原文——由调用方决定喂哪份（见 `open_editor`）。
+/// 从插值后的请求建编辑器：headers 拆成独立 k/v 缓冲，body 为空串表示没有 body。
 pub fn EditorState::from_prepared(
   path : String,
   request : PreparedRequest,
@@ -256,9 +274,9 @@ pub fn EditorState::from_prepared(
   id~ : String? = None,
   is_new~ : Bool = false,
 ) -> EditorState {
-  let header_lines : Array[String] = []
+  let headers : Array[HeaderRow] = []
   for (key, value) in request.headers {
-    header_lines.push("\{key}: \{value}")
+    headers.push(HeaderRow::from_pair(key, value))
   }
   let (scheme, uri) = split_url_scheme(request.url)
   let editor = {
@@ -269,7 +287,15 @@ pub fn EditorState::from_prepared(
     verb: request.http_method.to_upper(),
     scheme,
     url: TextBuffer::from_string(uri),
-    headers: TextBuffer::from_string(header_lines.join("\n")),
+    tab: if request.body.unwrap_or("") != "" {
+      RequestTab::Body
+    } else if !headers.is_empty() {
+      RequestTab::Headers
+    } else {
+      RequestTab::Body
+    },
+    headers,
+    header_index: 0,
     body: TextBuffer::from_string(request.body.unwrap_or("")),
     active: EditField::Url,
     original: "",
@@ -279,7 +305,7 @@ pub fn EditorState::from_prepared(
 }
 
 ///|
-/// 新建请求时的空编辑器：方式 GET、协议默认 `https`、uri 空、光标落在 name 上。
+/// 新建请求时的空编辑器：方式 GET、协议默认 `https`、uri 空、光标落在 uri 上。
 pub fn EditorState::blank() -> EditorState {
   let editor = {
     path: "",
@@ -289,9 +315,11 @@ pub fn EditorState::blank() -> EditorState {
     verb: "GET",
     scheme: "https",
     url: TextBuffer::from_string(""),
-    headers: TextBuffer::from_string(""),
+    tab: RequestTab::Body,
+    headers: [],
+    header_index: 0,
     body: TextBuffer::from_string(""),
-    active: EditField::Name,
+    active: EditField::Url,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -299,17 +327,18 @@ pub fn EditorState::blank() -> EditorState {
 }
 
 ///|
-/// 编辑器当前内容的快照（判「改没改过」用）：六个字段拼成一段文本。
+/// 编辑器当前内容的快照（判「改没改过」用）：所有字段拼成一段文本。
 pub fn EditorState::snapshot(self : EditorState) -> String {
-  "\{self.name.text()}\n\{self.verb}\n\{self.scheme}\n\{self.url.text()}\n\{self.headers.text()}\n\{self.body.text()}"
+  let header_part = StringBuilder()
+  for row in self.headers {
+    header_part.write_string(row.snapshot())
+    header_part.write_char('\n')
+  }
+  "\{self.name.text()}\n\{self.verb}\n\{self.scheme}\n\{self.url.text()}\n\{header_part.to_string()}\{self.body.text()}"
 }
 
 ///|
 /// 这一轮编辑有没有改动过内容（与打开编辑器那一刻的快照比）。
-///
-/// 没改过就不落盘：`Esc` 只是退出编辑模式，不该因为它常常被按就反复写文件；
-/// `a` 新建出来的空编辑器一个字都没敲就 `Esc`，也不该在 `.mpost/requests/`
-/// 里留一条空请求。
 pub fn EditorState::is_dirty(self : EditorState) -> Bool {
   self.snapshot() != self.original
 }
@@ -348,15 +377,24 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
 }
 
 ///|
-/// 取某个文本字段的缓冲。下拉字段（`Method` / `Scheme`）没有文本缓冲，
-/// 给一个空缓冲兜底（定位用；真正的取值走 `method` / `scheme` 字段）。
+/// 取某个文本字段的缓冲。下拉字段（`Method` / `Scheme`）与标签行没有文本缓冲，
+/// 给一个空缓冲兜底（定位用；真正的取值走 `method` / `scheme` / `tab` 字段）。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Name => self.name
-    Method => TextBuffer::from_string("")
-    Scheme => TextBuffer::from_string("")
+    Method | Scheme | Tab => TextBuffer::from_string("")
     Url => self.url
-    Headers => self.headers
+    HeaderKey =>
+      if self.header_index >= 0 && self.header_index < self.headers.length() {
+        self.headers[self.header_index].key
+      } else {
+        TextBuffer::from_string("")
+      }
+    HeaderValue =>
+      if self.header_index >= 0 && self.header_index < self.headers.length() {
+        self.headers[self.header_index].value
+      } else {
+        TextBuffer::from_string("")
+      }
     Body => self.body
   }
 }
@@ -374,63 +412,106 @@ pub fn EditorState::url_text(self : EditorState) -> String {
 }
 
 ///|
-/// 下一个字段（Tab / Enter，跳过最后一个后回到第一个）。
+/// 切换当前显示的内容标签（单选展开：显示所点项、隐藏同组其它项）。
+pub fn EditorState::set_tab(self : EditorState, tab : RequestTab) -> Unit {
+  self.tab = tab
+  if tab == RequestTab::Headers && self.headers.is_empty() {
+    self.add_header()
+  }
+}
+
+///|
+/// 新增一条空 header 并聚焦其 key 格（也用于空表点击 `add header`）。
+pub fn EditorState::add_header(self : EditorState) -> Unit {
+  self.headers.push(HeaderRow::from_pair("", ""))
+  self.header_index = self.headers.length() - 1
+  self.active = EditField::HeaderKey
+}
+
+///|
+/// 删除当前 header 行（`Ctrl+D`；空行不落盘）。
+pub fn EditorState::remove_current_header(self : EditorState) -> Unit {
+  if self.header_index < 0 || self.header_index >= self.headers.length() {
+    return
+  }
+  ignore(self.headers.remove(self.header_index))
+  self.header_index = clamp(self.header_index, 0, self.headers.length() - 1)
+  if self.headers.is_empty() {
+    self.active = EditField::Tab
+  }
+}
+
+///|
+/// 在同一个 header 行内 key ↔ value 切换（`Tab` / `Alt+←→`）。
+pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
+  if self.headers.is_empty() {
+    return
+  }
+  self.header_index = clamp(self.header_index, 0, self.headers.length() - 1)
+  self.active = if self.active == EditField::HeaderKey {
+    EditField::HeaderValue
+  } else {
+    EditField::HeaderKey
+  }
+}
+
+///|
+/// 下一个字段（Tab / Alt+→）：标签行与请求行顺序为
+/// `Tab → Method → Scheme → Url`，Url 之后按当前标签去 `Body` 或 `HeaderKey`。
+/// 焦点在 header k/v 表内时只在 `key ↔ value` 与上下行间移动，不线性穿过整张表。
 pub fn EditorState::next_field(self : EditorState) -> Unit {
-  let order = edit_field_order()
-  let mut index = 0
-  for i, field in order {
-    if field == self.active {
-      index = i
-    }
-  }
-  self.active = order[(index + 1) % order.length()]
-}
-
-///|
-/// 上一个字段（Shift+Tab）。
-pub fn EditorState::prev_field(self : EditorState) -> Unit {
-  let order = edit_field_order()
-  let mut index = 0
-  for i, field in order {
-    if field == self.active {
-      index = i
-    }
-  }
-  self.active = order[(index - 1 + order.length()) % order.length()]
-}
-
-///|
-/// 把 headers 文本按行拆回键值对：`K: V`，空行 / 没冒号的行跳过。
-pub fn parse_header_lines(text : String) -> Array[(String, String)] {
-  let out : Array[(String, String)] = []
-  for line in text.split("\n") {
-    let raw = trim_line_end(line)
-    let trimmed = raw.trim()
-    if trimmed == "" {
-      continue
-    }
-    match trimmed.find(":") {
-      Some(colon) => {
-        let key = trimmed[:colon].trim().to_owned()
-        let value = trimmed[colon + 1:].trim().to_owned()
-        if key != "" {
-          out.push((key, value))
+  match self.active {
+    Tab => self.active = EditField::Method
+    Method => self.active = EditField::Scheme
+    Scheme => self.active = EditField::Url
+    Url =>
+      if self.tab == RequestTab::Headers {
+        if self.headers.is_empty() {
+          self.add_header()
+        } else {
+          self.active = EditField::HeaderKey
         }
+      } else {
+        self.active = EditField::Body
       }
-      None => ()
+    HeaderKey => self.active = EditField::HeaderValue
+    HeaderValue | Body => self.active = EditField::Tab
+  }
+}
+
+///|
+/// 上一个字段（Shift+Tab / Alt+←）。
+pub fn EditorState::prev_field(self : EditorState) -> Unit {
+  match self.active {
+    Tab => self.active = EditField::Body
+    Method => self.active = EditField::Tab
+    Scheme => self.active = EditField::Method
+    Url => self.active = EditField::Scheme
+    Body =>
+      if self.tab == RequestTab::Headers {
+        self.active = EditField::HeaderValue
+      } else {
+        self.active = EditField::Url
+      }
+    HeaderKey => self.active = EditField::Url
+    HeaderValue => self.active = EditField::HeaderKey
+  }
+}
+
+///|
+/// 结构化 header 表 → 键值对数组（空 key 或空行不落盘）。
+pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for row in self.headers {
+    let key = row.key.text()
+    let value = row.value.text()
+    let trimmed : String = key.trim().to_owned()
+    if trimmed != "" {
+      let trimmed_value : String = value.trim().to_owned()
+      out.push((trimmed, trimmed_value))
     }
   }
   out
-}
-
-///|
-fn trim_line_end(view : StringView) -> String {
-  let text = view.to_owned()
-  if text.has_suffix("\r") {
-    text[:text.length() - 1].to_owned()
-  } else {
-    text
-  }
 }
 
 ///|
@@ -440,7 +521,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   {
     http_method: self.verb,
     url: self.url_text(),
-    headers: parse_header_lines(self.headers.text()),
+    headers: self.header_pairs(),
     body: if body_text == "" {
       None
     } else {
@@ -454,12 +535,19 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
 pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
   let send = self.to_send_request()
   let name = self.name.text().trim()
+  let fallback = match self.url.text().rev_find("/") {
+    Some(index) if index + 1 < self.url.text().length() =>
+      self.url.text()[index + 1:].to_owned()
+    _ => "untitled"
+  }
   {
     id: self.id,
-    name: if name == "" {
-      "untitled"
-    } else {
+    name: if name != "" {
       name.to_owned()
+    } else if fallback != "" {
+      fallback
+    } else {
+      "untitled"
     },
     http_method: send.http_method,
     url: send.url,

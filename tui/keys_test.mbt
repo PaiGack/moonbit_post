@@ -31,15 +31,16 @@ async test "action_of_key maps navigation keys" {
 }
 
 ///|
-/// 折叠 / 展开 / 发送 / 焦点 / 退出。
+/// 折叠 / 展开 / 发送 / 焦点 / 退出：`Enter` 与 `Space` 三焦点统一发送。
 async test "action_of_key maps fold, send and focus keys" {
   assert_eq(action_of_key(key(@input.KeyCode::Left)), Action::Collapse)
   assert_eq(action_of_key(key(@input.KeyCode::Char('h'))), Action::Collapse)
   assert_eq(action_of_key(key(@input.KeyCode::Right)), Action::Expand)
   assert_eq(action_of_key(key(@input.KeyCode::Char('l'))), Action::Expand)
-  assert_eq(action_of_key(key(@input.KeyCode::Char(' '))), Action::Toggle)
-  // Enter 发请求（P2 的主线动作），折叠交给 Space / ←→
+  assert_eq(action_of_key(key(@input.KeyCode::Char('z'))), Action::FoldAll)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('Z'))), Action::UnfoldAll)
   assert_eq(action_of_key(key(@input.KeyCode::Enter)), Action::Send)
+  assert_eq(action_of_key(key(@input.KeyCode::Char(' '))), Action::Send)
   assert_eq(action_of_key(key(@input.KeyCode::Tab)), Action::NextFocus)
   assert_eq(
     action_of_key(key(@input.KeyCode::Tab, shift=true)),
@@ -56,6 +57,14 @@ async test "action_of_key maps fold, send and focus keys" {
     action_of_key(key(@input.KeyCode::Char(' '), ctrl=true)),
     Action::ToggleCollapseAll,
   )
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('b'), ctrl=true)),
+    Action::RequestTabBody,
+  )
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('h'), ctrl=true)),
+    Action::RequestTabHeaders,
+  )
 }
 
 ///|
@@ -66,7 +75,6 @@ async test "action_of_key ignores releases and unbound keys" {
     kind=@input.KeyEventKind::Release,
   )
   assert_eq(action_of_key(release), Action::None)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('z'))), Action::None)
   assert_eq(action_of_key(key(@input.KeyCode::F5)), Action::None)
 }
 
@@ -76,25 +84,20 @@ async test "help overlay closes on escape and toggle only" {
   let state = test_state()
   assert_false(apply_action(Action::ToggleHelp, state))
   assert_true(state.help_visible)
-  // `Esc`（Quit 动作）在浮层开着时只关浮层
   assert_false(apply_action(Action::Quit, state))
   assert_false(state.help_visible)
 }
 
 ///|
 /// 浮层开着时按别的键：先关浮层，这一下照常生效——不能静默吃掉。
-///
-/// 回归：`?` 看过帮助后按 `o` 没反应（浮层关不掉、也进不了导入选择器）。
 async test "keys other than escape also close the help overlay" {
   let state = test_state()
   assert_false(apply_action(Action::ToggleHelp, state))
   assert_true(state.help_visible)
-  // `↓` 在浮层开着时：关浮层 + 真的走一行
   let before = state.view.cursor
   assert_false(apply_action(Action::MoveDown, state))
   assert_false(state.help_visible)
   assert_eq(state.view.cursor, before + 1)
-  // `i`（导入）同理：关浮层 + 打开选择器
   let ws = workspace_state()
   assert_false(apply_action(Action::ToggleHelp, ws))
   assert_true(ws.help_visible)
@@ -104,11 +107,14 @@ async test "keys other than escape also close the help overlay" {
 }
 
 ///|
-/// 数字键直达面板：`1` 请求树、`2` 详情。
+/// 数字键直达面板：`1` 请求树、`2` 请求区、`3` 响应区。
 async test "action_of_key maps digit keys to panel focus" {
   assert_eq(action_of_key(key(@input.KeyCode::Char('1'))), Action::FocusList)
   assert_eq(action_of_key(key(@input.KeyCode::Char('2'))), Action::FocusDetail)
-  // 数字键只在无修饰时直达面板
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('3'))),
+    Action::FocusResponse,
+  )
   assert_eq(
     action_of_key(key(@input.KeyCode::Char('2'), ctrl=true)),
     Action::None,
@@ -116,7 +122,7 @@ async test "action_of_key maps digit keys to panel focus" {
 }
 
 ///|
-/// `2` 从请求树切到详情：树上光标不动，详情光标保留原位（首次第 1 行）。
+/// `2` 从请求树切到请求区：树上光标不动，请求区光标保留原位。
 async test "2 moves focus from the list to the detail pane" {
   let state = test_state()
   state.view.move_to(1)
@@ -124,31 +130,31 @@ async test "2 moves focus from the list to the detail pane" {
   let cursor = state.view.cursor
   assert_eq(state.focus, Focus::List)
   assert_false(apply_action(Action::FocusDetail, state))
-  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.focus, Focus::Request)
   assert_eq(state.view.cursor, cursor)
-  assert_eq(state.detail_cursor, 0)
+  assert_eq(state.request_cursor, 0)
   assert_true(state.status is None)
 }
 
 ///|
-/// 详情焦点下按 `2` 是空操作：不重置光标、不重置滚动。
+/// 请求区焦点下按 `2` 是空操作：不重置光标、不重置滚动。
 async test "2 in the detail pane is idempotent" {
   let state = test_state()
   ignore(apply_action(Action::FocusDetail, state))
-  state.detail_scroll.window = 4
-  state.detail_scroll.set_content(40)
+  state.request_scroll.window = 4
+  state.request_scroll.set_content(40)
   ignore(apply_action(Action::MoveDown, state))
   ignore(apply_action(Action::MoveDown, state))
-  let cursor = state.detail_cursor
-  let offset = state.detail_scroll.offset
+  let cursor = state.request_cursor
+  let offset = state.request_scroll.offset
   assert_false(apply_action(Action::FocusDetail, state))
-  assert_eq(state.focus, Focus::Detail)
-  assert_eq(state.detail_cursor, cursor)
-  assert_eq(state.detail_scroll.offset, offset)
+  assert_eq(state.focus, Focus::Request)
+  assert_eq(state.request_cursor, cursor)
+  assert_eq(state.request_scroll.offset, offset)
 }
 
 ///|
-/// `1` 从详情回请求树，树上光标不变。
+/// `1` 从右栏回请求树，树上光标不变。
 async test "1 moves focus back to the request tree" {
   let state = test_state()
   state.view.move_to(1)
@@ -159,7 +165,6 @@ async test "1 moves focus back to the request tree" {
   assert_false(apply_action(Action::FocusList, state))
   assert_eq(state.focus, Focus::List)
   assert_eq(state.view.cursor, cursor)
-  // 已经在树上再按 `1`：空操作
   assert_false(apply_action(Action::FocusList, state))
   assert_eq(state.focus, Focus::List)
 }
@@ -174,25 +179,27 @@ async test "2 closes the help overlay and then focuses the detail pane" {
   assert_true(state.help_visible)
   assert_false(apply_action(Action::FocusDetail, state))
   assert_false(state.help_visible)
-  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.focus, Focus::Request)
 }
 
 ///|
-/// 窄屏（右栏退化）按 `2`：焦点不动，状态行红字说一句，不静默。
-async test "2 on a narrow terminal reports the hidden detail pane" {
+/// 单栏（右栏退化）按 `2` / `3`：切到请求 / 全屏响应三视图，不再只报红字。
+async test "single column digit keys switch three views" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
   state.last_layout = Some(Layout::compute(40, 20))
-  assert_true(state.last_layout.unwrap().pane(PaneId::Detail) is None)
+  assert_true(state.last_layout.unwrap().single_column)
   assert_false(apply_action(Action::FocusDetail, state))
+  assert_eq(state.focus, Focus::Request)
+  assert_eq(state.single_view, Request)
+  assert_true(state.status is None)
+  assert_false(apply_action(Action::FocusResponse, state))
+  assert_eq(state.focus, Focus::Response)
+  assert_eq(state.single_view, Response)
+  assert_false(apply_action(Action::FocusList, state))
   assert_eq(state.focus, Focus::List)
-  assert_eq(state.status_error, true)
-  assert_true(state.status.unwrap().contains("detail pane hidden"))
-  // 换个宽窗口再按：正常切过去
-  state.last_layout = Some(Layout::compute(120, 40))
-  assert_false(apply_action(Action::FocusDetail, state))
-  assert_eq(state.focus, Focus::Detail)
+  assert_eq(state.single_view, Tree)
 }
 
 ///|
@@ -203,9 +210,49 @@ async test "digit keys are plain input inside the editor" {
   state.refresh_details_after_action()
   ignore(apply_action(Action::Edit, state))
   assert_true(state.editor is Some(_))
-  // 编辑器开着时走文本分支：`2` 插进当前字段
   let editor = state.editor.unwrap()
   ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
   assert_true(editor.active_buffer().text().contains("2"))
   assert_eq(state.focus, Focus::List)
+}
+
+///|
+/// 三焦点 `Enter` / `Space` 统一发送（发送当前选中的请求）。
+async test "enter and space send from all three focus panes" {
+  for focus in [Focus::List, Focus::Request, Focus::Response] {
+    let state = test_state()
+    state.view.move_to(1)
+    state.refresh_details_after_action()
+    state.focus = focus
+    ignore(apply_action(Action::Send, state))
+    assert_eq(state.response, ResponseState::Sending)
+    let request = state.pending_request().unwrap()
+    assert_eq(request.url, "http://127.0.0.1:8080/auth/login")
+  }
+}
+
+///|
+/// `Esc` 层级化：有浮层 / 过滤 / 编辑 / 确认框时只退最内层，不退出程序。
+async test "esc unwinds one layer at a time" {
+  let state = workspace_state()
+  // 删除确认
+  ignore(apply_action(Action::DeleteRequest, state))
+  assert_true(state.confirm_delete is Some(_))
+  assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
+  assert_true(state.confirm_delete is None)
+  // 过滤
+  ignore(apply_action(Action::StartFilter, state))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_false(state.filter_input)
+  // 编辑
+  ignore(apply_action(Action::Edit, state))
+  assert_true(state.editor is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  // 帮助浮层
+  ignore(apply_action(Action::ToggleHelp, state))
+  assert_false(apply_action(Action::Quit, state))
+  assert_false(state.help_visible)
+  // 栈空才退出
+  assert_true(apply_action(Action::Quit, state))
 }
