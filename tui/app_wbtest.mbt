@@ -139,7 +139,7 @@ async fn wb_backend(_effect : Effect) -> EffectOutcome {
 ///|
 /// 终端太小（画不出一块模态浮层）时，模态键不进模态态、只在状态行说一句。
 ///
-/// 回归：小窗口里按 `i` / `a` 画面一动不动，之后所有键都被文本态吃掉。
+/// 回归：小窗口里按 `o` / `a` 画面一动不动，之后所有键都被文本态吃掉。
 async test "modal keys refuse when the terminal is too small" {
   let request = @collection.Request::new(
     "GET",
@@ -191,5 +191,52 @@ async test "modal keys still open when the terminal is big enough" {
   assert_true(state.importer is Some(_))
   ignore(apply_action(Action::ToggleHelp, state))
   ignore(apply_action(Action::NewRequest, state))
+  assert_true(state.editor is Some(_))
+}
+
+///|
+/// 就地编辑（#53）要求右栏在：窄屏（右栏退化）时 `i` 不进编辑态，状态行说一句
+/// —— 表单没地方画，进去了就是「键被吃掉、屏幕上看不见在改什么」。
+async test "edit refuses when the right pane is hidden by a narrow terminal" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(wb_backend),
+  )
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  // 40 列：`Layout::compute` 退化成单栏，没有 Detail 面板
+  state.last_layout = Some(Layout::compute(40, 24))
+  assert_true(state.last_layout.unwrap().pane(PaneId::Detail) is None)
+  assert_true(popup_fits(state.last_layout.unwrap()))
+  ignore(apply_action(Action::Edit, state))
+  assert_true(state.editor is None)
+  assert_true(state.status.unwrap().contains("terminal too small"))
+  assert_true(state.status_error)
+}
+
+///|
+/// 编辑中途窗口缩到右栏没了：直接提交并退出编辑态（改过的内容不丢），
+/// 而不是留一个「看不见但吃键」的编辑态。
+async test "resize that hides the right pane commits and leaves the editor" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(wb_backend),
+  )
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.last_layout = Some(Layout::compute(80, 24))
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.url.move_end()
+  editor.url.insert_text("?h=1")
+  // 缩到 40 列：右栏没了
+  state.on_resize(40, 24)
+  assert_true(state.editor is None)
+  assert_true(state.details.unwrap().request.unwrap().url.has_suffix("?h=1"))
+  // 还够宽的 resize 不动编辑态
+  ignore(apply_action(Action::Edit, state))
+  state.on_resize(100, 30)
   assert_true(state.editor is Some(_))
 }

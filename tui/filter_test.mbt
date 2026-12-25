@@ -70,9 +70,12 @@ async test "filter with no match leaves an empty list" {
 }
 
 ///|
-/// `j / k / h / l / e / r / a / /` 这些键都进动作表。
+/// `j / k / h / l / i / o / r / a / /` 这些键都进动作表。
 async test "key table covers p3 keys" {
-  assert_eq(action_of_key(key(@input.KeyCode::Char('e'))), Action::Edit)
+  // `i` 进编辑模式（#53），导入挪到 `o`
+  assert_eq(action_of_key(key(@input.KeyCode::Char('i'))), Action::Edit)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('o'))), Action::ImportFile)
+  assert_eq(action_of_key(key(@input.KeyCode::Char('e'))), Action::None)
   assert_eq(action_of_key(key(@input.KeyCode::Char('a'))), Action::NewRequest)
   assert_eq(action_of_key(key(@input.KeyCode::Char('r'))), Action::SwitchView)
   assert_eq(action_of_key(key(@input.KeyCode::Char('/'))), Action::StartFilter)

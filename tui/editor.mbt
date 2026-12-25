@@ -1,9 +1,14 @@
 ///|
 /// P3 请求编辑（内存态）：在 TUI 里改 URL / method / headers / body。
 ///
-/// 编辑器是模态的（`AppState.editor` 非空时吃下所有按键），改完按 `Ctrl+S`
-/// 存成一份 `Draft` 挂在 `AppState` 上；`draft` 按路径匹配，只有当前选中的
-/// 请求会用它覆盖插值后的请求。**不写回 collection.json**（方案 §8 第 4 条）。
+/// 编辑器是**就地**的（#53）：`i` 之后右栏 `request` 面板自己变成表单，不再盖一块
+/// 模态浮层——左栏请求树照旧可见，右栏的响应区在退出编辑后立刻回来。
+/// 按键层面仍是模态的（`AppState.editor` 非空时吃下所有键）。
+///
+/// `Esc` 保存并退出编辑模式（退出后 `Enter` 直接发送），`Ctrl+Enter` 保存并立刻发送。
+/// 工作区请求落盘写回 `.mpost/requests/<id>.json`，一次性入口（`mpost <file>`）的请求
+/// 存成一份 `Draft` 挂在 `AppState` 上——`draft` 按路径匹配，只有当前选中的请求会
+/// 用它覆盖插值后的请求。**不写回 collection.json**（方案 §8 第 4 条）。
 ///
 /// 这一层是纯数据 + 纯函数，单测直接喂字符就行。
 
@@ -210,6 +215,9 @@ pub(all) struct EditorState {
   headers : TextBuffer
   body : TextBuffer
   mut active : EditField
+  /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
+  /// 没改过就只关掉、不做无意义的落盘（`is_new` 的新建请求永远算改过）。
+  mut original : String
 }
 
 ///|
@@ -253,7 +261,7 @@ pub fn EditorState::from_prepared(
     header_lines.push("\{key}: \{value}")
   }
   let (scheme, uri) = split_url_scheme(request.url)
-  {
+  let editor = {
     path,
     id,
     is_new,
@@ -264,13 +272,16 @@ pub fn EditorState::from_prepared(
     headers: TextBuffer::from_string(header_lines.join("\n")),
     body: TextBuffer::from_string(request.body.unwrap_or("")),
     active: EditField::Url,
+    original: "",
   }
+  editor.original = editor.snapshot()
+  editor
 }
 
 ///|
 /// 新建请求时的空编辑器：方式 GET、协议默认 `https`、uri 空、光标落在 name 上。
 pub fn EditorState::blank() -> EditorState {
-  {
+  let editor = {
     path: "",
     id: None,
     is_new: true,
@@ -281,7 +292,26 @@ pub fn EditorState::blank() -> EditorState {
     headers: TextBuffer::from_string(""),
     body: TextBuffer::from_string(""),
     active: EditField::Name,
+    original: "",
   }
+  editor.original = editor.snapshot()
+  editor
+}
+
+///|
+/// 编辑器当前内容的快照（判「改没改过」用）：六个字段拼成一段文本。
+pub fn EditorState::snapshot(self : EditorState) -> String {
+  "\{self.name.text()}\n\{self.verb}\n\{self.scheme}\n\{self.url.text()}\n\{self.headers.text()}\n\{self.body.text()}"
+}
+
+///|
+/// 这一轮编辑有没有改动过内容（与打开编辑器那一刻的快照比）。
+///
+/// 没改过就不落盘：`Esc` 只是退出编辑模式，不该因为它常常被按就反复写文件；
+/// `a` 新建出来的空编辑器一个字都没敲就 `Esc`，也不该在 `.mpost/requests/`
+/// 里留一条空请求。
+pub fn EditorState::is_dirty(self : EditorState) -> Bool {
+  self.snapshot() != self.original
 }
 
 ///|

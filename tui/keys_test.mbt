@@ -84,7 +84,7 @@ async test "help overlay closes on escape and toggle only" {
 ///|
 /// 浮层开着时按别的键：先关浮层，这一下照常生效——不能静默吃掉。
 ///
-/// 回归：`?` 看过帮助后按 `i` 没反应（浮层关不掉、也进不了导入选择器）。
+/// 回归：`?` 看过帮助后按 `o` 没反应（浮层关不掉、也进不了导入选择器）。
 async test "keys other than escape also close the help overlay" {
   let state = test_state()
   assert_false(apply_action(Action::ToggleHelp, state))

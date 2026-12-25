@@ -40,13 +40,13 @@ pub(all) enum Action {
   FocusDetail
   /// 开关帮助浮层（`?`）
   ToggleHelp
-  /// 编辑当前请求（`e`）
+  /// 进入请求编辑模式（`i`）：右栏 `request` 面板就地变成表单
   Edit
   /// 新建请求（`a`）
   NewRequest
   /// 删除当前请求（`d`）
   DeleteRequest
-  /// 导入文件（`i`）
+  /// 导入文件（`o`）
   ImportFile
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
@@ -76,7 +76,8 @@ pub(all) enum Action {
 /// | `pgup/pgdn g/G` | 翻页 / 到顶到底 |
 /// | `?` | 帮助 |
 /// | `a` | 新建请求 |
-/// | `e` | 编辑当前请求 |
+/// | `i` | 进入编辑模式（vim 的 insert：右栏就地变表单，`Esc` 退出、`Enter` 发送） |
+/// | `o` | 导入文件 |
 /// | `r` | 切换响应视图 |
 /// | `q` / `Esc` / `Ctrl+C` | 退出 |
 ///
@@ -121,11 +122,13 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('g') => Action::Home
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
-    @input.KeyCode::Char('e') => Action::Edit
     // `a` = 新增（add）
     @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
-    @input.KeyCode::Char('i') => Action::ImportFile
+    // `i` = 进编辑模式（insert）：与 vim 一个直觉，编辑态里 `Esc` 退出、`Enter` 发送
+    @input.KeyCode::Char('i') => Action::Edit
+    // `o` = 导入文件（open）：`i` 让给编辑之后，导入挪到这儿
+    @input.KeyCode::Char('o') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
     // 数字键直达面板：`1` 请求树、`2` 详情
     @input.KeyCode::Char('1') => Action::FocusList
@@ -166,7 +169,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         return false
       }
       // 其它键：先关浮层，再把这一下照常施加下去。
-      // 早先这里是 `_ => ()` 然后直接 return：`?` 开过帮助之后按 `i` / `a` / `e`
+      // 早先这里是 `_ => ()` 然后直接 return：`?` 开过帮助之后按 `i` / `a` / `o`
       // 全被静默吃掉，画面上浮层还开着、什么都没有发生——「按 i 没反应」。
       _ => state.help_visible = false
     }
@@ -279,10 +282,10 @@ pub extend Action with @debug.Debug::{to_repr}
 /// 返回 `Some(是否退出主循环)` 表示这一下被文本态吃掉（不再走 `action_of_key`）；
 /// `None` 表示不在任何文本态，按常规动作表走。
 ///
-/// 编辑器里：字符插入、`Backspace` / `Delete` / `←→` / `Home` / `End` 编辑当前字段、
+/// 编辑态里：字符插入、`Backspace` / `Delete` / `←→` / `Home` / `End` 编辑当前字段、
 /// `Tab` / `↓` 下一字段、`Shift+Tab` / `↑` 上一字段、`Enter` 在 body 里换行、
-/// `Ctrl+S` 保存（有后端且是工作区请求 → 落盘，否则存内存草稿）、`Esc` 取消、
-/// `Ctrl+C` 退出。
+/// **`Esc` 退出编辑模式并提交**（退出后 `Enter` 就是发送，见 #53）、
+/// `Ctrl+Enter` 提交并立刻发送、`Ctrl+S` 与 `Esc` 等价（留着的老习惯）、`Ctrl+C` 退出程序。
 ///
 /// 导入选择器：敲路径、`↑↓` 挑候选、`Enter` 确认、`Esc` 关掉。
 /// env 编辑器：多行文本、`Ctrl+S` 写回工作区、`Esc` 取消。
@@ -347,9 +350,18 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   }
   if event.modifiers.ctrl() {
     match event.code {
+      // `Ctrl+S` 与 `Esc` 等价：提交改动、退出编辑模式
       @input.KeyCode::Char('s') => {
         match state.editor {
-          Some(editor) => state.save_editor(editor)
+          Some(editor) => state.commit_editor(editor)
+          None => ()
+        }
+        return Some(false)
+      }
+      // `Ctrl+Enter`：编辑态里直接发一次（提交完就发，不用先 Esc 再 Enter）
+      @input.KeyCode::Enter => {
+        match state.editor {
+          Some(editor) => state.commit_editor(editor, then_send=true)
           None => ()
         }
         return Some(false)
@@ -360,7 +372,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   match state.editor {
     Some(editor) => {
       match event.code {
-        @input.KeyCode::Escape => state.editor = None
+        // `Esc` 提交并退出编辑模式（不再「取消」）：退出后 `Enter` 发出去的就是刚改过的内容
+        @input.KeyCode::Escape => state.commit_editor(editor)
         @input.KeyCode::Tab =>
           if event.modifiers.shift() {
             editor.prev_field()

@@ -59,6 +59,11 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   let layout = frame.layout
   draw_header(screen, layout, frame)
   for pane in layout.panes {
+    // 编辑态（#53）：右栏就地变表单，框标题跟着换成 `edit request`
+    let pane = match (frame.editor, pane.id) {
+      (Some(_), PaneId::Detail) => { ..pane, title: "edit request", }
+      _ => pane
+    }
     paint_pane(screen, pane, is_focused_pane(frame, pane.id))
   }
   draw_list_pane(screen, layout, frame)
@@ -66,10 +71,6 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
-  }
-  match frame.editor {
-    Some(editor) => draw_editor(screen, layout, frame, editor)
-    None => ()
   }
   match frame.importer {
     Some(importer) => draw_importer(screen, layout, frame, importer)
@@ -86,9 +87,13 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
 }
 
 ///|
-/// 该面板是不是当前焦点所在。
+/// 该面板是不是当前焦点所在。编辑态（`i`）下键盘归编表单，所以右栏算聚焦
+/// —— 标题前那个 `>` 标记指的正是「现在谁在听键盘」。
 fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
-  id == focus_pane_id(frame.focus)
+  match frame.editor {
+    Some(_) => id == PaneId::Detail
+    None => id == focus_pane_id(frame.focus)
+  }
 }
 
 ///|
@@ -155,7 +160,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     screen.write_text(
       origin_col,
       origin_row,
-      truncate_to_width("(empty workspace: a new request / i import)", width),
+      truncate_to_width("(empty workspace: a new request / o import)", width),
     )
     if height > 1 {
       screen.write_text(
@@ -233,6 +238,15 @@ fn draw_detail_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     Some(pane) => pane
     None => return
   }
+  // 编辑态（`i`）：右栏就地变成请求表单（框与标题在 `draw` 里已经按编辑态画过）
+  match frame.editor {
+    Some(editor) => {
+      clear_pane(screen, pane)
+      draw_editor_pane(screen, pane, frame, editor)
+      return
+    }
+    None => ()
+  }
   clear_pane(screen, pane)
   let lines = match frame.details {
     Some(details) =>
@@ -296,7 +310,9 @@ pub fn response_style(response : ResponseState) -> Style {
 /// 状态行：按键提示 + 光标位置。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.status_row)
-  let hint = if frame.confirm_delete is Some(_) {
+  let hint = if frame.editor is Some(_) {
+    "edit  tab/↑↓ field  ←→ change  esc save & exit  ctrl+enter send"
+  } else if frame.confirm_delete is Some(_) {
     "delete request?  y confirm  any other key cancel"
   } else if frame.filter_input {
     "filter: /" + frame.view.query + "_   enter keep  esc clear"
@@ -305,7 +321,7 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   } else {
     match frame.focus {
       Focus::List =>
-        "↑↓ move  enter send  a new  e edit  d delete  i import  v env  2 detail  / filter  ? keys  q quit"
+        "↑↓ move  enter send  i edit  a new  d delete  o import  v env  2 detail  / filter  ? keys  q quit"
       Focus::Detail =>
         "↑↓ scroll  ←→ fold  r view  1 list  ? keys  q quit"
     }
@@ -354,8 +370,8 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let lines = [
     "list     ↑↓/jk move  ←→/hl fold-unfold  space fold  enter send", "list     2 detail  ctrl+space fold all  g/G top-bottom  pgup/pgdn page",
     "detail   ↑↓/jk scroll  ←→/hl fold json  space fold  r view", "detail   1 list  (r = next view)",
-    "request  e edit  ctrl+s save  esc cancel", "edit     tab next  ←→ pick method/protocol  (a = new)",
-    "work     a new  d delete  i import  v env (vars)", "global   1 list  2 detail  tab/shift+tab rotate  / filter  ? help  q quit",
+    "request  i edit (in place)  esc save-exit  enter send", "edit     tab next  ←→ pick method/protocol  ctrl+s save  ctrl+enter send",
+    "work     a new  d delete  o import  v env (vars)", "global   1 list  2 detail  tab/shift+tab rotate  / filter  ? help  q quit",
     "mouse    click select  right click fold  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
@@ -434,125 +450,47 @@ pub fn truncate_keep_tail(text : String, width : Int32) -> String {
 pub extend Frame with @debug.Debug::{to_repr}
 
 ///|
-/// 编辑器浮层（`e` 打开）：四栏 —— method / url / headers / body，
-/// 当前字段标题高亮，光标反白一格。
-///
-/// 浮层盖在主体区域上（不重算 `Layout`：编辑器是模态的，底下是什么不重要）。
-fn draw_editor(
+/// 编辑态右栏：把 `editor_lines` 的行落到画布上，光标所在行滚进视口。
+fn draw_editor_pane(
   screen : Screen,
-  layout : Layout,
+  pane : Pane,
   frame : Frame,
   editor : EditorState,
 ) -> Unit {
-  if !popup_fits(layout) {
-    return
-  }
-  let rect : Rect = {
-    left: 1,
-    top: layout.body_top,
-    right: layout.cols - 2,
-    bottom: layout.body_bottom,
-  }
-  let pane : Pane = {
-    id: PaneId::Popup,
-    rect,
-    bordered: true,
-    title: "edit request",
-    focusable: false,
-  }
-  clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
-  let width = pane.inner_width()
+  let lines = editor_lines(editor)
+  frame.detail_scroll.set_content(lines.length())
   let height = pane.inner_height()
-  let left = pane.inner_left()
-  let mut row = pane.inner_top()
-  let bottom = pane.inner_bottom()
-  let fields : Array[EditField] = edit_field_order()
-  for field in fields {
-    if row > bottom {
-      break
-    }
-    let active = field == editor.active
-    let title = (if active { "> " } else { "  " }) + field.label()
-    screen.write_text(left, row, truncate_to_width(title, width))
-    if active {
-      screen.write_styled(
-        left,
-        row,
-        truncate_to_width(title, width),
-        style_active,
-      )
-    }
-    row = row + 1
-    // 下拉字段：画成 `[ GET ▾ ]`，当前项加粗，不是文本输入所以不落光标
-    if field.is_select() {
-      if row > bottom {
-        break
-      }
-      let selected = editor.select_value(field)
-      let widget = "[ " + selected + " v ]"
-      let style = if active { style_active } else { style_default }
-      screen.write_styled(left, row, truncate_to_width(widget, width), style)
-      if active && width > display_width(widget) + 2 {
-        screen.write_styled(
-          left + display_width(widget) + 1,
-          row,
-          truncate_to_width(
-            "←→ change",
-            max(width - display_width(widget) - 1, 1),
-          ),
-          style_dim,
+  let width = pane.inner_width()
+  let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
+  // 光标行必须看得见：装不下就把上面的行滚掉
+  let caret = editor_caret_line(editor)
+  if caret < frame.detail_scroll.offset {
+    frame.detail_scroll.offset = caret
+  }
+  let bottom = frame.detail_scroll.offset + height - 1
+  if caret > bottom {
+    frame.detail_scroll.offset = caret - height + 1
+  }
+  frame.detail_scroll.clamp()
+  for row = 0; row < height; row = row + 1 {
+    match frame.detail_scroll.line_at(row) {
+      Some(index) =>
+        write_spans(
+          screen,
+          origin_col,
+          origin_row + row,
+          width,
+          lines[index].spans,
         )
-      }
-      row = row + 1
-      continue
-    }
-    let buffer = editor.buffer(field)
-    let lines = match field {
-      EditField::Body => buffer.text().split("\n").collect()
-      _ => [buffer.text()]
-    }
-    let shown = if field == EditField::Body {
-      max(height - 9, 1)
-    } else if field == EditField::Headers {
-      4
-    } else {
-      1
-    }
-    let (caret_line, caret_col) = caret_line_and_col(buffer)
-    let mut shown_lines = 0
-    for line_text in lines {
-      if row > bottom || shown_lines >= shown {
-        break
-      }
-      let text : String = line_text.to_owned()
-      if active && shown_lines == caret_line {
-        let chars : Array[Char] = text.to_array()
-        let caret = clamp(caret_col, 0, chars.length())
-        let before = slice_chars(chars, 0, caret)
-        let at = slice_chars(chars, caret, caret + 1)
-        let after = slice_chars(chars, caret + 1, chars.length())
-        let spans : Array[Span] = []
-        if before != "" {
-          spans.push(Span::new(before, style_default))
-        }
-        spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-        if after != "" {
-          spans.push(Span::new(after, style_default))
-        }
-        write_spans(screen, left, row, width, spans)
-      } else {
-        screen.write_text(left, row, truncate_to_width(text, width))
-      }
-      row = row + 1
-      shown_lines = shown_lines + 1
+      None => ()
     }
   }
-  if row <= bottom {
-    let hint = "tab next field  ←→ change  ctrl+s save  esc cancel"
-    screen.write_styled(left, bottom, truncate_to_width(hint, width), style_dim)
-  }
-  let _ = frame
+  paint_overflow_hint(
+    screen,
+    pane,
+    frame.detail_scroll.offset + height,
+    lines.length(),
+  )
 }
 
 ///|

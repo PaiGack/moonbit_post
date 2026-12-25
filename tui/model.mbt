@@ -90,7 +90,7 @@ pub(all) struct DetailSource {
   name : String
   /// 选中行的层级路径
   path : String
-  /// 工作区原生请求 id（非空 = 这条请求能真落盘，`e` 编辑后写回工作区）
+  /// 工作区原生请求 id（非空 = 这条请求能真落盘，`i` 编辑后写回工作区）
   id : String?
   /// 插值后的请求；文件夹为 `None`
   request : PreparedRequest?
