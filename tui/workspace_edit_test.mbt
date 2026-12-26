@@ -345,7 +345,7 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("(empty workspace:"))
+  assert_true(text.contains("default"))
 }
 
 ///|

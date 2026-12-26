@@ -119,8 +119,8 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
         if !first.contains("mpost") {
           fail("tui was not drawn: \{first}")
         }
-        // 空工作区：列表里一句提示（TUI 工作区化是 #40，这里只钉「能进来」）
-        if !first.contains("empty") {
+        // 空工作区：列表里显示 default
+        if !first.contains("default") {
           fail("empty workspace hint missing: \{first}")
         }
         pty.write("q") catch {
@@ -417,8 +417,8 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_until(pty, "empty workspace")
-        if !first.contains("empty workspace") {
+        let first = ws_read_until(pty, "default")
+        if !first.contains("default") {
           fail("empty workspace hint not drawn: \{first}")
         }
         // `a` 新建：编辑表单就地开在右栏，光标在 name 字段。
@@ -742,8 +742,8 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
               conn.close()
             }
           })
-          let first = ws_read_until(pty, "empty workspace")
-          if !first.contains("empty workspace") {
+          let first = ws_read_until(pty, "default")
+          if !first.contains("default") {
             fail("empty workspace hint not drawn: \{first}")
           }
           ignore(ws_drain(pty))

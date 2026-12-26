@@ -56,6 +56,7 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("[POST] http://127.0.0.1:8080/auth/login"))
   assert_true(text.contains("[- body]  [+ headers (1)]"))
   assert_true(screen.row_string(7).contains("── response ──"))
+  assert_eq(screen.get(frame.layout.cols - 1, 7), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
   assert_true(screen.row_string(23).contains("↵/space send"))
 }
@@ -297,7 +298,9 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(2).contains("[- body (empty)]"))
   assert_true(screen.row_string(2).contains("[+ headers (empty)]"))
   assert_true(screen.row_string(7).contains("── response ──"))
+  assert_eq(screen.get(layout.cols - 1, 7), "─")
   assert_true(text.contains("esc save"))
+  assert_eq(screen.get(layout.cols - 1, 1), "─")
 }
 
 ///|

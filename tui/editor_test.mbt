@@ -440,3 +440,35 @@ async test "in-place editor keeps the fixed response divider" {
   assert_true(text.contains("esc save"))
   assert_true(screen.row_string(7).contains("── response ──"))
 }
+
+///|
+/// 编辑态上下移动与标签切换：`Url` ↓ 到 `Tab`（显示 `>` 焦点标记）、`Tab` ←/→ 切标签、
+/// `Body` 首行 ↑ 回到 `Tab`、`Tab` ↑ 回到 `Url`。
+async test "editor up/down navigation and tab focus visibility" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  assert_eq(editor.active, EditField::Url)
+  assert_eq(editor_caret_line(editor), 0)
+  // Top row ↑ stays on top row
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Url)
+  // Top row ↓ moves to Tab and shows focus marker
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::Tab)
+  assert_true(editor_lines(editor)[1].text().has_prefix("> "))
+  // Left/Right on Tab switches between body and headers without leaving Tab
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.active, EditField::Tab)
+  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  assert_eq(editor.tab, RequestTab::Body)
+  assert_eq(editor.active, EditField::Tab)
+  // Tab ↓ enters Body, Body first-line ↑ returns to Tab, Tab ↑ returns to Url
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::Body)
+  editor.body.move_home()
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Tab)
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Url)
+}

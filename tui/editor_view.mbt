@@ -8,7 +8,8 @@
 /// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
-    EditField::Method | EditField::Scheme | EditField::Url | EditField::Tab => 1
+    EditField::Method | EditField::Scheme | EditField::Url => 0
+    EditField::Tab => 1
     EditField::Body =>
       if editor.tab == RequestTab::Body {
         3 + caret_line_offset(editor.body)
@@ -72,12 +73,7 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
   } else {
     banner.push(Span::new(editor.url.text(), style_default))
   }
-  banner.push(
-    Span::new(
-      " ──────────────────────────────────────────",
-      style_title,
-    ),
-  )
+  banner.push(Span::new(" ──", style_title))
   lines.push(DetailLine::new(banner, None))
   // 第 1 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法）
   let body_label = tab_label(
@@ -98,12 +94,17 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
       Some(editor.headers.length())
     },
   )
-  lines.push(
-    tab_line([
-      (body_label, editor.tab == RequestTab::Body),
-      (headers_label, editor.tab == RequestTab::Headers),
-    ]),
-  )
+  let tabs = tab_line([
+    (body_label, editor.tab == RequestTab::Body),
+    (headers_label, editor.tab == RequestTab::Headers),
+  ])
+  if editor.active == EditField::Tab {
+    lines.push(
+      DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),
+    )
+  } else {
+    lines.push(tabs)
+  }
   // 第 2 行：横线
   lines.push(separator_line(1))
   // 第 3 行起：当前标签内容
@@ -145,28 +146,29 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
         let val_active = selected && editor.active == EditField::HeaderValue
         let mark = if selected { "> " } else { "  " }
         let key = row.key.text()
-        let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
-        let spans : Array[Span] = [
-          Span::new(mark, style_title),
-          Span::new(
-            pad_to_width(head, pad_width),
-            if key_active {
-              style_cursor
-            } else {
-              style_key
-            },
-          ),
-          Span::new(":", style_dim),
-          Span::new(" ", style_default),
-          Span::new(
-            caret_text(row.value, val_active),
-            if val_active {
-              style_active
-            } else {
-              style_default
-            },
-          ),
-        ]
+        let spans : Array[Span] = [Span::new(mark, style_title)]
+        if key_active {
+          append_caret_spans(spans, key, row.key.caret, style_key)
+          let pad = max(pad_width - display_width(key), 0)
+          if pad > 0 {
+            spans.push(Span::new(spaces(pad), style_key))
+          }
+        } else {
+          let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+          spans.push(Span::new(pad_to_width(head, pad_width), style_key))
+        }
+        spans.push(Span::new(":", style_dim))
+        spans.push(Span::new(" ", style_default))
+        if val_active {
+          append_caret_spans(
+            spans,
+            row.value.text(),
+            row.value.caret,
+            style_active,
+          )
+        } else {
+          spans.push(Span::new(row.value.text(), style_default))
+        }
         lines.push(DetailLine::new(spans, None))
       }
       if editor.headers.is_empty() {
@@ -197,13 +199,23 @@ fn max_header_key_width(editor : EditorState) -> Int32 {
 }
 
 ///|
-/// 带反白光标的文本（value 格用）。
-fn caret_text(buffer : TextBuffer, active : Bool) -> String {
-  let text = buffer.text()
-  if !active {
-    return text
-  }
+/// 把一段单行文本按光标位置拆成「前 / 光标格（反白）/ 后」三个 span 追加到 `spans`。
+fn append_caret_spans(
+  spans : Array[Span],
+  text : String,
+  caret_pos : Int32,
+  style : Style,
+) -> Unit {
   let chars = text.to_array()
-  let caret = clamp(buffer.caret, 0, chars.length())
-  "\{slice_chars(chars, 0, caret)}\{if caret < chars.length() { chars[caret].to_string() } else { " " }}\{slice_chars(chars, caret + 1, chars.length())}"
+  let caret = clamp(caret_pos, 0, chars.length())
+  let before = slice_chars(chars, 0, caret)
+  let at = slice_chars(chars, caret, caret + 1)
+  let after = slice_chars(chars, caret + 1, chars.length())
+  if before != "" {
+    spans.push(Span::new(before, style))
+  }
+  spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+  if after != "" {
+    spans.push(Span::new(after, style))
+  }
 }

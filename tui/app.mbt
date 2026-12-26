@@ -1148,8 +1148,7 @@ async fn draw_frame(
 /// 滚轮只滚鼠标所在面板、**不抢焦点**（修「滚一下响应，键盘焦点被抢」）；
 /// 内容标签点击走组内单选展开，命中即消费这次点击。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
-  if state.editor is Some(_) ||
-    state.filter_input ||
+  if state.filter_input ||
     state.importer is Some(_) ||
     state.env_editor is Some(_) ||
     state.confirm_delete is Some(_) {
@@ -1158,6 +1157,96 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   let action = action_of_mouse(event)
   if action == MouseAction::None {
     return false
+  }
+  match state.editor {
+    Some(editor) => {
+      let layout = match state.last_layout {
+        Some(layout) => layout
+        None => return false
+      }
+      if action == MouseAction::Select && event.row == 1 {
+        let buttons = "[SEND]"
+        let start = layout.cols - display_width(buttons) + 1
+        if event.col >= start {
+          state.commit_editor(editor, then_send=true)
+          return false
+        }
+      }
+      let target = hit_test(layout, event.row, event.col)
+      let (hit_pane_id, row_in_pane) = match target {
+        Some(target) => target
+        None => return false
+      }
+      if hit_pane_id != PaneId::Request {
+        return false
+      }
+      if action == MouseAction::ScrollUp {
+        state.request_scroll.scroll_by(-scroll_step())
+      } else if action == MouseAction::ScrollDown {
+        state.request_scroll.scroll_by(scroll_step())
+      } else if action == MouseAction::Select {
+        let pane = match layout.pane(PaneId::Request) {
+          Some(pane) => pane
+          None => return false
+        }
+        let col_in_pane = event.col - 1 - pane.inner_left()
+        if row_in_pane == 0 {
+          let method_end = 4 + display_width(editor.verb) + 3
+          let scheme_end = method_end +
+            2 +
+            display_width(scheme_label(editor.scheme)) +
+            3
+          if col_in_pane < method_end {
+            if editor.active == EditField::Method {
+              editor.cycle_next()
+            } else {
+              editor.active = EditField::Method
+            }
+          } else if col_in_pane < scheme_end {
+            if editor.active == EditField::Scheme {
+              editor.cycle_next()
+            } else {
+              editor.active = EditField::Scheme
+            }
+          } else {
+            editor.active = EditField::Url
+          }
+        } else if row_in_pane == 1 {
+          let body_label = tab_label(
+            editor.tab == RequestTab::Body,
+            "body",
+            if editor.body.is_empty() {
+              Some(0)
+            } else {
+              None
+            },
+          )
+          let body_end = (if editor.active == EditField::Tab { 2 } else { 0 }) +
+            display_width(body_label)
+          if col_in_pane <= body_end {
+            editor.set_tab(RequestTab::Body)
+          } else {
+            editor.set_tab(RequestTab::Headers)
+          }
+        } else if row_in_pane >= 3 {
+          if editor.tab == RequestTab::Body {
+            editor.active = EditField::Body
+          } else if editor.headers.is_empty() {
+            editor.add_header()
+          } else {
+            let idx = clamp(
+              state.request_scroll.offset + (row_in_pane - 3),
+              0,
+              editor.headers.length() - 1,
+            )
+            editor.header_index = idx
+            editor.active = EditField::HeaderKey
+          }
+        }
+      }
+      return false
+    }
+    None => ()
   }
   if state.help_visible {
     if action == MouseAction::Select ||

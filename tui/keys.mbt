@@ -461,18 +461,36 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Left =>
           if editor.active.is_select() {
             editor.cycle_prev()
+          } else if editor.active == EditField::Tab {
+            editor.tab = if editor.tab == RequestTab::Body {
+              RequestTab::Headers
+            } else {
+              RequestTab::Body
+            }
           } else {
             editor.active_buffer().move_left()
           }
         @input.KeyCode::Right =>
           if editor.active.is_select() {
             editor.cycle_next()
+          } else if editor.active == EditField::Tab {
+            editor.tab = if editor.tab == RequestTab::Body {
+              RequestTab::Headers
+            } else {
+              RequestTab::Body
+            }
           } else {
             editor.active_buffer().move_right()
           }
         @input.KeyCode::Char(' ') =>
           if editor.active.is_select() {
             editor.cycle_next()
+          } else if editor.active == EditField::Tab {
+            editor.tab = if editor.tab == RequestTab::Body {
+              RequestTab::Headers
+            } else {
+              RequestTab::Body
+            }
           } else {
             editor.active_buffer().insert(' ')
           }
@@ -480,7 +498,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Delete => editor.active_buffer().delete()
         @input.KeyCode::Home => editor.active_buffer().move_home()
         @input.KeyCode::End => editor.active_buffer().move_end()
-        @input.KeyCode::Char(ch) => editor.active_buffer().insert(ch)
+        @input.KeyCode::Char(ch) =>
+          if editor.active != EditField::Tab && !editor.active.is_select() {
+            editor.active_buffer().insert(ch)
+          }
         _ => ()
       }
       Some(false)
@@ -516,24 +537,36 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
 /// headers 表内上下移动 header 行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Tab => editor.active = EditField::Method
-    EditField::Method | EditField::Scheme | EditField::Url =>
-      editor.active = EditField::Tab
+    EditField::Method | EditField::Scheme | EditField::Url => ()
+    EditField::Tab => editor.active = EditField::Url
     EditField::HeaderKey | EditField::HeaderValue =>
-      editor.header_index = max(editor.header_index - 1, 0)
-    EditField::Body => {
-      // 光标跳到上一行的行首
-      let caret = editor.body.caret
-      if caret > 0 {
-        let mut pos = caret - 1
-        while pos > 0 && editor.body.chars[pos] != '\n' {
-          pos = pos - 1
-        }
-        if editor.body.chars[pos] == '\n' {
-          pos = pos + 1
-        }
-        editor.body.caret = pos
+      if editor.header_index > 0 {
+        editor.header_index = editor.header_index - 1
+      } else {
+        editor.active = EditField::Tab
       }
+    EditField::Body => {
+      // 在首行时往上回到标签行；否则跳到上一行的行首
+      let caret = editor.body.caret
+      let mut has_prev_newline = false
+      for i = 0; i < caret; i = i + 1 {
+        if editor.body.chars[i] == '\n' {
+          has_prev_newline = true
+          break
+        }
+      }
+      if !has_prev_newline {
+        editor.active = EditField::Tab
+        return
+      }
+      let mut pos = caret - 1
+      while pos > 0 && editor.body.chars[pos] != '\n' {
+        pos = pos - 1
+      }
+      if editor.body.chars[pos] == '\n' {
+        pos = pos + 1
+      }
+      editor.body.caret = pos
     }
   }
 }

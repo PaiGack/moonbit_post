@@ -268,7 +268,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     screen.write_text(
       origin_col,
       origin_row + (if view.has_query() { 1 } else { 0 }),
-      truncate_to_width("(empty workspace: a new request · o import)", width),
+      truncate_to_width("default", width),
     )
   }
   paint_overflow_hint(
@@ -357,6 +357,25 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   frame.request_scroll.set_content(max(lines.length() - 3, 0))
   frame.request_scroll.window = max(height - 3, 1)
+  match frame.editor {
+    Some(editor) => {
+      let caret_line = editor_caret_line(editor)
+      if caret_line >= 3 {
+        let row_in_body = caret_line - 3
+        if row_in_body < frame.request_scroll.offset {
+          frame.request_scroll.offset = row_in_body
+        } else if row_in_body >=
+          frame.request_scroll.offset + frame.request_scroll.window {
+          frame.request_scroll.offset = row_in_body -
+            frame.request_scroll.window +
+            1
+        }
+      } else {
+        frame.request_scroll.offset = 0
+      }
+    }
+    None => ()
+  }
   frame.request_scroll.clamp()
   draw_request_section(
     screen,
@@ -408,6 +427,22 @@ fn draw_request_section(
     }
   }
 
+  // 第 0 行请求行末尾横线延伸到面板右缘
+  if height > 0 && lines.length() > 0 && lines[0].text().has_prefix("── ") {
+    let mut used = 0
+    for span in lines[0].spans {
+      used = used + display_width(span.text)
+    }
+    let rule_style = if lines[0].spans.is_empty() {
+      style_title
+    } else {
+      lines[0].spans[lines[0].spans.length() - 1].style
+    }
+    for col = origin_col + used; col < origin_col + width; col = col + 1 {
+      screen.set_styled(col, origin_row, "─", rule_style)
+    }
+  }
+
   // 横线延伸到面板右缘，视觉上把标签与内容隔开
   if height > 2 {
     for col = origin_col; col < origin_col + width; col = col + 1 {
@@ -417,8 +452,8 @@ fn draw_request_section(
 }
 
 ///|
-/// 右栏下段 `response`：第 0 行 `── response ───` 固定分隔线，第 1 行状态行，
-/// 第 2 行标签行，第 3 行横线，其后是响应内容（独立视口与光标）。
+/// 右栏下段 `response`：第 0 行 `── response ───...` 固定分隔线（铺满右缘），
+/// 第 1 行状态行，第 2 行标签行，第 3 行横线，其后是响应内容（独立视口与光标）。
 fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = if layout.single_column {
     match layout.pane(PaneId::List) {
@@ -465,6 +500,20 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       } else {
         write_spans(screen, origin_col, origin_row + row, width, line.spans)
       }
+    }
+  }
+  if height > 0 && lines.length() > 0 {
+    if !layout.single_column &&
+      layout.left_end >= 0 &&
+      layout.left_end < layout.cols {
+      screen.set(layout.left_end, origin_row, "├")
+    }
+    let mut used = 0
+    for span in lines[0].spans {
+      used = used + display_width(span.text)
+    }
+    for col = origin_col + used; col < origin_col + width; col = col + 1 {
+      screen.set_styled(col, origin_row, "─", style_title)
     }
   }
   if !layout.single_column {
