@@ -66,11 +66,24 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   let layout = frame.layout
   draw_header(screen, layout, frame)
   for pane in layout.panes {
-    paint_pane(screen, pane, is_focused_pane(frame, pane.id))
+    let focused = if layout.single_column && pane.id == PaneId::List {
+      true
+    } else {
+      is_focused_pane(frame, pane.id)
+    }
+    paint_pane(screen, pane, focused)
   }
-  draw_list_pane(screen, layout, frame)
-  draw_request_pane(screen, layout, frame)
-  draw_response_pane(screen, layout, frame)
+  if layout.single_column {
+    match frame.focus.canonical() {
+      Focus::Request | Focus::Detail => draw_request_pane(screen, layout, frame)
+      Focus::Response => draw_response_pane(screen, layout, frame)
+      Focus::List => draw_list_pane(screen, layout, frame)
+    }
+  } else {
+    draw_list_pane(screen, layout, frame)
+    draw_request_pane(screen, layout, frame)
+    draw_response_pane(screen, layout, frame)
+  }
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
@@ -237,27 +250,6 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       )
     }
   }
-  // 过滤态顶部预留 1 行过滤条（仅当 query 非空时出现）（仅当 query 非空时出现）
-  if view.has_query() {
-    let filter_line = "/ filter: \{view.query}   \{view.visible.length()} matches"
-    screen.write_styled(
-      origin_col,
-      origin_row,
-      truncate_to_width(filter_line, width),
-      style_active,
-    )
-    if frame.filter_input {
-      // 光标位置：过滤串末尾
-      screen.set(
-        min(
-          origin_col + display_width("/ filter: ") + display_width(view.query),
-          origin_col + width - 1,
-        ),
-        origin_row,
-        "_",
-      )
-    }
-  }
   for row = (if view.has_query() { 1 } else { 0 }); row < height; row = row + 1 {
     let index = view.offset + (if view.has_query() { row - 1 } else { row })
     if index < 0 || index >= view.visible.length() {
@@ -336,35 +328,36 @@ fn format_row(
 /// 右栏上段 `request`：请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 +
 /// 当前标签内容；编辑态下就地切成结构化表单（响应区仍在下段正常显示）。
 fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane = match layout.pane(PaneId::Request) {
-    Some(pane) => pane
-    None => return
+  let pane = if layout.single_column {
+    match layout.pane(PaneId::List) {
+      Some(pane) => pane
+      None => return
+    }
+  } else {
+    match layout.pane(PaneId::Request) {
+      Some(pane) => pane
+      None => return
+    }
+  }
+  if layout.single_column {
+    clear_pane(screen, pane)
   }
   let height = pane.inner_height()
   let width = pane.inner_width()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::Request
-  match frame.editor {
-    Some(editor) => {
-      draw_request_section(
-        screen,
-        origin_col,
-        origin_row,
-        width,
-        height,
-        editor_lines(editor),
-        focused,
-        frame.request_cursor,
-      )
-      return
-    }
-    None => ()
+  let lines = match frame.editor {
+    Some(editor) => editor_lines(editor)
+    None =>
+      match frame.details {
+        Some(details) =>
+          request_lines_for(details, tab=frame.request_tab, max_rows=height)
+        None => [DetailLine::plain("(no selection)", style_default)]
+      }
   }
-  let lines = match frame.details {
-    Some(details) =>
-      request_lines_for(details, tab=frame.request_tab, max_rows=height)
-    None => [DetailLine::plain("(no selection)", style_default)]
-  }
+  frame.request_scroll.set_content(max(lines.length() - 3, 0))
+  frame.request_scroll.window = max(height - 3, 1)
+  frame.request_scroll.clamp()
   draw_request_section(
     screen,
     origin_col,
@@ -374,21 +367,19 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     lines,
     focused,
     frame.request_cursor,
+    frame.request_scroll.offset,
   )
-  if layout.single_column {
-    // 单栏时请求区占满主体，底边画 `└────` 收口
-    draw_section_rule(
-      screen,
-      pane.rect.bottom,
-      layout.left_end,
-      layout.cols,
-      top=false,
-    )
-  }
+  paint_overflow_hint(
+    screen,
+    pane,
+    frame.request_scroll.offset + max(height - 3, 1),
+    max(lines.length() - 3, 0),
+  )
 }
 
 ///|
 /// 把一组请求行画到指定区域（浏览态与编辑态共用）。
+/// 前 3 行（请求行、标签行、横线）固定不滚，第 3 行起按 `scroll_offset` 滚动。
 fn draw_request_section(
   screen : Screen,
   origin_col : Int32,
@@ -398,14 +389,16 @@ fn draw_request_section(
   lines : Array[DetailLine],
   focused : Bool,
   cursor : Int32,
+  scroll_offset : Int32,
 ) -> Unit {
   for row = 0; row < height; row = row + 1 {
     if origin_row + row >= screen.rows {
       break
     }
-    if row < lines.length() {
-      let line = lines[row]
-      let selected = focused && row == cursor && row >= 3
+    let line_index = if row < 3 { row } else { scroll_offset + row }
+    if line_index < lines.length() {
+      let line = lines[line_index]
+      let selected = focused && line_index == cursor && row >= 3
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
         write_spans(screen, origin_col, origin_row + row, width, marker)
@@ -415,10 +408,9 @@ fn draw_request_section(
     }
   }
 
-  // 横线延伸到屏幕右缘，视觉上把标签与内容隔开（不动帧首的 `├` 与 `┬` 衔接）
+  // 横线延伸到面板右缘，视觉上把标签与内容隔开
   if height > 2 {
-    let left_end = screen.cols - width - 1
-    for col = left_end + 1; col < screen.cols; col = col + 1 {
+    for col = origin_col; col < origin_col + width; col = col + 1 {
       screen.set(col, origin_row + 2, "─")
     }
   }
@@ -428,9 +420,19 @@ fn draw_request_section(
 /// 右栏下段 `response`：第 0 行 `── response ───` 固定分隔线，第 1 行状态行，
 /// 第 2 行标签行，第 3 行横线，其后是响应内容（独立视口与光标）。
 fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane = match layout.pane(PaneId::Response) {
-    Some(pane) => pane
-    None => return
+  let pane = if layout.single_column {
+    match layout.pane(PaneId::List) {
+      Some(pane) => pane
+      None => return
+    }
+  } else {
+    match layout.pane(PaneId::Response) {
+      Some(pane) => pane
+      None => return
+    }
+  }
+  if layout.single_column {
+    clear_pane(screen, pane)
   }
   let height = pane.inner_height()
   let width = pane.inner_width()
@@ -441,22 +443,22 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     folds: frame.folds,
   })
   frame.response_scroll.set_content(max(lines.length() - 4, 0))
-  frame.response_scroll.window = max(
-    if layout.single_column {
-      height
-    } else {
-      pane.rect.height() - 4
-    },
-    1,
-  )
+  frame.response_scroll.window = max(height - 4, 1)
   frame.response_scroll.clamp()
   for row = 0; row < height; row = row + 1 {
     if origin_row + row >= screen.rows {
       break
     }
-    if row < lines.length() {
-      let line = lines[row]
-      let selected = focused && row - 4 == frame.response_cursor && row >= 4
+    let line_index = if row < 4 {
+      row
+    } else {
+      frame.response_scroll.offset + row
+    }
+    if line_index < lines.length() {
+      let line = lines[line_index]
+      let selected = focused &&
+        line_index - 4 == frame.response_cursor &&
+        row >= 4
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
         write_spans(screen, origin_col, origin_row + row, width, marker)
@@ -474,25 +476,16 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       layout.cols,
       top=false,
     )
-  } else {
-    draw_section_rule(
-      screen,
-      pane.rect.bottom,
-      layout.left_end,
-      layout.cols,
-      top=false,
-    )
   }
   if height > 3 {
-    let left_end = screen.cols - width - 1
-    for col = left_end + 1; col < screen.cols; col = col + 1 {
+    for col = origin_col; col < origin_col + width; col = col + 1 {
       screen.set(col, origin_row + 3, "─")
     }
   }
   paint_overflow_hint(
     screen,
     pane,
-    frame.response_scroll.offset + height - 4,
+    frame.response_scroll.offset + max(height - 4, 1),
     max(lines.length() - 4, 0),
   )
 }
@@ -544,8 +537,12 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   // 临时消息占前缀、替换 1~2 组低优先提示，不整行抹掉键位
   match frame.status {
     Some(message) => {
-      let style = if frame.status_error { style_removed } else { style_added }
-      let msg = truncate_to_width("✓ " + message, left_budget)
+      let (prefix, style) = if frame.status_error {
+        ("✗ ", style_removed)
+      } else {
+        ("✓ ", style_added)
+      }
+      let msg = truncate_to_width(prefix + message, left_budget)
       screen.write_styled(0, layout.status_row, msg, style)
       let used = display_width(msg) + 2
       if used < left_budget {
@@ -597,7 +594,12 @@ fn layout_is_single(layout : Layout) -> Bool {
 ///|
 fn status_position(frame : Frame) -> String {
   let length = match frame.focus.canonical() {
-    Focus::List => frame.view.visible.length()
+    Focus::List =>
+      if frame.view.visible.is_empty() {
+        0
+      } else {
+        frame.view.cursor + 1
+      }
     Focus::Request | Focus::Detail => frame.request_cursor + 1
     Focus::Response => frame.response_cursor + 1
   }
@@ -667,7 +669,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  ↵/space send  ←→ nudge", "response 3 focus  ↑↓ move  ←→/space fold json  r view",
+    "request  2 focus  i edit  b/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→/space fold json  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]

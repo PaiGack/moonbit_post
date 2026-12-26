@@ -217,7 +217,7 @@ async test "status bar fits 80 columns and keeps hints with a message" {
   assert_true(row.contains("↵/space send"))
   assert_true(row.contains("/ find"))
   assert_true(row.contains("? keys"))
-  assert_true(row.contains("[5/5]"))
+  assert_true(row.contains("[2/5]"))
   let (screen2, _) = frame_fixture()
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
@@ -298,4 +298,142 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(2).contains("[+ headers (empty)]"))
   assert_true(screen.row_string(7).contains("── response ──"))
   assert_true(text.contains("esc save"))
+}
+
+///|
+/// 错误状态消息用 `✗ ` 前缀，不再出现 `✓ `。
+async test "status bar uses cross prefix for errors" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, { ..frame, status: Some("save failed"), status_error: true, })
+  let row = screen.row_string(23)
+  assert_true(row.contains("✗ save failed"))
+  assert_false(row.contains("✓ save failed"))
+}
+
+///|
+/// 请求区滚动：前 3 行（请求行/标签/横线）固定，内容按 `request_scroll.offset` 滚动。
+async test "request pane scrolls content while keeping header and tabs pinned" {
+  let body_lines : Array[String] = []
+  for i = 0; i < 10; i = i + 1 {
+    body_lines.push("line-\{i}")
+  }
+  let request = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://127.0.0.1:8080/long"),
+  ).with_body(@collection.Body::make("raw", raw=body_lines.join("\n")))
+  let collection = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("long-req", Some(request)).with_id("r1")],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let layout = Layout::compute(80, 24)
+  state.request_scroll.set_content(10)
+  state.request_scroll.window = 3
+  state.request_scroll.scroll_by(2)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: ResponseState::Idle,
+    focus: Focus::Request,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: ResponseView::Body,
+    request_tab: state.request_tab,
+    folds: Map([]),
+    request_cursor: 5,
+    response_cursor: 0,
+    detail_cursor: 0,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
+  })
+  assert_true(
+    screen.row_string(1).contains("[POST] http://127.0.0.1:8080/long"),
+  )
+  assert_true(screen.row_string(2).contains("[- body]"))
+  assert_true(screen.row_string(4).contains("line-2"))
+  assert_false(screen.row_string(4).contains("line-0"))
+}
+
+///|
+/// 响应区滚动：前 4 行固定，内容按 `response_scroll.offset` 滚动。
+async test "response pane scrolls body while keeping divider and tabs pinned" {
+  let body_lines : Array[String] = []
+  for i = 0; i < 20; i = i + 1 {
+    body_lines.push("resp-\{i}")
+  }
+  let (screen, frame) = frame_fixture(
+    response=ResponseState::Received({
+      ..test_outcome(),
+      headers: [],
+      body: @utf8.encode(body_lines.join("\n")),
+    }),
+  )
+  frame.response_scroll.set_content(20)
+  frame.response_scroll.window = 12
+  frame.response_scroll.scroll_by(3)
+  draw(screen, { ..frame, focus: Focus::Response, })
+  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(screen.row_string(8).contains("200 OK"))
+  assert_true(screen.row_string(9).contains("[- body]"))
+  assert_true(screen.row_string(11).contains("resp-3"))
+  assert_false(screen.row_string(11).contains("resp-0"))
+}
+
+///|
+/// 窄屏单栏下按 `1`/`2`/`3` 切焦点，画面实际切换树 / 请求 / 响应。
+async test "single column renders request and response views by focus" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let layout = Layout::compute(40, 20)
+  assert_true(layout.single_column)
+  let base : Frame = {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: ResponseState::Received(test_outcome()),
+    focus: Focus::List,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: ResponseView::Body,
+    request_tab: state.request_tab,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
+  }
+  let screen_req = Screen::new(layout.cols, layout.rows)
+  draw(screen_req, { ..base, focus: Focus::Request, })
+  let req_text = rows_text(screen_req)
+  assert_true(req_text.contains("[POST] http://127.0.0.1:8080"))
+  assert_true(req_text.contains("[- body]"))
+  let screen_resp = Screen::new(layout.cols, layout.rows)
+  draw(screen_resp, { ..base, focus: Focus::Response, })
+  let resp_text = rows_text(screen_resp)
+  assert_true(resp_text.contains("── response ──"))
+  assert_true(resp_text.contains("200 OK"))
 }

@@ -1181,9 +1181,18 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
   }
   let target = hit_test(layout, event.row, event.col)
-  let (pane_id, row_in_pane) = match target {
+  let (hit_pane_id, row_in_pane) = match target {
     Some(target) => target
     None => return false
+  }
+  let pane_id = if layout.single_column && hit_pane_id == PaneId::List {
+    match state.focus.canonical() {
+      Focus::Request | Focus::Detail => PaneId::Request
+      Focus::Response => PaneId::Response
+      Focus::List => PaneId::List
+    }
+  } else {
+    hit_pane_id
   }
   // 单栏下按 content 视图命中：左栏占满时 row_in_pane 要扣掉过滤条
   if action == MouseAction::Select {
