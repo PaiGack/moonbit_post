@@ -40,7 +40,7 @@ pub fn edit_field_order() -> Array[EditField]
 
 pub fn editor_caret_line(EditorState) -> Int32
 
-pub fn editor_lines(EditorState) -> Array[DetailLine]
+pub fn editor_lines(EditorState, max_width? : Int32) -> Array[DetailLine]
 
 pub fn enter_commands() -> Array[@tty.Command]
 
@@ -96,13 +96,17 @@ pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
 
 pub fn request_banner_line(String, String, style? : Style) -> DetailLine
 
+pub fn request_header_rows(RequestTab?) -> Int32
+
 pub fn request_line(String, String, Style) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab, max_rows? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32) -> Array[DetailLine]
 
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
 pub fn response_divider_line(Bool) -> DetailLine
+
+pub fn response_header_rows(ResponseState) -> Int32
 
 pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool) -> Array[DetailLine]
 
@@ -245,7 +249,7 @@ pub(all) struct AppState {
   mut pending_send : Bool
   mut send_after_commit : Bool
   mut response_view : ResponseView
-  mut request_tab : RequestTab
+  mut request_tab : RequestTab?
   mut single_view : SingleView
   folds : Map[String, Unit]
   mut request_cursor : Int32
@@ -361,7 +365,7 @@ pub(all) struct EditorState {
   mut verb : String
   mut scheme : String
   url : TextBuffer
-  mut tab : RequestTab
+  mut tab : RequestTab?
   headers : Array[HeaderRow]
   mut header_index : Int32
   body : TextBuffer
@@ -387,6 +391,7 @@ pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
 pub fn EditorState::toggle_header_side(Self) -> Unit
+pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
 pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -442,7 +447,7 @@ pub(all) struct Frame {
   detail_scroll : Viewport
   help_visible : Bool
   response_view : ResponseView
-  request_tab : RequestTab
+  request_tab : RequestTab?
   folds : Map[String, Unit]
   request_cursor : Int32
   response_cursor : Int32
@@ -503,7 +508,7 @@ pub(all) struct Layout {
   request_rows : Int32
 }
 pub fn Layout::body_height(Self) -> Int32
-pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String) -> Self
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?) -> Self
 pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::equal(Self, Self) -> Bool
 pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?

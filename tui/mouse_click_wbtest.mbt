@@ -28,10 +28,10 @@ fn click_state() -> AppState {
 /// 左键点请求内容标签 `[+ headers (1)]` → 单选展开 headers，不动树光标。
 async test "click request content tab switches single-select" {
   let state = click_state()
-  assert_eq(state.request_tab, RequestTab::Body)
+  assert_eq(state.request_tab, Some(RequestTab::Body))
   let layout = state.last_layout.unwrap()
   let col = layout.request_inner_origin().0 + 1 + 12
-  let row = layout.request_inner_origin().1 + 1 + 1
+  let row = layout.request_inner_origin().1 + 2 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -42,7 +42,7 @@ async test "click request content tab switches single-select" {
       state,
     ),
   )
-  assert_eq(state.request_tab, RequestTab::Headers)
+  assert_eq(state.request_tab, Some(RequestTab::Headers))
   assert_eq(state.focus, Focus::List)
 }
 

@@ -47,8 +47,8 @@ pub(all) struct AppState {
   mut send_after_commit : Bool
   /// 响应视图（body / headers / raw）
   mut response_view : ResponseView
-  /// 请求内容标签（body / headers，组内单选展开）
-  mut request_tab : RequestTab
+  /// 请求内容标签（body / headers，`None` 表示同时折叠）
+  mut request_tab : RequestTab?
   /// 单栏下当前激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）
   mut single_view : SingleView
   /// P3：折叠的 JSON 节点路径
@@ -124,7 +124,7 @@ pub fn AppState::new(
     pending_send: false,
     send_after_commit: false,
     response_view: ResponseView::Body,
-    request_tab: RequestTab::Body,
+    request_tab: Some(RequestTab::Body),
     single_view: Tree,
     folds: {},
     request_cursor: 0,
@@ -232,7 +232,7 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   let next = detail_source_of(self.collection, row, self.vars)
   self.details = apply_draft(next, self.draft, self.vars)
   self.sync_response()
-  self.request_tab = RequestTab::Body
+  self.request_tab = Some(RequestTab::Body)
   self.request_scroll.to_top()
   self.response_scroll.to_top()
   self.request_cursor = 0
@@ -253,6 +253,19 @@ pub fn AppState::sync_response(self : AppState) -> Unit {
   self.response = match cached {
     Some(response) => response
     None => ResponseState::Idle
+  }
+}
+
+///|
+fn AppState::desired_request_rows(self : AppState) -> Int32 {
+  match self.editor {
+    Some(editor) => editor_lines(editor).length()
+    None =>
+      match self.details {
+        Some(details) =>
+          request_lines_for(details, tab=self.request_tab).length()
+        None => 1
+      }
   }
 }
 
@@ -640,7 +653,11 @@ fn AppState::editor_pane_fits(self : AppState) -> Bool {
 /// 不退出的话就成了「键被编辑态吃掉、屏幕上看不见在改什么」，所以这时直接提交
 /// 并退出编辑模式 —— 改过的内容不会丢。
 pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit {
-  let layout = Layout::compute(cols, rows)
+  let layout = Layout::compute(
+    cols,
+    rows,
+    request_rows_hint=Some(self.desired_request_rows()),
+  )
   match self.editor {
     Some(editor) =>
       if !editor_pane_fits_in(layout) {
@@ -653,13 +670,19 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     self.focus = Focus::List
   }
   self.single_view = single_view_of_focus(self.focus)
+  let req_hdr = request_header_rows(
+    match self.editor {
+      Some(editor) => editor.tab
+      None => self.request_tab
+    },
+  )
   match layout.pane(PaneId::Request) {
     Some(pane) => {
       self.request_scroll.window = max(
         if layout.single_column {
           pane.inner_height()
         } else {
-          layout.request_rows - 3
+          layout.request_rows - req_hdr
         },
         1,
       )
@@ -668,13 +691,14 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     }
     None => ()
   }
+  let resp_hdr = response_header_rows(self.response)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
       self.response_scroll.window = max(
         if layout.single_column {
           pane.inner_height()
         } else {
-          pane.inner_height() - 4
+          pane.inner_height() - resp_hdr
         },
         1,
       )
@@ -1077,19 +1101,26 @@ async fn draw_frame(
     size.rows,
     help_visible=state.help_visible,
     overlay_title="keys",
+    request_rows_hint=Some(state.desired_request_rows()),
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
   state.view.page_height = max(layout.body_height() - 1, 1)
   // 鼠标的坐标反查要用「画面上那一版」布局，与渲染共用同一份
   state.last_layout = Some(layout)
   state.view.clamp_offset()
+  let req_hdr = request_header_rows(
+    match state.editor {
+      Some(editor) => editor.tab
+      None => state.request_tab
+    },
+  )
   match layout.pane(PaneId::Request) {
     Some(pane) => {
       state.request_scroll.window = max(
         if layout.single_column {
           pane.inner_height()
         } else {
-          pane.inner_height() - 3
+          pane.inner_height() - req_hdr
         },
         1,
       )
@@ -1097,13 +1128,14 @@ async fn draw_frame(
     }
     None => ()
   }
+  let resp_hdr = response_header_rows(state.response)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
       state.response_scroll.window = max(
         if layout.single_column {
           pane.inner_height()
         } else {
-          pane.inner_height() - 4
+          pane.inner_height() - resp_hdr
         },
         1,
       )
@@ -1191,7 +1223,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         let col_in_pane = event.col - 1 - pane.inner_left()
         if row_in_pane == 0 {
-          let method_end = 4 + display_width(editor.verb) + 3
+          let method_start = 12
+          let method_end = method_start + 1 + display_width(editor.verb) + 3
           let scheme_end = method_end +
             2 +
             display_width(scheme_label(editor.scheme)) +
@@ -1212,8 +1245,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             editor.active = EditField::Url
           }
         } else if row_in_pane == 1 {
+          editor.active = EditField::Url
+        } else if row_in_pane == 2 {
+          let body_open = editor.tab == Some(RequestTab::Body)
           let body_label = tab_label(
-            editor.tab == RequestTab::Body,
+            body_open,
             "body",
             if editor.body.is_empty() {
               Some(0)
@@ -1224,23 +1260,26 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           let body_end = (if editor.active == EditField::Tab { 2 } else { 0 }) +
             display_width(body_label)
           if col_in_pane <= body_end {
-            editor.set_tab(RequestTab::Body)
+            editor.toggle_tab(RequestTab::Body)
           } else {
-            editor.set_tab(RequestTab::Headers)
+            editor.toggle_tab(RequestTab::Headers)
           }
-        } else if row_in_pane >= 3 {
-          if editor.tab == RequestTab::Body {
-            editor.active = EditField::Body
-          } else if editor.headers.is_empty() {
-            editor.add_header()
-          } else {
-            let idx = clamp(
-              state.request_scroll.offset + (row_in_pane - 3),
-              0,
-              editor.headers.length() - 1,
-            )
-            editor.header_index = idx
-            editor.active = EditField::HeaderKey
+        } else if row_in_pane >= 4 {
+          match editor.tab {
+            Some(RequestTab::Body) => editor.active = EditField::Body
+            Some(RequestTab::Headers) =>
+              if editor.headers.is_empty() {
+                editor.add_header()
+              } else {
+                let idx = clamp(
+                  state.request_scroll.offset + (row_in_pane - 4),
+                  0,
+                  editor.headers.length() - 1,
+                )
+                editor.header_index = idx
+                editor.active = EditField::HeaderKey
+              }
+            None => ()
           }
         }
       }
@@ -1284,14 +1323,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     hit_pane_id
   }
   // 单栏下按 content 视图命中：左栏占满时 row_in_pane 要扣掉过滤条
+  let req_hdr = request_header_rows(state.request_tab)
+  let resp_hdr = response_header_rows(state.response)
   if action == MouseAction::Select {
+    if pane_id == PaneId::Request && row_in_pane == 1 {
+      state.open_editor()
+      return false
+    }
     if pane_id == PaneId::Request &&
-      row_in_pane == 1 &&
+      row_in_pane == 2 &&
       state.select_request_tab_at_col(event.col) {
       return false
     }
     if pane_id == PaneId::Response &&
-      row_in_pane == 2 &&
+      row_in_pane == resp_hdr - 2 &&
       state.select_response_tab_at_col(event.col) {
       return false
     }
@@ -1302,9 +1347,16 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         state.single_view = Tree
       }
     } else if pane_id == PaneId::Request {
-      ignore(state.select_pane_at_screen_row(PaneId::Request, row_in_pane - 3))
+      ignore(
+        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+      )
     } else if pane_id == PaneId::Response {
-      ignore(state.select_pane_at_screen_row(PaneId::Response, row_in_pane - 4))
+      ignore(
+        state.select_pane_at_screen_row(
+          PaneId::Response,
+          row_in_pane - resp_hdr,
+        ),
+      )
     }
     return false
   }
@@ -1338,7 +1390,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         ignore(state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows))
       } else if pane_id == PaneId::Response {
         state.focus = Focus::Response
-        state.response_cursor = max(row_in_pane - 4, 0)
+        state.response_cursor = max(row_in_pane - resp_hdr, 0)
         state.toggle_fold_at_cursor()
         state.response_scroll.set_content(
           max(
@@ -1346,12 +1398,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               view: state.response_view,
               folds: state.folds,
             }).length() -
-            4,
+            resp_hdr,
             0,
           ),
         )
       } else if pane_id == PaneId::Request {
-        ignore(state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - 3))
+        ignore(
+          state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - req_hdr),
+        )
       }
     MouseAction::ScrollUp =>
       if pane_id == PaneId::List {
@@ -1375,7 +1429,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
 }
 
 ///|
-/// 点击请求内容标签 `[- body]` / `[+ headers (n)]`：单选展开、不抢焦点。
+/// 点击请求内容标签 `[- body]` / `[+ headers (n)]`：支持再次点击折叠为 `None`，不抢焦点。
 pub fn AppState::select_request_tab_at_col(
   self : AppState,
   col : Int32,
@@ -1388,20 +1442,30 @@ pub fn AppState::select_request_tab_at_col(
     Some(pane) => pane
     None => return false
   }
+  guard self.details is Some(details) && details.request is Some(request) else {
+    return false
+  }
   if col < pane.inner_left() || col > pane.inner_right() {
     return false
   }
   let col_in_pane = col - pane.inner_left()
-  let body = tab_label(self.request_tab == RequestTab::Body, "body", None)
+  let body_empty = match request.body {
+    Some(body) => body == ""
+    None => true
+  }
+  let body_count = if body_empty { Some(0) } else { None }
+  let body_open = self.request_tab == Some(RequestTab::Body)
+  let headers_open = self.request_tab == Some(RequestTab::Headers)
+  let body = tab_label(body_open, "body", body_count)
   let headers = tab_label(
-    self.request_tab == RequestTab::Headers,
+    headers_open,
     "headers",
-    Some(self.details.unwrap().request.unwrap().headers.length()),
+    Some(request.headers.length()),
   )
   let offset_body = 1
   if col_in_pane >= offset_body &&
     col_in_pane < offset_body + display_width(body) {
-    self.request_tab = RequestTab::Body
+    self.request_tab = if body_open { None } else { Some(RequestTab::Body) }
     self.request_cursor = 0
     self.request_scroll.to_top()
     return true
@@ -1409,7 +1473,11 @@ pub fn AppState::select_request_tab_at_col(
   let offset_headers = offset_body + display_width(body) + 2
   if col_in_pane >= offset_headers &&
     col_in_pane < offset_headers + display_width(headers) {
-    self.request_tab = RequestTab::Headers
+    self.request_tab = if headers_open {
+      None
+    } else {
+      Some(RequestTab::Headers)
+    }
     self.request_cursor = 0
     self.request_scroll.to_top()
     return true

@@ -79,7 +79,7 @@ async test "panes carry rects, borders and focus flags" {
   assert_true(tree.focusable)
   assert_eq(tree.inner_width(), 20)
   assert_eq(tree.inner_height(), 20)
-  assert_eq(tree.title, "workspace")
+  assert_eq(tree.title, "")
   let request = layout.pane(PaneId::Request).unwrap()
   assert_false(request.bordered)
   assert_true(request.focusable)
@@ -90,6 +90,15 @@ async test "panes carry rects, borders and focus flags" {
   assert_false(status.bordered)
   assert_false(status.focusable)
   assert_eq(status.rect.height(), 1)
+}
+
+///|
+/// 请求区折叠后 `request_rows_hint` 缩小，`response` 上移占用释放出来的空间。
+async test "collapsed request moves response pane up" {
+  let layout = Layout::compute(80, 24, request_rows_hint=Some(3))
+  assert_eq(layout.request_rows, 3)
+  assert_eq(layout.request_pane.bottom, 3)
+  assert_eq(layout.response_pane.top, 4)
 }
 
 ///|

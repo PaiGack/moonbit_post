@@ -8,19 +8,20 @@
 /// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
-    EditField::Method | EditField::Scheme | EditField::Url => 0
-    EditField::Tab => 1
+    EditField::Method | EditField::Scheme => 0
+    EditField::Url => 1
+    EditField::Tab => 2
     EditField::Body =>
-      if editor.tab == RequestTab::Body {
-        3 + caret_line_offset(editor.body)
+      if editor.tab == Some(RequestTab::Body) {
+        4 + caret_line_offset(editor.body)
       } else {
-        1
+        2
       }
     EditField::HeaderKey | EditField::HeaderValue =>
-      if editor.tab == RequestTab::Headers {
-        3 + clamp(editor.header_index, 0, max(editor.headers.length() - 1, 0))
+      if editor.tab == Some(RequestTab::Headers) {
+        4 + clamp(editor.header_index, 0, max(editor.headers.length() - 1, 0))
       } else {
-        1
+        2
       }
   }
 }
@@ -33,18 +34,63 @@ fn caret_line_offset(buffer : TextBuffer) -> Int32 {
 }
 
 ///|
+/// 计算单行 URI 在可视宽度 `budget` 内的水平滚动窗口 `[start, end)`，保证光标始终可见。
+fn uri_window(
+  chars : Array[Char],
+  caret : Int32,
+  budget : Int32,
+) -> (Int32, Int32) {
+  let len = chars.length()
+  let caret = clamp(caret, 0, len)
+  let mut total = 0
+  for ch in chars {
+    total = total + char_width(ch)
+  }
+  if caret == len {
+    total = total + 1
+  }
+  if total <= budget {
+    return (0, len)
+  }
+  let mut start = caret
+  let mut used = if caret < len { char_width(chars[caret]) } else { 1 }
+  while start > 0 {
+    let w = char_width(chars[start - 1])
+    if used + w > max(budget - 1, 1) {
+      break
+    }
+    start = start - 1
+    used = used + w
+  }
+  let mut end = min(caret + 1, len)
+  while end < len {
+    let w = char_width(chars[end])
+    if used + w > budget {
+      break
+    }
+    used = used + w
+    end = end + 1
+  }
+  (start, end)
+}
+
+///|
 /// 请求编辑态要画的行：
-/// 第 0 行 `── [POST v] [https v] /auth/login ──`；
-/// 第 1 行 `[+ body]  [- headers (2)]`（内容标签单选展开）；
-/// 第 2 行横线；第 3 行起是当前标签内容（body 多行文本 / headers k/v 表）。
-pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
+/// 第 0 行 `── request  [POST v] [https v] ──`；
+/// 第 1 行 URI 独立输入行（带水平滚动，光标始终可见）；
+/// 第 2 行 `[+ body]  [- headers (2)]`（支持同时折叠）；
+/// 第 3 行起（展开时）横线 + 当前标签内容（body 多行文本 / headers k/v 表）。
+pub fn editor_lines(
+  editor : EditorState,
+  max_width~ : Int32 = 57,
+) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
   let scheme_sel = editor.active == EditField::Scheme
   let url_sel = editor.active == EditField::Url
-  // 第 0 行：method / protocol / uri 同行
+  // 第 0 行：method / protocol 同行
   let banner : Array[Span] = [
-    Span::new("── [", style_title),
+    Span::new("── request  [", style_title),
     Span::new(editor.verb, if method_sel { style_cursor } else { style_active }),
     Span::new(" v] [", style_title),
     Span::new(
@@ -55,29 +101,55 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
         style_active
       },
     ),
-    Span::new(" v] ", style_title),
+    Span::new(" v] ──", style_title),
   ]
-  let (caret_line, caret_col) = caret_line_and_col(editor.url)
+  lines.push(DetailLine::new(banner, None))
+  // 第 1 行：URI 独占整行，长文本围绕光标水平滚动
+  let uri_spans : Array[Span] = [
+    Span::new(
+      if url_sel {
+        "> "
+      } else {
+        "  "
+      },
+      if url_sel {
+        style_title
+      } else {
+        style_dim
+      },
+    ),
+  ]
   let uri_chars = editor.url.text().to_array()
-  let url_caret = clamp(caret_col, 0, uri_chars.length())
-  if url_sel && caret_line == 0 {
-    banner.push(Span::new(slice_chars(uri_chars, 0, url_caret), style_default))
+  let url_caret = clamp(editor.url.caret, 0, uri_chars.length())
+  let uri_budget = max(max_width - 2, 4)
+  if url_sel {
+    let (win_start, win_end) = uri_window(uri_chars, url_caret, uri_budget)
+    let before = slice_chars(uri_chars, win_start, url_caret)
+    if before != "" {
+      uri_spans.push(Span::new(before, style_default))
+    }
     let at = slice_chars(uri_chars, url_caret, url_caret + 1)
-    banner.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-    banner.push(
+    uri_spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+    let after = slice_chars(uri_chars, url_caret + 1, win_end)
+    if after != "" {
+      uri_spans.push(Span::new(after, style_default))
+    }
+  } else if editor.url.is_empty() {
+    uri_spans.push(Span::new("(enter uri)", style_dim))
+  } else {
+    uri_spans.push(
       Span::new(
-        slice_chars(uri_chars, url_caret + 1, uri_chars.length()),
+        truncate_keep_tail(editor.url.text(), uri_budget),
         style_default,
       ),
     )
-  } else {
-    banner.push(Span::new(editor.url.text(), style_default))
   }
-  banner.push(Span::new(" ──", style_title))
-  lines.push(DetailLine::new(banner, None))
-  // 第 1 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法）
+  lines.push(DetailLine::new(uri_spans, None))
+  // 第 2 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法，支持同时折叠）
+  let body_open = editor.tab == Some(RequestTab::Body)
+  let headers_open = editor.tab == Some(RequestTab::Headers)
   let body_label = tab_label(
-    editor.tab == RequestTab::Body,
+    body_open,
     "body",
     if editor.body.is_empty() {
       Some(0)
@@ -86,7 +158,7 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
     },
   )
   let headers_label = tab_label(
-    editor.tab == RequestTab::Headers,
+    headers_open,
     "headers",
     if editor.headers.is_empty() {
       Some(0)
@@ -94,10 +166,7 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
       Some(editor.headers.length())
     },
   )
-  let tabs = tab_line([
-    (body_label, editor.tab == RequestTab::Body),
-    (headers_label, editor.tab == RequestTab::Headers),
-  ])
+  let tabs = tab_line([(body_label, body_open), (headers_label, headers_open)])
   if editor.active == EditField::Tab {
     lines.push(
       DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),
@@ -105,11 +174,11 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
   } else {
     lines.push(tabs)
   }
-  // 第 2 行：横线
-  lines.push(separator_line(1))
-  // 第 3 行起：当前标签内容
+  // 第 3 行起：仅在有标签展开时画横线与内容
+  let (caret_line, caret_col) = caret_line_and_col(editor.body)
   match editor.tab {
-    RequestTab::Body => {
+    Some(RequestTab::Body) => {
+      lines.push(separator_line(1))
       let text_lines = editor.body
         .text()
         .split("\n")
@@ -137,7 +206,8 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
         lines.push(DetailLine::new(spans, None))
       }
     }
-    RequestTab::Headers => {
+    Some(RequestTab::Headers) => {
+      lines.push(separator_line(1))
       let key_width = max_header_key_width(editor)
       let pad_width = max(key_width + 2, 2)
       for index, row in editor.headers {
@@ -184,6 +254,7 @@ pub fn editor_lines(editor : EditorState) -> Array[DetailLine] {
         )
       }
     }
+    None => ()
   }
   lines
 }

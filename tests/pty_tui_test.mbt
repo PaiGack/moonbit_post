@@ -322,8 +322,8 @@ async test "pty: esc sequences and mouse events drive the list" {
 /// 根本不发，Unix 与 Windows 上同一份断言只能立在一处。
 ///
 /// 行号来自 40x120 下的固定布局：左栏 22 列，请求区固定 13 行，
-/// `── response ───` 在终端第 13 行，状态行第 14 行，标签行第 15 行，
-/// 横线第 16 行，JSON 根 `{` 在第 17 行，`"alpha": {` 在第 18 行。
+/// `── response ───` 在终端第 7 行，状态行第 8 行，标签行第 9 行，
+/// 横线第 10 行，JSON 根 `{` 在第 11 行，`"alpha": {` 在第 12 行。
 async test "pty: mouse clicks move the detail cursor and fold JSON" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
@@ -358,7 +358,7 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
         // 只回吐它认为画面变了的文本，样式那几字节根本不出现。改用语义副作用：
         // 光标真落到 `"alpha"` 这行后，按 `Space` 折叠的就是它（`{ ... }`）。
         let _ = pty_drain(pty)
-        pty_write(pty, "\u{1b}[<0;63;17M")
+        pty_write(pty, "\u{1b}[<0;63;12M")
         let _ = pty_drain(pty)
         pty_write(pty, " ")
         let clicked = pty_read_until(pty, "...")
@@ -372,14 +372,14 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
           fail("space did not unfold the JSON node: \{reopened}")
         }
 
-        // 右键点第 16 行的 JSON 根节点 → 折叠成 `+ { ... }`
-        pty_write(pty, "\u{1b}[<2;63;16M")
+        // 右键点第 11 行的 JSON 根节点 → 折叠成 `+ { ... }`
+        pty_write(pty, "\u{1b}[<2;63;11M")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("+") || !folded.contains("...") {
           fail("right click did not fold the JSON node: \{folded}")
         }
         // 再右键一次 → 展开回来
-        pty_write(pty, "\u{1b}[<2;63;16M")
+        pty_write(pty, "\u{1b}[<2;63;11M")
         let unfolded = pty_read_until(pty, "\"beta\"")
         if !unfolded.contains("\"beta\"") {
           fail("right click again did not unfold the JSON node: \{unfolded}")

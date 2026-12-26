@@ -228,8 +228,8 @@ pub(all) struct EditorState {
   mut scheme : String
   /// 协议之后的地址部分（`host[:port]/path?query`）
   url : TextBuffer
-  /// 当前显示的内容标签（单选展开：body 或 headers）
-  mut tab : RequestTab
+  /// 当前显示的内容标签（支持全部折叠：`None` 表示 body 与 headers 都收起）
+  mut tab : RequestTab?
   /// 结构化 k/v 表；key/value 各自独立缓冲
   headers : Array[HeaderRow]
   /// 当前选中的 header 行下标
@@ -288,11 +288,11 @@ pub fn EditorState::from_prepared(
     scheme,
     url: TextBuffer::from_string(uri),
     tab: if request.body.unwrap_or("") != "" {
-      RequestTab::Body
+      Some(RequestTab::Body)
     } else if !headers.is_empty() {
-      RequestTab::Headers
+      Some(RequestTab::Headers)
     } else {
-      RequestTab::Body
+      Some(RequestTab::Body)
     },
     headers,
     header_index: 0,
@@ -315,7 +315,7 @@ pub fn EditorState::blank() -> EditorState {
     verb: "GET",
     scheme: "https",
     url: TextBuffer::from_string(""),
-    tab: RequestTab::Body,
+    tab: Some(RequestTab::Body),
     headers: [],
     header_index: 0,
     body: TextBuffer::from_string(""),
@@ -412,11 +412,26 @@ pub fn EditorState::url_text(self : EditorState) -> String {
 }
 
 ///|
-/// 切换当前显示的内容标签（单选展开：显示所点项、隐藏同组其它项）。
+/// 展开指定的内容标签（`Some(tab)`）。
 pub fn EditorState::set_tab(self : EditorState, tab : RequestTab) -> Unit {
-  self.tab = tab
+  self.tab = Some(tab)
   if tab == RequestTab::Headers && self.headers.is_empty() {
     self.add_header()
+  }
+}
+
+///|
+/// 切换指定内容标签：已展开则折叠为 `None`，未展开则展开它。
+pub fn EditorState::toggle_tab(self : EditorState, tab : RequestTab) -> Unit {
+  if self.tab == Some(tab) {
+    self.tab = None
+    if self.active == EditField::Body ||
+      self.active == EditField::HeaderKey ||
+      self.active == EditField::HeaderValue {
+      self.active = EditField::Tab
+    }
+  } else {
+    self.set_tab(tab)
   }
 }
 
@@ -465,14 +480,15 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
     Method => self.active = EditField::Scheme
     Scheme => self.active = EditField::Url
     Url =>
-      if self.tab == RequestTab::Headers {
-        if self.headers.is_empty() {
-          self.add_header()
-        } else {
-          self.active = EditField::HeaderKey
-        }
-      } else {
-        self.active = EditField::Body
+      match self.tab {
+        Some(RequestTab::Headers) =>
+          if self.headers.is_empty() {
+            self.add_header()
+          } else {
+            self.active = EditField::HeaderKey
+          }
+        Some(RequestTab::Body) => self.active = EditField::Body
+        None => self.active = EditField::Tab
       }
     HeaderKey => self.active = EditField::HeaderValue
     HeaderValue | Body => self.active = EditField::Tab
@@ -483,12 +499,22 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
 /// 上一个字段（Shift+Tab / Alt+←）。
 pub fn EditorState::prev_field(self : EditorState) -> Unit {
   match self.active {
-    Tab => self.active = EditField::Body
+    Tab =>
+      match self.tab {
+        Some(RequestTab::Body) => self.active = EditField::Body
+        Some(RequestTab::Headers) =>
+          if self.headers.is_empty() {
+            self.active = EditField::Url
+          } else {
+            self.active = EditField::HeaderValue
+          }
+        None => self.active = EditField::Url
+      }
     Method => self.active = EditField::Tab
     Scheme => self.active = EditField::Method
     Url => self.active = EditField::Scheme
     Body =>
-      if self.tab == RequestTab::Headers {
+      if self.tab == Some(RequestTab::Headers) {
         self.active = EditField::HeaderValue
       } else {
         self.active = EditField::Url

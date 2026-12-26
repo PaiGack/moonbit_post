@@ -113,31 +113,59 @@ pub(all) struct ResponseRenderOptions {
 }
 
 ///|
-/// 请求区文本行（`request` 面板）：`── [METHOD] url ──` 请求行 + 标签行 +
-/// 横线 + 当前标签内容（单选展开，隐藏的内容不占行）。
+/// 请求区固定头部行数：有展开标签时 4 行（请求行 + URI 行 + 标签行 + 横线），
+/// 全部折叠时 3 行（请求行 + URI 行 + 标签行）。
+pub fn request_header_rows(tab : RequestTab?) -> Int32 {
+  if tab is None {
+    3
+  } else {
+    4
+  }
+}
+
+///|
+/// 响应区固定头部行数：`Idle` 时状态并入第 0 行，共 3 行；其余状态占 4 行。
+pub fn response_header_rows(response : ResponseState) -> Int32 {
+  match response {
+    Idle => 3
+    Sending | Failed(_) | Received(_) => 4
+  }
+}
+
+///|
+/// 请求区文本行（`request` 面板）：`── request  [METHOD] ──` 请求行 + URI 行 + 标签行 +
+/// （展开时）横线 + 当前标签内容（全部折叠时隐藏横线与内容）。
 ///
-/// `tab` 指定当前显示的标签；`max_rows` 是请求区可视行数（窄屏时 headers 折叠到 2 行）。
+/// `tab` 为 `None` 时 `body` 与 `headers` 同时折叠；`max_rows` 是请求区可视行数。
 pub fn request_lines_for(
   details : DetailSource,
-  tab~ : RequestTab = RequestTab::Body,
+  tab~ : RequestTab? = Some(RequestTab::Body),
   max_rows~ : Int32 = 6,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   match details.request {
     Some(request) => {
-      // 第 0 行：请求行（横线 `── ... ──`），超宽保留尾部；未定义变量标红
+      let banner_style = if details.undefined_vars.is_empty() {
+        style_title
+      } else {
+        style_warn
+      }
+      // 第 0 行：请求行（`── request  [METHOD] ──`）
       lines.push(
-        request_banner_line(
-          request.http_method,
-          request.url,
-          style=if details.undefined_vars.is_empty() {
-            style_title
+        request_banner_line(request.http_method, "", style=banner_style),
+      )
+      // 第 1 行：URI 独占整行
+      lines.push(
+        DetailLine::plain(
+          truncate_keep_tail(request.url, max_url_width),
+          if details.undefined_vars.is_empty() {
+            style_default
           } else {
             style_warn
           },
         ),
       )
-      // 第 1 行：`[- body]  [+ headers (n)]` 标签行
+      // 第 2 行：`[- body]  [+ headers (n)]` 标签行（支持同时折叠）
       let body_empty = match request.body {
         Some(body) => body == ""
         None => true
@@ -148,26 +176,18 @@ pub fn request_lines_for(
       } else {
         Some(request.headers.length())
       }
+      let body_open = tab == Some(RequestTab::Body)
+      let headers_open = tab == Some(RequestTab::Headers)
       lines.push(
-        tab_line(
-          if tab == RequestTab::Body {
-            [
-              (tab_label(true, "body", body_count), true),
-              (tab_label(false, "headers", header_count), false),
-            ]
-          } else {
-            [
-              (tab_label(false, "body", body_count), false),
-              (tab_label(true, "headers", header_count), true),
-            ]
-          },
-        ),
+        tab_line([
+          (tab_label(body_open, "body", body_count), body_open),
+          (tab_label(headers_open, "headers", header_count), headers_open),
+        ]),
       )
-      // 第 2 行：横线分隔标签与内容
-      lines.push(separator_line(1))
-      // 第 3 行起：当前标签内容
+      // 第 3 行起：仅在有标签展开时画横线与内容
       match tab {
-        RequestTab::Headers =>
+        Some(RequestTab::Headers) => {
+          lines.push(separator_line(1))
           if request.headers.is_empty() {
             lines.push(DetailLine::plain("(none)", style_dim))
           } else {
@@ -186,7 +206,9 @@ pub fn request_lines_for(
               )
             }
           }
-        RequestTab::Body =>
+        }
+        Some(RequestTab::Body) => {
+          lines.push(separator_line(1))
           match request.body {
             Some(body) if body != "" =>
               for body_line in body.split("\n") {
@@ -194,6 +216,8 @@ pub fn request_lines_for(
               }
             _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
           }
+        }
+        None => ()
       }
       // 未定义变量告警压成 dim 单行放在内容末尾，不抢标签位置
       if !details.undefined_vars.is_empty() {
@@ -218,13 +242,17 @@ pub fn request_lines_for(
 }
 
 ///|
-/// 请求行：`── [POST] http://127.0.0.1:8080/auth/login ───`（超宽保留尾部）。
+/// 请求行：`── request  [POST] ───`（`url` 非空时兼容旧格式）。
 pub fn request_banner_line(
   http_method : String,
   url : String,
   style~ : Style = style_title,
 ) -> DetailLine {
-  let label = "[\{http_method.to_upper()}] \{truncate_keep_tail(url, 200)}"
+  let label = if url == "" {
+    "request  [\{http_method.to_upper()}]"
+  } else {
+    "[\{http_method.to_upper()}] \{truncate_keep_tail(url, 200)}"
+  }
   let banner = "── \{label} ──"
   DetailLine::plain(banner, style)
 }
@@ -246,7 +274,6 @@ pub fn response_lines_for(
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let prefix = ""
-  lines.push(response_divider_line(leading_space))
   let status_style = response_style(response)
   match response {
     Idle => {
@@ -259,15 +286,28 @@ pub fn response_lines_for(
           }
         None => "● idle  (no selection)"
       }
-      lines.push(DetailLine::plain(prefix + text, style_dim))
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new("── response  ", style_title),
+            Span::new(text + " ", style_dim),
+          ],
+          None,
+        ),
+      )
     }
-    Sending =>
+    Sending => {
+      lines.push(response_divider_line(leading_space))
       lines.push(DetailLine::plain(prefix + "◌ sending...", style_modified))
-    Failed(message) =>
+    }
+    Failed(message) => {
+      lines.push(response_divider_line(leading_space))
       lines.push(
         DetailLine::plain(prefix + "✗ failed: \{message}", style_removed),
       )
+    }
     Received(outcome) => {
+      lines.push(response_divider_line(leading_space))
       let status = "\{outcome.status} \{outcome.reason}"
       let metrics = pad_to_width("\{outcome.elapsed_ms}ms", 8) +
         "  " +

@@ -34,8 +34,8 @@ pub(all) struct Frame {
   help_visible : Bool
   /// 响应视图（body / headers / raw）
   response_view : ResponseView
-  /// 请求内容标签（body / headers，浏览态与编辑态共用）
-  request_tab : RequestTab
+  /// 请求内容标签（body / headers，支持同时折叠为 None）
+  request_tab : RequestTab?
   /// 折叠的 JSON 节点路径
   folds : Map[String, Unit]
   /// 请求区光标所在行
@@ -179,7 +179,9 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   } else {
     "mpost · \{name}"
   }
-  let left : String = if frame.title != "" && !left.contains(frame.title) {
+  let left : String = if frame.title != "" &&
+    frame.title != "workspace" &&
+    !left.contains(frame.title) {
     "\{left} \{frame.title}"
   } else {
     left
@@ -347,7 +349,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::Request
   let lines = match frame.editor {
-    Some(editor) => editor_lines(editor)
+    Some(editor) => editor_lines(editor, max_width=width)
     None =>
       match frame.details {
         Some(details) =>
@@ -355,13 +357,18 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         None => [DetailLine::plain("(no selection)", style_default)]
       }
   }
-  frame.request_scroll.set_content(max(lines.length() - 3, 0))
-  frame.request_scroll.window = max(height - 3, 1)
+  let active_tab = match frame.editor {
+    Some(editor) => editor.tab
+    None => frame.request_tab
+  }
+  let header_rows = request_header_rows(active_tab)
+  frame.request_scroll.set_content(max(lines.length() - header_rows, 0))
+  frame.request_scroll.window = max(height - header_rows, 1)
   match frame.editor {
     Some(editor) => {
       let caret_line = editor_caret_line(editor)
-      if caret_line >= 3 {
-        let row_in_body = caret_line - 3
+      if caret_line >= header_rows {
+        let row_in_body = caret_line - header_rows
         if row_in_body < frame.request_scroll.offset {
           frame.request_scroll.offset = row_in_body
         } else if row_in_body >=
@@ -383,6 +390,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     origin_row,
     width,
     height,
+    header_rows,
     lines,
     focused,
     frame.request_cursor,
@@ -391,20 +399,21 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_overflow_hint(
     screen,
     pane,
-    frame.request_scroll.offset + max(height - 3, 1),
-    max(lines.length() - 3, 0),
+    frame.request_scroll.offset + max(height - header_rows, 1),
+    max(lines.length() - header_rows, 0),
   )
 }
 
 ///|
 /// 把一组请求行画到指定区域（浏览态与编辑态共用）。
-/// 前 3 行（请求行、标签行、横线）固定不滚，第 3 行起按 `scroll_offset` 滚动。
+/// 前 `header_rows` 行（请求行、URI 行、标签行、展开时的横线）固定不滚，其后按 `scroll_offset` 滚动。
 fn draw_request_section(
   screen : Screen,
   origin_col : Int32,
   origin_row : Int32,
   width : Int32,
   height : Int32,
+  header_rows : Int32,
   lines : Array[DetailLine],
   focused : Bool,
   cursor : Int32,
@@ -414,10 +423,10 @@ fn draw_request_section(
     if origin_row + row >= screen.rows {
       break
     }
-    let line_index = if row < 3 { row } else { scroll_offset + row }
+    let line_index = if row < header_rows { row } else { scroll_offset + row }
     if line_index < lines.length() {
       let line = lines[line_index]
-      let selected = focused && line_index == cursor && row >= 3
+      let selected = focused && line_index == cursor && row >= header_rows
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
         write_spans(screen, origin_col, origin_row + row, width, marker)
@@ -443,10 +452,10 @@ fn draw_request_section(
     }
   }
 
-  // 横线延伸到面板右缘，视觉上把标签与内容隔开
-  if height > 2 {
+  // 展开内容时，横线延伸到面板右缘，视觉上把标签与内容隔开
+  if header_rows > 3 && height > 3 {
     for col = origin_col; col < origin_col + width; col = col + 1 {
-      screen.set(col, origin_row + 2, "─")
+      screen.set(col, origin_row + 3, "─")
     }
   }
 }
@@ -477,14 +486,15 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     view: frame.response_view,
     folds: frame.folds,
   })
-  frame.response_scroll.set_content(max(lines.length() - 4, 0))
-  frame.response_scroll.window = max(height - 4, 1)
+  let header_rows = response_header_rows(frame.response)
+  frame.response_scroll.set_content(max(lines.length() - header_rows, 0))
+  frame.response_scroll.window = max(height - header_rows, 1)
   frame.response_scroll.clamp()
   for row = 0; row < height; row = row + 1 {
     if origin_row + row >= screen.rows {
       break
     }
-    let line_index = if row < 4 {
+    let line_index = if row < header_rows {
       row
     } else {
       frame.response_scroll.offset + row
@@ -492,8 +502,8 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     if line_index < lines.length() {
       let line = lines[line_index]
       let selected = focused &&
-        line_index - 4 == frame.response_cursor &&
-        row >= 4
+        line_index - header_rows == frame.response_cursor &&
+        row >= header_rows
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
         write_spans(screen, origin_col, origin_row + row, width, marker)
@@ -526,16 +536,16 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       top=false,
     )
   }
-  if height > 3 {
+  if height >= header_rows {
     for col = origin_col; col < origin_col + width; col = col + 1 {
-      screen.set(col, origin_row + 3, "─")
+      screen.set(col, origin_row + header_rows - 1, "─")
     }
   }
   paint_overflow_hint(
     screen,
     pane,
-    frame.response_scroll.offset + max(height - 4, 1),
-    max(lines.length() - 4, 0),
+    frame.response_scroll.offset + max(height - header_rows, 1),
+    max(lines.length() - header_rows, 0),
   )
 }
 

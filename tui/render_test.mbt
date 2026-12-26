@@ -49,13 +49,14 @@ async test "draw paints header, list, request and response" {
   let text = rows_text(screen)
   assert_true(screen.row_string(0).contains("mpost · login"))
   assert_true(screen.row_string(0).contains("[SEND]"))
-  assert_true(text.contains("workspace"))
+  assert_false(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
-  assert_true(text.contains("[POST] http://127.0.0.1:8080/auth/login"))
+  assert_true(text.contains("[POST]"))
+  assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
   assert_true(text.contains("[- body]  [+ headers (1)]"))
-  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(screen.row_string(7).contains("── response  ● idle"))
   assert_eq(screen.get(frame.layout.cols - 1, 7), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
   assert_true(screen.row_string(23).contains("↵/space send"))
@@ -295,9 +296,9 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(0).contains("[edit] [SEND]"))
   assert_true(screen.row_string(1).contains("[GET v]"))
   assert_true(screen.row_string(1).contains("[https v]"))
-  assert_true(screen.row_string(2).contains("[- body (empty)]"))
-  assert_true(screen.row_string(2).contains("[+ headers (empty)]"))
-  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(screen.row_string(3).contains("[- body (empty)]"))
+  assert_true(screen.row_string(3).contains("[+ headers (empty)]"))
+  assert_true(screen.row_string(7).contains("── response  ● idle"))
   assert_eq(screen.get(layout.cols - 1, 7), "─")
   assert_true(text.contains("esc save"))
   assert_eq(screen.get(layout.cols - 1, 1), "─")
@@ -363,12 +364,11 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     importer: None,
     env_editor: None,
   })
-  assert_true(
-    screen.row_string(1).contains("[POST] http://127.0.0.1:8080/long"),
-  )
-  assert_true(screen.row_string(2).contains("[- body]"))
-  assert_true(screen.row_string(4).contains("line-2"))
-  assert_false(screen.row_string(4).contains("line-0"))
+  assert_true(screen.row_string(1).contains("[POST]"))
+  assert_true(screen.row_string(2).contains("http://127.0.0.1:8080/long"))
+  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(5).contains("line-2"))
+  assert_false(screen.row_string(5).contains("line-0"))
 }
 
 ///|
@@ -432,7 +432,8 @@ async test "single column renders request and response views by focus" {
   let screen_req = Screen::new(layout.cols, layout.rows)
   draw(screen_req, { ..base, focus: Focus::Request, })
   let req_text = rows_text(screen_req)
-  assert_true(req_text.contains("[POST] http://127.0.0.1:8080"))
+  assert_true(req_text.contains("[POST]"))
+  assert_true(req_text.contains("http://127.0.0.1:8080"))
   assert_true(req_text.contains("[- body]"))
   let screen_resp = Screen::new(layout.cols, layout.rows)
   draw(screen_resp, { ..base, focus: Focus::Response, })

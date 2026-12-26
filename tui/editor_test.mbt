@@ -26,7 +26,7 @@ async test "i opens the editor with the raw request filled in" {
   assert_eq(editor.headers[0].key.text(), "Content-Type")
   assert_eq(editor.headers[0].value.text(), "application/json")
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
-  assert_eq(editor.tab, RequestTab::Body)
+  assert_eq(editor.tab, Some(RequestTab::Body))
 }
 
 ///|
@@ -230,7 +230,7 @@ async test "structured header key value editing" {
   let state = open_login_editor()
   ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.active, EditField::Url)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_eq(editor.active, EditField::Tab)
@@ -259,11 +259,11 @@ async test "content tab switching keeps both buffers" {
   let state = open_login_editor()
   ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.headers[0].key.text(), "Content-Type")
   editor.headers[0].value.insert_text("; charset=utf-8")
   ignore(handle_text_mode(key(@input.KeyCode::Char('b'), ctrl=true), state))
-  assert_eq(editor.tab, RequestTab::Body)
+  assert_eq(editor.tab, Some(RequestTab::Body))
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
   editor.body.insert('\n')
   editor.body.insert_text("more")
@@ -306,16 +306,16 @@ async test "editor is painted in place in the right pane" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("[edit] [SEND]"))
-  assert_true(text.contains("workspace"))
+  assert_false(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
-  // 请求行 method / protocol / uri 同行
+  // 请求行 method / protocol 同行，URI 独占第 2 行，标签在第 3 行
   assert_true(screen.row_string(1).contains("[POST v]"))
   assert_true(screen.row_string(1).contains("(as-is) v]"))
-  assert_true(screen.row_string(1).contains("{{baseUrl}}/auth/login"))
+  assert_true(screen.row_string(2).contains("{{baseUrl}}/auth/login"))
   // 标签行
-  assert_true(screen.row_string(2).contains("[- body]"))
-  assert_true(screen.row_string(2).contains("[+ headers (1)]"))
+  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(3).contains("[+ headers (1)]"))
   assert_true(text.contains("esc save"))
 }
 
@@ -327,18 +327,18 @@ async test "in-place editor lays out the request row and kv table" {
   let lines = editor_lines(editor)
   assert_true(lines[0].text().contains("[POST v]"))
   assert_true(lines[0].text().contains("(as-is) v]"))
-  assert_true(lines[0].text().contains("{{baseUrl}}/auth/login"))
-  assert_true(lines[1].text().contains("[- body]"))
-  assert_true(lines[1].text().contains("[+ headers (1)]"))
-  assert_eq(lines[3].text(), "{ \"user\": \"a\" }")
+  assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
+  assert_true(lines[2].text().contains("[- body]"))
+  assert_true(lines[2].text().contains("[+ headers (1)]"))
+  assert_eq(lines[4].text(), "{ \"user\": \"a\" }")
   editor.set_tab(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let kv = editor_lines(editor)
-  assert_true(kv[1].text().contains("[+ body]"))
-  assert_true(kv[1].text().contains("[- headers (1)]"))
-  assert_true(kv[3].text().contains("Content-Type"))
-  assert_true(kv[3].text().contains("application/json"))
-  assert_eq(editor_caret_line(editor), 3)
+  assert_true(kv[2].text().contains("[+ body]"))
+  assert_true(kv[2].text().contains("[- headers (1)]"))
+  assert_true(kv[4].text().contains("Content-Type"))
+  assert_true(kv[4].text().contains("application/json"))
+  assert_eq(editor_caret_line(editor), 4)
 }
 
 ///|
@@ -438,7 +438,7 @@ async test "in-place editor keeps the fixed response divider" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("esc save"))
-  assert_true(screen.row_string(7).contains("── response ──"))
+  assert_true(screen.row_string(7).contains("── response  ● idle"))
 }
 
 ///|
@@ -448,20 +448,24 @@ async test "editor up/down navigation and tab focus visibility" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.active, EditField::Url)
-  assert_eq(editor_caret_line(editor), 0)
-  // Top row ↑ stays on top row
+  assert_eq(editor_caret_line(editor), 1)
+  // Url ↑ moves to Method, Method ↑ stays on Method
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Method)
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Method)
+  // Method ↓ moves to Url, Url ↓ moves to Tab and shows focus marker
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Url)
-  // Top row ↓ moves to Tab and shows focus marker
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
-  assert_true(editor_lines(editor)[1].text().has_prefix("> "))
+  assert_true(editor_lines(editor)[2].text().has_prefix("> "))
   // Left/Right on Tab switches between body and headers without leaving Tab
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.tab, RequestTab::Headers)
+  assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Left), state))
-  assert_eq(editor.tab, RequestTab::Body)
+  assert_eq(editor.tab, Some(RequestTab::Body))
   assert_eq(editor.active, EditField::Tab)
   // Tab ↓ enters Body, Body first-line ↑ returns to Tab, Tab ↑ returns to Url
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
@@ -471,4 +475,21 @@ async test "editor up/down navigation and tab focus visibility" {
   assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
   assert_eq(editor.active, EditField::Url)
+}
+
+///|
+/// 长 URI 输入时围绕光标水平滚动，末尾光标始终可见；标签支持全部折叠。
+async test "long uri scrolls horizontally and tabs can collapse to none" {
+  let editor = EditorState::blank()
+  editor.url.insert_text(
+    "api.example.com/v1/organizations/acme/projects/12345/deployments/latest?verbose=true",
+  )
+  let lines = editor_lines(editor, max_width=40)
+  assert_true(lines[1].text().contains("verbose=true"))
+  editor.toggle_tab(RequestTab::Body)
+  assert_eq(editor.tab, None)
+  let collapsed = editor_lines(editor, max_width=40)
+  assert_eq(collapsed.length(), 3)
+  assert_true(collapsed[2].text().contains("[+ body (empty)]"))
+  assert_true(collapsed[2].text().contains("[+ headers (empty)]"))
 }

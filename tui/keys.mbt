@@ -180,13 +180,21 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       return false
     }
     Action::RequestTabBody => {
-      state.request_tab = RequestTab::Body
+      state.request_tab = if state.request_tab == Some(RequestTab::Body) {
+        None
+      } else {
+        Some(RequestTab::Body)
+      }
       state.request_cursor = 0
       state.request_scroll.to_top()
       return false
     }
     Action::RequestTabHeaders => {
-      state.request_tab = RequestTab::Headers
+      state.request_tab = if state.request_tab == Some(RequestTab::Headers) {
+        None
+      } else {
+        Some(RequestTab::Headers)
+      }
       state.request_cursor = 0
       state.request_scroll.to_top()
       return false
@@ -394,14 +402,14 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       }
       @input.KeyCode::Char('b') => {
         match state.editor {
-          Some(editor) => editor.set_tab(RequestTab::Body)
+          Some(editor) => editor.toggle_tab(RequestTab::Body)
           None => ()
         }
         return Some(false)
       }
       @input.KeyCode::Char('h') => {
         match state.editor {
-          Some(editor) => editor.set_tab(RequestTab::Headers)
+          Some(editor) => editor.toggle_tab(RequestTab::Headers)
           None => ()
         }
         return Some(false)
@@ -446,15 +454,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Enter =>
           match editor.active {
             EditField::Tab =>
-              editor.set_tab(
-                if editor.tab == RequestTab::Body {
-                  RequestTab::Headers
-                } else {
-                  RequestTab::Body
-                },
-              )
-            EditField::Method | EditField::Scheme | EditField::Url =>
-              editor.active = EditField::Tab
+              match editor.tab {
+                Some(_) => editor.tab = None
+                None => editor.set_tab(RequestTab::Body)
+              }
+            EditField::Method | EditField::Scheme =>
+              editor.active = EditField::Url
+            EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::Body => editor.body.insert('\n')
           }
@@ -462,10 +468,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           if editor.active.is_select() {
             editor.cycle_prev()
           } else if editor.active == EditField::Tab {
-            editor.tab = if editor.tab == RequestTab::Body {
-              RequestTab::Headers
-            } else {
-              RequestTab::Body
+            editor.tab = match editor.tab {
+              Some(RequestTab::Body) => Some(RequestTab::Headers)
+              Some(RequestTab::Headers) | None => Some(RequestTab::Body)
             }
           } else {
             editor.active_buffer().move_left()
@@ -474,10 +479,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           if editor.active.is_select() {
             editor.cycle_next()
           } else if editor.active == EditField::Tab {
-            editor.tab = if editor.tab == RequestTab::Body {
-              RequestTab::Headers
-            } else {
-              RequestTab::Body
+            editor.tab = match editor.tab {
+              Some(RequestTab::Body) | None => Some(RequestTab::Headers)
+              Some(RequestTab::Headers) => Some(RequestTab::Body)
             }
           } else {
             editor.active_buffer().move_right()
@@ -486,10 +490,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           if editor.active.is_select() {
             editor.cycle_next()
           } else if editor.active == EditField::Tab {
-            editor.tab = if editor.tab == RequestTab::Body {
-              RequestTab::Headers
-            } else {
-              RequestTab::Body
+            match editor.tab {
+              Some(_) => editor.tab = None
+              None => editor.set_tab(RequestTab::Body)
             }
           } else {
             editor.active_buffer().insert(' ')
@@ -537,7 +540,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
 /// headers 表内上下移动 header 行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Method | EditField::Scheme | EditField::Url => ()
+    EditField::Method | EditField::Scheme => ()
+    EditField::Url => editor.active = EditField::Method
     EditField::Tab => editor.active = EditField::Url
     EditField::HeaderKey | EditField::HeaderValue =>
       if editor.header_index > 0 {
@@ -572,22 +576,23 @@ fn editor_move_up(editor : EditorState) -> Unit {
 }
 
 ///|
-/// 编辑态 `↓`：标签行 → body / headers 内容；请求行 → 标签行；
+/// 编辑态 `↓`：请求行 → URI → 标签行 → body / headers 内容；
 /// headers 表内下移 header 行；body 内下移光标行。
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
+    EditField::Method | EditField::Scheme => editor.active = EditField::Url
+    EditField::Url => editor.active = EditField::Tab
     EditField::Tab =>
-      if editor.tab == RequestTab::Headers {
-        if editor.headers.is_empty() {
-          editor.add_header()
-        } else {
-          editor.active = EditField::HeaderKey
-        }
-      } else {
-        editor.active = EditField::Body
+      match editor.tab {
+        Some(RequestTab::Headers) =>
+          if editor.headers.is_empty() {
+            editor.add_header()
+          } else {
+            editor.active = EditField::HeaderKey
+          }
+        Some(RequestTab::Body) => editor.active = EditField::Body
+        None => ()
       }
-    EditField::Method | EditField::Scheme | EditField::Url =>
-      editor.active = EditField::Tab
     EditField::HeaderKey | EditField::HeaderValue =>
       editor.header_index = min(
         editor.header_index + 1,

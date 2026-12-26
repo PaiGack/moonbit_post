@@ -67,7 +67,7 @@ async test "response anchors stay fixed across tabs and request headers" {
   assert_eq(switched[2].text(), "[+ body]  [- headers (1)]  [+ raw]")
   assert_eq(switched[3].text(), base[3].text())
   // 请求标签切换不影响响应锚点
-  let _ = request_lines_for(details, tab=RequestTab::Headers)
+  let _ = request_lines_for(details, tab=Some(RequestTab::Headers))
   assert_eq(
     response_lines_for(Some(details), state.response, {
       view: ResponseView::Headers,
@@ -263,23 +263,29 @@ async test "request pane renders banner, single-select tabs and active content" 
     response=ResponseState::Received(outcome_with("{\"a\":1}")),
   )
   let details = state.details.unwrap()
-  let body_lines = request_lines_for(details, tab=RequestTab::Body)
+  let body_lines = request_lines_for(details, tab=Some(RequestTab::Body))
   let body_texts = body_lines.map(fn(line) { line.text() })
-  assert_true(body_texts[0].contains("[POST] http://127.0.0.1:8080/auth/login"))
-  assert_eq(body_texts[1], "[- body]  [+ headers (1)]")
-  assert_true(body_texts[2].contains("─"))
-  assert_eq(body_texts[3], "{ \"user\": \"a\" }")
-  let headers_lines = request_lines_for(details, tab=RequestTab::Headers)
+  assert_true(body_texts[0].contains("[POST]"))
+  assert_eq(body_texts[1], "http://127.0.0.1:8080/auth/login")
+  assert_eq(body_texts[2], "[- body]  [+ headers (1)]")
+  assert_true(body_texts[3].contains("─"))
+  assert_eq(body_texts[4], "{ \"user\": \"a\" }")
+  let headers_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
   let headers_texts = headers_lines.map(fn(line) { line.text() })
   assert_eq(headers_texts[0], body_texts[0])
-  assert_eq(headers_texts[1], "[+ body]  [- headers (1)]")
-  assert_eq(headers_texts[2], body_texts[2])
-  assert_true(headers_texts[3].contains("Content-Type"))
-  assert_eq(headers_texts.length(), 4)
-  let header_row = headers_lines[3]
+  assert_eq(headers_texts[1], body_texts[1])
+  assert_eq(headers_texts[2], "[+ body]  [- headers (1)]")
+  assert_eq(headers_texts[3], body_texts[3])
+  assert_true(headers_texts[4].contains("Content-Type"))
+  assert_eq(headers_texts.length(), 5)
+  let header_row = headers_lines[4]
   assert_eq(header_row.spans[0].style, style_key)
   assert_eq(header_row.spans[0].text, "Content-Type  ")
   assert_eq(header_row.spans[1].text, "application/json")
+  let collapsed_lines = request_lines_for(details, tab=None)
+  let collapsed_texts = collapsed_lines.map(fn(line) { line.text() })
+  assert_eq(collapsed_texts.length(), 3)
+  assert_eq(collapsed_texts[2], "[+ body]  [+ headers (1)]")
 }
 
 ///|
@@ -319,7 +325,8 @@ async test "empty headers and body collapse to placeholders" {
   let texts = request_lines_for(state.details.unwrap()).map(fn(line) {
     line.text()
   })
-  assert_true(texts[0].contains("[GET] https://example.com/bare"))
-  assert_eq(texts[1], "[- body (empty)]  [+ headers (empty)]")
-  assert_eq(texts[3], "- body (empty)")
+  assert_true(texts[0].contains("[GET]"))
+  assert_eq(texts[1], "https://example.com/bare")
+  assert_eq(texts[2], "[- body (empty)]  [+ headers (empty)]")
+  assert_eq(texts[4], "- body (empty)")
 }

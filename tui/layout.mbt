@@ -189,11 +189,21 @@ let gap_width : Int32 = 1
 ///|
 /// 80×24 下请求区固定 6 行，响应区拿剩下的 16 行（浏览态与编辑态一致）。
 /// 主体高度不同时按这个比例伸缩，但保底请求 5 行、响应 4 行。
-fn split_request_rows(body_height : Int32) -> Int32 {
+fn split_request_rows(body_height : Int32, hint~ : Int32? = None) -> Int32 {
   if body_height <= 9 {
-    return max(body_height - 4, 1)
+    let fallback = max(body_height - 4, 1)
+    return match hint {
+      Some(desired) => clamp(desired, 1, fallback)
+      None => fallback
+    }
   }
-  clamp(body_height / 3 - 1, 5, body_height - 4)
+  match hint {
+    Some(desired) => {
+      let max_rows = clamp(body_height / 2, 5, body_height - 4)
+      clamp(desired, 1, max_rows)
+    }
+    None => clamp(body_height / 3 - 1, 5, body_height - 4)
+  }
 }
 
 ///|
@@ -211,6 +221,7 @@ pub fn Layout::compute(
   with_border~ : Bool = true,
   help_visible~ : Bool = false,
   overlay_title~ : String = "keys",
+  request_rows_hint~ : Int32? = None,
 ) -> Layout {
   let cols = max(cols, 1)
   let rows = max(rows, 1)
@@ -261,7 +272,7 @@ pub fn Layout::compute(
   // 响应区第 0 行，绝对不随请求内容/标签选择漂移。
   let right_height = body_bottom - body_top + 1
   let request_height = if has_right {
-    split_request_rows(right_height)
+    split_request_rows(right_height, hint=request_rows_hint)
   } else {
     0
   }
@@ -287,7 +298,7 @@ pub fn Layout::compute(
       id: PaneId::List,
       rect: list_rect,
       bordered: with_border,
-      title: "workspace",
+      title: "",
       focusable: true,
     },
   ]
