@@ -94,7 +94,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `import.mbt` / `hash.mbt`：导入源原文快照 `imports/<sha256>.json` + 缓存引用；
     启动时按 hash 对账（没变信快照、变了重导、源丢了走快照兜底）
   - `build.mbt`：构造器（`NativeRequest::with_assertions` / `with_source` 等）
-- `cmd/main/`：CLI 入口
+- `cmd/mpost/`：CLI 入口
   - `import.mbt`：文本 → `Collection` 的分发 —— 有 `openapi`/`swagger` 走 `@openapi`，
     有 `info`+`item` 走 Postman v2.1，都不是就一句话列出支持格式（退出码 2）
   - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
@@ -145,9 +145,10 @@ http_client/     自研 HTTP 客户端（url / request / response / client）
 tui/             TUI 包（沿用自有 moonbit_dive/tui + 请求树/数据源改写）
 scripts/         width_tables 生成脚本（随 width_tables.mbt 一起沿用）
 tests/           跑 fixture 的黑盒测试 + pty 界面单测（原生目标）
+examples/        最小演示服务端（配 runner fixture 跑端到端示例）
 docs/            方案与文档索引
 workspace/       .mpost/ 工作区：目录布局 / 向上查找 / 原生请求 / 导入源缓存
-cmd/main/        CLI 入口（工作区 / 文档 → 全屏 TUI；run 批量跑）
+cmd/mpost/        CLI 入口（工作区 / 文档 → 全屏 TUI；run 批量跑）
 ```
 
 ## 跑测试
@@ -158,27 +159,73 @@ moon test --target all
 moon fmt
 ```
 
+## 安装
+
+要求：MoonBit 工具链，`moonc` 版本不低于 `1.0.0-rc3`（`moon version --all` 查看）。
+
+```bash
+# 1) 直接从 mooncakes.io 装 CLI（二进制名 mpost）
+moon install PaiGack/post/cmd/mpost
+
+# 2) 在本仓库里装（改完代码后重新装一次）
+moon install --path ./cmd/mpost
+
+# 3) 不装，直接用 moon run（命令见下一节）
+moon run cmd/mpost -- run
+```
+
+装好的 `mpost` 落在 `~/.moon/bin/`，确认该目录在 `PATH` 里。想把它当库引到别的
+MoonBit 项目里，用 `moon add PaiGack/post`（`collection` / `openapi` / `runner` /
+`http_client` / `workspace` / `tui` 各包都对外）。
+
 ## 用法
 
 ```bash
 # 直接 mpost：进当前工作区（`.mpost/` 向上逐级查找，找不到就在当前目录建一个）
-moon run cmd/main --
+moon run cmd/mpost --
 
 # 无参 run：跑当前工作区的全部请求，打印报告（断言失败退出码 1）
-moon run cmd/main -- run
-moon run cmd/main -- run --json --timeout 5000
+moon run cmd/mpost -- run
+moon run cmd/mpost -- run --json --timeout 5000
 
 # 全屏 TUI，只读打开一份文档（不写工作区；要存进去按 `o` 导入）
-moon run cmd/main -- collection/fixtures/postman_collection.json
+moon run cmd/mpost -- collection/fixtures/postman_collection.json
 
 # 带文件 run：跑一份 collection / OpenAPI 文档（断言失败退出码 1）
-moon run cmd/main -- run collection/fixtures/postman_collection.json
-moon run cmd/main -- run collection/fixtures/postman_collection.json --json --timeout 5000
+moon run cmd/mpost -- run collection/fixtures/postman_collection.json
+moon run cmd/mpost -- run collection/fixtures/postman_collection.json --json --timeout 5000
 
 # OpenAPI / Swagger 文档（JSON 或 YAML，三版本都认）直接跑 / 直接开 TUI
-moon run cmd/main -- openapi/fixtures/openapi30.yaml
-moon run cmd/main -- run openapi/fixtures/swagger2.yaml
+moon run cmd/mpost -- openapi/fixtures/openapi30.yaml
+moon run cmd/mpost -- run openapi/fixtures/swagger2.yaml
 ```
+
+### 最小可运行示例（端到端，可复现）
+
+`runner/fixtures/runner_collection.json` 加一个 30 行的本地服务端，就能看到
+「发送 → 断言 → 报告」整条链路：
+
+```bash
+# 终端 A：起演示服务端（只回两个固定 JSON，默认 8080）
+python3 examples/demo_server.py
+
+# 终端 B：批量跑 fixture（baseUrl 写死 http://127.0.0.1:8080）
+moon run cmd/mpost -- run runner/fixtures/runner_collection.json
+```
+
+预期输出（1 过 / 1 断言失败 / 1 变量未定义，退出码 1）：
+
+```text
+runner demo — 1 passed, 1 failed, 1 errored (3 total)
+
+PASS   POST http://127.0.0.1:8080/auth/login  200  0ms
+FAIL   GET http://127.0.0.1:8080/users  200  0ms
+       json_path $.token: not found
+ERROR  GET {{baseUrl}}/users/{{missingUserId}}  -  0ms
+       variable error: undefined variable: missingUserId
+```
+
+加 `--json` 换成机器可读报告。想看 TUI：`moon run cmd/mpost --`（进当前工作区）。
 
 导入的格式判别看文档自己的版本字段，不看后缀：`swagger: "2.0"` → 2.0；
 `openapi: "3.0.x"` / `"3.1.x"` → 3.x；有 `info` + `item` → Postman v2.1；
