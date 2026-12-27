@@ -164,19 +164,23 @@ moon fmt
 要求：MoonBit 工具链，`moonc` 版本不低于 `1.0.0-rc3`（`moon version --all` 查看）。
 
 ```bash
-# 1) 直接从 mooncakes.io 装 CLI（二进制名 mpost）
-moon install PaiGack/post/cmd/mpost
+# 1) 装 CLI（二进制名 mpost，落在 ~/.moon/bin/）
+moon install --path ./cmd/mpost          # 从本仓库装
+moon install PaiGack/post/cmd/mpost      # 从 mooncakes.io 装（发布后可用）
 
-# 2) 在本仓库里装（改完代码后重新装一次）
-moon install --path ./cmd/mpost
-
-# 3) 不装，直接用 moon run（命令见下一节）
+# 2) 不装，直接用 moon run（命令见下一节）
 moon run cmd/mpost -- run
+
+# 3) 当库引到别的 MoonBit 项目
+moon add PaiGack/post
 ```
 
-装好的 `mpost` 落在 `~/.moon/bin/`，确认该目录在 `PATH` 里。想把它当库引到别的
-MoonBit 项目里，用 `moon add PaiGack/post`（`collection` / `openapi` / `runner` /
-`http_client` / `workspace` / `tui` 各包都对外）。
+`~/.moon/bin` 要在 `PATH` 里。`collection` / `openapi` / `runner` / `http_client` /
+`workspace` / `tui` 各包都对外。
+
+> mooncakes.io 上现有的 `0.1.0` 发布较早（没有 `openapi` / `workspace` / `tui` 里的新内容），
+> 且入口包那时还叫 `cmd/main`（装出来的二进制名是 `main`）。要拿最新功能请用前两条本地命令，
+> 等下一次 `moon publish` 之后再切到 `moon install PaiGack/post/cmd/mpost`。
 
 ## 用法
 
