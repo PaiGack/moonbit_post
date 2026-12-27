@@ -74,7 +74,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `client.mbt`：`@socket.Tcp` + `@tls.Tls` 连接、发送、读响应，
     整条流程套 `with_timeout_opt` 做超时，`RequestOptions` 控超时 / 截断 / 证书校验
   - 单测：chunked / gzip / deflate 的手工字节流 fixture、本地环回 TCP 服务端、
-    以及连 httpbin 的真实 GET/POST/gzip（外网不可达时自动跳过）
+    以及连 httpbin 的真实 GET/POST/gzip（默认跳过，设 `MOONBIT_POST_LIVE=1` 才跑）
 - `tui/` 包（P2）：沿用自有的 `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
   `moonbit-community/tty`，鼠标保留
   - 直接沿用：`screen` / `width` / `width_tables` / `layout` / `viewport` /
