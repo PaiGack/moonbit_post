@@ -145,7 +145,7 @@ pub fn RunReport::errored_count(self : RunReport) -> Int32 {
 }
 
 ///|
-/// 按 collection 顺序批量跑。给 `cmd/main run` 用。
+/// 按 collection 顺序批量跑。给 `cmd/mpost run` 用。
 pub async fn run_collection(
   collection : @collection.Collection,
   options? : RunOptions,

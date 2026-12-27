@@ -3,7 +3,7 @@
 /// 读不了 / 写不了 / 解析失败 / 版本不支持 / id 非法。
 ///
 /// 跨包不能直接调 `Show::to_string`（得 `extend`），所以另给一个
-/// `error_text` 作错误文本化入口，和 `cmd/main/import.mbt` 一个路子。
+/// `error_text` 作错误文本化入口，和 `cmd/mpost/import.mbt` 一个路子。
 pub suberror WorkspaceError {
   /// 文件读不了（不存在、权限、目录……）
   ReadFailed(path~ : String, message~ : String)

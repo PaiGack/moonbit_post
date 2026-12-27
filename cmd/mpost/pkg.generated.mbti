@@ -1,5 +1,5 @@
 // Generated file, DON'T EDIT IT
-package "PaiGack/post/cmd/main"
+package "PaiGack/post/cmd/mpost"
 
 import {
   "PaiGack/post/collection",

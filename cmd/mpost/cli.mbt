@@ -1,5 +1,5 @@
 ///|
-/// 批量跑的子命令：`moon run cmd/main -- run [file] [--json] [--timeout ms]`。
+/// 批量跑的子命令：`moon run cmd/mpost -- run [file] [--json] [--timeout ms]`。
 ///
 /// - `run`（无参）：跑当前工作区（`.mpost/`）的全部请求，定位规则与无参启动
 ///   共用（`$MPOST_WORKSPACE` → 逐级向上找 `.mpost/` → 就地建一个），

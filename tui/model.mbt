@@ -7,7 +7,7 @@
 /// 「collection → 详情数据源」：把选中的 item 变成右侧面板要的 `DetailSource`，
 /// 并把一条请求翻译成发送器要的 `SendRequest`。
 ///
-/// 这一层不碰 IO：`tui` 包里没有 HTTP 实现，发送由 `cmd/main` 以回调注入
+/// 这一层不碰 IO：`tui` 包里没有 HTTP 实现，发送由 `cmd/mpost` 以回调注入
 /// （`Sender`）。于是「按 Enter 之后状态变成 Sending」这件事本身可单测，
 /// 不用真发请求。
 
@@ -78,7 +78,7 @@ pub(all) enum ResponseState {
 }
 
 ///|
-/// 发送器：由 `cmd/main` 注入（读到 `<collection.json>` 的程序知道怎么发请求）。
+/// 发送器：由 `cmd/mpost` 注入（读到 `<collection.json>` 的程序知道怎么发请求）。
 pub type Sender = async (SendRequest) -> SendOutcome
 
 ///|

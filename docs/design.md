@@ -210,18 +210,18 @@ tui/             沿用自有 moonbit_dive/tui（见 1.1），底座 moonbit-com
   list_view.mbt   请求树（替代 tree_view.mbt）
   model.mbt       「collection → 详情数据源」（替代原 model.mbt）
   render.mbt app.mbt                     ← 数据源改读 collection
-cmd/main/         CLI 入口（`mpost <collection.json>`）
+cmd/mpost/         CLI 入口（`mpost <collection.json>`）
   import.mbt      文本 → Collection 的分发（认 JSON/YAML × Postman/OpenAPI）
 ```
 
-**依赖方向单向**：`collection` → `http_client` → `runner` → `cmd/main`
+**依赖方向单向**：`collection` → `http_client` → `runner` → `cmd/mpost`
 （左边被右边依赖：collection 不依赖任何本仓包，http_client 依赖 collection 的数据类型，依此类推）。
 `openapi` 与 `http_client` 同层：**只依赖 `collection`**，不依赖 `http_client` / `runner`；
-`cmd/main` 同时依赖两者。反过来 `collection` **不认识** `openapi`——否则成环。
+`cmd/mpost` 同时依赖两者。反过来 `collection` **不认识** `openapi`——否则成环。
 于是「导入来源」是并列的适配器，模型只有一个，见 [import.md](import.md)。
 
 `tui` 是**旁支**：它依赖 `collection` / `runner` 的数据类型，但**不依赖 `http_client` 的实现**——
-发请求这件事由 `cmd/main` 以回调（或返回任务描述）的方式注入。这条是刻意的：
+发请求这件事由 `cmd/mpost` 以回调（或返回任务描述）的方式注入。这条是刻意的：
 `tui` 的可测性全靠「不碰 IO」，把 http 关在门外，L0–L3 的单测就不会被真实网络拖住。
 
 ## 四、核心设计要点
@@ -354,10 +354,10 @@ collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用
 collection 级变量，原生请求的 `assertions` 照常参与断言。定位规则与无参启动同一条，
 差别只有一条：找不到工作区时报错退 2，**不就地新建**（批量跑是只读动作，不该顺手在
 当前目录留一个空 `.mpost/`）。报告与退出码与带文件时一致：全过退 0、断言失败或请求
-出错退 1、定位不到工作区 / 参数不对退 2（`cmd/main/cli.mbt`）。
+出错退 1、定位不到工作区 / 参数不对退 2（`cmd/mpost/cli.mbt`）。
 
 **写路径的分工**：`tui` 包不碰 IO，所以新建 / 编辑 / 删除 / 导入 / 改变量都编成一个
-`Effect`（`effect.mbt`），由 `cmd/main` 注入的 `Backend` 去落盘——与发请求的 `Sender`
+`Effect`（`effect.mbt`），由 `cmd/mpost` 注入的 `Backend` 去落盘——与发请求的 `Sender`
 一个路子。`apply_action` / 文本态只把 `pending_effect` 置上（纯状态机，可单测），
 `run_app` 消费它、在独立 task 里跑 `Backend`，回执带着**新的 `Collection`** 回到主循环，
 TUI 直接换数据源（省得自己维护一份与工作区并行的内存模型）。

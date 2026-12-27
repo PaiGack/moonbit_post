@@ -1,23 +1,25 @@
 ///|
-/// `cmd/main run` 的端到端验收：真起一个环回 HTTP 服务、真跑可执行文件，
+/// `cmd/mpost run` 的端到端验收：真起一个环回 HTTP 服务、真跑可执行文件，
 /// 钉住 P4 的两条：
 ///
 /// - `moon run ... -- run collection.json` 批量跑完出报告
 /// - 断言失败退出码非 0
 
 ///|
-/// 嵌套 `moon build cmd/main`，产物落在独立 target dir。
+/// 嵌套 `moon build cmd/mpost`，产物落在独立 target dir。
 async fn build_runner_app() -> String {
   let cwd = @env.current_dir().unwrap_or(".")
   let (code, out) = @process.collect_stdout(
     "moon",
-    ["build", "cmd/main", "--target", "native", "--target-dir", "_build/runner"],
+    [
+      "build", "cmd/mpost", "--target", "native", "--target-dir", "_build/runner",
+    ],
     cwd~,
   )
   if code != 0 {
-    fail("moon build cmd/main failed: \{out.text() catch { _ => "" }}")
+    fail("moon build cmd/mpost failed: \{out.text() catch { _ => "" }}")
   }
-  "\{cwd}/_build/runner/native/debug/build/cmd/main/main.exe"
+  "\{cwd}/_build/runner/native/debug/build/cmd/mpost/mpost.exe"
 }
 
 ///|

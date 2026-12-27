@@ -12,13 +12,13 @@ async fn build_ws_app() -> String {
   let cwd = @env.current_dir().unwrap_or(".")
   let (code, out) = @process.collect_stdout(
     "moon",
-    ["build", "cmd/main", "--target", "native", "--target-dir", "_build/wscli"],
+    ["build", "cmd/mpost", "--target", "native", "--target-dir", "_build/wscli"],
     cwd~,
   )
   if code != 0 {
-    fail("moon build cmd/main failed: \{out.text() catch { _ => "" }}")
+    fail("moon build cmd/mpost failed: \{out.text() catch { _ => "" }}")
   }
-  "\{cwd}/_build/wscli/native/debug/build/cmd/main/main.exe"
+  "\{cwd}/_build/wscli/native/debug/build/cmd/mpost/mpost.exe"
 }
 
 ///|
