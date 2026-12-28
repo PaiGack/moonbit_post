@@ -56,8 +56,8 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
   assert_true(text.contains("[- body]  [+ headers (1)]"))
-  assert_true(screen.row_string(7).contains("── response  ● idle"))
-  assert_eq(screen.get(frame.layout.cols - 1, 7), "─")
+  assert_true(screen.row_string(8).contains("── response  ● idle"))
+  assert_eq(screen.get(frame.layout.cols - 1, 8), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
   assert_true(screen.row_string(23).contains("↵/space send"))
 }
@@ -298,8 +298,8 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(1).contains("[https v]"))
   assert_true(screen.row_string(3).contains("[- body (empty)]"))
   assert_true(screen.row_string(3).contains("[+ headers (empty)]"))
-  assert_true(screen.row_string(7).contains("── response  ● idle"))
-  assert_eq(screen.get(layout.cols - 1, 7), "─")
+  assert_true(screen.row_string(8).contains("── response  ● idle"))
+  assert_eq(screen.get(layout.cols - 1, 8), "─")
   assert_true(text.contains("esc save"))
   assert_eq(screen.get(layout.cols - 1, 1), "─")
 }
@@ -389,11 +389,11 @@ async test "response pane scrolls body while keeping divider and tabs pinned" {
   frame.response_scroll.window = 12
   frame.response_scroll.scroll_by(3)
   draw(screen, { ..frame, focus: Focus::Response, })
-  assert_true(screen.row_string(7).contains("── response ──"))
-  assert_true(screen.row_string(8).contains("200 OK"))
-  assert_true(screen.row_string(9).contains("[- body]"))
-  assert_true(screen.row_string(11).contains("resp-3"))
-  assert_false(screen.row_string(11).contains("resp-0"))
+  assert_true(screen.row_string(8).contains("── response ──"))
+  assert_true(screen.row_string(9).contains("200 OK"))
+  assert_true(screen.row_string(10).contains("[- body]"))
+  assert_true(screen.row_string(12).contains("resp-3"))
+  assert_false(screen.row_string(12).contains("resp-0"))
 }
 
 ///|

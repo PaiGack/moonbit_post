@@ -20,11 +20,11 @@ async test "layout splits a standard terminal into header body footer" {
   assert_eq(layout.right_width(), 57)
   assert_eq(layout.list_inner_origin(), (1, 2))
   assert_eq(layout.request_inner_origin(), (23, 1))
-  assert_eq(layout.response_inner_origin(), (23, 7))
-  // 80×24 主体 22 行：请求区固定 6 行，响应区 16 行
+  assert_eq(layout.response_inner_origin(), (23, 8))
+  // 80×24 主体 22 行：请求区固定 6 行，中间留 1 行空行，响应区 15 行
   assert_eq(layout.request_rows, 6)
   assert_eq(layout.request_pane, { left: 23, top: 1, right: 79, bottom: 6, })
-  assert_eq(layout.response_pane, { left: 23, top: 7, right: 79, bottom: 22, })
+  assert_eq(layout.response_pane, { left: 23, top: 8, right: 79, bottom: 22, })
 }
 
 ///|
@@ -93,12 +93,12 @@ async test "panes carry rects, borders and focus flags" {
 }
 
 ///|
-/// 请求区折叠后 `request_rows_hint` 缩小，`response` 上移占用释放出来的空间。
+/// 请求区折叠后 `request_rows_hint` 缩小，`response` 上移但仍与请求区保持 1 行空行。
 async test "collapsed request moves response pane up" {
   let layout = Layout::compute(80, 24, request_rows_hint=Some(3))
   assert_eq(layout.request_rows, 3)
   assert_eq(layout.request_pane.bottom, 3)
-  assert_eq(layout.response_pane.top, 4)
+  assert_eq(layout.response_pane.top, 5)
 }
 
 ///|

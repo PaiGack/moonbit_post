@@ -438,7 +438,7 @@ async test "in-place editor keeps the fixed response divider" {
   })
   let text = rows_text(screen)
   assert_true(text.contains("esc save"))
-  assert_true(screen.row_string(7).contains("── response  ● idle"))
+  assert_true(screen.row_string(8).contains("── response  ● idle"))
 }
 
 ///|

@@ -240,3 +240,29 @@ async test "resize that hides the right pane commits and leaves the editor" {
   state.on_resize(100, 30)
   assert_true(state.editor is Some(_))
 }
+
+///|
+/// 请求标签全部折叠时，请求区与 `── response ──` 之间仍有 1 行固定空行（浏览态与编辑态一致）。
+async test "collapsed request keeps a blank gap before response pane" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(wb_backend),
+  )
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.request_tab = None
+  assert_eq(state.desired_request_rows(), 3)
+  let layout = Layout::compute(
+    80,
+    24,
+    request_rows_hint=Some(state.desired_request_rows()),
+  )
+  assert_eq(layout.request_pane.bottom, 3)
+  assert_eq(layout.response_pane.top, 5)
+  // 编辑态折叠同理
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.tab = None
+  assert_eq(state.desired_request_rows(), 3)
+}

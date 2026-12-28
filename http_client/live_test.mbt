@@ -1,14 +1,5 @@
 ///|
 /// 真实公网端到端：连 httpbin 打通 GET / POST / 带 header / 带 body / gzip。
-///
-/// 依赖外网，默认跳过：CI 里外网可能慢或抖动，探活能通但真发请求超时，
-/// 会把 `moon test` 弄红。想跑就显式设环境变量 `MOONBIT_POST_LIVE=1`。
-fn live_enabled() -> Bool {
-  match @env.get_env_var("MOONBIT_POST_LIVE") {
-    Some("1") => true
-    _ => false
-  }
-}
 
 ///|
 fn json_str(obj : Map[String, @json.Json], key : String) -> String? {
@@ -31,10 +22,6 @@ fn json_obj(
 
 ///|
 async test "live: httpbin GET / POST / gzip 全打通（TLS + 状态码 + header + body）" {
-  guard live_enabled() else {
-    println("[skip] 未设 MOONBIT_POST_LIVE=1，跳过 live 测试")
-    return
-  }
   let opts = @http_client.RequestOptions::default().with_timeout(15000)
   // 1. GET：状态码 / header / body / 计时
   let get_url = @http_client.HttpUrl::parse("https://httpbin.org/get?foo=bar")

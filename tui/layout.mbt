@@ -187,22 +187,23 @@ let max_left_width : Int32 = 24
 let gap_width : Int32 = 1
 
 ///|
-/// 80×24 下请求区固定 6 行，响应区拿剩下的 16 行（浏览态与编辑态一致）。
-/// 主体高度不同时按这个比例伸缩，但保底请求 5 行、响应 4 行。
+/// 80×24 下请求区固定 6 行，中间留 1 行空行，响应区拿剩下的 15 行（浏览态与编辑态一致）。
+/// 主体高度不同时按这个比例伸缩，但保底请求 1 行、响应 4 行。
 fn split_request_rows(body_height : Int32, hint~ : Int32? = None) -> Int32 {
+  let gap = if body_height > 2 { 1 } else { 0 }
+  let max_with_min_resp = max(body_height - 4 - gap, 1)
   if body_height <= 9 {
-    let fallback = max(body_height - 4, 1)
     return match hint {
-      Some(desired) => clamp(desired, 1, fallback)
-      None => fallback
+      Some(desired) => clamp(desired, 1, max_with_min_resp)
+      None => max_with_min_resp
     }
   }
   match hint {
     Some(desired) => {
-      let max_rows = clamp(body_height / 2, 5, body_height - 4)
+      let max_rows = clamp(body_height / 2, 5, max_with_min_resp)
       clamp(desired, 1, max_rows)
     }
-    None => clamp(body_height / 3 - 1, 5, body_height - 4)
+    None => clamp(body_height / 3 - 1, 5, max_with_min_resp)
   }
 }
 
@@ -268,21 +269,21 @@ pub fn Layout::compute(
     right: left_end,
     bottom: body_bottom,
   }
-  // 右栏上下分节：请求区行数固定（80×24 下 6 行），`── response ───` 落在
-  // 响应区第 0 行，绝对不随请求内容/标签选择漂移。
+  // 右栏上下分节：请求区与响应区之间固定留 1 行空行，避免折叠时标签行紧贴 `── response ───`。
   let right_height = body_bottom - body_top + 1
   let request_height = if has_right {
     split_request_rows(right_height, hint=request_rows_hint)
   } else {
     0
   }
+  let request_response_gap = if right_height > 2 { 1 } else { 0 }
   let split = body_top + request_height - 1
   let (request_rect, response_rect) = if has_right {
     (
       { left: right_start, top: body_top, right: right_end, bottom: split, },
       {
         left: right_start,
-        top: split + 1,
+        top: min(split + 1 + request_response_gap, body_bottom),
         right: right_end,
         bottom: body_bottom,
       },
