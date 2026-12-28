@@ -45,8 +45,8 @@ pub(all) struct AppState {
   /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
   /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
   mut send_after_commit : Bool
-  /// 响应视图（body / headers / raw）
-  mut response_view : ResponseView
+  /// 响应视图（body / headers / raw）；`None` 表示全部折叠
+  mut response_view : ResponseView?
   /// 请求内容标签（body / headers，`None` 表示同时折叠）
   mut request_tab : RequestTab?
   /// 单栏下当前激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）
@@ -123,7 +123,7 @@ pub fn AppState::new(
     last_layout: None,
     pending_send: false,
     send_after_commit: false,
-    response_view: ResponseView::Body,
+    response_view: Some(ResponseView::Body),
     request_tab: Some(RequestTab::Body),
     single_view: Tree,
     folds: {},
@@ -691,7 +691,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     }
     None => ()
   }
-  let resp_hdr = response_header_rows(self.response)
+  let resp_hdr = response_header_rows(self.response, view=self.response_view)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
       self.response_scroll.window = max(
@@ -1128,7 +1128,7 @@ async fn draw_frame(
     }
     None => ()
   }
-  let resp_hdr = response_header_rows(state.response)
+  let resp_hdr = response_header_rows(state.response, view=state.response_view)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
       state.response_scroll.window = max(
@@ -1324,7 +1324,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   }
   // 单栏下按 content 视图命中：左栏占满时 row_in_pane 要扣掉过滤条
   let req_hdr = request_header_rows(state.request_tab)
-  let resp_hdr = response_header_rows(state.response)
+  let resp_hdr = response_header_rows(state.response, view=state.response_view)
+  let resp_tab_row : Int32 = match state.response {
+    Idle => 1
+    Sending | Failed(_) | Received(_) => 2
+  }
   if action == MouseAction::Select {
     if pane_id == PaneId::Request && row_in_pane == 1 {
       state.open_editor()
@@ -1336,7 +1340,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       return false
     }
     if pane_id == PaneId::Response &&
-      row_in_pane == resp_hdr - 2 &&
+      row_in_pane == resp_tab_row &&
       state.select_response_tab_at_col(event.col) {
       return false
     }
@@ -1438,17 +1442,23 @@ pub fn AppState::select_request_tab_at_col(
     Some(layout) => layout
     None => return false
   }
-  let pane = match layout.pane(PaneId::Request) {
+  let target_pane = if layout.single_column {
+    PaneId::List
+  } else {
+    PaneId::Request
+  }
+  let pane = match layout.pane(target_pane) {
     Some(pane) => pane
     None => return false
   }
   guard self.details is Some(details) && details.request is Some(request) else {
     return false
   }
-  if col < pane.inner_left() || col > pane.inner_right() {
+  let col0 = col - 1
+  if col0 < pane.inner_left() || col0 > pane.inner_right() {
     return false
   }
-  let col_in_pane = col - pane.inner_left()
+  let col_in_pane = col0 - pane.inner_left()
   let body_empty = match request.body {
     Some(body) => body == ""
     None => true
@@ -1462,7 +1472,7 @@ pub fn AppState::select_request_tab_at_col(
     "headers",
     Some(request.headers.length()),
   )
-  let offset_body = 1
+  let offset_body = 0
   if col_in_pane >= offset_body &&
     col_in_pane < offset_body + display_width(body) {
     self.request_tab = if body_open { None } else { Some(RequestTab::Body) }
@@ -1495,28 +1505,39 @@ pub fn AppState::select_response_tab_at_col(
     Some(layout) => layout
     None => return false
   }
-  let pane = match layout.pane(PaneId::Response) {
+  let target_pane = if layout.single_column {
+    PaneId::List
+  } else {
+    PaneId::Response
+  }
+  let pane = match layout.pane(target_pane) {
     Some(pane) => pane
     None => return false
   }
-  if col < pane.inner_left() || col > pane.inner_right() {
+  let col0 = col - 1
+  if col0 < pane.inner_left() || col0 > pane.inner_right() {
     return false
   }
-  let col_in_pane = col - pane.inner_left()
+  let col_in_pane = col0 - pane.inner_left()
   let header_count = match self.response {
     Received(outcome) => Some(outcome.headers.length())
     _ => None
   }
-  let mut offset = 1
+  let body_count = match self.response {
+    Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
+    _ => None
+  }
+  let mut offset = 0
   for view in response_view_tabs() {
     let count : Int32? = match view {
-      Body => Option::None
+      Body => body_count
       Headers => header_count
       Raw => Option::None
     }
-    let label = tab_label(view == self.response_view, view.label(), count)
+    let shown = self.response_view == Some(view)
+    let label = tab_label(shown, view.label(), count)
     if col_in_pane >= offset && col_in_pane < offset + display_width(label) {
-      self.response_view = view
+      self.response_view = if shown { None } else { Some(view) }
       self.folds.clear()
       self.response_cursor = 0
       self.response_scroll.to_top()

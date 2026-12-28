@@ -32,8 +32,8 @@ pub(all) struct Frame {
   detail_scroll : Viewport
   /// 帮助浮层是否展开（`layout.help_visible` 已经收了「放不下」的情况）
   help_visible : Bool
-  /// 响应视图（body / headers / raw）
-  response_view : ResponseView
+  /// 响应视图（body / headers / raw）；`None` 表示全部折叠
+  response_view : ResponseView?
   /// 请求内容标签（body / headers，支持同时折叠为 None）
   request_tab : RequestTab?
   /// 折叠的 JSON 节点路径
@@ -486,7 +486,10 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     view: frame.response_view,
     folds: frame.folds,
   })
-  let header_rows = response_header_rows(frame.response)
+  let header_rows = response_header_rows(
+    frame.response,
+    view=frame.response_view,
+  )
   frame.response_scroll.set_content(max(lines.length() - header_rows, 0))
   frame.response_scroll.window = max(height - header_rows, 1)
   frame.response_scroll.clamp()
@@ -536,7 +539,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       top=false,
     )
   }
-  if height >= header_rows {
+  if frame.response_view is Some(_) && height >= header_rows {
     for col = origin_col; col < origin_col + width; col = col + 1 {
       screen.set(col, origin_row + header_rows - 1, "─")
     }

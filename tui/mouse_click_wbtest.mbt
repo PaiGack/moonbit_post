@@ -63,8 +63,83 @@ async test "click response content tab switches single-select" {
       state,
     ),
   )
-  assert_eq(state.response_view, ResponseView::Headers)
+  assert_eq(state.response_view, Some(ResponseView::Headers))
   assert_eq(state.focus, Focus::List)
+  // 再次点击当前展开的 headers 标签 → 三个响应标签全部折叠为 None，再点 raw 重新展开
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_view, None)
+  let raw_col = layout.response_inner_origin().0 + 27 + 1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        raw_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_view, Some(ResponseView::Raw))
+}
+
+///|
+/// 响应体为空时 `[- body (empty)]` 更宽，左键点 `[+ raw]` 仍能准确命中。
+async test "click response raw tab works when response body is empty" {
+  let state = click_state()
+  state.on_send_done(
+    Some({ ..wb_outcome(), status: 204, reason: "No Content", body: b"", }),
+    None,
+  )
+  let layout = state.last_layout.unwrap()
+  let row = layout.response_inner_origin().1 + 2 + 1
+  // `[- body (empty)]` (16) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) = 35
+  let col = layout.response_inner_origin().0 + 35 + 1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_view, Some(ResponseView::Raw))
+}
+
+///|
+/// 单栏模式下左键点 `[+ raw]` 也能切到 raw 视图。
+async test "click response raw tab works in single column layout" {
+  let state = click_state()
+  let layout = Layout::compute(45, 24)
+  assert_true(layout.single_column)
+  state.last_layout = Some(layout)
+  state.focus = Focus::Response
+  state.single_view = Response
+  let pane = layout.pane(PaneId::List).unwrap()
+  let row = pane.inner_top() + 2 + 1
+  // `[- body]` (8) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) = 27
+  let col = pane.inner_left() + 27 + 1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_view, Some(ResponseView::Raw))
 }
 
 ///|

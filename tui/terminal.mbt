@@ -142,9 +142,8 @@ async fn paint_diff(tty : @tty.Tty, previous : Screen, screen : Screen) -> Unit 
 }
 
 ///|
-/// 该格是否需要重画：本帧写过（dirty）**且**与基线不同。
-///
-/// 单看 dirty 不够：同一格先写 A 再写回原值，脏了但没变，重画纯属浪费。
+/// 该格是否需要重画：与基线不同即重画（包括本帧未写而退回默认空格的情况，
+/// 免得面板收起或内容变短后留下上一帧的残留字符）。
 /// 「不同」包括字符不同**与样式不同**——字符一样的格子换了颜色也必须重画。
 fn is_dirty(
   screen : Screen,
@@ -152,13 +151,10 @@ fn is_dirty(
   col : Int32,
   row : Int32,
 ) -> Bool {
-  let index = row * screen.cols + col
-  if !screen.dirty[index] {
-    return false
-  }
   if col >= previous.cols || row >= previous.rows {
     return true
   }
+  let index = row * screen.cols + col
   let previous_index = row * previous.cols + col
   screen.cells[index] != previous.cells[previous_index] ||
   screen.styles[index] != previous.styles[previous_index]

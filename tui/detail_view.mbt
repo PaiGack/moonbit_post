@@ -107,7 +107,7 @@ pub let max_binary_preview_bytes : Int32 = 512
 ///|
 /// 详情面板里响应区的渲染选项。
 pub(all) struct ResponseRenderOptions {
-  view : ResponseView
+  view : ResponseView?
   /// 折叠的 JSON 节点路径集合
   folds : Map[String, Unit]
 }
@@ -124,11 +124,20 @@ pub fn request_header_rows(tab : RequestTab?) -> Int32 {
 }
 
 ///|
-/// 响应区固定头部行数：`Idle` 时状态并入第 0 行，共 3 行；其余状态占 4 行。
-pub fn response_header_rows(response : ResponseState) -> Int32 {
-  match response {
+/// 响应区固定头部行数：`Idle` 时状态并入第 0 行（展开 3 行 / 折叠 2 行）；
+/// 其余状态展开 4 行 / 折叠 3 行。
+pub fn response_header_rows(
+  response : ResponseState,
+  view~ : ResponseView? = Some(ResponseView::Body),
+) -> Int32 {
+  let base = match response {
     Idle => 3
     Sending | Failed(_) | Received(_) => 4
+  }
+  if view is None {
+    base - 1
+  } else {
+    base
   }
 }
 
@@ -339,23 +348,27 @@ pub fn response_lines_for(
       Headers => header_count
       Raw => None
     }
-    tabs.push(
-      (tab_label(view == opts.view, view.label(), count), view == opts.view),
-    )
+    let shown = opts.view == Some(view)
+    tabs.push((tab_label(shown, view.label(), count), shown))
   }
   lines.push(tab_line(tabs))
-  lines.push(separator_line(1))
-  match response {
-    Received(outcome) =>
-      for line in response_view_lines(outcome, opts.view, opts.folds) {
-        lines.push(
-          DetailLine::new(
-            [Span::new(prefix, style_default), ..line.spans],
-            line.fold_path,
-          ),
-        )
+  match opts.view {
+    Some(view) => {
+      lines.push(separator_line(1))
+      match response {
+        Received(outcome) =>
+          for line in response_view_lines(outcome, view, opts.folds) {
+            lines.push(
+              DetailLine::new(
+                [Span::new(prefix, style_default), ..line.spans],
+                line.fold_path,
+              ),
+            )
+          }
+        _ => ()
       }
-    _ => ()
+    }
+    None => ()
   }
   lines
 }

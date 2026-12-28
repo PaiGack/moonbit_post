@@ -50,7 +50,7 @@ async test "response anchors stay fixed across tabs and request headers" {
   )
   let details = state.details.unwrap()
   let base = response_lines_for(Some(details), state.response, {
-    view: ResponseView::Body,
+    view: Some(ResponseView::Body),
     folds: state.folds,
   })
   assert_true(base[0].text().has_prefix("── response ──"))
@@ -59,7 +59,7 @@ async test "response anchors stay fixed across tabs and request headers" {
   assert_eq(base[2].text(), "[- body]  [+ headers (1)]  [+ raw]")
   assert_true(base[3].text().contains("─"))
   let switched = response_lines_for(Some(details), state.response, {
-    view: ResponseView::Headers,
+    view: Some(ResponseView::Headers),
     folds: state.folds,
   })
   assert_eq(switched[0].text(), base[0].text())
@@ -70,7 +70,7 @@ async test "response anchors stay fixed across tabs and request headers" {
   let _ = request_lines_for(details, tab=Some(RequestTab::Headers))
   assert_eq(
     response_lines_for(Some(details), state.response, {
-      view: ResponseView::Headers,
+      view: Some(ResponseView::Headers),
       folds: state.folds,
     })[0].text(),
     base[0].text(),
@@ -134,18 +134,18 @@ async test "r cycles the response view" {
   let state = detail_state(
     response=ResponseState::Received(outcome_with("{\"a\":1}")),
   )
-  assert_eq(state.response_view, ResponseView::Body)
+  assert_eq(state.response_view, Some(ResponseView::Body))
   ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, ResponseView::Headers)
+  assert_eq(state.response_view, Some(ResponseView::Headers))
   let headers_text = response_texts(state).join("\n")
   assert_true(headers_text.contains("Content-Type: application/json"))
   ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, ResponseView::Raw)
+  assert_eq(state.response_view, Some(ResponseView::Raw))
   let raw_text = response_texts(state).join("\n")
   assert_true(raw_text.contains("HTTP/1.1 200 OK"))
   assert_true(raw_text.contains("{\"a\":1}"))
   ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, ResponseView::Body)
+  assert_eq(state.response_view, Some(ResponseView::Body))
 }
 
 ///|
@@ -157,7 +157,7 @@ async test "status line shows elapsed, size and status color" {
     ),
   )
   let lines = response_lines_for(state.details, state.response, {
-    view: ResponseView::Body,
+    view: Some(ResponseView::Body),
     folds: state.folds,
   })
   let status_line = lines[1]
@@ -181,7 +181,7 @@ async test "large response is truncated at 64KB with a notice" {
   assert_true(text.contains("…截断，共"))
   assert_true(text.length() < big.length())
   let lines = response_lines_for(state.details, state.response, {
-    view: ResponseView::Body,
+    view: Some(ResponseView::Body),
     folds: state.folds,
   })
   let last = lines[lines.length() - 1].text()
@@ -226,7 +226,7 @@ async test "nested nodes get distinct fold paths" {
   )
   let details = state.details.unwrap()
   let lines = response_lines_for(Some(details), state.response, {
-    view: ResponseView::Body,
+    view: Some(ResponseView::Body),
     folds: state.folds,
   })
   let paths = lines

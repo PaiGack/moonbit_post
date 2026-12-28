@@ -109,7 +109,7 @@ fn HttpRequest::apply_defaults(self : HttpRequest) -> Unit {
     self.set_header("Accept-Encoding", "gzip, deflate")
   }
   if !self.has_header("User-Agent") {
-    self.set_header("User-Agent", "moonbit_post/0.1")
+    self.set_header("User-Agent", "mpost")
   }
   match self.body {
     Some(body) =>

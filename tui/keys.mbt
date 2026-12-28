@@ -173,7 +173,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       return false
     }
     Action::SwitchView => {
-      state.response_view = state.response_view.next()
+      state.response_view = match state.response_view {
+        Some(view) => Some(view.next())
+        None => Some(ResponseView::Body)
+      }
       state.folds.clear()
       state.response_cursor = 0
       state.response_scroll.to_top()

@@ -106,7 +106,7 @@ pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
 pub fn response_divider_line(Bool) -> DetailLine
 
-pub fn response_header_rows(ResponseState) -> Int32
+pub fn response_header_rows(ResponseState, view? : ResponseView?) -> Int32
 
 pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool) -> Array[DetailLine]
 
@@ -248,7 +248,7 @@ pub(all) struct AppState {
   mut last_layout : Layout?
   mut pending_send : Bool
   mut send_after_commit : Bool
-  mut response_view : ResponseView
+  mut response_view : ResponseView?
   mut request_tab : RequestTab?
   mut single_view : SingleView
   folds : Map[String, Unit]
@@ -446,7 +446,7 @@ pub(all) struct Frame {
   response_scroll : Viewport
   detail_scroll : Viewport
   help_visible : Bool
-  response_view : ResponseView
+  response_view : ResponseView?
   request_tab : RequestTab?
   folds : Map[String, Unit]
   request_cursor : Int32
@@ -658,7 +658,7 @@ pub(all) enum RequestTab {
 pub fn RequestTab::label(Self) -> String
 
 pub(all) struct ResponseRenderOptions {
-  view : ResponseView
+  view : ResponseView?
   folds : Map[String, Unit]
 }
 

@@ -30,7 +30,7 @@ test "request: POST 带 body 自动加 Content-Length" {
   assert_true(head.contains("Content-Length: 7\r\n"))
   assert_eq(
     @utf8.decode_lossy(r.to_bytes()),
-    "POST /x HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\nAccept: */*\r\nAccept-Encoding: gzip, deflate\r\nUser-Agent: moonbit_post/0.1\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+    "POST /x HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\nAccept: */*\r\nAccept-Encoding: gzip, deflate\r\nUser-Agent: mpost\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
   )
 }
 
