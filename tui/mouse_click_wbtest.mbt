@@ -143,6 +143,27 @@ async test "click response raw tab works in single column layout" {
 }
 
 ///|
+/// 左键点 `[+ timeline]` 标签切到 timeline 视图。
+async test "click response timeline tab switches to Timeline" {
+  let state = click_state()
+  let layout = state.last_layout.unwrap()
+  let row = layout.response_inner_origin().1 + 2 + 1
+  // `[- body]` (8) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) + `[+ raw]` (7) + `  ` (2) = 36
+  let col = layout.response_inner_origin().0 + 36 + 1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_view, Some(ResponseView::Timeline))
+}
+
+///|
 /// 左键点响应内容区：落响应光标 + 切焦点到响应区。
 async test "left click on the response pane moves the response cursor" {
   let state = click_state()

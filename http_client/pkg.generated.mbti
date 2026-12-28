@@ -4,6 +4,7 @@ package "PaiGack/post/http_client"
 import {
   "PaiGack/post/collection",
   "moonbitlang/core/buffer",
+  "moonbitlang/core/debug",
 }
 
 // Values
@@ -105,6 +106,7 @@ pub struct HttpResponse {
   elapsed_ms : Int64
   encoded_size : Int32
   truncated : Bool
+  timeline : Array[TimelineEntry]
 }
 pub fn HttpResponse::content_type(Self) -> String
 pub fn HttpResponse::header(Self, String) -> String?
@@ -130,6 +132,7 @@ pub fn HttpUrl::host_header(Self) -> String
 pub fn HttpUrl::is_tls(Self) -> Bool
 pub fn HttpUrl::parse(StringView) -> Self raise HttpError
 pub fn HttpUrl::request_target(Self) -> String
+pub fn HttpUrl::resolve(Self, StringView) -> Self raise HttpError
 pub fn HttpUrl::to_string(Self) -> String
 
 pub struct QueryParam {
@@ -141,9 +144,13 @@ pub struct RequestOptions {
   timeout_ms : Int32
   max_body_bytes : Int32
   verify_tls : Bool
+  follow_redirects : Bool
+  max_redirects : Int32
 }
 pub fn RequestOptions::default() -> Self
+pub fn RequestOptions::with_follow_redirects(Self, Bool) -> Self
 pub fn RequestOptions::with_max_body_bytes(Self, Int32) -> Self
+pub fn RequestOptions::with_max_redirects(Self, Int32) -> Self
 pub fn RequestOptions::with_timeout(Self, Int32) -> Self
 pub fn RequestOptions::with_verify_tls(Self, Bool) -> Self
 
@@ -152,6 +159,20 @@ pub struct ResponseHead {
   reason : String
   http_version : String
   headers : Array[Header]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TimelineEntry {
+  kind : TimelineKind
+  text : String
+}
+pub fn TimelineEntry::to_string(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TimelineKind {
+  Info
+  Request
+  Response
 }
 
 // Type aliases

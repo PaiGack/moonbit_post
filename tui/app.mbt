@@ -1532,7 +1532,7 @@ pub fn AppState::select_response_tab_at_col(
     let count : Int32? = match view {
       Body => body_count
       Headers => header_count
-      Raw => Option::None
+      Raw | Timeline => Option::None
     }
     let shown = self.response_view == Some(view)
     let label = tab_label(shown, view.label(), count)

@@ -280,6 +280,41 @@ pub fn HttpUrl::host_header(self : HttpUrl) -> String {
 }
 
 ///|
+/// 按 RFC 3986（常用子集）把重定向 `Location` 解析成绝对 `HttpUrl`。
+pub fn HttpUrl::resolve(
+  self : HttpUrl,
+  location : StringView,
+) -> HttpUrl raise HttpError {
+  let loc = location.trim()
+  if loc.is_empty() {
+    raise InvalidUrl("empty redirect location")
+  }
+  if loc.has_prefix("//") {
+    return HttpUrl::parse(self.scheme + ":" + loc.to_owned())
+  }
+  match loc.find("://") {
+    Some(_) => return HttpUrl::parse(loc)
+    None => ()
+  }
+  let base = self.scheme + "://" + self.host_header()
+  if loc.has_prefix("/") {
+    return HttpUrl::parse(base + loc.to_owned())
+  }
+  if loc.has_prefix("?") {
+    return HttpUrl::parse(base + self.path + loc.to_owned())
+  }
+  if loc.has_prefix("#") {
+    return HttpUrl::parse(self.to_string() + loc.to_owned())
+  }
+  // 相对路径：拼在当前路径最后一个 `/` 之后
+  let dir = match self.path.rev_find("/") {
+    Some(i) => self.path[:i + 1].to_owned()
+    None => "/"
+  }
+  HttpUrl::parse(base + dir + loc.to_owned())
+}
+
+///|
 /// 还原成可读的完整 URL（不含 userinfo 密码）。
 pub fn HttpUrl::to_string(self : HttpUrl) -> String {
   let buf = StringBuilder()

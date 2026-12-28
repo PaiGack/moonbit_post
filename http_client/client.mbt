@@ -100,6 +100,64 @@ async fn Conn::read_head(self : Conn) -> Int32 raise HttpError {
 }
 
 ///|
+fn timeline_human_bytes(n : Int32) -> String {
+  if n < 1024 {
+    n.to_string() + " B"
+  } else {
+    let tenths = (n.to_int64() * 10L + 512L) / 1024L
+    (tenths / 10L).to_string() + "." + (tenths % 10L).to_string() + " KB"
+  }
+}
+
+///|
+fn is_redirect_status(status : Int32) -> Bool {
+  status == 301 ||
+  status == 302 ||
+  status == 303 ||
+  status == 307 ||
+  status == 308
+}
+
+///|
+fn same_origin(a : HttpUrl, b : HttpUrl) -> Bool {
+  a.scheme == b.scheme && a.host == b.host && a.port == b.port
+}
+
+///|
+fn redirect_request(
+  current : HttpRequest,
+  status : Int32,
+  next_url : HttpUrl,
+) -> (HttpRequest, String) {
+  let preserve = status == 307 ||
+    status == 308 ||
+    current.verb == "GET" ||
+    current.verb == "HEAD"
+  let (next_verb, next_body, next_chunked, mode_label) = if preserve {
+    (current.verb, current.body, current.chunked, "preserve")
+  } else {
+    ("GET", None, false, "GET")
+  }
+  let cross_origin = !same_origin(current.url, next_url)
+  let next_req = HttpRequest::new(next_verb, next_url)
+  for h in current.headers {
+    let lower = h.name.to_lower()
+    if lower == "host" ||
+      lower == "content-length" ||
+      lower == "transfer-encoding" {
+      continue
+    }
+    if cross_origin && (lower == "authorization" || lower == "cookie") {
+      continue
+    }
+    next_req.headers.push(h)
+  }
+  next_req.body = next_body
+  next_req.chunked = next_chunked
+  (next_req, mode_label)
+}
+
+///|
 /// 把 body 读进来并返回 `(body 字节, 是否截断)`。
 ///
 /// - `Fixed`：读到 `Content-Length` 那么多字节，或对端先关、或到上限
@@ -112,16 +170,28 @@ async fn Conn::read_body(
   body_start : Int32,
   mode : BodyMode,
   limit : Int32,
+  timeline : Array[TimelineEntry],
 ) -> (Bytes, Bool) raise HttpError {
   let cap = limit + 65536
   match mode {
     Empty => (b"", false)
     Fixed(len) => {
+      let initial = @cmp.minimum(self.buf.length() - body_start, len)
+      if initial > 0 {
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(initial)} received]",
+        })
+      }
       while self.buf.length() - body_start < len && self.buf.length() < cap {
         let n = self.pump(65536)
         if n == 0 {
           break
         }
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(n)} received]",
+        })
       }
       let data = self.buf.to_bytes().exact_view(start=body_start)
       let available = data.length()
@@ -130,17 +200,35 @@ async fn Conn::read_body(
       (data[:@cmp.minimum(take, limit)].to_owned(), truncated)
     }
     UntilEof => {
+      let initial = self.buf.length() - body_start
+      if initial > 0 {
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(initial)} received]",
+        })
+      }
       while self.buf.length() < cap {
         let n = self.pump(65536)
         if n == 0 {
           break
         }
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(n)} received]",
+        })
       }
       let data = self.buf.to_bytes().exact_view(start=body_start)
       let truncated = data.length() > limit
       (data[:@cmp.minimum(data.length(), limit)].to_owned(), truncated)
     }
     Chunked => {
+      let initial = self.buf.length() - body_start
+      if initial > 0 {
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(initial)} received]",
+        })
+      }
       let out = @buffer.Buffer()
       let mut off = 0
       let mut truncated = false
@@ -165,6 +253,10 @@ async fn Conn::read_body(
           truncated = true
           break
         }
+        timeline.push({
+          kind: Info,
+          text: "[\{timeline_human_bytes(n)} received]",
+        })
       }
       (out.to_bytes(), truncated)
     }
@@ -177,7 +269,8 @@ async fn read_response(
   conn : Conn,
   verb : String,
   started : Int64,
-  max_body : Int32,
+  opts : RequestOptions,
+  timeline : Array[TimelineEntry],
 ) -> HttpResponse raise HttpError {
   let body_start = conn.read_head()
   let data = conn.buf.to_bytes()
@@ -185,10 +278,32 @@ async fn read_response(
     Some((head, _)) => head
     None => raise BadResponse("incomplete head")
   }
+  timeline.push({
+    kind: Response,
+    text: "\{head.http_version} \{head.status} \{head.reason}",
+  })
+  for h in head.headers {
+    timeline.push({ kind: Response, text: "\{h.name}: \{h.value}", })
+  }
+  let will_redirect = is_redirect_status(head.status) &&
+    opts.follow_redirects &&
+    header_merged(head.headers, "Location") is Some(_)
+  if will_redirect {
+    timeline.push({ kind: Info, text: "Ignoring the response body", })
+  }
   let mode = body_mode(head, Some(verb))
-  let (encoded, truncated) = conn.read_body(body_start, mode, max_body)
-  let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
-  let body = decompress_body(encoding, encoded, max_body)
+  let (encoded, truncated) = conn.read_body(
+    body_start,
+    mode,
+    opts.max_body_bytes,
+    timeline,
+  )
+  let body = if will_redirect {
+    b""
+  } else {
+    let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
+    decompress_body(encoding, encoded, opts.max_body_bytes)
+  }
   {
     status: head.status,
     reason: head.reason,
@@ -198,25 +313,73 @@ async fn read_response(
     elapsed_ms: @async.now() - started,
     encoded_size: encoded.length(),
     truncated,
+    timeline,
   }
 }
 
 ///|
-/// 发送一条 HTTP 请求。`elapsed_ms` 是墙钟耗时，`body` 已解压。
+/// 发送一条 HTTP 请求（支持重定向跟随与 timeline 记录）。`elapsed_ms` 是墙钟耗时，`body` 已解压。
 pub async fn send(
   req : HttpRequest,
   options? : RequestOptions,
 ) -> HttpResponse raise HttpError {
   let opts = options.unwrap_or(RequestOptions::default())
-  let payload = req.to_bytes()
   let started = @async.now()
+  let timeline : Array[TimelineEntry] = [
+    { kind: Info, text: "Setting validate_certificates=\{opts.verify_tls}", },
+    { kind: Info, text: "Setting redirects=\{opts.follow_redirects}", },
+    { kind: Info, text: "Setting timeout=\{opts.timeout_ms}ms", },
+  ]
   let result = @async.with_timeout_opt(opts.timeout_ms, () => {
     async fn inner() -> HttpResponse raise HttpError {
-      let transport = connect(req.url, opts.verify_tls)
-      defer transport.close()
-      transport.write_all(payload)
-      let conn : Conn = { transport, buf: @buffer.Buffer(), }
-      read_response(conn, req.verb, started, opts.max_body_bytes)
+      let mut current_req = req
+      for hop = 0; ; hop = hop + 1 {
+        let payload = current_req.to_bytes()
+        timeline.push({
+          kind: Request,
+          text: "\{current_req.verb} \{current_req.url.request_target()}",
+        })
+        for h in current_req.headers {
+          timeline.push({ kind: Request, text: "\{h.name}: \{h.value}", })
+        }
+        timeline.push({ kind: Info, text: "Sending request to server", })
+        let transport = connect(current_req.url, opts.verify_tls)
+        defer transport.close()
+        transport.write_all(payload)
+        let conn : Conn = { transport, buf: @buffer.Buffer(), }
+        let resp = read_response(
+          conn,
+          current_req.verb,
+          started,
+          opts,
+          timeline,
+        )
+        if opts.follow_redirects && is_redirect_status(resp.status) {
+          match resp.header("Location") {
+            Some(loc) => {
+              if hop >= opts.max_redirects {
+                raise BadResponse(
+                  "too many redirects (max \{opts.max_redirects})",
+                )
+              }
+              let next_url = current_req.url.resolve(loc)
+              let (next_req, mode_label) = redirect_request(
+                current_req,
+                resp.status,
+                next_url,
+              )
+              timeline.push({
+                kind: Info,
+                text: "Redirect \{resp.status} -> \{next_url.to_string()} (\{mode_label})",
+              })
+              current_req = next_req
+              continue
+            }
+            None => ()
+          }
+        }
+        return resp
+      }
     }
     Ok(inner()) catch {
       e => Err(e)

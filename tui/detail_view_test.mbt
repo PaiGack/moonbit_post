@@ -18,6 +18,7 @@ fn outcome_with(
     body_total: total,
     truncated,
     elapsed_ms: 12,
+    timeline: [],
   }
 }
 
@@ -56,7 +57,7 @@ async test "response anchors stay fixed across tabs and request headers" {
   assert_true(base[0].text().has_prefix("── response ──"))
   assert_true(base[1].text().contains("200 OK"))
   assert_true(base[1].text().contains("12ms"))
-  assert_eq(base[2].text(), "[- body]  [+ headers (1)]  [+ raw]")
+  assert_eq(base[2].text(), "[- body]  [+ headers (1)]  [+ raw]  [+ timeline]")
   assert_true(base[3].text().contains("─"))
   let switched = response_lines_for(Some(details), state.response, {
     view: Some(ResponseView::Headers),
@@ -64,7 +65,10 @@ async test "response anchors stay fixed across tabs and request headers" {
   })
   assert_eq(switched[0].text(), base[0].text())
   assert_eq(switched[1].text(), base[1].text())
-  assert_eq(switched[2].text(), "[+ body]  [- headers (1)]  [+ raw]")
+  assert_eq(
+    switched[2].text(),
+    "[+ body]  [- headers (1)]  [+ raw]  [+ timeline]",
+  )
   assert_eq(switched[3].text(), base[3].text())
   // 请求标签切换不影响响应锚点
   let _ = request_lines_for(details, tab=Some(RequestTab::Headers))
@@ -129,11 +133,17 @@ async test "collapsing a json node hides its children" {
 }
 
 ///|
-/// `r` 切换响应视图：body → headers → raw → body。
+/// `r` 切换响应视图：body → headers → raw → timeline → body。
 async test "r cycles the response view" {
-  let state = detail_state(
-    response=ResponseState::Received(outcome_with("{\"a\":1}")),
-  )
+  let outcome : SendOutcome = {
+    ..outcome_with("{\"a\":1}"),
+    timeline: [
+      { kind: TimelineKind::Info, text: "Setting redirects=true", },
+      { kind: TimelineKind::Request, text: "GET /", },
+      { kind: TimelineKind::Response, text: "HTTP/1.1 200 OK", },
+    ],
+  }
+  let state = detail_state(response=ResponseState::Received(outcome))
   assert_eq(state.response_view, Some(ResponseView::Body))
   ignore(apply_action(Action::SwitchView, state))
   assert_eq(state.response_view, Some(ResponseView::Headers))
@@ -144,6 +154,12 @@ async test "r cycles the response view" {
   let raw_text = response_texts(state).join("\n")
   assert_true(raw_text.contains("HTTP/1.1 200 OK"))
   assert_true(raw_text.contains("{\"a\":1}"))
+  ignore(apply_action(Action::SwitchView, state))
+  assert_eq(state.response_view, Some(ResponseView::Timeline))
+  let timeline_text = response_texts(state).join("\n")
+  assert_true(timeline_text.contains("* Setting redirects=true"))
+  assert_true(timeline_text.contains("> GET /"))
+  assert_true(timeline_text.contains("< HTTP/1.1 200 OK"))
   ignore(apply_action(Action::SwitchView, state))
   assert_eq(state.response_view, Some(ResponseView::Body))
 }
@@ -169,6 +185,19 @@ async test "status line shows elapsed, size and status color" {
     response_style(ResponseState::Received(outcome_with("", status=500))),
     style_removed,
   )
+  // 长状态描述（>= 14 列）后仍保留至少 2 个空格再接耗时
+  let long_status = detail_state(
+    response=ResponseState::Received({
+      ..outcome_with("err", status=500),
+      reason: "Internal Server Error",
+    }),
+  )
+  let long_lines = response_lines_for(
+    long_status.details,
+    long_status.response,
+    { view: Some(ResponseView::Body), folds: long_status.folds, },
+  )
+  assert_true(long_lines[1].text().contains("500 Internal Server Error  12ms"))
 }
 
 ///|

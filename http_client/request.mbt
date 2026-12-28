@@ -30,11 +30,21 @@ pub struct RequestOptions {
   max_body_bytes : Int32
   /// 验证 TLS 证书（测试里连本地自签服务时可关）
   verify_tls : Bool
+  /// 是否自动跟随 301/302/303/307/308 重定向
+  follow_redirects : Bool
+  /// 最多跟随多少跳重定向
+  max_redirects : Int32
 }
 
 ///|
 pub fn RequestOptions::default() -> RequestOptions {
-  { timeout_ms: 30_000, max_body_bytes: 4 * 1024 * 1024, verify_tls: true, }
+  {
+    timeout_ms: 30_000,
+    max_body_bytes: 4 * 1024 * 1024,
+    verify_tls: true,
+    follow_redirects: true,
+    max_redirects: 10,
+  }
 }
 
 ///|
@@ -59,6 +69,22 @@ pub fn RequestOptions::with_verify_tls(
   verify : Bool,
 ) -> RequestOptions {
   { ..self, verify_tls: verify, }
+}
+
+///|
+pub fn RequestOptions::with_follow_redirects(
+  self : RequestOptions,
+  follow : Bool,
+) -> RequestOptions {
+  { ..self, follow_redirects: follow, }
+}
+
+///|
+pub fn RequestOptions::with_max_redirects(
+  self : RequestOptions,
+  max : Int32,
+) -> RequestOptions {
+  { ..self, max_redirects: max, }
 }
 
 ///|

@@ -678,6 +678,7 @@ pub(all) enum ResponseView {
   Body
   Headers
   Raw
+  Timeline
 }
 pub fn ResponseView::label(Self) -> String
 pub fn ResponseView::next(Self) -> Self
@@ -725,6 +726,7 @@ pub(all) struct SendOutcome {
   body_total : Int32?
   truncated : Bool
   elapsed_ms : Int32
+  timeline : Array[TimelineEntry]
 }
 pub fn SendOutcome::equal(Self, Self) -> Bool
 pub fn SendOutcome::not_equal(Self, Self) -> Bool
@@ -800,6 +802,19 @@ pub fn TextBuffer::move_home(Self) -> Unit
 pub fn TextBuffer::move_left(Self) -> Unit
 pub fn TextBuffer::move_right(Self) -> Unit
 pub fn TextBuffer::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TimelineEntry {
+  kind : TimelineKind
+  text : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TimelineKind {
+  Info
+  Request
+  Response
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Viewport {

@@ -11,6 +11,33 @@
 ///|
 
 ///|
+/// HTTP 请求/响应时间线条目类型。
+#derive(Eq, Debug)
+pub(all) enum TimelineKind {
+  Info
+  Request
+  Response
+}
+
+///|
+/// HTTP 请求/响应时间线单条记录。
+#derive(Eq, Debug)
+pub(all) struct TimelineEntry {
+  kind : TimelineKind
+  text : String
+}
+
+///|
+pub fn TimelineEntry::to_string(self : TimelineEntry) -> String {
+  let prefix = match self.kind {
+    Info => "*"
+    Request => ">"
+    Response => "<"
+  }
+  prefix + " " + self.text
+}
+
+///|
 pub struct HttpResponse {
   status : Int32
   reason : String
@@ -25,6 +52,8 @@ pub struct HttpResponse {
   encoded_size : Int32
   /// body 超过 `max_body_bytes` 被截断
   truncated : Bool
+  /// 请求/响应过程时间线（含设置、请求头、响应头、接收字节、重定向）
+  timeline : Array[TimelineEntry]
 }
 
 ///|
@@ -447,5 +476,6 @@ pub fn parse_response_bytes(
     elapsed_ms: 0L,
     encoded_size: encoded.length(),
     truncated,
+    timeline: [],
   }
 }

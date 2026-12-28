@@ -6,12 +6,13 @@
 /// 全部是纯函数（不碰终端）：`render.mbt` 拿结果画，`keys.mbt` 拿结果做折叠落点。
 
 ///|
-/// 响应视图：`body` / `headers` / `raw` 三档，`r` 按此顺序循环切换。
+/// 响应视图：`body` / `headers` / `raw` / `timeline` 四档，`r` 按此顺序循环切换。
 #derive(Eq, Debug)
 pub(all) enum ResponseView {
   Body
   Headers
   Raw
+  Timeline
 }
 
 ///|
@@ -19,7 +20,8 @@ pub fn ResponseView::next(self : ResponseView) -> ResponseView {
   match self {
     Body => Headers
     Headers => Raw
-    Raw => Body
+    Raw => Timeline
+    Timeline => Body
   }
 }
 
@@ -29,6 +31,7 @@ pub fn ResponseView::label(self : ResponseView) -> String {
     Body => "body"
     Headers => "headers"
     Raw => "raw"
+    Timeline => "timeline"
   }
 }
 
@@ -49,9 +52,14 @@ pub fn RequestTab::label(self : RequestTab) -> String {
 }
 
 ///|
-/// 三个响应视图在标签行上的顺序。
+/// 四个响应视图在标签行上的顺序。
 pub fn response_view_tabs() -> Array[ResponseView] {
-  [ResponseView::Body, ResponseView::Headers, ResponseView::Raw]
+  [
+    ResponseView::Body,
+    ResponseView::Headers,
+    ResponseView::Raw,
+    ResponseView::Timeline,
+  ]
 }
 
 ///|
@@ -325,7 +333,7 @@ pub fn response_lines_for(
         DetailLine::new(
           [
             Span::new(prefix + "● ", status_style),
-            Span::new(pad_to_width(status, 14), status_style),
+            Span::new(pad_to_width(status, 14) + "  ", status_style),
             Span::new(metrics, style_dim),
           ],
           None,
@@ -346,7 +354,7 @@ pub fn response_lines_for(
     let count = match view {
       Body => body_count
       Headers => header_count
-      Raw => None
+      Raw | Timeline => None
     }
     let shown = opts.view == Some(view)
     tabs.push((tab_label(shown, view.label(), count), shown))
@@ -484,6 +492,7 @@ pub fn response_view_lines(
   match view {
     Headers => response_header_lines(outcome)
     Raw => response_raw_lines(outcome)
+    Timeline => response_timeline_lines(outcome)
     Body =>
       if looks_binary(outcome) {
         response_binary_lines(outcome)
@@ -491,6 +500,23 @@ pub fn response_view_lines(
         response_body_lines(outcome, folds)
       }
   }
+}
+
+///|
+fn response_timeline_lines(outcome : SendOutcome) -> Array[DetailLine] {
+  if outcome.timeline.is_empty() {
+    return [DetailLine::plain("(no timeline)", style_dim)]
+  }
+  let lines : Array[DetailLine] = []
+  for entry in outcome.timeline {
+    let (prefix, style) = match entry.kind {
+      TimelineKind::Info => ("* ", style_dim)
+      TimelineKind::Request => ("> ", style_added)
+      TimelineKind::Response => ("< ", style_modified)
+    }
+    lines.push(DetailLine::plain(prefix + entry.text, style))
+  }
+  lines
 }
 
 ///|

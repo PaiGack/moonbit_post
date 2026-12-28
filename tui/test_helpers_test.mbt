@@ -89,6 +89,7 @@ fn test_outcome() -> SendOutcome {
     body_total: None,
     truncated: false,
     elapsed_ms: 12,
+    timeline: [],
   }
 }
 

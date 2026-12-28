@@ -22,6 +22,23 @@ pub(all) struct SendRequest {
 }
 
 ///|
+/// 响应时间线条目类型：`*` 信息、`>` 请求、`<` 响应。
+#derive(Eq, Debug)
+pub(all) enum TimelineKind {
+  Info
+  Request
+  Response
+}
+
+///|
+/// 响应时间线单条记录。
+#derive(Eq, Debug)
+pub(all) struct TimelineEntry {
+  kind : TimelineKind
+  text : String
+}
+
+///|
 /// 一次请求的响应结果。
 ///
 /// P3 换成「原始字节 + 总大小」：响应可能是二进制（要十六进制 dump）、
@@ -38,6 +55,8 @@ pub(all) struct SendOutcome {
   /// 读取时被截断过（超过上限）
   truncated : Bool
   elapsed_ms : Int32
+  /// 请求/响应过程时间线
+  timeline : Array[TimelineEntry]
 }
 
 ///|

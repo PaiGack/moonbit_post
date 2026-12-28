@@ -311,3 +311,205 @@ async test "client: Host 头排在第一行" {
     assert_true(lines[1].has_prefix("Host: 127.0.0.1:"))
   }
 }
+
+///|
+async test "client: 跟随 302 重定向并记录完整 timeline" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let c1 = server.accept() catch { _ => return }
+      ignore(read_request_text(c1))
+      c1.write(
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: /final?ok=1\r\nContent-Length: 9\r\n\r\nredirect!",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c1.close()
+      let c2 = server.accept() catch { _ => return }
+      let req2 = read_request_text(c2)
+      let body = @utf8.encode(req2)
+      c2.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nContent-Length: " +
+          body.length().to_string() +
+          "\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c2.write(body) catch {
+        _ => ()
+      }
+      c2.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/start",
+    )
+    let resp = @http_client.send(@http_client.HttpRequest::new("GET", url))
+    assert_eq(resp.status, 200)
+    assert_true(resp.text().has_prefix("GET /final?ok=1 HTTP/1.1\r\n"))
+    let lines = resp.timeline.map(fn(e) { e.to_string() }).join("\n")
+    assert_true(lines.contains("* Setting validate_certificates=true"))
+    assert_true(lines.contains("* Setting redirects=true"))
+    assert_true(lines.contains("> GET /start"))
+    assert_true(lines.contains("* Sending request to server"))
+    assert_true(lines.contains("< HTTP/1.1 302 Found"))
+    assert_true(lines.contains("* Ignoring the response body"))
+    assert_true(lines.contains("* [9 B received]"))
+    assert_true(
+      lines.contains(
+        "* Redirect 302 -> http://127.0.0.1:" +
+        port.to_string() +
+        "/final?ok=1 (preserve)",
+      ),
+    )
+    assert_true(lines.contains("> GET /final?ok=1"))
+    assert_true(lines.contains("< HTTP/1.1 200 OK"))
+  }
+}
+
+///|
+async test "client: POST 遇 302 转 GET 丢 body，遇 307 保留方法与 body" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      // 第一次：302
+      let c1 = server.accept() catch { _ => return }
+      ignore(read_request_text(c1))
+      c1.write(
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: /after302\r\nContent-Length: 0\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c1.close()
+      let c2 = server.accept() catch { _ => return }
+      let req2 = read_request_text(c2)
+      let b2 = @utf8.encode(req2)
+      c2.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nContent-Length: " +
+          b2.length().to_string() +
+          "\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c2.write(b2) catch {
+        _ => ()
+      }
+      c2.close()
+      // 第二次：307
+      let c3 = server.accept() catch { _ => return }
+      ignore(read_request_text(c3))
+      c3.write(
+        @utf8.encode(
+          "HTTP/1.1 307 Temporary Redirect\r\nLocation: /after307\r\nContent-Length: 0\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c3.close()
+      let c4 = server.accept() catch { _ => return }
+      let req4 = read_request_text(c4)
+      let b4 = @utf8.encode(req4)
+      c4.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nContent-Length: " +
+          b4.length().to_string() +
+          "\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      c4.write(b4) catch {
+        _ => ()
+      }
+      c4.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/submit",
+    )
+    let resp302 = @http_client.send(
+      @http_client.HttpRequest::new("POST", url).with_body(@utf8.encode("hi")),
+    )
+    assert_true(resp302.text().has_prefix("GET /after302 HTTP/1.1\r\n"))
+    assert_false(resp302.text().contains("hi"))
+    let resp307 = @http_client.send(
+      @http_client.HttpRequest::new("POST", url).with_body(@utf8.encode("hi")),
+    )
+    assert_true(resp307.text().has_prefix("POST /after307 HTTP/1.1\r\n"))
+    assert_true(resp307.text().has_suffix("\r\n\r\nhi"))
+  }
+}
+
+///|
+async test "client: follow_redirects=false 时停在 302" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 3\r\n\r\nbye",
+        ),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/start",
+    )
+    let opts = @http_client.RequestOptions::default().with_follow_redirects(
+      false,
+    )
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.status, 302)
+    assert_eq(resp.text(), "bye")
+    let lines = resp.timeline.map(fn(e) { e.to_string() }).join("\n")
+    assert_true(lines.contains("* Setting redirects=false"))
+    assert_false(lines.contains("Ignoring the response body"))
+  }
+}
+
+///|
+async test "client: 超过 max_redirects 报 BadResponse" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      for _ in 0..<2 {
+        serve_once(
+          server,
+          @utf8.encode(
+            "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n",
+          ),
+        )
+      }
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/loop",
+    )
+    let opts = @http_client.RequestOptions::default().with_max_redirects(1)
+    let outcome = try {
+      ignore(
+        @http_client.send(
+          @http_client.HttpRequest::new("GET", url),
+          options=opts,
+        ),
+      )
+      "ok"
+    } catch {
+      @http_client.BadResponse(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("too many redirects"))
+  }
+}

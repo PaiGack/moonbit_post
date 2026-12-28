@@ -174,6 +174,15 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
         }
       None => response.body.length()
     }
+    let timeline : Array[@tui.TimelineEntry] = []
+    for entry in response.timeline {
+      let kind : @tui.TimelineKind = match entry.kind {
+        @http_client.TimelineKind::Info => @tui.TimelineKind::Info
+        @http_client.TimelineKind::Request => @tui.TimelineKind::Request
+        @http_client.TimelineKind::Response => @tui.TimelineKind::Response
+      }
+      timeline.push({ kind, text: entry.text, })
+    }
     {
       status: response.status,
       reason: response.reason,
@@ -182,6 +191,7 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
       body_total: Some(total),
       truncated: response.truncated,
       elapsed_ms: response.elapsed_ms.to_int(),
+      timeline,
     }
   }
   run() catch {
@@ -194,6 +204,7 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
         body_total: None,
         truncated: false,
         elapsed_ms: 0,
+        timeline: [],
       }
   }
 }
