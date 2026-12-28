@@ -184,6 +184,31 @@ async test "left click on the response pane moves the response cursor" {
   )
   assert_eq(state.focus, Focus::Response)
   assert_eq(state.response_cursor, 0)
+  let row_second = layout.response_inner_origin().1 + 4 + 1 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row_second,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_cursor, 1)
+  let body_len = state.pane_content_length(PaneId::Response)
+  let row_past_end = layout.response_inner_origin().1 + 4 + body_len + 2 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row_past_end,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_cursor, 1)
 }
 
 ///|

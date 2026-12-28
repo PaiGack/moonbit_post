@@ -283,11 +283,17 @@ pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
             None => 1
           }
       }
-    PaneId::Response =>
-      response_lines_for(self.details, self.response, {
+    PaneId::Response => {
+      let total = response_lines_for(self.details, self.response, {
         view: self.response_view,
         folds: self.folds,
       }).length()
+      let header_rows = response_header_rows(
+        self.response,
+        view=self.response_view,
+      )
+      max(total - header_rows, 0)
+    }
     _ => 1
   }
 }
@@ -407,7 +413,8 @@ pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
     view: self.response_view,
     folds: self.folds,
   })
-  let index = self.response_cursor + 4
+  let header_rows = response_header_rows(self.response, view=self.response_view)
+  let index = self.response_cursor + header_rows
   if index < 0 || index >= lines.length() {
     return
   }
@@ -442,10 +449,6 @@ pub fn AppState::select_pane_at_screen_row(
   let index = viewport.offset + screen_row
   if index < 0 || index >= self.pane_content_length(pane) {
     return false
-  }
-  if pane == PaneId::Response {
-    self.response_cursor = max(index - 4, 0)
-    return true
   }
   self.set_pane_cursor(pane, index)
   true
@@ -696,9 +699,9 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     Some(pane) => {
       self.response_scroll.window = max(
         if layout.single_column {
-          pane.inner_height()
-        } else {
           pane.inner_height() - resp_hdr
+        } else {
+          pane.inner_height() - resp_hdr - 1
         },
         1,
       )
@@ -1133,9 +1136,9 @@ async fn draw_frame(
     Some(pane) => {
       state.response_scroll.window = max(
         if layout.single_column {
-          pane.inner_height()
-        } else {
           pane.inner_height() - resp_hdr
+        } else {
+          pane.inner_height() - resp_hdr - 1
         },
         1,
       )
@@ -1393,18 +1396,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         let filter_rows = if state.view.has_query() { 1 } else { 0 }
         ignore(state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows))
       } else if pane_id == PaneId::Response {
-        state.focus = Focus::Response
-        state.response_cursor = max(row_in_pane - resp_hdr, 0)
-        state.toggle_fold_at_cursor()
+        ignore(
+          state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - resp_hdr),
+        )
         state.response_scroll.set_content(
-          max(
-            response_lines_for(state.details, state.response, {
-              view: state.response_view,
-              folds: state.folds,
-            }).length() -
-            resp_hdr,
-            0,
-          ),
+          state.pane_content_length(PaneId::Response),
         )
       } else if pane_id == PaneId::Request {
         ignore(

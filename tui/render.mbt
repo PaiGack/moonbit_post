@@ -490,10 +490,13 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     frame.response,
     view=frame.response_view,
   )
+  let bottom_rule_rows = if layout.single_column { 0 } else { 1 }
+  let visible_height = max(height - bottom_rule_rows, 0)
+  let window = max(visible_height - header_rows, 1)
   frame.response_scroll.set_content(max(lines.length() - header_rows, 0))
-  frame.response_scroll.window = max(height - header_rows, 1)
+  frame.response_scroll.window = window
   frame.response_scroll.clamp()
-  for row = 0; row < height; row = row + 1 {
+  for row = 0; row < visible_height; row = row + 1 {
     if origin_row + row >= screen.rows {
       break
     }
@@ -547,7 +550,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_overflow_hint(
     screen,
     pane,
-    frame.response_scroll.offset + max(height - header_rows, 1),
+    frame.response_scroll.offset + window,
     max(lines.length() - header_rows, 0),
   )
 }
@@ -690,11 +693,17 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
             None => 1
           }
       }
-    PaneId::Response =>
-      response_lines_for(self.details, self.response, {
+    PaneId::Response => {
+      let total = response_lines_for(self.details, self.response, {
         view: self.response_view,
         folds: self.folds,
       }).length()
+      let header_rows = response_header_rows(
+        self.response,
+        view=self.response_view,
+      )
+      max(total - header_rows, 0)
+    }
     _ => 1
   }
 }

@@ -441,3 +441,48 @@ async test "single column renders request and response views by focus" {
   assert_true(resp_text.contains("── response ──"))
   assert_true(resp_text.contains("200 OK"))
 }
+
+///|
+/// 双栏响应区内容超出可视高度时，最后一行与光标落在底边横线之上（不被 `└────┴` 盖住）。
+async test "response cursor on last overflowing timeline line stays above bottom rule" {
+  let timeline : Array[TimelineEntry] = []
+  for i in 0..<25 {
+    timeline.push({ kind: TimelineKind::Info, text: "step-\{i}", })
+  }
+  let state = test_state()
+  let layout = Layout::compute(80, 24)
+  let response = ResponseState::Received({ ..test_outcome(), timeline, })
+  let screen = Screen::new(layout.cols, layout.rows)
+  let pane = layout.pane(PaneId::Response).unwrap()
+  let window = max(pane.inner_height() - 4 - 1, 1)
+  let scroll = Viewport::new(25, window)
+  scroll.to_bottom()
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response,
+    focus: Focus::Response,
+    request_scroll: state.request_scroll,
+    response_scroll: scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: Some(ResponseView::Timeline),
+    request_tab: state.request_tab,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 24,
+    detail_cursor: 0,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
+  })
+  assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
+  assert_true(screen.row_string(pane.rect.bottom).contains("└────"))
+  assert_false(screen.row_string(pane.rect.bottom).contains("step-24"))
+}

@@ -256,3 +256,23 @@ async test "esc unwinds one layer at a time" {
   // 栈空才退出
   assert_true(apply_action(Action::Quit, state))
 }
+
+///|
+/// 响应区行光标只落在正文行内，不能穿透到最后一行之后。
+async test "response cursor clamps to the last body line" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.on_send_done(Some(test_outcome()), None)
+  ignore(apply_action(Action::FocusResponse, state))
+  let body_len = state.pane_content_length(PaneId::Response)
+  assert_true(body_len > 0)
+  for _ in 0..<(body_len + 10) {
+    ignore(apply_action(Action::MoveDown, state))
+  }
+  assert_eq(state.response_cursor, body_len - 1)
+  ignore(apply_action(Action::Home, state))
+  assert_eq(state.response_cursor, 0)
+  ignore(apply_action(Action::End, state))
+  assert_eq(state.response_cursor, body_len - 1)
+}
