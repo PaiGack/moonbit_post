@@ -311,20 +311,21 @@ async test "request pane renders banner, single-select tabs and active content" 
     "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]",
   )
   assert_eq(headers_texts[3], body_texts[3])
-  // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
+  // 每行自带 `[builtin]` / `[custom]` 来源标签，滚动后仍能分辨
   assert_eq(headers_texts[4], "[+ builtin (7)]")
-  assert_eq(headers_texts[5], "[custom]")
-  assert_true(headers_texts[6].contains("[*] Content-Type"))
-  assert_true(headers_texts[7].contains("[ ] X-Legacy"))
-  assert_eq(headers_texts.length(), 8)
-  let header_row = headers_lines[6]
+  assert_true(headers_texts[5].contains("[*] [custom]  Content-Type"))
+  assert_true(headers_texts[6].contains("[ ] [custom]  X-Legacy"))
+  assert_eq(headers_texts.length(), 7)
+  let header_row = headers_lines[5]
   assert_eq(header_row.spans[0].text, "[*] ")
-  assert_eq(header_row.spans[1].style, style_key)
-  assert_eq(header_row.spans[1].text, "Content-Type  ")
-  assert_eq(header_row.spans[2].text, "application/json")
-  let disabled_row = headers_lines[7]
+  assert_eq(header_row.spans[1].text, "[custom]  ")
+  assert_eq(header_row.spans[1].style, style_dim)
+  assert_eq(header_row.spans[2].style, style_key)
+  assert_eq(header_row.spans[2].text, "Content-Type  ")
+  assert_eq(header_row.spans[3].text, "application/json")
+  let disabled_row = headers_lines[6]
   assert_eq(disabled_row.spans[0].text, "[ ] ")
-  assert_eq(disabled_row.spans[1].style, style_dim)
+  assert_eq(disabled_row.spans[2].style, style_dim)
   let hidden_joined = headers_texts.join("\n")
   assert_false(hidden_joined.contains("User-Agent"))
   // 展开内置请求头后：内置头不再按来源分组，被自定义覆盖的 body Content-Type 显示为阴影 `(overridden)`
@@ -338,9 +339,12 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(shown_texts[4], "[- builtin (7)]")
   assert_true(shown_texts[5].contains("Content-Type"))
   assert_true(shown_texts[5].contains("(overridden)"))
+  assert_true(shown_texts[5].contains("[builtin]"))
   assert_eq(shown_lines[5].spans[0].style, style_dim)
   assert_eq(shown_lines[5].spans[1].style, style_dim)
-  assert_eq(shown_texts[12], "[custom]")
+  // 内置 7 条在第 5..11 行，自定义头紧随其后，且每行都带 [custom] 标签
+  assert_true(shown_texts[12].contains("[custom]  Content-Type"))
+  assert_true(shown_texts[13].contains("[custom]  X-Legacy"))
   let joined_headers = shown_texts.join("\n")
   assert_false(joined_headers.contains("[mpost default]"))
   assert_false(joined_headers.contains("[body content-type]"))

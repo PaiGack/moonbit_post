@@ -86,6 +86,8 @@ pub fn header_counts(Array[HeaderEntry]) -> (Int32, Int32, Int32)
 
 pub fn header_enabled_box(Bool) -> String
 
+pub fn header_source_tag(HeaderSource) -> String
+
 pub fn header_style(String) -> Style
 
 pub fn headers_tab_label(Bool, Int32, builtin_count? : Int32, has_builtin? : Bool) -> String

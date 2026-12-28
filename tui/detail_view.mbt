@@ -243,10 +243,26 @@ pub fn header_enabled_box(enabled : Bool) -> String {
 }
 
 ///|
+/// 来源标签列宽：`[builtin]` / `[custom]` 右补空格对齐到同一列。
+let header_source_tag_width : Int32 = 10
+
+///|
+/// 单条请求头的来源标签（`[builtin]` / `[custom]`），补空格到固定列宽。
+///
+/// 逐行带标签而不是只靠分组小标题：内容滚出屏幕后，仍能一眼看出这行是内置还是自定义。
+pub fn header_source_tag(source : HeaderSource) -> String {
+  let label = match source {
+    Explicit => "[custom]"
+    Auth | Body | Mpost => "[builtin]"
+  }
+  pad_to_width(label, header_source_tag_width)
+}
+
+///|
 /// 构造 `headers` 内容区的行列表及每行对应的交互目标（渲染与命中复用同一套布局）：
 /// - 内置请求头始终在最前面（`[± builtin (n)]` + 条目，不再按来源细分小标题）
+/// - 每行都带 `[builtin]` / `[custom]` 来源标签，标注在勾选框之后
 /// - 被启用的自定义头覆盖的内置头显示为阴影并带 `(overridden)`
-/// - 内置和自定义两组标签（`[± builtin (n)]` / `[custom]`）始终显示，组内为空时不显示
 /// - 内置和自定义请求头均带 `[*]` / `[ ]` 启用勾选框
 fn build_request_header_rows(
   request : PreparedRequest,
@@ -293,9 +309,11 @@ fn build_request_header_rows(
         )
         let box = header_enabled_box(entry.enabled)
         let shadowed = !entry.enabled || entry.overridden
+        let tag = header_source_tag(entry.source)
         let spans : Array[Span] = if shadowed {
           let s : Array[Span] = [
             Span::new(box, style_dim),
+            Span::new(tag, style_dim),
             Span::new(head, style_dim),
             Span::new(entry.value, style_dim),
           ]
@@ -306,6 +324,7 @@ fn build_request_header_rows(
         } else {
           [
             Span::new(box, style_default),
+            Span::new(tag, style_dim),
             Span::new(head, style_default),
             Span::new(entry.value, header_style(entry.value)),
           ]
@@ -315,19 +334,17 @@ fn build_request_header_rows(
       }
     }
   }
-  // 2. 自定义请求头在内置请求头之后，分组标签始终显示
-  if !custom_headers.is_empty() {
-    lines.push(DetailLine::plain("[custom]", style_dim))
-    targets.push(None)
-  }
+  // 2. 自定义请求头在内置请求头之后（来源靠每行的 `[custom]` 标签标注）
   for index, entry in custom_headers {
     let head = pad_to_width(truncate_to_width(entry.key, key_width), pad_width)
     let box = header_enabled_box(entry.enabled)
+    let tag = header_source_tag(entry.source)
     if entry.enabled {
       lines.push(
         DetailLine::new(
           [
             Span::new(box, style_added),
+            Span::new(tag, style_dim),
             Span::new(head, style_key),
             Span::new(entry.value, header_style(entry.value)),
           ],
@@ -339,6 +356,7 @@ fn build_request_header_rows(
         DetailLine::new(
           [
             Span::new(box, style_dim),
+            Span::new(tag, style_dim),
             Span::new(head, style_dim),
             Span::new(entry.value, style_dim),
           ],

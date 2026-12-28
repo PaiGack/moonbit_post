@@ -1917,10 +1917,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 EditorHeaderRowTarget::AddHeader => editor.add_header()
                 EditorHeaderRowTarget::CustomRow(c_idx) => {
                   editor.header_index = c_idx
+                  let key_start = 6 + header_source_tag_width
                   if col_in_pane >= 2 && col_in_pane < 6 {
                     editor.active = EditField::HeaderCheck
                     editor.toggle_current_header_enabled()
-                  } else if col_in_pane < 6 + pad_w {
+                  } else if col_in_pane < key_start + pad_w {
                     editor.active = EditField::HeaderKey
                   } else {
                     editor.active = EditField::HeaderValue
@@ -2090,7 +2091,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     details,
                     state.show_builtin_headers,
                   )
-                  let field = if col_in_pane >= 4 + pad_w {
+                  let key_start = 4 + header_source_tag_width
+                  let field = if col_in_pane >= key_start + pad_w {
                     EditField::HeaderValue
                   } else {
                     EditField::HeaderKey
