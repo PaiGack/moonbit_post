@@ -354,12 +354,13 @@ async test "in-place editor lays out the request row and kv table" {
   let kv = editor_lines(editor)
   assert_true(kv[2].text().contains("[+ body]"))
   assert_true(kv[2].text().contains("[- headers (1+5)]"))
-  // 内置在最前面（第 4 行），自定义在后面（第 5 行起）
+  // 内置在最前面（第 4 行），`[custom]` 分组标签 + 自定义行在后（第 5 行起）
   assert_true(kv[4].text().contains("[+ builtin (6)]"))
-  assert_true(kv[5].text().contains("[x] Content-Type"))
-  assert_true(kv[5].text().contains("application/json"))
-  assert_true(kv[6].text().contains("[ ] X-Legacy"))
-  assert_eq(editor_caret_line(editor), 5)
+  assert_true(kv[5].text().contains("[custom]"))
+  assert_true(kv[6].text().contains("[*] Content-Type"))
+  assert_true(kv[6].text().contains("application/json"))
+  assert_true(kv[7].text().contains("[ ] X-Legacy"))
+  assert_eq(editor_caret_line(editor), 6)
 }
 
 ///|
@@ -814,11 +815,11 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   let shown_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
   assert_true(shown_text.contains("[- headers (1+5)]"))
   assert_true(shown_text.contains("[- builtin (6)]"))
-  assert_true(shown_text.contains("  [body content-type]"))
   assert_true(shown_text.contains("(overridden)"))
-  assert_true(shown_text.contains("  [mpost default]"))
   assert_true(shown_text.contains("User-Agent"))
-  assert_false(shown_text.contains("[mpost]"))
+  assert_false(shown_text.contains("[body content-type]"))
+  assert_false(shown_text.contains("[mpost default]"))
+  assert_true(shown_text.contains("[custom]"))
   // 禁用自定义 Content-Type 后，内置 body Content-Type 自动恢复生效（不再显示 overridden）
   editor.active = EditField::HeaderCheck
   editor.header_index = 0
@@ -843,7 +844,7 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   editor.auth_token.insert_text("tok-edit")
   let live_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
   assert_true(live_text.contains("[- headers (0+6)]"))
-  assert_true(live_text.contains("  [auth]"))
+  assert_false(live_text.contains("[auth]"))
   assert_true(live_text.contains("Bearer tok-edit"))
   // Esc 保存退出后，浏览态保留内置请求头展开状态与禁用内置头状态
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))

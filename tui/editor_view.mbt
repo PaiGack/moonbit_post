@@ -780,19 +780,11 @@ fn build_editor_header_rows(
     )
     targets.push(EditorHeaderRowTarget::BuiltinToggle)
     if editor.show_builtin_headers {
-      let mut last_source : HeaderSource? = None
       for index, entry in builtin {
-        if last_source != Some(entry.source) {
-          lines.push(
-            DetailLine::plain("  " + entry.source.group_title(), style_dim),
-          )
-          targets.push(EditorHeaderRowTarget::None)
-          last_source = Some(entry.source)
-        }
         let focused = editor.active == EditField::BuiltinItem &&
           editor.builtin_index == index
         let row_mark = if focused { "> " } else { "  " }
-        let box = if entry.enabled { "[x] " } else { "[ ] " }
+        let box = header_enabled_box(entry.enabled)
         let shadowed = !entry.enabled || entry.overridden
         let head = pad_to_width(
           truncate_to_width(entry.key, key_width),
@@ -827,11 +819,13 @@ fn build_editor_header_rows(
         lines.push(DetailLine::new(spans, None))
         targets.push(EditorHeaderRowTarget::BuiltinRow(index))
       }
-      lines.push(DetailLine::plain("  [custom]", style_dim))
-      targets.push(EditorHeaderRowTarget::None)
     }
   }
-  // 2. 自定义请求头（可勾选启用 + 可编辑 key/value）
+  // 2. 自定义请求头（可勾选启用 + 可编辑 key/value），分组标签始终显示
+  if !editor.headers.is_empty() {
+    lines.push(DetailLine::plain("  [custom]", style_dim))
+    targets.push(EditorHeaderRowTarget::None)
+  }
   let custom_active = editor.active == EditField::HeaderCheck ||
     editor.active == EditField::HeaderKey ||
     editor.active == EditField::HeaderValue
@@ -842,7 +836,7 @@ fn build_editor_header_rows(
     let key_active = selected && editor.active == EditField::HeaderKey
     let val_active = selected && editor.active == EditField::HeaderValue
     let mark = if selected { "> " } else { "  " }
-    let box = if row.enabled { "[x] " } else { "[ ] " }
+    let box = header_enabled_box(row.enabled)
     let box_style = if check_active {
       style_cursor
     } else if row.enabled {

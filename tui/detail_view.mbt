@@ -233,10 +233,21 @@ pub(all) enum RequestHeaderRowTarget {
 }
 
 ///|
+/// 请求头启用状态标记：`[*]` 启用 / `[ ]` 禁用。
+pub fn header_enabled_box(enabled : Bool) -> String {
+  if enabled {
+    "[*] "
+  } else {
+    "[ ] "
+  }
+}
+
+///|
 /// 构造 `headers` 内容区的行列表及每行对应的交互目标（渲染与命中复用同一套布局）：
-/// - 内置请求头始终在最前面（`[+ builtin (n)]` / `[- builtin (n)]` + 分组条目）
+/// - 内置请求头始终在最前面（`[± builtin (n)]` + 条目，不再按来源细分小标题）
 /// - 被启用的自定义头覆盖的内置头显示为阴影并带 `(overridden)`
-/// - 内置和自定义请求头均带 `[x]` / `[ ]` 启用勾选框
+/// - 内置和自定义两组标签（`[± builtin (n)]` / `[custom]`）始终显示，组内为空时不显示
+/// - 内置和自定义请求头均带 `[*]` / `[ ]` 启用勾选框
 fn build_request_header_rows(
   request : PreparedRequest,
   show_builtin : Bool,
@@ -275,24 +286,16 @@ fn build_request_header_rows(
     )
     targets.push(Some(RequestHeaderRowTarget::BuiltinToggle))
     if show_builtin {
-      let mut last_source : HeaderSource? = None
       for entry in builtin_headers {
-        if last_source != Some(entry.source) {
-          lines.push(
-            DetailLine::plain("  " + entry.source.group_title(), style_dim),
-          )
-          targets.push(None)
-          last_source = Some(entry.source)
-        }
         let head = pad_to_width(
           truncate_to_width(entry.key, key_width),
           pad_width,
         )
-        let box = if entry.enabled { "[x] " } else { "[ ] " }
+        let box = header_enabled_box(entry.enabled)
         let shadowed = !entry.enabled || entry.overridden
         let spans : Array[Span] = if shadowed {
           let s : Array[Span] = [
-            Span::new("  " + box, style_dim),
+            Span::new(box, style_dim),
             Span::new(head, style_dim),
             Span::new(entry.value, style_dim),
           ]
@@ -302,7 +305,7 @@ fn build_request_header_rows(
           s
         } else {
           [
-            Span::new("  " + box, style_default),
+            Span::new(box, style_default),
             Span::new(head, style_default),
             Span::new(entry.value, header_style(entry.value)),
           ]
@@ -310,16 +313,16 @@ fn build_request_header_rows(
         lines.push(DetailLine::new(spans, None))
         targets.push(Some(RequestHeaderRowTarget::BuiltinRow(entry.key)))
       }
-      if !custom_headers.is_empty() {
-        lines.push(DetailLine::plain("[custom]", style_dim))
-        targets.push(None)
-      }
     }
   }
-  // 2. 自定义请求头在内置请求头之后
+  // 2. 自定义请求头在内置请求头之后，分组标签始终显示
+  if !custom_headers.is_empty() {
+    lines.push(DetailLine::plain("[custom]", style_dim))
+    targets.push(None)
+  }
   for index, entry in custom_headers {
     let head = pad_to_width(truncate_to_width(entry.key, key_width), pad_width)
-    let box = if entry.enabled { "[x] " } else { "[ ] " }
+    let box = header_enabled_box(entry.enabled)
     if entry.enabled {
       lines.push(
         DetailLine::new(

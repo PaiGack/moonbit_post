@@ -84,6 +84,8 @@ pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
 
 pub fn header_counts(Array[HeaderEntry]) -> (Int32, Int32, Int32)
 
+pub fn header_enabled_box(Bool) -> String
+
 pub fn header_style(String) -> Style
 
 pub fn headers_tab_label(Bool, Int32, builtin_count? : Int32, has_builtin? : Bool) -> String
@@ -748,7 +750,6 @@ pub(all) enum HeaderSource {
   Body
   Mpost
 }
-pub fn HeaderSource::group_title(Self) -> String
 pub fn HeaderSource::label(Self) -> String
 
 #derive(Eq, @debug.Debug)

@@ -311,21 +311,23 @@ async test "request pane renders banner, single-select tabs and active content" 
     "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]",
   )
   assert_eq(headers_texts[3], body_texts[3])
+  // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
   assert_eq(headers_texts[4], "[+ builtin (7)]")
-  assert_true(headers_texts[5].contains("[x] Content-Type"))
-  assert_true(headers_texts[6].contains("[ ] X-Legacy"))
-  assert_eq(headers_texts.length(), 7)
-  let header_row = headers_lines[5]
-  assert_eq(header_row.spans[0].text, "[x] ")
+  assert_eq(headers_texts[5], "[custom]")
+  assert_true(headers_texts[6].contains("[*] Content-Type"))
+  assert_true(headers_texts[7].contains("[ ] X-Legacy"))
+  assert_eq(headers_texts.length(), 8)
+  let header_row = headers_lines[6]
+  assert_eq(header_row.spans[0].text, "[*] ")
   assert_eq(header_row.spans[1].style, style_key)
   assert_eq(header_row.spans[1].text, "Content-Type  ")
   assert_eq(header_row.spans[2].text, "application/json")
-  let disabled_row = headers_lines[6]
+  let disabled_row = headers_lines[7]
   assert_eq(disabled_row.spans[0].text, "[ ] ")
   assert_eq(disabled_row.spans[1].style, style_dim)
   let hidden_joined = headers_texts.join("\n")
   assert_false(hidden_joined.contains("User-Agent"))
-  // 展开内置请求头后：内置头在最前面按来源分组展示，被自定义覆盖的 body Content-Type 显示为阴影 `(overridden)`
+  // 展开内置请求头后：内置头不再按来源分组，被自定义覆盖的 body Content-Type 显示为阴影 `(overridden)`
   let shown_lines = request_lines_for(
     details,
     tab=Some(RequestTab::Headers),
@@ -334,14 +336,14 @@ async test "request pane renders banner, single-select tabs and active content" 
   let shown_texts = shown_lines.map(fn(line) { line.text() })
   assert_eq(shown_texts[2], "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]")
   assert_eq(shown_texts[4], "[- builtin (7)]")
-  assert_eq(shown_texts[5], "  [body content-type]")
-  assert_true(shown_texts[6].contains("Content-Type"))
-  assert_true(shown_texts[6].contains("(overridden)"))
-  assert_eq(shown_lines[6].spans[0].style, style_dim)
-  assert_eq(shown_lines[6].spans[1].style, style_dim)
-  assert_eq(shown_texts[7], "  [mpost default]")
-  assert_true(shown_texts.contains("[custom]"))
+  assert_true(shown_texts[5].contains("Content-Type"))
+  assert_true(shown_texts[5].contains("(overridden)"))
+  assert_eq(shown_lines[5].spans[0].style, style_dim)
+  assert_eq(shown_lines[5].spans[1].style, style_dim)
+  assert_eq(shown_texts[12], "[custom]")
   let joined_headers = shown_texts.join("\n")
+  assert_false(joined_headers.contains("[mpost default]"))
+  assert_false(joined_headers.contains("[body content-type]"))
   assert_true(joined_headers.contains("User-Agent"))
   assert_true(joined_headers.contains("mpost"))
   assert_false(joined_headers.contains("mpost  [mpost]"))
@@ -429,10 +431,10 @@ async test "auth config generates request header and displays in headers and aut
   let header_text = header_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(header_text.contains("[- headers (0+6)]"))
   assert_true(header_text.contains("[- builtin (6)]"))
-  assert_true(header_text.contains("  [auth]"))
+  assert_false(header_text.contains("[auth]"))
   assert_true(header_text.contains("Authorization"))
   assert_true(header_text.contains("Bearer sec-123"))
-  assert_true(header_text.contains("  [mpost default]"))
+  assert_false(header_text.contains("[mpost default]"))
   assert_true(header_text.contains("User-Agent"))
   assert_true(header_text.contains("mpost"))
   assert_false(header_text.contains("mpost  [mpost]"))
@@ -600,12 +602,11 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     .join("\n")
   assert_true(shown.contains("[- headers (1+8)]"))
   assert_true(shown.contains("[- builtin (8)]"))
-  assert_true(shown.contains("  [auth]"))
   assert_true(shown.contains("Bearer tok-1"))
-  assert_true(shown.contains("  [body content-type]"))
   assert_true(shown.contains("application/x-www-form-urlencoded"))
-  assert_true(shown.contains("  [mpost default]"))
   assert_true(shown.contains("User-Agent"))
-  assert_false(shown.contains("[body]"))
-  assert_false(shown.contains("[mpost]"))
+  assert_true(shown.contains("[custom]"))
+  assert_false(shown.contains("[auth]"))
+  assert_false(shown.contains("[body content-type]"))
+  assert_false(shown.contains("[mpost default]"))
 }
