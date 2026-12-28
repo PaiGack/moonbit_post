@@ -40,10 +40,10 @@ collection/  公共模型（集合 / 请求 / URL / 变量 / 断言子集）
    ▲
    ├── openapi/   OpenAPI / Swagger（含 YAML 载入）→ Collection
    └── ……其它导入来源，各一个包，都只依赖 collection
-cmd/main/    只有这里知道「文本进来要先认格式」（import.mbt）
+cmd/mpost/    只有这里知道「文本进来要先认格式」（import.mbt）
 ```
 
-`cmd/main/import.mbt` 的 `import_text(text)` 就是分发点：
+`cmd/mpost/import.mbt` 的 `import_text(text)` 就是分发点：
 
 - `openapi` / `swagger` 字段 → `@openapi.import_document`
 - 有 `info` + `item` → `@collection.parse_collection_json`（Postman v2.1）
@@ -158,7 +158,7 @@ openapi/
   to_collection.mbt 三代版本 → collection.Collection
   fixtures/         swagger2.yaml / openapi30.yaml / openapi31.yaml
 collection/build.mbt  给其它包用的构造器（字段对外只读）
-cmd/main/import.mbt   文本 → Collection 的分发（JSON/YAML × Postman/OpenAPI）
+cmd/mpost/import.mbt   文本 → Collection 的分发（JSON/YAML × Postman/OpenAPI）
 ```
 
 ## 六、测试
@@ -174,5 +174,5 @@ cmd/main/import.mbt   文本 → Collection 的分发（JSON/YAML × Postman/Ope
 ```bash
 moon check --deny-warn
 moon test --target all
-moon run cmd/main -- run openapi/fixtures/openapi30.yaml
+moon run cmd/mpost -- run openapi/fixtures/openapi30.yaml
 ```

@@ -8,7 +8,7 @@
 /// - 有 `info` + `item` 的 → Postman Collection v2.1
 /// - 都不是 → 一句话说清支持哪几种
 ///
-/// 之所以集中在 `cmd/main` 而不是塞进 `collection`：`collection` 不依赖
+/// 之所以集中在 `cmd/mpost` 而不是塞进 `collection`：`collection` 不依赖
 /// `openapi`（依赖方向单向），「认哪种文档」是入口层的活。
 
 ///|

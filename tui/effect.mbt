@@ -77,5 +77,5 @@ pub fn EffectOutcome::listing(files : Array[String]) -> EffectOutcome {
 }
 
 ///|
-/// 工作区后端：由 `cmd/main` 注入（它知道工作区根目录与 `.mpost/` 怎么落盘）。
+/// 工作区后端：由 `cmd/mpost` 注入（它知道工作区根目录与 `.mpost/` 怎么落盘）。
 pub type Backend = async (Effect) -> EffectOutcome

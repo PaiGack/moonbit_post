@@ -2,7 +2,7 @@
 /// 工作区变量（env）编辑器：`v` 打开，一段 `KEY=VALUE` 多行文本，`Ctrl+S` 写回。
 ///
 /// 与请求编辑器同款路子：`tui` 包不碰磁盘，确认后只挂 `Effect::SaveVariables`，
-/// 由 `cmd/main` 的 `Backend` 写 `workspace.json`。
+/// 由 `cmd/mpost` 的 `Backend` 写 `workspace.json`。
 ///
 /// 解析口径（与 `.env` 一致，够用就好）：
 ///

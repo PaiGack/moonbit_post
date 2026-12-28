@@ -9,5 +9,9 @@
 配合一个本地环回服务（或任意实现了 `/auth/login`、`/users` 的服务端）跑：
 
 ```bash
-moon run cmd/main -- run runner/fixtures/runner_collection.json
+# 仓库自带的最小服务端，监听 127.0.0.1:8080
+python3 examples/demo_server.py
+
+# 另一个终端
+moon run cmd/mpost -- run runner/fixtures/runner_collection.json
 ```

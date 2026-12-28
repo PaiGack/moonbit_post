@@ -14,7 +14,7 @@
 /// 变了重导并换快照，源文件没了只报一条 warning、走快照继续。
 ///
 /// 解析（文本 → `Collection`）由调用方注入：`workspace` 只依赖 `collection`，
-/// 不认识 OpenAPI / YAML，认文档格式是入口层（`cmd/main`）的活。
+/// 不认识 OpenAPI / YAML，认文档格式是入口层（`cmd/mpost`）的活。
 
 ///|
 /// 一份导入快照：源路径、原文 hash、导入时间、原文、规范化后的 collection。
@@ -188,7 +188,7 @@ pub async fn import_source(
 }
 
 ///|
-/// 文本 → `Collection` 的解析器，由调用方注入（`cmd/main` 的 `import_text`）。
+/// 文本 → `Collection` 的解析器，由调用方注入（`cmd/mpost` 的 `import_text`）。
 /// 失败给一句话错误，`workspace` 只负责记下来、继续用旧缓存。
 pub type ImportParser = (String) -> Result[@collection.Collection, String]
 

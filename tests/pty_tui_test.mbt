@@ -1,11 +1,11 @@
 ///|
-/// pty 单测：把 `cmd/main` 跑在一个真伪终端上，钉住 P2 的两条验收：
+/// pty 单测：把 `cmd/mpost` 跑在一个真伪终端上，钉住 P2 的两条验收：
 ///
 /// - 加载 collection → 选一条 → 按 Enter → 响应显示出来
 /// - `q` 退出后终端干净（alt screen 退出幂等）
 ///
 /// 伪终端由 mooncakes 上的 `moonbit-community/pty` 提供（native 走 `/dev/ptmx` +
-/// fork，Windows 走 ConPTY），被测程序是 `moon build cmd/main` 产出的可执行文件。
+/// fork，Windows 走 ConPTY），被测程序是 `moon build cmd/mpost` 产出的可执行文件。
 
 ///|
 async fn pty_write(pty : @pty.Pty, text : String) -> Unit {
@@ -63,18 +63,18 @@ fn on_conpty() -> Bool {
 }
 
 ///|
-/// 嵌套 `moon build cmd/main`，产物落在独立 target dir（不打扰主构建）。
+/// 嵌套 `moon build cmd/mpost`，产物落在独立 target dir（不打扰主构建）。
 async fn build_app() -> String {
   let cwd = @env.current_dir().unwrap_or(".")
   let (code, out) = @process.collect_stdout(
     "moon",
-    ["build", "cmd/main", "--target", "native", "--target-dir", "_build/pty"],
+    ["build", "cmd/mpost", "--target", "native", "--target-dir", "_build/pty"],
     cwd~,
   )
   if code != 0 {
-    fail("moon build cmd/main failed: \{out.text() catch { _ => "" }}")
+    fail("moon build cmd/mpost failed: \{out.text() catch { _ => "" }}")
   }
-  "\{cwd}/_build/pty/native/debug/build/cmd/main/main.exe"
+  "\{cwd}/_build/pty/native/debug/build/cmd/mpost/mpost.exe"
 }
 
 ///|
