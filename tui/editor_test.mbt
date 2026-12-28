@@ -354,14 +354,13 @@ async test "in-place editor lays out the request row and kv table" {
   let kv = editor_lines(editor)
   assert_true(kv[2].text().contains("[+ body]"))
   assert_true(kv[2].text().contains("[- headers (1+5)]"))
-  // 内置在最前面（第 4 行），自定义行紧随其后（第 5 行起），每行自带 [custom] 标签
+  // 内置在最前面（第 4 行），`[custom]` 分组标签 + 自定义行在后（第 5 行起）
   assert_true(kv[4].text().contains("[+ builtin (6)]"))
-  assert_true(kv[5].text().contains("[*] [custom]"))
-  assert_true(kv[5].text().contains("Content-Type"))
-  assert_true(kv[5].text().contains("application/json"))
-  assert_true(kv[6].text().contains("[ ] [custom]"))
-  assert_true(kv[6].text().contains("X-Legacy"))
-  assert_eq(editor_caret_line(editor), 5)
+  assert_true(kv[5].text().contains("[custom]"))
+  assert_true(kv[6].text().contains("[*] Content-Type"))
+  assert_true(kv[6].text().contains("application/json"))
+  assert_true(kv[7].text().contains("[ ] X-Legacy"))
+  assert_eq(editor_caret_line(editor), 6)
 }
 
 ///|

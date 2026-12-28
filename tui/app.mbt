@@ -456,24 +456,74 @@ fn AppState::desired_request_rows(self : AppState) -> Int32 {
 }
 
 ///|
+/// 请求区当前显示的全部行（编辑态取就地表单，浏览态按标签/折叠/内置头现算）。
+pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
+  match self.editor {
+    Some(editor) => editor_lines(editor)
+    None =>
+      match self.details {
+        Some(details) =>
+          request_lines_for(
+            details,
+            tab=self.request_tab,
+            folds=self.folds,
+            show_builtin=self.show_builtin_headers,
+          )
+        None => [DetailLine::plain("(no selection)", style_default)]
+      }
+  }
+}
+
+///|
+/// 请求区当前固定头部行数（请求行 / URI 行 / 标签行 / 展开时的横线）。
+pub fn AppState::request_header_row_count(self : AppState) -> Int32 {
+  request_header_rows(
+    match self.editor {
+      Some(editor) => editor.tab
+      None => self.request_tab
+    },
+  )
+}
+
+///|
+/// 请求区面板内容区第 `row_in_pane` 行对应的内容下标（光标坐标系）；
+/// 落在固定头部或空白行时给 `None`。分组标签吸顶时逐行对齐，不会错位。
+pub fn AppState::request_content_index_at(
+  self : AppState,
+  row_in_pane : Int32,
+) -> Int32? {
+  request_content_row(
+    self.request_view_lines(),
+    self.request_header_row_count(),
+    self.request_scroll.offset,
+    row_in_pane,
+  )
+}
+
+///|
+/// 请求区当前可见的滚动窗口行数（扣掉固定头部与吸顶的分组标签行）。
+pub fn AppState::request_scroll_window(
+  self : AppState,
+  height : Int32,
+) -> Int32 {
+  request_scroll_window(
+    self.request_view_lines(),
+    self.request_header_row_count(),
+    self.request_scroll.offset,
+    height,
+  )
+}
+
+///|
 /// 某个右栏面板当前的行数（按当前响应视图 + 折叠态现算，渲染与导航共用）。
 pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
   match pane {
     PaneId::Request | PaneId::Detail =>
-      match self.editor {
-        Some(editor) => editor_lines(editor).length()
-        None =>
-          match self.details {
-            Some(details) =>
-              request_lines_for(
-                details,
-                tab=self.request_tab,
-                folds=self.folds,
-                show_builtin=self.show_builtin_headers,
-              ).length()
-            None => 1
-          }
-      }
+      // 与响应区同口径：只数可滚动的正文行，固定头部（请求行 / 标签行 / 横线）不算
+      max(
+        self.request_view_lines().length() - self.request_header_row_count(),
+        0,
+      )
     PaneId::Response => {
       let total = self.cached_response_lines().length()
       let header_rows = response_header_rows(
@@ -699,10 +749,7 @@ pub fn AppState::request_cursor_is_builtin_toggle(self : AppState) -> Bool {
 /// 切换请求区内置请求头（mpost / auth / body）的查看与隐藏。
 pub fn AppState::toggle_builtin_headers(self : AppState) -> Unit {
   self.show_builtin_headers = !self.show_builtin_headers
-  let hdr = request_header_rows(self.request_tab)
-  self.request_scroll.set_content(
-    max(self.pane_content_length(PaneId::Request) - hdr, 0),
-  )
+  self.request_scroll.set_content(self.pane_content_length(PaneId::Request))
   self.request_scroll.clamp()
   self.ensure_pane_cursor_visible(PaneId::Request)
 }
@@ -881,8 +928,18 @@ pub fn AppState::select_pane_at_screen_row(
   if screen_row < 0 {
     return false
   }
-  let viewport = self.pane_viewport(pane)
-  let index = viewport.offset + screen_row
+  let index = match pane {
+    PaneId::Response => self.response_scroll.offset + screen_row
+    // 请求区有分组标签吸顶，行号要按同一套映射换算，否则点到的不是眼睛看到的那行
+    _ =>
+      match
+        self.request_content_index_at(
+          screen_row + self.request_header_row_count(),
+        ) {
+        Some(index) => index
+        None => return false
+      }
+  }
   if index < 0 || index >= self.pane_content_length(pane) {
     return false
   }
@@ -1160,22 +1217,14 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     self.focus = Focus::List
   }
   self.single_view = single_view_of_focus(self.focus)
-  let req_hdr = request_header_rows(
-    match self.editor {
-      Some(editor) => editor.tab
-      None => self.request_tab
-    },
-  )
   match layout.pane(PaneId::Request) {
-    Some(pane) => {
-      self.request_scroll.window = max(
-        if layout.single_column {
-          pane.inner_height()
-        } else {
-          layout.request_rows - req_hdr
-        },
-        1,
-      )
+    Some(_) => {
+      let height = if layout.single_column {
+        layout.body_height()
+      } else {
+        layout.request_rows
+      }
+      self.request_scroll.window = self.request_scroll_window(height)
       self.request_scroll.clamp()
       self.ensure_pane_cursor_visible(PaneId::Request)
     }
@@ -1606,21 +1655,11 @@ async fn draw_frame(
   // 鼠标的坐标反查要用「画面上那一版」布局，与渲染共用同一份
   state.last_layout = Some(layout)
   state.view.clamp_offset()
-  let req_hdr = request_header_rows(
-    match state.editor {
-      Some(editor) => editor.tab
-      None => state.request_tab
-    },
-  )
   match layout.pane(PaneId::Request) {
     Some(pane) => {
-      state.request_scroll.window = max(
-        if layout.single_column {
-          pane.inner_height()
-        } else {
-          pane.inner_height() - req_hdr
-        },
-        1,
+      // 单栏时请求区占满主体；双栏时面板本身就是 request_rows 高
+      state.request_scroll.window = state.request_scroll_window(
+        pane.inner_height(),
       )
       state.request_scroll.clamp()
     }
@@ -1858,7 +1897,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         } else if row_in_pane >= 4 {
           match editor.tab {
             Some(RequestTab::Body) => {
-              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              let idx = state
+                .request_content_index_at(row_in_pane)
+                .unwrap_or(-1)
               if idx == 0 {
                 editor.active = EditField::BodyMode
                 editor.toggle_body_menu()
@@ -1902,7 +1943,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               }
             }
             Some(RequestTab::Headers) => {
-              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              let idx = match state.request_content_index_at(row_in_pane) {
+                Some(idx) => idx
+                None => return false
+              }
               let (row_target, pad_w) = editor_header_hit_target(editor, idx)
               match row_target {
                 EditorHeaderRowTarget::BuiltinToggle => {
@@ -1917,11 +1961,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 EditorHeaderRowTarget::AddHeader => editor.add_header()
                 EditorHeaderRowTarget::CustomRow(c_idx) => {
                   editor.header_index = c_idx
-                  let key_start = 6 + header_source_tag_width
                   if col_in_pane >= 2 && col_in_pane < 6 {
                     editor.active = EditField::HeaderCheck
                     editor.toggle_current_header_enabled()
-                  } else if col_in_pane < key_start + pad_w {
+                  } else if col_in_pane < 6 + pad_w {
                     editor.active = EditField::HeaderKey
                   } else {
                     editor.active = EditField::HeaderValue
@@ -1935,7 +1978,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 editor.add_param()
               } else {
                 let idx = clamp(
-                  state.request_scroll.offset + (row_in_pane - 4),
+                  state.request_content_index_at(row_in_pane).unwrap_or(0),
                   0,
                   editor.params.length() - 1,
                 )
@@ -1943,7 +1986,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 editor.active = EditField::ParamKey
               }
             Some(RequestTab::Auth) => {
-              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              let idx = state
+                .request_content_index_at(row_in_pane)
+                .unwrap_or(-1)
               if idx == 0 {
                 editor.active = EditField::AuthType
                 editor.toggle_auth_menu()
@@ -2052,7 +2097,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     } else if pane_id == PaneId::Request {
       if state.request_tab == Some(RequestTab::Headers) &&
         row_in_pane >= req_hdr {
-        let content_row = state.request_scroll.offset + (row_in_pane - req_hdr)
+        let content_row = match state.request_content_index_at(row_in_pane) {
+          Some(index) => index
+          None => -1
+        }
         match state.details {
           Some(details) =>
             match
@@ -2091,8 +2139,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     details,
                     state.show_builtin_headers,
                   )
-                  let key_start = 4 + header_source_tag_width
-                  let field = if col_in_pane >= key_start + pad_w {
+                  let field = if col_in_pane >= 4 + pad_w {
                     EditField::HeaderValue
                   } else {
                     EditField::HeaderKey
@@ -2119,7 +2166,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       if state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr) {
         ignore(state.toggle_request_fold_at_cursor())
         state.request_scroll.set_content(
-          max(state.pane_content_length(PaneId::Request) - req_hdr, 0),
+          state.pane_content_length(PaneId::Request),
         )
       }
     } else if pane_id == PaneId::Response {

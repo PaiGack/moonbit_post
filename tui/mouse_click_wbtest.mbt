@@ -566,7 +566,7 @@ async test "click builtin headers toggle in browse and edit modes" {
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
   // 浏览态：内置切换行在最前面（第 4 行，1-based = inner_top + 4 + 1），
-  // 自定义头紧随其后（每行自带 `[custom]` 标签，第 5 行起）
+  // 其下是 `[custom]` 分组标签（第 5 行），自定义头在下方第 6 行起
   let toggle_row = req_pane.inner_top() + 4 + 1
   let toggle_col = req_pane.inner_left() + 3
   ignore(
@@ -627,8 +627,8 @@ async test "click builtin headers toggle in browse and edit modes" {
     ),
   )
   assert_false(state.show_builtin_headers)
-  // 浏览态点击自定义头 `[*]` 勾选框（第 5 行，第 1 列）可禁用自定义头，再点恢复启用
-  let custom_row = req_pane.inner_top() + 5 + 1
+  // 浏览态点击自定义头 `[*]` 勾选框（第 6 行，第 1 列）可禁用自定义头，再点恢复启用
+  let custom_row = req_pane.inner_top() + 6 + 1
   ignore(
     handle_mouse(
       mouse_event(

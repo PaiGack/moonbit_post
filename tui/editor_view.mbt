@@ -773,10 +773,10 @@ fn build_editor_header_rows(
       style_dim
     }
     lines.push(
-      DetailLine::new(
-        [Span::new(mark, style_title), Span::new(toggle_text, toggle_style)],
-        None,
-      ),
+      DetailLine::group_label_line([
+        Span::new(mark, style_title),
+        Span::new(toggle_text, toggle_style),
+      ]),
     )
     targets.push(EditorHeaderRowTarget::BuiltinToggle)
     if editor.show_builtin_headers {
@@ -802,7 +802,6 @@ fn build_editor_header_rows(
               style_default
             },
           ),
-          Span::new(header_source_tag(entry.source), style_dim),
           Span::new(head, if shadowed { style_dim } else { style_default }),
           Span::new(": ", style_dim),
           Span::new(
@@ -822,7 +821,13 @@ fn build_editor_header_rows(
       }
     }
   }
-  // 2. 自定义请求头（可勾选启用 + 可编辑 key/value），来源靠每行 `[custom]` 标签标注
+  // 2. 自定义请求头（可勾选启用 + 可编辑 key/value），分组标签始终显示
+  if !editor.headers.is_empty() {
+    lines.push(
+      DetailLine::group_label_line([Span::new("  [custom]", style_dim)]),
+    )
+    targets.push(EditorHeaderRowTarget::None)
+  }
   let custom_active = editor.active == EditField::HeaderCheck ||
     editor.active == EditField::HeaderKey ||
     editor.active == EditField::HeaderValue
@@ -848,7 +853,6 @@ fn build_editor_header_rows(
     let spans : Array[Span] = [
       Span::new(mark, style_title),
       Span::new(box, box_style),
-      Span::new(header_source_tag(HeaderSource::Explicit), style_dim),
     ]
     if key_active {
       append_caret_spans(spans, key, row.key.caret, style_key)
