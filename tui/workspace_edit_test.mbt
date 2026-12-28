@@ -341,6 +341,8 @@ async test "empty workspace paints the new/import hint" {
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
   })
@@ -438,6 +440,8 @@ fn draw_text_of(state : AppState) -> String {
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
   })

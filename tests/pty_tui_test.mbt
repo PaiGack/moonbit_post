@@ -390,16 +390,35 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
 }
 
 ///|
-/// 单独的 `ESC`（0x1b，不带后续字节）也退出，且退出后终端还原。
-async test "pty: bare esc quits the app" {
+/// 单独的 `ESC`（0x1b，不带后续字节）弹出退出确认；再按 `Esc` 取消，按 `y` 才退出并还原终端。
+async test "pty: bare esc asks for confirmation before quitting" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
   defer server.close()
   @async.with_timeout(20000, () => {
     with_app(server.addr.port(), pty => {
       pty_write(pty, "\u{1b}")
+      let prompt = pty_read_until(pty, "[cancel]")
+      if !prompt.contains("[cancel]") || prompt.contains("\u{1b}[?1049l") {
+        fail("esc should open quit confirm without quitting: \{prompt}")
+      }
+      // 再按 Esc 取消，不退出
+      pty_write(pty, "\u{1b}")
+      let cancelled = pty_read_until(pty, "keys")
+      if !cancelled.contains("keys") || cancelled.contains("\u{1b}[?1049l") {
+        fail("second esc should cancel quit confirm: \{cancelled}")
+      }
+      // 再按 Esc 弹确认，按方向键右键切到 [quit] 再按 Enter 退出
+      pty_write(pty, "\u{1b}")
+      ignore(pty_read_until(pty, "[cancel]"))
+      pty_write(pty, "\u{1b}[C")
+      let selected = pty_read_until(pty, "[quit]")
+      if !selected.contains("[quit]") {
+        fail("right arrow did not select quit: \{selected}")
+      }
+      pty_write(pty, "\r")
       let rest = pty_drain(pty)
       if !rest.contains("\u{1b}[?1049l") {
-        fail("esc did not quit the app: \{rest}")
+        fail("enter on [quit] did not quit the app: \{rest}")
       }
     })
   })

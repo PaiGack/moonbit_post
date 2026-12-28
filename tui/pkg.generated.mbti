@@ -224,6 +224,7 @@ pub(all) enum Action {
   RequestTabBody
   RequestTabHeaders
   Quit
+  ConfirmQuit
   None
 }
 pub fn Action::equal(Self, Self) -> Bool
@@ -275,6 +276,8 @@ pub(all) struct AppState {
   mut status : String?
   mut status_error : Bool
   mut confirm_delete : String?
+  mut confirm_quit : Bool
+  mut confirm_quit_yes : Bool
   mut importer : ImportState?
   mut env_editor : EnvEditorState?
   mut collection : @collection.Collection
@@ -483,6 +486,8 @@ pub(all) struct Frame {
   status : String?
   status_error : Bool
   confirm_delete : String?
+  confirm_quit : Bool
+  confirm_quit_yes : Bool
   importer : ImportState?
   env_editor : EnvEditorState?
 }

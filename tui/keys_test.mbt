@@ -48,7 +48,7 @@ async test "action_of_key maps fold, send and focus keys" {
   )
   assert_eq(action_of_key(key(@input.KeyCode::Char('?'))), Action::ToggleHelp)
   assert_eq(action_of_key(key(@input.KeyCode::Char('q'))), Action::Quit)
-  assert_eq(action_of_key(key(@input.KeyCode::Escape)), Action::Quit)
+  assert_eq(action_of_key(key(@input.KeyCode::Escape)), Action::ConfirmQuit)
   assert_eq(
     action_of_key(key(@input.KeyCode::Char('c'), ctrl=true)),
     Action::Quit,
@@ -251,9 +251,36 @@ async test "esc unwinds one layer at a time" {
   assert_true(state.editor is None)
   // 帮助浮层
   ignore(apply_action(Action::ToggleHelp, state))
-  assert_false(apply_action(Action::Quit, state))
+  assert_false(apply_action(Action::ConfirmQuit, state))
   assert_false(state.help_visible)
-  // 栈空才退出
+  assert_false(state.confirm_quit)
+  // 栈空按 Esc 弹退出确认；默认选中 cancel，支持方向键/Tab 切换，Enter 执行选中项，y 直接退出
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_true(state.confirm_quit)
+  assert_false(state.confirm_quit_yes)
+  assert_eq(handle_text_mode(key(@input.KeyCode::Right), state), Some(false))
+  assert_true(state.confirm_quit)
+  assert_true(state.confirm_quit_yes)
+  assert_eq(handle_text_mode(key(@input.KeyCode::Left), state), Some(false))
+  assert_false(state.confirm_quit_yes)
+  // 默认 cancel 时按 Enter 取消
+  assert_eq(handle_text_mode(key(@input.KeyCode::Enter), state), Some(false))
+  assert_false(state.confirm_quit)
+  // 切到 quit 后按 Enter 退出
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(@input.KeyCode::Down), state), Some(false))
+  assert_true(state.confirm_quit_yes)
+  assert_eq(handle_text_mode(key(@input.KeyCode::Enter), state), Some(true))
+  assert_false(state.confirm_quit)
+  assert_false(state.confirm_quit_yes)
+  // 按 Esc 取消，按 y 直接退出
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
+  assert_false(state.confirm_quit)
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(@input.KeyCode::Char('y')), state), Some(true))
+  assert_false(state.confirm_quit)
+  // q / Ctrl+C 直接退出
   assert_true(apply_action(Action::Quit, state))
 }
 

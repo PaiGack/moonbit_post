@@ -62,6 +62,8 @@ pub(all) enum Action {
   RequestTabBody
   RequestTabHeaders
   Quit
+  /// 最外层按 `Esc` 弹出退出确认
+  ConfirmQuit
   /// 没绑定的键
   None
 }
@@ -99,7 +101,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Right => Action::Expand
     @input.KeyCode::Enter => Action::Send
     @input.KeyCode::Char(' ') => Action::Send
-    @input.KeyCode::Escape => Action::Quit
+    @input.KeyCode::Escape => Action::ConfirmQuit
     @input.KeyCode::Char('q') => Action::Quit
     @input.KeyCode::Char('j') => Action::MoveDown
     @input.KeyCode::Char('k') => Action::MoveUp
@@ -131,13 +133,13 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
 ///|
 /// 把动作施加到状态上；返回是否要退出主循环。
 ///
-/// `Enter` / `Space` 三焦点统一发送；`Esc` 层级化（先由文本态消费，栈空才退出）。
+/// `Enter` / `Space` 三焦点统一发送；`Esc` 层级化（先由文本态消费，栈空弹确认退出）。
 pub fn apply_action(action : Action, state : AppState) -> Bool {
   state.status = None
   state.status_error = false
   if state.help_visible {
     match action {
-      Action::Quit | Action::ToggleHelp => {
+      Action::Quit | Action::ConfirmQuit | Action::ToggleHelp => {
         state.help_visible = false
         return false
       }
@@ -154,6 +156,11 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
   }
   match action {
     Action::Quit => return true
+    Action::ConfirmQuit => {
+      state.confirm_quit = true
+      state.confirm_quit_yes = false
+      return false
+    }
     Action::ToggleHelp => {
       state.help_visible = !state.help_visible
       return false
@@ -355,13 +362,13 @@ pub extend Action with Eq::{equal, not_equal}
 pub extend Action with @debug.Debug::{to_repr}
 
 ///|
-/// 文本输入态（编辑器 / 过滤 / 导入选择器 / env 编辑器 / 删除确认）的按键处理。
+/// 文本输入态（编辑器 / 过滤 / 导入选择器 / env 编辑器 / 删除确认 / 退出确认）的按键处理。
 ///
 /// 返回 `Some(是否退出主循环)` 表示这一下被文本态吃掉（不再走 `action_of_key`）；
 /// `None` 表示不在任何文本态，按常规动作表走。
 ///
-/// `Esc` 层级化：删除确认 / env / 导入 / 编辑 / 过滤各只退一层；栈空时
-/// `action_of_key(Escape) = Quit` 才退出程序。
+/// `Esc` 层级化：退出确认 / 删除确认 / env / 导入 / 编辑 / 过滤各只退一层；栈空时
+/// `action_of_key(Escape) = ConfirmQuit` 弹确认框。
 pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   match event.kind {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
@@ -371,6 +378,36 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     match event.code {
       @input.KeyCode::Char('c') => return Some(true)
       _ => ()
+    }
+  }
+  // 退出确认：`cancel` 是默认高亮，支持方向键 / Tab 切换，`Enter` 确认当前选中项，`y` 直接退出，`Esc` / 其他键取消
+  if state.confirm_quit {
+    match event.code {
+      @input.KeyCode::Left | @input.KeyCode::Char('h') => {
+        state.confirm_quit_yes = false
+        return Some(false)
+      }
+      @input.KeyCode::Right | @input.KeyCode::Char('l') => {
+        state.confirm_quit_yes = true
+        return Some(false)
+      }
+      @input.KeyCode::Up | @input.KeyCode::Down | @input.KeyCode::Tab => {
+        state.confirm_quit_yes = !state.confirm_quit_yes
+        return Some(false)
+      }
+      @input.KeyCode::Enter => {
+        let confirmed = state.confirm_quit_yes
+        state.confirm_quit = false
+        state.confirm_quit_yes = false
+        return Some(confirmed)
+      }
+      _ => {
+        let confirmed = event.code == @input.KeyCode::Char('y') &&
+          !event.modifiers.ctrl()
+        state.confirm_quit = false
+        state.confirm_quit_yes = false
+        return Some(confirmed)
+      }
     }
   }
   // 删除确认：`cancel` 是默认高亮，`Enter` / `Esc` / 任意非 `y` 键取消

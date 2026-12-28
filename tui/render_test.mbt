@@ -37,6 +37,8 @@ fn frame_fixture(
       status: None,
       status_error: false,
       confirm_delete: None,
+      confirm_quit: false,
+      confirm_quit_yes: false,
       importer: None,
       env_editor: None,
     },
@@ -155,6 +157,8 @@ async test "narrow terminal drops the detail pane" {
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   })
@@ -206,6 +210,8 @@ async test "undefined variables are highlighted" {
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   })
@@ -298,6 +304,8 @@ async test "editor paints request row and tabs in place" {
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
   })
@@ -373,6 +381,8 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   })
@@ -441,6 +451,8 @@ async test "single column renders request and response views by focus" {
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   }
@@ -496,6 +508,8 @@ async test "response cursor on last overflowing timeline line stays above bottom
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   })

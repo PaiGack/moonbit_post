@@ -221,3 +221,46 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
     style_dim,
   )
 }
+
+///|
+/// 退出确认：小型居中确认框（宽 `min(38, cols-4)`、高 5），默认高亮 `cancel`。
+/// 支持方向键 / `Tab` 在 `cancel` 与 `quit` 间切换，`Enter` 执行选中项，`y` 直接退出，`Esc` 取消。
+fn draw_quit_confirm(
+  screen : Screen,
+  layout : Layout,
+  quit_selected : Bool,
+) -> Unit {
+  let width = min(38, layout.cols - 4)
+  if width < 16 || layout.body_bottom - layout.body_top + 1 < 5 {
+    return
+  }
+  let box_width = width + 2
+  let left = (layout.cols - box_width) / 2
+  let top = (layout.body_top + layout.body_bottom) / 2 - 2
+  let pane : Pane = {
+    id: PaneId::Popup,
+    rect: { left, top, right: left + box_width - 1, bottom: top + 4, },
+    bordered: true,
+    title: "quit",
+    focusable: false,
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let inner = pane.inner_width()
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  screen.write_text(x, y, truncate_to_width("quit mpost?", inner))
+  if quit_selected {
+    screen.write_styled(x, y + 1, " cancel ", style_dim)
+    screen.write_styled(x + 10, y + 1, "[quit]", style_active)
+  } else {
+    screen.write_styled(x, y + 1, "[cancel]", style_active)
+    screen.write_styled(x + 10, y + 1, " quit ", style_dim)
+  }
+  screen.write_styled(
+    x,
+    y + 2,
+    truncate_to_width("←→ select  enter ok  esc cancel", inner),
+    style_dim,
+  )
+}

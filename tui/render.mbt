@@ -58,6 +58,10 @@ pub(all) struct Frame {
   status_error : Bool
   /// 等待确认删除的请求 id（`y` 确认）
   confirm_delete : String?
+  /// 等待确认退出（`y` 确认）
+  confirm_quit : Bool
+  /// 退出确认当前选中项：`false` 为取消，`true` 为确认退出
+  confirm_quit_yes : Bool
   /// 导入文件的选择器
   importer : ImportState?
   /// env 编辑器
@@ -103,6 +107,9 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   match frame.confirm_delete {
     Some(_) => draw_delete_confirm(screen, layout, frame)
     None => ()
+  }
+  if frame.confirm_quit {
+    draw_quit_confirm(screen, layout, frame.confirm_quit_yes)
   }
   match frame.editor {
     Some(editor) if editor.method_menu_open =>
@@ -630,6 +637,8 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 fn status_hints(frame : Frame) -> String {
   if frame.editor is Some(_) {
     "tab move  esc save  ctrl+enter send  ctrl+h/ctrl+b tab"
+  } else if frame.confirm_quit {
+    "←→ select  enter confirm  y quit  esc cancel"
   } else if frame.confirm_delete is Some(_) {
     "y delete  enter/esc cancel"
   } else if frame.filter_input {

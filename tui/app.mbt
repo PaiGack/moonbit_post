@@ -100,6 +100,10 @@ pub(all) struct AppState {
   mut status_error : Bool
   /// 等待确认删除的请求 id（`d` 按一次挂上、再按 `y` 才删）
   mut confirm_delete : String?
+  /// 等待确认退出（最外层按 `Esc` 挂上、再按 `y` 才退）
+  mut confirm_quit : Bool
+  /// 退出确认当前选中项：`false` 为取消，`true` 为确认退出
+  mut confirm_quit_yes : Bool
   /// 导入文件的选择器（`i` 打开）
   mut importer : ImportState?
   /// env 编辑器（`v` 打开）
@@ -169,6 +173,8 @@ pub fn AppState::new(
     status: None,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
     collection,
@@ -1344,6 +1350,8 @@ async fn draw_frame(
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: state.confirm_quit,
+    confirm_quit_yes: state.confirm_quit_yes,
     importer: state.importer,
     env_editor: state.env_editor,
   })
@@ -1359,7 +1367,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
     state.importer is Some(_) ||
     state.env_editor is Some(_) ||
-    state.confirm_delete is Some(_) {
+    state.confirm_delete is Some(_) ||
+    state.confirm_quit {
     return false
   }
   let action = action_of_mouse(event)

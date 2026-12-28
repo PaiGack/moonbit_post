@@ -302,6 +302,8 @@ async test "editor is painted in place in the right pane" {
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
   })
@@ -405,6 +407,8 @@ async test "method dropdown renders and handles mouse click selection" {
     status: state.status,
     status_error: false,
     confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: None,
     env_editor: None,
   })
@@ -505,6 +509,8 @@ async test "in-place editor keeps the fixed response divider" {
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
   })
