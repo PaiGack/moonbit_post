@@ -24,8 +24,6 @@ pub fn clamp(Int32, Int32, Int32) -> Int32
 
 pub fn clear_pane(Screen, Pane) -> Unit
 
-pub fn compose_url(String, String) -> String
-
 pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
 
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
@@ -40,7 +38,7 @@ pub fn edit_field_order() -> Array[EditField]
 
 pub fn editor_caret_line(EditorState) -> Int32
 
-pub fn editor_lines(EditorState, max_width? : Int32) -> Array[DetailLine]
+pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String) -> Array[DetailLine]
 
 pub fn enter_commands() -> Array[@tty.Command]
 
@@ -76,6 +74,8 @@ pub let max_body_preview_bytes : Int32
 
 pub let max_header_rows : Int32
 
+pub fn method_dropdown_rect(Layout) -> Rect?
+
 pub fn min(Int32, Int32) -> Int32
 
 pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode
@@ -100,7 +100,9 @@ pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32) -> Array[DetailLine]
+
+pub fn request_title_line(String, String, String, max_width? : Int32, style? : Style) -> DetailLine
 
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
@@ -118,10 +120,6 @@ pub fn response_view_tabs() -> Array[ResponseView]
 
 pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
 
-pub fn scheme_label(String) -> String
-
-pub fn scheme_options() -> Array[String]
-
 pub fn scroll_step() -> Int32
 
 pub fn section_line(String, Int32) -> DetailLine
@@ -137,8 +135,6 @@ pub fn single_view_of_focus(Focus) -> SingleView
 pub fn single_view_pane_id(SingleView) -> PaneId
 
 pub fn spaces(Int32) -> String
-
-pub fn split_url_scheme(String) -> (String, String)
 
 pub let style_active : Style
 
@@ -177,6 +173,8 @@ pub fn teardown_commands() -> Array[@tty.Command]
 pub fn truncate_keep_tail(String, Int32) -> String
 
 pub fn truncate_to_width(StringView, Int32) -> String
+
+pub fn url_caret_at_col(EditorState, Int32, Int32) -> Int32
 
 pub fn utf8_safe_prefix_len(Bytes, Int32) -> Int32
 
@@ -366,7 +364,6 @@ pub(all) struct Draft {
 #derive(Eq, @debug.Debug)
 pub(all) enum EditField {
   Method
-  Scheme
   Url
   Tab
   HeaderKey
@@ -383,27 +380,32 @@ pub(all) struct EditorState {
   is_new : Bool
   name : TextBuffer
   mut verb : String
-  mut scheme : String
   url : TextBuffer
   mut tab : RequestTab?
   headers : Array[HeaderRow]
   mut header_index : Int32
   body : TextBuffer
   mut active : EditField
+  mut method_menu_open : Bool
+  mut method_menu_index : Int32
   mut original : String
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::blank() -> Self
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
+pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::is_dirty(Self) -> Bool
+pub fn EditorState::move_method_menu(Self, Int32) -> Unit
 pub fn EditorState::next_field(Self) -> Unit
+pub fn EditorState::open_method_menu(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
+pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
 pub fn EditorState::snapshot(Self) -> String
@@ -411,7 +413,9 @@ pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
 pub fn EditorState::toggle_header_side(Self) -> Unit
+pub fn EditorState::toggle_method_menu(Self) -> Unit
 pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
+pub fn EditorState::toggle_url_scheme(Self) -> Unit
 pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -824,10 +828,13 @@ pub(all) struct TextBuffer {
 }
 pub fn TextBuffer::backspace(Self) -> Unit
 pub fn TextBuffer::delete(Self) -> Unit
+pub fn TextBuffer::delete_word_backward(Self) -> Unit
 pub fn TextBuffer::from_string(String) -> Self
 pub fn TextBuffer::insert(Self, Char) -> Unit
 pub fn TextBuffer::insert_text(Self, String) -> Unit
 pub fn TextBuffer::is_empty(Self) -> Bool
+pub fn TextBuffer::kill_to_end(Self) -> Unit
+pub fn TextBuffer::kill_to_start(Self) -> Unit
 pub fn TextBuffer::length(Self) -> Int32
 pub fn TextBuffer::move_end(Self) -> Unit
 pub fn TextBuffer::move_home(Self) -> Unit

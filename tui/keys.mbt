@@ -461,11 +461,88 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      @input.KeyCode::Char('a') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active != EditField::Tab && !editor.active.is_select() {
+              editor.active_buffer().move_home()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('e') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active != EditField::Tab && !editor.active.is_select() {
+              editor.active_buffer().move_end()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('u') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active != EditField::Tab && !editor.active.is_select() {
+              editor.active_buffer().kill_to_start()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('k') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active != EditField::Tab && !editor.active.is_select() {
+              editor.active_buffer().kill_to_end()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('w') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active != EditField::Tab && !editor.active.is_select() {
+              editor.active_buffer().delete_word_backward()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('p') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active == EditField::Url {
+              editor.toggle_url_scheme()
+            }
+          None => ()
+        }
+        return Some(false)
+      }
       _ => return Some(false)
     }
   }
   match state.editor {
     Some(editor) => {
+      if editor.method_menu_open {
+        match event.code {
+          @input.KeyCode::Escape => editor.close_method_menu()
+          @input.KeyCode::Tab => {
+            editor.close_method_menu()
+            editor.active = EditField::Url
+          }
+          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+            editor.move_method_menu(-1)
+          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+            editor.move_method_menu(1)
+          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+            editor.select_method_index(editor.method_menu_index)
+          _ => ()
+        }
+        return Some(false)
+      }
       if event.modifiers.alt() {
         match event.code {
           @input.KeyCode::Left => editor.prev_field()
@@ -494,8 +571,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 Some(_) => editor.tab = None
                 None => editor.set_tab(RequestTab::Body)
               }
-            EditField::Method | EditField::Scheme =>
-              editor.active = EditField::Url
+            EditField::Method => editor.open_method_menu()
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::Body => editor.body.insert('\n')
@@ -524,13 +600,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           }
         @input.KeyCode::Char(' ') =>
           if editor.active.is_select() {
-            editor.cycle_next()
+            editor.open_method_menu()
           } else if editor.active == EditField::Tab {
             match editor.tab {
               Some(_) => editor.tab = None
               None => editor.set_tab(RequestTab::Body)
             }
-          } else {
+          } else if editor.active != EditField::Url {
             editor.active_buffer().insert(' ')
           }
         @input.KeyCode::Backspace => editor.active_buffer().backspace()
@@ -539,7 +615,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
           if editor.active != EditField::Tab && !editor.active.is_select() {
-            editor.active_buffer().insert(ch)
+            let is_single_line = editor.active != EditField::Body
+            if !is_single_line || (ch != '\n' && ch != '\r' && ch != '\t') {
+              editor.active_buffer().insert(ch)
+            }
           }
         _ => ()
       }
@@ -576,8 +655,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
 /// headers 表内上下移动 header 行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Method | EditField::Scheme => ()
-    EditField::Url => editor.active = EditField::Method
+    EditField::Method | EditField::Url => ()
     EditField::Tab => editor.active = EditField::Url
     EditField::HeaderKey | EditField::HeaderValue =>
       if editor.header_index > 0 {
@@ -616,7 +694,7 @@ fn editor_move_up(editor : EditorState) -> Unit {
 /// headers 表内下移 header 行；body 内下移光标行。
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Method | EditField::Scheme => editor.active = EditField::Url
+    EditField::Method => editor.open_method_menu()
     EditField::Url => editor.active = EditField::Tab
     EditField::Tab =>
       match editor.tab {

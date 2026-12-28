@@ -5,11 +5,12 @@
 ## 页面骨架（80×24）
 
 ```
-行 0   mpost · login                                                             [SEND]
-行 1   ┌─ >workspace───────┬ ── [POST] http://127.0.0.1:8080/auth/login ──
-行 2   │  - auth            │ [- body]  [+ headers (1)]
-行 3   │>     login     POST│ ─────────────────────────────────────────────────────────
-行 4   │  - users           │ { "user": "a" }
+行 0   mpost v0.1.0                                                              [SEND]
+行 1   ┌─ >workspace───────┬ ── request · workspace/auth/login ─────────────────────────
+行 2   │  - auth            │ [POST] http://127.0.0.1:8080/auth/login
+行 3   │>     login     POST│ [- body]  [+ headers (1)]
+行 4   │  - users           │ ─────────────────────────────────────────────────────────
+行 5   │                    │ { "user": "a" }
 ...
 行 7   │                    │ ── response ──
 行 8   │                    │ ● 200 OK        12ms      5 B
@@ -37,7 +38,7 @@
 | `pgup / pgdn`、`g / G` | 翻页、到顶 / 到底 |
 | `1` / `2` / `3` | 焦点直达请求树 / 请求区 / 响应区；单栏下为「树 / 请求 / 全屏响应」三视图 |
 | `Tab / Shift+Tab` | 三面板正向 / 反向轮转（编辑态让给请求表单内部） |
-| `i` | 进编辑模式（就地表单，请求行 method/protocol/uri 同行 + `[- body] [+ headers]` 标签 + headers 结构化 k/v 编辑） |
+| `i` | 进编辑模式（就地表单，顶线 `── request · <workspace>/<name> ──`，请求行 `[METHOD] > <url>` 同行 + `[- body] [+ headers]` 标签 + headers 结构化 k/v 编辑） |
 | `a` | 新建请求（进编辑模式，`Esc` 保存后光标落到新请求上） |
 | `d` | 删除请求 → 小型居中确认框，默认高亮 `[cancel]`，仅 `y` 才删 |
 | `o` | 导入文件（collection / OpenAPI）：敲路径，或 `↑↓` 挑候选后 `Enter` |
@@ -63,16 +64,20 @@
 
 ## 编辑模式（`i` / `a`）
 
-- `method / protocol / uri` 在请求行同一行：`[POST v] [https v]  /auth/login`；`method` 与 `protocol` 是下拉（`Space` 或在下拉内 `←→` 轮转），`name` 移出主表单（沿用树上的名称，新建请求的名称从 URI 末段派生）
+- 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；`name` 移出主表单（沿用树上的名称，新建请求的名称从 URL 末段派生）
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
 - `body` 是多行文本字段，`Enter` 换行、`Space` 插入空格
 
 | 键 | 动作 |
 |---|---|
-| `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、请求行 `method → protocol → uri`、当前 header 的 `key → value` 间移动焦点 |
-| `←→` | 下拉里轮转 method / protocol 候选；文本字段里移动光标 |
-| `Space` | 下拉里轮转下一个候选；文本字段里插入空格 |
+| `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、请求行 `method → url`、当前 header 的 `key → value` 间移动焦点 |
+| `←→` | 下拉里轮转 method 候选；文本字段里移动光标 |
+| `Space` | 下拉里轮转下一个候选；文本字段（`headers` / `body`）里插入空格（`url` 字段忽略空格） |
+| `Ctrl+A` / `Ctrl+E` | 文本字段光标跳到行首 / 行尾 |
+| `Ctrl+U` / `Ctrl+K` | 文本字段删除光标前 / 光标及之后的内容 |
+| `Ctrl+W` | 文本字段向前删除一个词 / URL 路径段（按 `/ ? & = : . - _` 分隔） |
+| `Ctrl+P` | `url` 字段快速切换协议前缀（`https://` ↔ `http://`，无协议前缀时补 `https://`） |
 | `Enter` | 标签行聚焦时切换当前标签；请求行聚焦时移到标签行；headers k/v 表中新增空 header；body 里换行 |
 | `↑↓` | 在标签行 / 请求行 / header 行之间上下移动；body 里上下移动光标行 |
 | `Ctrl+B` / `Ctrl+H` | 直接切到 `body` / `headers` 标签 |

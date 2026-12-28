@@ -104,6 +104,11 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     Some(_) => draw_delete_confirm(screen, layout, frame)
     None => ()
   }
+  match frame.editor {
+    Some(editor) if editor.method_menu_open =>
+      draw_method_dropdown(screen, layout, editor)
+    _ => ()
+  }
 }
 
 ///|
@@ -154,47 +159,12 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     return
   }
   let button_start = cols - button_width
-  let name : String = match frame.details {
-    Some(details) =>
-      if details.name.trim() != "" {
-        details.name.trim().to_owned()
-      } else {
-        match details.request {
-          Some(request) => request.url
-          None => "(no selection)"
-        }
-      }
-    None => "(no selection)"
-  }
-  let desc : String = match frame.details {
-    Some(details) =>
-      match details.request {
-        Some(request) =>
-          match request.description {
-            Some(text) => text
-            None => ""
-          }
-        None => ""
-      }
-    None => ""
-  }
-  let left : String = if desc != "" {
-    "mpost · \{name} \{desc}"
-  } else {
-    "mpost · \{name}"
-  }
-  let left : String = if frame.title != "" &&
-    frame.title != "workspace" &&
-    !left.contains(frame.title) {
-    "\{left} \{frame.title}"
-  } else {
-    left
-  }
+  let left = "mpost v0.1.0"
   let budget = max(button_start - 2, 0)
   screen.write_styled(
     0,
     layout.header_row,
-    truncate_keep_tail(left, min(budget, cols)),
+    truncate_to_width(left, min(budget, cols)),
     style_title,
   )
   // `[edit]` 用 modified 黄加粗，`[SEND]` 非编辑态高亮加粗
@@ -353,11 +323,17 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::Request
   let lines = match frame.editor {
-    Some(editor) => editor_lines(editor, max_width=width)
+    Some(editor) => editor_lines(editor, max_width=width, workspace=frame.title)
     None =>
       match frame.details {
         Some(details) =>
-          request_lines_for(details, tab=frame.request_tab, max_rows=height)
+          request_lines_for(
+            details,
+            tab=frame.request_tab,
+            max_rows=height,
+            workspace=frame.title,
+            max_width=width,
+          )
         None => [DetailLine::plain("(no selection)", style_default)]
       }
   }
@@ -837,6 +813,77 @@ pub fn truncate_keep_tail(text : String, width : Int32) -> String {
     index = index - 1
   }
   "...\{kept}"
+}
+
+///|
+/// 请求方法下拉框在屏幕上的矩形区域（0-based）。
+pub fn method_dropdown_rect(layout : Layout) -> Rect? {
+  let pane = if layout.single_column {
+    layout.pane(PaneId::List)
+  } else {
+    layout.pane(PaneId::Request)
+  }
+  let pane = match pane {
+    Some(p) => p
+    None => return None
+  }
+  let options = http_method_options()
+  let left = pane.inner_left()
+  let top = pane.inner_top() + 2
+  let width : Int32 = 13
+  let height : Int32 = options.length() + 2
+  if top + height > layout.rows || left + width > layout.cols {
+    return None
+  }
+  Some({ left, top, right: left + width - 1, bottom: top + height - 1, })
+}
+
+///|
+/// 在 `[METHOD v]` 下方绘制请求方法下拉选择框。
+fn draw_method_dropdown(
+  screen : Screen,
+  layout : Layout,
+  editor : EditorState,
+) -> Unit {
+  let rect = match method_dropdown_rect(layout) {
+    Some(r) => r
+    None => return
+  }
+  let options = http_method_options()
+  let inner_w = rect.width() - 2
+  let hline = StringBuilder()
+  for _i = 0; _i < inner_w; _i = _i + 1 {
+    hline.write_char('─')
+  }
+  let rule = hline.to_string()
+  screen.write_styled(rect.left, rect.top, "┌\{rule}┐", style_title)
+  for i, option in options {
+    let row = rect.top + 1 + i
+    let selected = i == editor.method_menu_index
+    let mark = if selected {
+      "> "
+    } else if option == editor.verb {
+      "* "
+    } else {
+      "  "
+    }
+    let item_style = if selected {
+      style_cursor
+    } else if option == editor.verb {
+      style_active
+    } else {
+      style_default
+    }
+    screen.write_styled(rect.left, row, "│", style_title)
+    screen.write_styled(
+      rect.left + 1,
+      row,
+      pad_to_width("\{mark}\{option}", inner_w),
+      item_style,
+    )
+    screen.write_styled(rect.right, row, "│", style_title)
+  }
+  screen.write_styled(rect.left, rect.bottom, "└\{rule}┘", style_title)
 }
 
 ///|

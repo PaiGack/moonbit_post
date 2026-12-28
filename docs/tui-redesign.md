@@ -12,7 +12,7 @@
 1. **左栏 `workspace` 收窄到 22 列**（80 列下仅占 27%），右侧主体占 57 列（71%），页面主体是 request / response。
 2. **右侧不用双层方框，改用制表符直角与横线**（`┌ ┬ │ └ ┴ ─`）：左栏 `workspace` 画直角框，右侧顶部 `── ... ──` 请求行、标签行 + `───` 横线，响应从 `── response ───` 起，底部 `└────┴` 收口。省下两层框的 4 行，把行高还给 URL / headers / body / 响应体。
 3. **请求与响应共用一套 `[- 当前显示] [+ 未显示]` 标签语法**：`-` = 已显示、`+` = 未显示，点击其中一个即显示它、隐藏其它（单选展开，如点 `[- body]` → `[+ body]` 与 `[- headers (5)]`）；请求区是 `[- body] [+ headers (2)]`，响应区是 `[- body] [+ headers (5)] [+ raw]`。标签下方用一条横线把内容隔开，隐藏的内容不占行，响应分隔线仍在固定行。
-4. **编辑态**：`method / protocol / uri` 同一行；`headers` 是结构化 **k/v 编辑**（key、value 各自独立字段，不是一整段字符串）；`body` 是多行文本；`Esc` 保存退出、`Enter` 发送等 #53 口径不变。
+4. **编辑态**：顶线显示 `── request · <workspace>/<name> ──`，下一行 `method / url` 同行（整行完整 URL 输入 + 行编辑快捷键 + `Ctrl+P` 切换协议）；`headers` 是结构化 **k/v 编辑**（key、value 各自独立字段，不是一整段字符串）；`body` 是多行文本；`Esc` 保存退出、`Enter` 发送等 #53 口径不变。
 5. **命令带与交互收口**：行 0 左为 `[请求名称，无名称时显示完整 URL]`，右为**始终显示且可点击**的 `[SEND]` 发送按钮（编辑态点击=保存并立刻发送），`[edit]` 仅在编辑态显示；非编辑模式 `Enter` 或 `Space` 都能发送，三焦点一致；状态行 80 列内完整可读、消息不抹提示；`1 / 2 / 3` 三格焦点、`Esc` 层级化、滚轮不抢焦点、删除确认默认 `cancel`；窄屏单栏 `3` 为全屏响应视图。
 
 改动只调整「信息放在哪一格、哪颗键触发什么」，**不换底座、不引新依赖**：`Screen` 按格带样式、`Layout` 纯计算、`Pane`/`Focus`/`Viewport`、SGR 鼠标、alt-screen 增量重绘全部沿用。
@@ -80,12 +80,12 @@
 **浏览态**（`workspace` 22 列，直角框 `┌ ┬ │ └ ┴` 贯穿全高；右侧 57 列，请求与响应都使用 `[- 已显示] [+ 未显示]` 标签，点击切换并显示其下方内容）：
 
 ```
-行 0   mpost · login                                                             [SEND]
-行 1   ┌─ workspace ────────┬ ── [POST] http://127.0.0.1:8080/auth/login ──────────────
-行 2   │ > - auth           │  [- body]  [+ headers (2)]
-行 3   │     > login        │  { "user": "a" }
-行 4   │   - users          │
-行 5   │     > list         │
+行 0   mpost v0.1.0                                                             [SEND]
+行 1   ┌─ workspace ────────┬ ── request · workspace/auth/login ───────────────────────
+行 2   │ > - auth           │  [POST] http://127.0.0.1:8080/auth/login
+行 3   │     > login        │  [- body]  [+ headers (2)]
+行 4   │   - users          │ ─────────────────────────────────────────────────────────
+行 5   │     > list         │  { "user": "a" }
 行 6   │                    │
 行 7   │                    │ ── response ─────────────────────────────────────────────
 行 8   │                    │  ● 200 OK 12ms 5 B
@@ -109,16 +109,16 @@
 行 11  │                    │  Content-Type   application/json
 ```
 
-**编辑态（`i`）**：行 0 右侧出现小写 `[edit]`（非编辑态不显示），`[SEND]` 始终显示且可点击；请求行变为 `[GET v] [https v] /auth/login`，标签语义不变；`headers` 显示时是结构化 k/v 表，`── response ───` 之下响应独立维持自己的标签选择：
+**编辑态（`i`）**：行 0 右侧出现小写 `[edit]`（非编辑态不显示），`[SEND]` 始终显示且可点击；顶线保持 `── request · workspace/auth/login ──`，下一行变为 `[GET] > https://...`，标签语义不变；`headers` 显示时是结构化 k/v 表，`── response ───` 之下响应独立维持自己的标签选择：
 
 ```
-行 0   mpost · login                                                      [edit] [SEND]
-行 1   ┌─ workspace ────────┬ ── [GET v] [https v] /auth/login ────────────────────────
-行 2   │ > - auth           │  [+ body]  [- headers (2)]
-行 3   │     > login        │  > Content-Type : application/json
-行 4   │   - users          │    Authorization: Bearer {{token}}
-行 5   │     > list         │    add header
-行 6   │                    │
+行 0   mpost v0.1.0                                                      [edit] [SEND]
+行 1   ┌─ workspace ────────┬ ── request · workspace/auth/login ───────────────────────
+行 2   │ > - auth           │  [GET] > https://api.example.com/auth/login
+行 3   │     > login        │  [+ body]  [- headers (2)]
+行 4   │   - users          │ ─────────────────────────────────────────────────────────
+行 5   │     > list         │  > Content-Type : application/json
+行 6   │                    │    Authorization: Bearer {{token}}
 行 7   │                    │ ── response ─────────────────────────────────────────────
 行 8   │                    │  ● 200 OK 12ms 5 B
 行 9   │                    │  [- body]  [+ headers (5)]  [+ raw]
@@ -135,7 +135,7 @@
 
 | 区域 | 职责 | 信息寿命 |
 |---|---|---|
-| **命令带（行 0）** | 左：`mpost · <请求名称>`（无名称时显示请求完整 URL）；右：`[SEND]` 始终显示可点击的发送按钮，编辑态额外显示 `[edit]` | 随选中项 / 模式实时变 |
+| **命令带（行 0）** | 左：`mpost v0.1.0`；右：`[SEND]` 始终显示可点击的发送按钮，编辑态额外显示 `[edit]` | 固定 / 随模式变 |
 | **左栏 `workspace`（PaneId::List）** | 定位请求：树形层级、方法徽标、过滤 | 跟随 collection；光标常驻 |
 | **右侧上段 `request`（PaneId::Request）** | 要发出去的内容：请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前标签内容；编辑态就地成表单 | 随选中项 / 当前标签变；可就地编辑（`i`） |
 | **右侧下段 `response`（PaneId::Response）** | `── response ───` 分隔线之下的结果：状态行、`[- body] [+ headers (n)] [+ raw]` 标签行、横线、当前标签内容 | 随响应变；与请求绑定，切回时恢复最近一次响应 |
@@ -145,7 +145,7 @@
 
 ### 3.3 命令带（行 0）
 
-- 左：`mpost · <请求名称>`；如果请求没有名称，显示该请求的**完整 URL**。请求树与详情始终对应这条请求，这里不再重复显示集合名或方法+路径。
+- 左：`mpost v0.1.0`（请求名称与工作区命名空间下沉到右侧 `request` 顶线，避免行 0 拥挤）。
 - 右：**按钮区**，固定两种：
   - `[SEND]`：**始终显示且始终可点击**的发送按钮（非编辑态高亮/加粗；编辑态里点击即「保存并立刻发送」，等同 `Ctrl+Enter`）；键盘 `Enter` / `Space` 在非编辑态触发发送。
   - `[edit]`：仅编辑态出现（modified 黄加粗），非编辑态**不显示**；`Esc` 保存退出后 `[edit]` 消失。
@@ -162,10 +162,11 @@
 
 ### 3.5 右侧上段 `request`（PaneId::Request）与请求编辑表单
 
-**请求行（行 1，横线 `── ... ──`）**：
+**请求标题行（行 0）与请求行（行 1）**：
 
-- 浏览态：`--- [POST] http://127.0.0.1:8080/auth/login ---`，方法徽标加粗，超宽时**保留尾部**（接上已有的 `truncate_keep_tail`），因为路径尾部比 scheme/host 更有辨识度；未定义变量告警用 `style_warn` 标出。
-- 编辑态：同一行变成 `[POST v] [https v]  http://127.0.0.1:8080/auth/login_`，**方法 / 协议 / URI 都在这一行**；`method` 与 `protocol` 是下拉（`Space` 或在下拉内 `←→` 轮转），URI 是文本输入，三者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称。
+- 顶线（行 0）：`── request · <workspace>/<请求名> ──`（横线铺满右缘，与 `── response ───` 对称）。
+- 浏览态（行 1）：`[POST] http://127.0.0.1:8080/auth/login`，方法徽标加粗，超宽时**保留尾部**（接上已有的 `truncate_keep_tail`），因为路径尾部比 scheme/host 更有辨识度；未定义变量告警用 `style_warn` 标出。
+- 编辑态（行 1）：同一行变成 `[POST] > http://127.0.0.1:8080/auth/login_`，**方法与完整 URL 都在这一行**（取消独立 `protocol` 下拉，改用整行完整 URL 以兼容 `{{var}}` 与后续 cURL 导入）；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单，`←→` 快速轮转），`url` 是文本输入（支持围绕光标水平滚动、`‹` / `›` 溢出提示、鼠标点击定位光标、`Ctrl+A/E/U/K/W` 行编辑及 `Ctrl+P` 切换 `https://` ↔ `http://`），两者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称。
 
 **`[- body]  [+ headers (2)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
 
@@ -274,7 +275,7 @@
 | `1` / `2` / `3` | 焦点直达请求树 / 请求区 / 响应区；单栏下为「树 / 请求 / 全屏响应」三视图 | **新增 `3`**；`2` 由「右栏整体」收窄为「请求区」 |
 | `Tab / Shift+Tab` | 三面板正向 / 反向轮转 | 从 2 格扩到 3 格 |
 | `Enter` | **发送当前选中请求**（三焦点一致） | **三焦点一致** |
-| `i` | 进编辑模式（就地表单，请求行 method/protocol/uri 同行 + `[- body] [+ headers]` 标签 + headers 结构化 k/v 编辑） | #53 沿用，布局重排 |
+| `i` | 进编辑模式（就地表单，顶线 `── request · <workspace>/<name> ──`，请求行 `[METHOD] > <url>` 同行 + `[- body] [+ headers]` 标签 + headers 结构化 k/v 编辑） | #53 沿用，布局重排 |
 | `a` | 新建请求（进编辑模式） | 沿用 |
 | `d` | 删除请求 → 小确认框（默认 cancel） | 确认框升级 |
 | `o` | 导入文件（collection / OpenAPI） | 沿用 |
@@ -288,10 +289,14 @@
 
 | 键 | 动作 |
 |---|---|
-| `Tab` / `Shift+Tab` | 在标签行 `[- body] [+ headers (n)]`、请求行 `method → protocol → uri`、当前 header 的 `key → value` 之间左右移动焦点；焦点在 header k/v 表内时只在 `key ↔ value` 与上下行间移动，不线性穿过整张表 |
+| `Tab` / `Shift+Tab` | 在标签行 `[- body] [+ headers (n)]`、请求行 `method → url`、当前 header 的 `key → value` 之间左右移动焦点；焦点在 header k/v 表内时只在 `key ↔ value` 与上下行间移动，不线性穿过整张表 |
 | `Alt+←` / `Alt+→` | 等价 `Shift+Tab` / `Tab`（tty 解码器支持 `KeyModifiers::alt()`，见 `decoder.mbt:148`），手不离行内即可左右换格 |
-| `←→` | 下拉里轮转 method / protocol 候选；文本字段（URI / header 的 key 或 value / body）里移动光标 |
-| `Space` | 下拉里轮转下一个候选；文本字段（URI / header k-v / body）里插入空格 |
+| `←→` | 下拉里轮转 method 候选；文本字段（URL / header 的 key 或 value / body）里移动光标 |
+| `Space` | 下拉里轮转下一个候选；文本字段（header k-v / body）里插入空格（`url` 字段忽略空格） |
+| `Ctrl+A` / `Ctrl+E` | 文本字段光标跳到行首 / 行尾 |
+| `Ctrl+U` / `Ctrl+K` | 文本字段删除光标前 / 光标及之后的内容 |
+| `Ctrl+W` | 文本字段向前删除一个词 / URL 路径段（按 `/ ? & = : . - _` 分隔） |
+| `Ctrl+P` | `url` 字段快速切换协议前缀（`https://` ↔ `http://`，无协议前缀时补 `https://`） |
 | `Enter` | 标签行聚焦时切换当前标签（单选展开）；请求行聚焦时移到标签行；headers k/v 表中新增一条空 header；body 里换行 |
 | `↑↓` | 在标签行 / 请求行 / header 行之间上下移动；body 里上下移动光标行 |
 | `Ctrl+D` | 删除当前 header 行（空行不落盘）；`d` 和 `Backspace` 在文本字段里都是普通输入/退格 |

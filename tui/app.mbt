@@ -1372,6 +1372,28 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         Some(layout) => layout
         None => return false
       }
+      if editor.method_menu_open {
+        if action == MouseAction::Select {
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          match method_dropdown_rect(layout) {
+            Some(rect) if col0 >= rect.left &&
+              col0 <= rect.right &&
+              row0 >= rect.top &&
+              row0 <= rect.bottom => {
+              if row0 > rect.top && row0 < rect.bottom {
+                editor.select_method_index(row0 - rect.top - 1)
+              }
+              return false
+            }
+            _ => {
+              editor.close_method_menu()
+              return false
+            }
+          }
+        }
+        return false
+      }
       if action == MouseAction::Select && event.row == 1 {
         let buttons = "[SEND]"
         let start = layout.cols - display_width(buttons) + 1
@@ -1398,30 +1420,19 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           None => return false
         }
         let col_in_pane = event.col - 1 - pane.inner_left()
-        if row_in_pane == 0 {
-          let method_start = 12
-          let method_end = method_start + 1 + display_width(editor.verb) + 3
-          let scheme_end = method_end +
-            2 +
-            display_width(scheme_label(editor.scheme)) +
-            3
+        if row_in_pane == 1 {
+          let method_end = 1 + display_width(editor.verb) + 1
           if col_in_pane < method_end {
-            if editor.active == EditField::Method {
-              editor.cycle_next()
-            } else {
-              editor.active = EditField::Method
-            }
-          } else if col_in_pane < scheme_end {
-            if editor.active == EditField::Scheme {
-              editor.cycle_next()
-            } else {
-              editor.active = EditField::Scheme
-            }
+            editor.active = EditField::Method
+            editor.toggle_method_menu()
           } else {
             editor.active = EditField::Url
+            editor.url.caret = url_caret_at_col(
+              editor,
+              col_in_pane,
+              pane.inner_width(),
+            )
           }
-        } else if row_in_pane == 1 {
-          editor.active = EditField::Url
         } else if row_in_pane == 2 {
           let body_open = editor.tab == Some(RequestTab::Body)
           let body_label = tab_label(

@@ -500,9 +500,9 @@ async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
         // 光标默认在 url 末尾，追加 `/edited`；`Esc` = 保存并退出编辑模式
         ws_send(pty, "/edited")
         ws_send(pty, "\u{1b}")
-        let saved = ws_read_until(pty, "/edited")
-        if !saved.contains("/edited") {
-          fail("edited url was not drawn after save: \{saved}")
+        let saved = ws_read_until(pty, "enter to send")
+        if !saved.contains("enter to send") {
+          fail("editor did not exit after save: \{saved}")
         }
         ignore(ws_drain(pty))
         ws_send(pty, "q")
@@ -757,11 +757,8 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
           if !editor.contains("https") {
             fail("new request does not default to https: \{editor}")
           }
-          // Shift+Tab 回到 protocol 下拉，→ 把 https 换成 http（本地环回没 TLS），
-          // 再 Tab 回 uri 填地址
-          ws_send(pty, "\u{1b}[Z")
-          ws_send(pty, "\u{1b}[C")
-          ws_send(pty, "\t")
+          // Ctrl+P 把预填的 https:// 切成 http://（本地环回没 TLS），直接填地址
+          ws_send(pty, "\u{10}")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
           // `Esc` 提交并退出编辑模式，之后 `Enter` 就是发送
           ws_send(pty, "\u{1b}")

@@ -20,8 +20,7 @@ async test "a opens a blank editor for a new request" {
   assert_true(editor.id is None)
   assert_eq(editor.active, EditField::Url)
   assert_eq(editor.verb, "GET")
-  assert_eq(editor.scheme, "https")
-  assert_eq(editor.url.text(), "")
+  assert_eq(editor.url.text(), "https://")
   assert_eq(editor.url_text(), "https://")
   assert_eq(editor.name.text(), "")
 }
@@ -54,8 +53,7 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
   assert_eq(state.details.unwrap().id, Some("req-1"))
   ignore(apply_action(Action::Edit, state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.scheme, "http")
-  assert_eq(editor.url.text(), "127.0.0.1:1/one")
+  assert_eq(editor.url.text(), "http://127.0.0.1:1/one")
   editor.url.move_end()
   editor.url.insert_text("/v2")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
@@ -514,5 +512,5 @@ async test "a opens the new-request editor, n is unbound" {
   ignore(apply_action(Action::NewRequest, state))
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
-  assert_eq(editor.scheme, "https")
+  assert_eq(editor.url.text(), "https://")
 }

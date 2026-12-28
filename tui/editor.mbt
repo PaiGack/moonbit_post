@@ -10,16 +10,15 @@
 /// 存成一份 `Draft` 挂在 `AppState` 上——`draft` 按路径匹配，只有当前选中的请求会
 /// 用它覆盖插值后的请求。**不写回 collection.json**（方案 §8 第 4 条）。
 ///
-/// 重排要点（方案 §3.5）：`method / protocol / uri` 在同一行；`name` 移出主表单；
-/// `headers` 是结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），
+/// 重排要点（方案 §3.5）：`method` 在第 0 行，整行完整 `url` 在第 1 行；
+/// `name` 移出主表单；`headers` 是结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），
 /// 与 `body` 共同受 `[- body] [+ headers (n)]` 单选标签控制。
 
 ///|
-/// 编辑焦点：请求行三格、`[- body] [+ headers]` 标签行、headers 的 key / value 格、body。
+/// 编辑焦点：请求行、URL 行、`[- body] [+ headers]` 标签行、headers 的 key / value 格、body。
 #derive(Eq, Debug)
 pub(all) enum EditField {
   Method
-  Scheme
   Url
   Tab
   HeaderKey
@@ -30,14 +29,14 @@ pub(all) enum EditField {
 ///|
 /// 标签行 / 请求行 / k/v 字段的顺序（`Tab` / `Alt+←→` 用）。
 pub fn edit_field_order() -> Array[EditField] {
-  [Tab, Method, Scheme, Url, Body]
+  [Tab, Method, Url, Body]
 }
 
 ///|
-/// 这个字段是不是下拉选择（不是文本输入）：`method` / `protocol`。
+/// 这个字段是不是下拉选择（不是文本输入）：`method`。
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
-    Method | Scheme => true
+    Method => true
     Tab | Url | HeaderKey | HeaderValue | Body => false
   }
 }
@@ -46,8 +45,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
 pub fn EditField::label(self : EditField) -> String {
   match self {
     Method => "method"
-    Scheme => "protocol"
-    Url => "uri"
+    Url => "url"
     Tab => "tab"
     HeaderKey => "key"
     HeaderValue => "value"
@@ -59,23 +57,6 @@ pub fn EditField::label(self : EditField) -> String {
 /// 请求方式的下拉候选（`←→` / `Space` 在这些里轮转）。
 pub fn http_method_options() -> Array[String] {
   ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
-}
-
-///|
-/// 协议的下拉候选。空串 = 「跟着 url 原文走」（url 里没写 scheme，比如
-/// `{{baseUrl}}/login`）：这时不改写原文，插值后原样发。
-pub fn scheme_options() -> Array[String] {
-  ["https", "http", ""]
-}
-
-///|
-/// 下拉候选里的显示文本。
-pub fn scheme_label(scheme : String) -> String {
-  if scheme == "" {
-    "(as-is)"
-  } else {
-    scheme
-  }
 }
 
 ///|
@@ -192,6 +173,59 @@ pub fn TextBuffer::move_end(self : TextBuffer) -> Unit {
 }
 
 ///|
+/// 删除光标之前的所有字符（`Ctrl+U`）。
+pub fn TextBuffer::kill_to_start(self : TextBuffer) -> Unit {
+  if self.caret <= 0 {
+    return
+  }
+  let keep : Array[Char] = []
+  for i = self.caret; i < self.chars.length(); i = i + 1 {
+    keep.push(self.chars[i])
+  }
+  self.chars.clear()
+  for ch in keep {
+    self.chars.push(ch)
+  }
+  self.caret = 0
+}
+
+///|
+/// 删除光标及之后的所有字符（`Ctrl+K`）。
+pub fn TextBuffer::kill_to_end(self : TextBuffer) -> Unit {
+  while self.chars.length() > self.caret {
+    ignore(self.chars.pop())
+  }
+}
+
+///|
+fn is_url_word_sep(ch : Char) -> Bool {
+  match ch {
+    '/' | '?' | '&' | '=' | ':' | '.' | '-' | '_' | ' ' | '\t' | '\n' => true
+    _ => false
+  }
+}
+
+///|
+/// 向前删除一个词/路径段（`Ctrl+W`）：先跳过光标前连续的分隔符，再删到上一个分隔符为止。
+pub fn TextBuffer::delete_word_backward(self : TextBuffer) -> Unit {
+  if self.caret <= 0 {
+    return
+  }
+  let mut pos = self.caret
+  while pos > 0 && is_url_word_sep(self.chars[pos - 1]) {
+    pos = pos - 1
+  }
+  while pos > 0 && !is_url_word_sep(self.chars[pos - 1]) {
+    pos = pos - 1
+  }
+  let removed = self.caret - pos
+  for _i = 0; _i < removed; _i = _i + 1 {
+    ignore(self.chars.remove(pos))
+  }
+  self.caret = pos
+}
+
+///|
 /// 一条结构化 header：key 与 value 各自独立的编辑缓冲，切换标签或切到 body
 /// 再回来都不丢内容。
 #derive(Eq, Debug)
@@ -224,9 +258,7 @@ pub(all) struct EditorState {
   /// `name` 保留给 `to_request_draft` 用（新建请求的名称从 URI 末段派生）
   name : TextBuffer
   mut verb : String
-  /// `""` = 不改写 url 原文里的协议
-  mut scheme : String
-  /// 协议之后的地址部分（`host[:port]/path?query`）
+  /// 完整 URL（含协议或环境变量前缀，例如 `https://...` / `{{baseUrl}}/login`）
   url : TextBuffer
   /// 当前显示的内容标签（支持全部折叠：`None` 表示 body 与 headers 都收起）
   mut tab : RequestTab?
@@ -236,33 +268,13 @@ pub(all) struct EditorState {
   mut header_index : Int32
   body : TextBuffer
   mut active : EditField
+  /// 请求方法下拉菜单是否展开
+  mut method_menu_open : Bool
+  /// 请求方法下拉菜单当前高亮下标
+  mut method_menu_index : Int32
   /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
   /// 没改过就只关掉、不做无意义的落盘（`is_new` 的新建请求永远算改过）。
   mut original : String
-}
-
-///|
-/// 把一段 url 拆成「协议 + 其余」：只认 `http://` / `https://` 开头，
-/// 别的一律按 `""` + 原文（比如 `{{baseUrl}}/login`）。
-pub fn split_url_scheme(url : String) -> (String, String) {
-  if url.has_prefix("https://") {
-    ("https", url[8:].to_owned())
-  } else if url.has_prefix("http://") {
-    ("http", url[7:].to_owned())
-  } else {
-    ("", url)
-  }
-}
-
-///|
-/// 「协议 + uri」→ 完整 url：选中的协议盖掉 uri 里可能手写的前缀；
-/// 协议是 `(as-is)` 时原样返回 uri。
-pub fn compose_url(scheme : String, uri : String) -> String {
-  if scheme == "" {
-    return uri
-  }
-  let (_, rest) = split_url_scheme(uri)
-  scheme + "://" + rest
 }
 
 ///|
@@ -278,15 +290,13 @@ pub fn EditorState::from_prepared(
   for (key, value) in request.headers {
     headers.push(HeaderRow::from_pair(key, value))
   }
-  let (scheme, uri) = split_url_scheme(request.url)
   let editor = {
     path,
     id,
     is_new,
     name: TextBuffer::from_string(name),
     verb: request.http_method.to_upper(),
-    scheme,
-    url: TextBuffer::from_string(uri),
+    url: TextBuffer::from_string(request.url),
     tab: if request.body.unwrap_or("") != "" {
       Some(RequestTab::Body)
     } else if !headers.is_empty() {
@@ -298,6 +308,8 @@ pub fn EditorState::from_prepared(
     header_index: 0,
     body: TextBuffer::from_string(request.body.unwrap_or("")),
     active: EditField::Url,
+    method_menu_open: false,
+    method_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -305,7 +317,7 @@ pub fn EditorState::from_prepared(
 }
 
 ///|
-/// 新建请求时的空编辑器：方式 GET、协议默认 `https`、uri 空、光标落在 uri 上。
+/// 新建请求时的空编辑器：方式 GET、URL 预填 `https://`，光标落在末尾。
 pub fn EditorState::blank() -> EditorState {
   let editor = {
     path: "",
@@ -313,13 +325,14 @@ pub fn EditorState::blank() -> EditorState {
     is_new: true,
     name: TextBuffer::from_string(""),
     verb: "GET",
-    scheme: "https",
-    url: TextBuffer::from_string(""),
+    url: TextBuffer::from_string("https://"),
     tab: Some(RequestTab::Body),
     headers: [],
     header_index: 0,
     body: TextBuffer::from_string(""),
     active: EditField::Url,
+    method_menu_open: false,
+    method_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -334,7 +347,7 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
     header_part.write_string(row.snapshot())
     header_part.write_char('\n')
   }
-  "\{self.name.text()}\n\{self.verb}\n\{self.scheme}\n\{self.url.text()}\n\{header_part.to_string()}\{self.body.text()}"
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{self.body.text()}"
 }
 
 ///|
@@ -351,7 +364,6 @@ pub fn EditorState::select_value(
 ) -> String {
   match field {
     Method => self.verb
-    Scheme => scheme_label(self.scheme)
     _ => ""
   }
 }
@@ -361,7 +373,6 @@ pub fn EditorState::select_value(
 pub fn EditorState::cycle_next(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, 1)
-    Scheme => self.scheme = cycle_option(scheme_options(), self.scheme, 1)
     _ => ()
   }
 }
@@ -371,17 +382,71 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
 pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, -1)
-    Scheme => self.scheme = cycle_option(scheme_options(), self.scheme, -1)
     _ => ()
   }
 }
 
 ///|
-/// 取某个文本字段的缓冲。下拉字段（`Method` / `Scheme`）与标签行没有文本缓冲，
-/// 给一个空缓冲兜底（定位用；真正的取值走 `method` / `scheme` / `tab` 字段）。
+/// 展开请求方法下拉菜单，高亮当前选中的方法。
+pub fn EditorState::open_method_menu(self : EditorState) -> Unit {
+  let options = http_method_options()
+  let mut idx : Int32 = 0
+  for i, option in options {
+    if option == self.verb {
+      idx = i
+      break
+    }
+  }
+  self.method_menu_index = idx
+  self.method_menu_open = true
+}
+
+///|
+/// 收起请求方法下拉菜单。
+pub fn EditorState::close_method_menu(self : EditorState) -> Unit {
+  self.method_menu_open = false
+}
+
+///|
+/// 切换请求方法下拉菜单的展开/收起。
+pub fn EditorState::toggle_method_menu(self : EditorState) -> Unit {
+  if self.method_menu_open {
+    self.close_method_menu()
+  } else {
+    self.open_method_menu()
+  }
+}
+
+///|
+/// 在请求方法下拉菜单中上下移动高亮项（循环）。
+pub fn EditorState::move_method_menu(self : EditorState, delta : Int32) -> Unit {
+  let n = http_method_options().length()
+  if n == 0 {
+    return
+  }
+  self.method_menu_index = ((self.method_menu_index + delta) % n + n) % n
+}
+
+///|
+/// 选中请求方法下拉菜单中的第 `index` 项，收起菜单并把焦点移到 URL。
+pub fn EditorState::select_method_index(
+  self : EditorState,
+  index : Int32,
+) -> Unit {
+  let options = http_method_options()
+  if index >= 0 && index < options.length() {
+    self.verb = options[index]
+  }
+  self.method_menu_open = false
+  self.active = EditField::Url
+}
+
+///|
+/// 取某个文本字段的缓冲。下拉字段（`Method`）与标签行没有文本缓冲，
+/// 给一个空缓冲兜底（定位用；真正的取值走 `verb` / `tab` 字段）。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Method | Scheme | Tab => TextBuffer::from_string("")
+    Method | Tab => TextBuffer::from_string("")
     Url => self.url
     HeaderKey =>
       if self.header_index >= 0 && self.header_index < self.headers.length() {
@@ -408,7 +473,27 @@ pub fn EditorState::active_buffer(self : EditorState) -> TextBuffer {
 ///|
 /// 编辑器里拼出来的完整 url（预览 / 保存 / 发送都走它）。
 pub fn EditorState::url_text(self : EditorState) -> String {
-  compose_url(self.scheme, self.url.text().trim().to_owned())
+  self.url.text().trim().to_owned()
+}
+
+///|
+/// 快速切换 URL 协议前缀（`Ctrl+P`）：`https://` ↔ `http://`；
+/// 没有协议前缀时补上 `https://`，并同步调整光标位置。
+pub fn EditorState::toggle_url_scheme(self : EditorState) -> Unit {
+  let raw = self.url.text()
+  let old_caret = self.url.caret
+  let (next_url, delta) = if raw.has_prefix("https://") {
+    ("http://" + raw[8:].to_owned(), -1)
+  } else if raw.has_prefix("http://") {
+    ("https://" + raw[7:].to_owned(), 1)
+  } else {
+    ("https://" + raw, 8)
+  }
+  self.url.chars.clear()
+  for ch in next_url {
+    self.url.chars.push(ch)
+  }
+  self.url.caret = clamp(old_caret + delta, 0, self.url.chars.length())
 }
 
 ///|
@@ -472,13 +557,12 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
 
 ///|
 /// 下一个字段（Tab / Alt+→）：标签行与请求行顺序为
-/// `Tab → Method → Scheme → Url`，Url 之后按当前标签去 `Body` 或 `HeaderKey`。
+/// `Tab → Method → Url`，Url 之后按当前标签去 `Body` 或 `HeaderKey`。
 /// 焦点在 header k/v 表内时只在 `key ↔ value` 与上下行间移动，不线性穿过整张表。
 pub fn EditorState::next_field(self : EditorState) -> Unit {
   match self.active {
     Tab => self.active = EditField::Method
-    Method => self.active = EditField::Scheme
-    Scheme => self.active = EditField::Url
+    Method => self.active = EditField::Url
     Url =>
       match self.tab {
         Some(RequestTab::Headers) =>
@@ -511,8 +595,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
         None => self.active = EditField::Url
       }
     Method => self.active = EditField::Tab
-    Scheme => self.active = EditField::Method
-    Url => self.active = EditField::Scheme
+    Url => self.active = EditField::Method
     Body =>
       if self.tab == Some(RequestTab::Headers) {
         self.active = EditField::HeaderValue

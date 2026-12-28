@@ -8,8 +8,7 @@
 /// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
-    EditField::Method | EditField::Scheme => 0
-    EditField::Url => 1
+    EditField::Method | EditField::Url => 1
     EditField::Tab => 2
     EditField::Body =>
       if editor.tab == Some(RequestTab::Body) {
@@ -35,6 +34,7 @@ fn caret_line_offset(buffer : TextBuffer) -> Int32 {
 
 ///|
 /// 计算单行 URI 在可视宽度 `budget` 内的水平滚动窗口 `[start, end)`，保证光标始终可见。
+/// 当内容超出 `budget` 时预留左右溢出指示符（`‹` / `›`）的列宽。
 fn uri_window(
   chars : Array[Char],
   caret : Int32,
@@ -52,11 +52,12 @@ fn uri_window(
   if total <= budget {
     return (0, len)
   }
+  let inner_budget = max(budget - 2, 1)
   let mut start = caret
   let mut used = if caret < len { char_width(chars[caret]) } else { 1 }
   while start > 0 {
     let w = char_width(chars[start - 1])
-    if used + w > max(budget - 1, 1) {
+    if used + w > max(inner_budget - 1, 1) {
       break
     }
     start = start - 1
@@ -65,7 +66,7 @@ fn uri_window(
   let mut end = min(caret + 1, len)
   while end < len {
     let w = char_width(chars[end])
-    if used + w > budget {
+    if used + w > inner_budget {
       break
     }
     used = used + w
@@ -75,37 +76,61 @@ fn uri_window(
 }
 
 ///|
+/// `[METHOD] ` 占用的列宽。
+fn method_pill_width(verb : String) -> Int32 {
+  1 + display_width(verb) + 2
+}
+
+///|
+/// 根据 URL 编辑行内的列偏移（相对面板内容区左侧）反算光标字符下标。
+pub fn url_caret_at_col(
+  editor : EditorState,
+  col_in_pane : Int32,
+  max_width : Int32,
+) -> Int32 {
+  let chars = editor.url.text().to_array()
+  let len = chars.length()
+  let caret = clamp(editor.url.caret, 0, len)
+  let prefix_w = method_pill_width(editor.verb)
+  let budget = max(max_width - prefix_w - 2, 4)
+  let (win_start, win_end) = uri_window(chars, caret, budget)
+  let mut x : Int32 = prefix_w + 2 + (if win_start > 0 { 1 } else { 0 })
+  if col_in_pane <= x {
+    return win_start
+  }
+  for i = win_start; i < win_end; i = i + 1 {
+    let w = char_width(chars[i])
+    if col_in_pane < x + w {
+      return i
+    }
+    x = x + w
+  }
+  win_end
+}
+
+///|
 /// 请求编辑态要画的行：
-/// 第 0 行 `── request  [POST v] [https v] ──`；
-/// 第 1 行 URI 独立输入行（带水平滚动，光标始终可见）；
+/// 第 0 行 `── request · <workspace>/<name> ──`；
+/// 第 1 行 `[POST] > <url>`（请求方法与完整 URL 同行，URL 支持水平滚动与 `‹` / `›` 溢出提示）；
 /// 第 2 行 `[+ body]  [- headers (2)]`（支持同时折叠）；
 /// 第 3 行起（展开时）横线 + 当前标签内容（body 多行文本 / headers k/v 表）。
 pub fn editor_lines(
   editor : EditorState,
   max_width~ : Int32 = 57,
+  workspace~ : String = "",
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
-  let scheme_sel = editor.active == EditField::Scheme
   let url_sel = editor.active == EditField::Url
-  // 第 0 行：method / protocol 同行
-  let banner : Array[Span] = [
-    Span::new("── request  [", style_title),
-    Span::new(editor.verb, if method_sel { style_cursor } else { style_active }),
-    Span::new(" v] [", style_title),
-    Span::new(
-      scheme_label(editor.scheme),
-      if scheme_sel {
-        style_cursor
-      } else {
-        style_active
-      },
-    ),
-    Span::new(" v] ──", style_title),
-  ]
-  lines.push(DetailLine::new(banner, None))
-  // 第 1 行：URI 独占整行，长文本围绕光标水平滚动
+  // 第 0 行：请求标题行（含命名空间）
+  lines.push(
+    request_title_line(workspace, editor.path, editor.name.text(), max_width~),
+  )
+  // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
   let uri_spans : Array[Span] = [
+    Span::new("[", style_title),
+    Span::new(editor.verb, if method_sel { style_cursor } else { style_active }),
+    Span::new("] ", style_title),
     Span::new(
       if url_sel {
         "> "
@@ -121,9 +146,13 @@ pub fn editor_lines(
   ]
   let uri_chars = editor.url.text().to_array()
   let url_caret = clamp(editor.url.caret, 0, uri_chars.length())
-  let uri_budget = max(max_width - 2, 4)
+  let prefix_w = method_pill_width(editor.verb)
+  let uri_budget = max(max_width - prefix_w - 2, 4)
   if url_sel {
     let (win_start, win_end) = uri_window(uri_chars, url_caret, uri_budget)
+    if win_start > 0 {
+      uri_spans.push(Span::new("‹", style_dim))
+    }
     let before = slice_chars(uri_chars, win_start, url_caret)
     if before != "" {
       uri_spans.push(Span::new(before, style_default))
@@ -134,8 +163,11 @@ pub fn editor_lines(
     if after != "" {
       uri_spans.push(Span::new(after, style_default))
     }
+    if win_end < uri_chars.length() {
+      uri_spans.push(Span::new("›", style_dim))
+    }
   } else if editor.url.is_empty() {
-    uri_spans.push(Span::new("(enter uri)", style_dim))
+    uri_spans.push(Span::new("(enter url)", style_dim))
   } else {
     uri_spans.push(
       Span::new(

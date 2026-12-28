@@ -150,14 +150,16 @@ pub fn response_header_rows(
 }
 
 ///|
-/// 请求区文本行（`request` 面板）：`── request  [METHOD] ──` 请求行 + URI 行 + 标签行 +
-/// （展开时）横线 + 当前标签内容（全部折叠时隐藏横线与内容）。
+/// 请求区文本行（`request` 面板）：`── request · <workspace>/<name> ──` 标题行 +
+/// `[METHOD] <url>` 请求行 + 标签行 + （展开时）横线 + 当前标签内容。
 ///
 /// `tab` 为 `None` 时 `body` 与 `headers` 同时折叠；`max_rows` 是请求区可视行数。
 pub fn request_lines_for(
   details : DetailSource,
   tab~ : RequestTab? = Some(RequestTab::Body),
   max_rows~ : Int32 = 6,
+  workspace~ : String = "",
+  max_width~ : Int32 = 57,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   match details.request {
@@ -167,14 +169,21 @@ pub fn request_lines_for(
       } else {
         style_warn
       }
-      // 第 0 行：请求行（`── request  [METHOD] ──`）
+      // 第 0 行：请求标题行（`── request · <workspace>/<name> ──`）
       lines.push(
-        request_banner_line(request.http_method, "", style=banner_style),
+        request_title_line(
+          workspace,
+          details.path,
+          details.name,
+          max_width~,
+          style=banner_style,
+        ),
       )
-      // 第 1 行：URI 独占整行
+      // 第 1 行：[METHOD] URL 同行
       lines.push(
-        DetailLine::plain(
-          truncate_keep_tail(request.url, max_url_width),
+        request_line(
+          request.http_method,
+          request.url,
           if details.undefined_vars.is_empty() {
             style_default
           } else {
@@ -256,6 +265,37 @@ pub fn request_lines_for(
       }
   }
   lines
+}
+
+///|
+/// 构造 `── request · <workspace>/<name> ──` 标题行。
+pub fn request_title_line(
+  workspace : String,
+  path : String,
+  name : String,
+  max_width~ : Int32 = 57,
+  style~ : Style = style_title,
+) -> DetailLine {
+  let ws = workspace.trim().to_owned()
+  let p = path.trim().to_owned()
+  let n = name.trim().to_owned()
+  let full = if ws != "" && p != "" {
+    "\{ws}/\{p}"
+  } else if p != "" {
+    p
+  } else if ws != "" && n != "" {
+    "\{ws}/\{n}"
+  } else if n != "" {
+    n
+  } else {
+    ws
+  }
+  if full == "" {
+    return DetailLine::plain("── request ──", style)
+  }
+  let budget = max(max_width - 17, 4)
+  let shown = truncate_keep_tail(full, budget)
+  DetailLine::plain("── request · \{shown} ──", style)
 }
 
 ///|

@@ -19,7 +19,6 @@ async test "i opens the editor with the raw request filled in" {
   let editor = state.editor.unwrap()
   assert_eq(editor.path, "auth/login")
   assert_eq(editor.verb, "POST")
-  assert_eq(editor.scheme, "")
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.url_text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.headers.length(), 1)
@@ -311,9 +310,10 @@ async test "editor is painted in place in the right pane" {
   assert_false(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
-  // 请求行 method / protocol 同行，URI 独占第 2 行，标签在第 3 行
-  assert_true(screen.row_string(1).contains("[POST v]"))
-  assert_true(screen.row_string(1).contains("(as-is) v]"))
+  // 请求标题行在第 1 行，[METHOD] + URL 同行在第 2 行，标签在第 3 行
+  assert_true(screen.row_string(1).contains("── request · "))
+  assert_true(screen.row_string(1).contains("auth/login"))
+  assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("{{baseUrl}}/auth/login"))
   // 标签行
   assert_true(screen.row_string(3).contains("[- body]"))
@@ -327,8 +327,8 @@ async test "in-place editor lays out the request row and kv table" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   let lines = editor_lines(editor)
-  assert_true(lines[0].text().contains("[POST v]"))
-  assert_true(lines[0].text().contains("(as-is) v]"))
+  assert_true(lines[0].text().contains("── request · auth/login"))
+  assert_true(lines[1].text().contains("[POST]"))
   assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
   assert_true(lines[2].text().contains("[- body]"))
   assert_true(lines[2].text().contains("[+ headers (1)]"))
@@ -344,8 +344,8 @@ async test "in-place editor lays out the request row and kv table" {
 }
 
 ///|
-/// 下拉字段：`←→` / 空格在候选里轮转，不是在文本里塞字符。
-async test "method and protocol are dropdowns, not free text" {
+/// 请求方法下拉：`←→` 快速轮转，`Space` / `Enter` 展开下拉框并用 `↑↓` 选择后回车确认。
+async test "method dropdown opens, navigates, and selects" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.active = EditField::Method
@@ -354,50 +354,118 @@ async test "method and protocol are dropdowns, not free text" {
   assert_eq(editor.verb, "PUT")
   ignore(handle_text_mode(key(@input.KeyCode::Left), state))
   assert_eq(editor.verb, "POST")
+  // Space 展开下拉菜单，高亮当前 POST（下标 1），↓ 移到 PUT 再到 PATCH，Enter 选中并跳到 Url
   ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
-  assert_eq(editor.verb, "PUT")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('x')), state))
-  assert_eq(editor.verb, "PUT")
-  editor.active = EditField::Scheme
-  assert_eq(editor.scheme, "")
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.scheme, "https")
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.scheme, "http")
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.scheme, "")
+  assert_true(editor.method_menu_open)
+  assert_eq(editor.method_menu_index, 1)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_false(editor.method_menu_open)
+  assert_eq(editor.verb, "PATCH")
+  assert_eq(editor.active, EditField::Url)
+  // 再次打开后 Esc 只关闭下拉菜单，不退出编辑模式
+  editor.active = EditField::Method
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(editor.method_menu_open)
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_false(editor.method_menu_open)
+  assert_true(state.editor is Some(_))
 }
 
 ///|
-/// 协议 + uri 拼回完整 url。
-async test "protocol dropdown composes the url" {
-  assert_eq(compose_url("https", "example.com/x"), "https://example.com/x")
-  assert_eq(compose_url("http", "example.com/x"), "http://example.com/x")
-  assert_eq(
-    compose_url("https", "http://example.com/x"),
-    "https://example.com/x",
-  )
-  assert_eq(compose_url("", "{{baseUrl}}/login"), "{{baseUrl}}/login")
-  assert_eq(compose_url("", "http://example.com/x"), "http://example.com/x")
-  assert_eq(split_url_scheme("https://a/b"), ("https", "a/b"))
-  assert_eq(split_url_scheme("http://a/b"), ("http", "a/b"))
-  assert_eq(split_url_scheme("a/b"), ("", "a/b"))
-}
-
-///|
-/// 编辑器里的协议下拉改完，保存出去的 url 跟着变。
-async test "changing the protocol dropdown changes the saved url" {
+/// 请求方法下拉框渲染在 `[METHOD v]` 下方，且鼠标点击可直接选中对应方法。
+async test "method dropdown renders and handles mouse click selection" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
-  assert_eq(editor.scheme, "")
-  editor.active = EditField::Scheme
+  editor.open_method_menu()
+  let layout = Layout::compute(80, 24)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.request_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
+    detail_cursor: state.request_cursor,
+    response_hscroll: state.response_hscroll,
+    response_lines: None,
+    editor: state.editor,
+    filter_input: false,
+    status: state.status,
+    status_error: false,
+    confirm_delete: None,
+    importer: None,
+    env_editor: None,
+  })
+  let text = rows_text(screen)
+  assert_true(text.contains("> POST"))
+  assert_true(text.contains("DELETE"))
+}
+
+///|
+/// URL 行编辑快捷键：`Ctrl+A` / `Ctrl+E` / `Ctrl+U` / `Ctrl+K` / `Ctrl+W` / `Ctrl+P`。
+async test "url line editing shortcuts and ctrl+p scheme toggle" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Url
+  // Ctrl+P 在无协议前缀时补上 https://，再按切到 http://，再按切回 https://
+  editor.url.move_end()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  assert_eq(editor.url.text(), "https://{{baseUrl}}/auth/login")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  assert_eq(editor.url.text(), "http://{{baseUrl}}/auth/login")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  assert_eq(editor.url.text(), "https://{{baseUrl}}/auth/login")
+  // Ctrl+W 向前删除一个路径段
+  ignore(handle_text_mode(key(@input.KeyCode::Char('w'), ctrl=true), state))
+  assert_eq(editor.url.text(), "https://{{baseUrl}}/auth/")
+  // Ctrl+A 跳到行首，Ctrl+K 删至行尾；恢复后再测 Ctrl+E / Ctrl+U
+  ignore(handle_text_mode(key(@input.KeyCode::Char('a'), ctrl=true), state))
+  assert_eq(editor.url.caret, 0)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('k'), ctrl=true), state))
+  assert_eq(editor.url.text(), "")
+  editor.url.insert_text("https://example.com/v1")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('a'), ctrl=true), state))
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.scheme, "https")
-  assert_eq(editor.url_text(), "https://{{baseUrl}}/auth/login")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.draft is Some(draft) else { fail("expected a memory draft") }
-  assert_eq(draft.url, "https://{{baseUrl}}/auth/login")
-  assert_eq(draft.http_method, "POST")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('e'), ctrl=true), state))
+  assert_eq(editor.url.caret, 22)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('w'), ctrl=true), state))
+  assert_eq(editor.url.text(), "https://example.com/")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('u'), ctrl=true), state))
+  assert_eq(editor.url.text(), "")
+}
+
+///|
+/// 超长 URL 水平滚动时两侧显示 `‹` / `›` 溢出提示，且点击位置能反算光标。
+async test "long url shows overflow indicators and maps click col to caret" {
+  let editor = EditorState::from_prepared("p", {
+    http_method: "GET",
+    url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
+    headers: [],
+    body: None,
+    description: None,
+  })
+  editor.active = EditField::Url
+  // 光标在末尾时左侧应有 ‹
+  let tail_lines = editor_lines(editor, max_width=30)
+  assert_true(tail_lines[1].text().contains("‹"))
+  // 光标移到开头时右侧应有 ›
+  editor.url.move_home()
+  let head_lines = editor_lines(editor, max_width=30)
+  assert_true(head_lines[1].text().contains("›"))
+  // 点击第 1 行第 11 列（`[GET] > ` 占 8 列，所以落在下标 3）
+  assert_eq(url_caret_at_col(editor, 11, 30), 3)
 }
 
 ///|
@@ -453,14 +521,10 @@ async test "editor up/down navigation and tab focus visibility" {
   let editor = state.editor.unwrap()
   assert_eq(editor.active, EditField::Url)
   assert_eq(editor_caret_line(editor), 1)
-  // Url ↑ moves to Method, Method ↑ stays on Method
+  // Url ↑ stays on Url (same row as Method)
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(editor.active, EditField::Method)
-  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(editor.active, EditField::Method)
-  // Method ↓ moves to Url, Url ↓ moves to Tab and shows focus marker
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Url)
+  // Url ↓ moves to Tab and shows focus marker
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
   assert_true(editor_lines(editor)[2].text().has_prefix("> "))

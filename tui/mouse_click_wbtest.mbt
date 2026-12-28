@@ -329,6 +329,43 @@ async test "modal states swallow mouse clicks" {
 }
 
 ///|
+/// 编辑器里点击 `[METHOD v]` 展开下拉框，再点击选项直接选中对应方法。
+async test "click method pill opens dropdown and click item selects method" {
+  let state = click_state()
+  state.open_editor()
+  let editor = state.editor.unwrap()
+  let layout = state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  // 点击第 1 行 `[POST v]`（1-based 坐标）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        req_pane.inner_top() + 1 + 1,
+        req_pane.inner_left() + 2,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.method_menu_open)
+  let rect = method_dropdown_rect(layout).unwrap()
+  // 点击第 5 项 DELETE（下标 4，转为 1-based 坐标）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1 + 4 + 1,
+        rect.left + 3,
+      ),
+      state,
+    ),
+  )
+  assert_false(editor.method_menu_open)
+  assert_eq(editor.verb, "DELETE")
+  assert_eq(editor.active, EditField::Url)
+}
+
+///|
 /// 帮助浮层开着时单击只关浮层，不穿透到下面的列表。
 async test "click closes the help overlay instead of selecting a row" {
   let state = click_state()

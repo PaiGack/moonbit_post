@@ -294,8 +294,8 @@ async test "request pane renders banner, single-select tabs and active content" 
   let details = state.details.unwrap()
   let body_lines = request_lines_for(details, tab=Some(RequestTab::Body))
   let body_texts = body_lines.map(fn(line) { line.text() })
-  assert_true(body_texts[0].contains("[POST]"))
-  assert_eq(body_texts[1], "http://127.0.0.1:8080/auth/login")
+  assert_true(body_texts[0].contains("── request"))
+  assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(body_texts[2], "[- body]  [+ headers (1)]")
   assert_true(body_texts[3].contains("─"))
   assert_eq(body_texts[4], "{ \"user\": \"a\" }")
@@ -354,8 +354,8 @@ async test "empty headers and body collapse to placeholders" {
   let texts = request_lines_for(state.details.unwrap()).map(fn(line) {
     line.text()
   })
-  assert_true(texts[0].contains("[GET]"))
-  assert_eq(texts[1], "https://example.com/bare")
+  assert_true(texts[0].contains("── request"))
+  assert_eq(texts[1], "[GET] https://example.com/bare")
   assert_eq(texts[2], "[- body (empty)]  [+ headers (empty)]")
   assert_eq(texts[4], "- body (empty)")
 }
