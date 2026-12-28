@@ -82,6 +82,10 @@ fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
     draft.http_method,
     @collection.Url::make(draft.url),
   ).with_headers(headers)
+  let request = match draft.auth.to_collection_auth() {
+    Some(auth) => request.with_auth(auth)
+    None => request
+  }
   match draft.body {
     Some(body) if body != "" =>
       request.with_body(@collection.Body::make("raw", raw=body))

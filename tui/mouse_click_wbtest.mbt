@@ -366,6 +366,59 @@ async test "click method pill opens dropdown and click item selects method" {
 }
 
 ///|
+/// 浏览态 auth 标签下点击类型行进入编辑态，再点击展开 auth 下拉框并选中选项（与请求方法一致）。
+async test "click auth type enters edit mode and second click opens dropdown" {
+  let state = click_state()
+  state.request_tab = Some(RequestTab::Auth)
+  let layout = state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  // 1st click on row 4 (`[none]`, 1-based row = inner_top + 4 + 1)
+  let row = req_pane.inner_top() + 4 + 1
+  let col = req_pane.inner_left() + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  assert_eq(editor.active, EditField::AuthType)
+  assert_false(editor.auth_menu_open)
+  // 2nd click on `[none v]` opens dropdown
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.auth_menu_open)
+  let rect = auth_dropdown_rect(layout).unwrap()
+  // Click 2nd item (`bearer`, index 1)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1 + 1 + 1,
+        rect.left + 3,
+      ),
+      state,
+    ),
+  )
+  assert_false(editor.auth_menu_open)
+  assert_eq(editor.auth_type, AuthType::Bearer)
+  assert_eq(editor.active, EditField::AuthField1)
+}
+
+///|
 /// 帮助浮层开着时单击只关浮层，不穿透到下面的列表。
 async test "click closes the help overlay instead of selecting a row" {
   let state = click_state()

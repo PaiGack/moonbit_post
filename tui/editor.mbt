@@ -15,7 +15,7 @@
 /// 与 `body` 共同受 `[- body] [+ headers (n)]` 单选标签控制。
 
 ///|
-/// 编辑焦点：请求行、URL 行、`[- body] [+ headers]` 标签行、headers 的 key / value 格、body。
+/// 编辑焦点：请求行、URL 行、`[- body] [+ headers] [+ auth]` 标签行、headers 的 key / value 格、body、auth 字段。
 #derive(Eq, Debug)
 pub(all) enum EditField {
   Method
@@ -24,6 +24,10 @@ pub(all) enum EditField {
   HeaderKey
   HeaderValue
   Body
+  AuthType
+  AuthField1
+  AuthField2
+  AuthIn
 }
 
 ///|
@@ -33,11 +37,12 @@ pub fn edit_field_order() -> Array[EditField] {
 }
 
 ///|
-/// 这个字段是不是下拉选择（不是文本输入）：`method`。
+/// 这个字段是不是下拉选择（不是文本输入）：`method` / `auth type` / `auth in`。
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
-    Method => true
-    Tab | Url | HeaderKey | HeaderValue | Body => false
+    Method | AuthType | AuthIn => true
+    Tab | Url | HeaderKey | HeaderValue | Body | AuthField1 | AuthField2 =>
+      false
   }
 }
 
@@ -50,6 +55,10 @@ pub fn EditField::label(self : EditField) -> String {
     HeaderKey => "key"
     HeaderValue => "value"
     Body => "body"
+    AuthType => "auth"
+    AuthField1 => "field1"
+    AuthField2 => "field2"
+    AuthIn => "in"
   }
 }
 
@@ -57,6 +66,18 @@ pub fn EditField::label(self : EditField) -> String {
 /// 请求方式的下拉候选（`←→` / `Space` 在这些里轮转）。
 pub fn http_method_options() -> Array[String] {
   ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+}
+
+///|
+/// 认证方式的下拉候选。
+pub fn auth_type_options() -> Array[String] {
+  ["none", "bearer", "basic", "apikey"]
+}
+
+///|
+/// API Key 放置位置的下拉候选。
+pub fn auth_in_options() -> Array[String] {
+  ["header", "query"]
 }
 
 ///|
@@ -267,11 +288,22 @@ pub(all) struct EditorState {
   /// 当前选中的 header 行下标
   mut header_index : Int32
   body : TextBuffer
+  mut auth_type : AuthType
+  auth_token : TextBuffer
+  auth_username : TextBuffer
+  auth_password : TextBuffer
+  auth_key : TextBuffer
+  auth_value : TextBuffer
+  mut auth_in : String
   mut active : EditField
   /// 请求方法下拉菜单是否展开
   mut method_menu_open : Bool
   /// 请求方法下拉菜单当前高亮下标
   mut method_menu_index : Int32
+  /// auth 类型下拉菜单是否展开
+  mut auth_menu_open : Bool
+  /// auth 类型下拉菜单当前高亮下标
+  mut auth_menu_index : Int32
   /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
   /// 没改过就只关掉、不做无意义的落盘（`is_new` 的新建请求永远算改过）。
   mut original : String
@@ -285,10 +317,34 @@ pub fn EditorState::from_prepared(
   name~ : String = "",
   id~ : String? = None,
   is_new~ : Bool = false,
+  initial_tab~ : RequestTab? = None,
 ) -> EditorState {
   let headers : Array[HeaderRow] = []
   for (key, value) in request.headers {
     headers.push(HeaderRow::from_pair(key, value))
+  }
+  let auth = request.auth
+  let tab = match initial_tab {
+    Some(t) => Some(t)
+    None =>
+      if request.body.unwrap_or("") != "" {
+        Some(RequestTab::Body)
+      } else if !headers.is_empty() {
+        Some(RequestTab::Headers)
+      } else if auth.auth_type != AuthType::NoAuth {
+        Some(RequestTab::Auth)
+      } else {
+        Some(RequestTab::Body)
+      }
+  }
+  let active = match initial_tab {
+    Some(RequestTab::Auth) =>
+      if auth.auth_type == AuthType::NoAuth {
+        EditField::AuthType
+      } else {
+        EditField::AuthField1
+      }
+    _ => EditField::Url
   }
   let editor = {
     path,
@@ -297,19 +353,22 @@ pub fn EditorState::from_prepared(
     name: TextBuffer::from_string(name),
     verb: request.http_method.to_upper(),
     url: TextBuffer::from_string(request.url),
-    tab: if request.body.unwrap_or("") != "" {
-      Some(RequestTab::Body)
-    } else if !headers.is_empty() {
-      Some(RequestTab::Headers)
-    } else {
-      Some(RequestTab::Body)
-    },
+    tab,
     headers,
     header_index: 0,
     body: TextBuffer::from_string(request.body.unwrap_or("")),
-    active: EditField::Url,
+    auth_type: auth.auth_type,
+    auth_token: TextBuffer::from_string(auth.token),
+    auth_username: TextBuffer::from_string(auth.username),
+    auth_password: TextBuffer::from_string(auth.password),
+    auth_key: TextBuffer::from_string(auth.key),
+    auth_value: TextBuffer::from_string(auth.value),
+    auth_in: auth.in_location,
+    active,
     method_menu_open: false,
     method_menu_index: 0,
+    auth_menu_open: false,
+    auth_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -330,13 +389,36 @@ pub fn EditorState::blank() -> EditorState {
     headers: [],
     header_index: 0,
     body: TextBuffer::from_string(""),
+    auth_type: AuthType::NoAuth,
+    auth_token: TextBuffer::from_string(""),
+    auth_username: TextBuffer::from_string(""),
+    auth_password: TextBuffer::from_string(""),
+    auth_key: TextBuffer::from_string(""),
+    auth_value: TextBuffer::from_string(""),
+    auth_in: "header",
     active: EditField::Url,
     method_menu_open: false,
     method_menu_index: 0,
+    auth_menu_open: false,
+    auth_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
   editor
+}
+
+///|
+/// 编辑器当前认证配置。
+pub fn EditorState::auth_config(self : EditorState) -> AuthConfig {
+  {
+    auth_type: self.auth_type,
+    token: self.auth_token.text(),
+    username: self.auth_username.text(),
+    password: self.auth_password.text(),
+    key: self.auth_key.text(),
+    value: self.auth_value.text(),
+    in_location: self.auth_in,
+  }
 }
 
 ///|
@@ -347,7 +429,9 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
     header_part.write_string(row.snapshot())
     header_part.write_char('\n')
   }
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{self.body.text()}"
+  let auth = self.auth_config()
+  let auth_part = "\{auth.auth_type.label()}\t\{auth.token}\t\{auth.username}\t\{auth.password}\t\{auth.key}\t\{auth.value}\t\{auth.in_location}"
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{auth_part}\n\{self.body.text()}"
 }
 
 ///|
@@ -364,6 +448,8 @@ pub fn EditorState::select_value(
 ) -> String {
   match field {
     Method => self.verb
+    AuthType => self.auth_type.label()
+    AuthIn => self.auth_in
     _ => ""
   }
 }
@@ -373,6 +459,11 @@ pub fn EditorState::select_value(
 pub fn EditorState::cycle_next(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, 1)
+    AuthType =>
+      self.auth_type = AuthType::from_label(
+        cycle_option(auth_type_options(), self.auth_type.label(), 1),
+      )
+    AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, 1)
     _ => ()
   }
 }
@@ -382,6 +473,11 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
 pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, -1)
+    AuthType =>
+      self.auth_type = AuthType::from_label(
+        cycle_option(auth_type_options(), self.auth_type.label(), -1),
+      )
+    AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, -1)
     _ => ()
   }
 }
@@ -442,11 +538,69 @@ pub fn EditorState::select_method_index(
 }
 
 ///|
+/// 展开 auth 类型下拉菜单，高亮当前选中的类型。
+pub fn EditorState::open_auth_menu(self : EditorState) -> Unit {
+  let options = auth_type_options()
+  let current = self.auth_type.label()
+  let mut idx : Int32 = 0
+  for i, option in options {
+    if option == current {
+      idx = i
+      break
+    }
+  }
+  self.auth_menu_index = idx
+  self.auth_menu_open = true
+}
+
+///|
+/// 收起 auth 类型下拉菜单。
+pub fn EditorState::close_auth_menu(self : EditorState) -> Unit {
+  self.auth_menu_open = false
+}
+
+///|
+/// 切换 auth 类型下拉菜单的展开/收起。
+pub fn EditorState::toggle_auth_menu(self : EditorState) -> Unit {
+  if self.auth_menu_open {
+    self.close_auth_menu()
+  } else {
+    self.open_auth_menu()
+  }
+}
+
+///|
+/// 在 auth 类型下拉菜单中上下移动高亮项（循环）。
+pub fn EditorState::move_auth_menu(self : EditorState, delta : Int32) -> Unit {
+  let n = auth_type_options().length()
+  if n == 0 {
+    return
+  }
+  self.auth_menu_index = ((self.auth_menu_index + delta) % n + n) % n
+}
+
+///|
+/// 选中 auth 类型下拉菜单中的第 `index` 项，收起菜单；非 `none` 时焦点进首个参数输入框。
+pub fn EditorState::select_auth_index(
+  self : EditorState,
+  index : Int32,
+) -> Unit {
+  let options = auth_type_options()
+  if index >= 0 && index < options.length() {
+    self.auth_type = AuthType::from_label(options[index])
+  }
+  self.auth_menu_open = false
+  if self.auth_type != AuthType::NoAuth {
+    self.active = EditField::AuthField1
+  }
+}
+
+///|
 /// 取某个文本字段的缓冲。下拉字段（`Method`）与标签行没有文本缓冲，
 /// 给一个空缓冲兜底（定位用；真正的取值走 `verb` / `tab` 字段）。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Method | Tab => TextBuffer::from_string("")
+    Method | Tab | AuthType | AuthIn => TextBuffer::from_string("")
     Url => self.url
     HeaderKey =>
       if self.header_index >= 0 && self.header_index < self.headers.length() {
@@ -461,6 +615,19 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
         TextBuffer::from_string("")
       }
     Body => self.body
+    AuthField1 =>
+      match self.auth_type {
+        Bearer => self.auth_token
+        Basic => self.auth_username
+        ApiKey => self.auth_key
+        NoAuth => TextBuffer::from_string("")
+      }
+    AuthField2 =>
+      match self.auth_type {
+        Basic => self.auth_password
+        ApiKey => self.auth_value
+        NoAuth | Bearer => TextBuffer::from_string("")
+      }
   }
 }
 
@@ -512,7 +679,11 @@ pub fn EditorState::toggle_tab(self : EditorState, tab : RequestTab) -> Unit {
     self.tab = None
     if self.active == EditField::Body ||
       self.active == EditField::HeaderKey ||
-      self.active == EditField::HeaderValue {
+      self.active == EditField::HeaderValue ||
+      self.active == EditField::AuthType ||
+      self.active == EditField::AuthField1 ||
+      self.active == EditField::AuthField2 ||
+      self.active == EditField::AuthIn {
       self.active = EditField::Tab
     }
   } else {
@@ -572,10 +743,26 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
             self.active = EditField::HeaderKey
           }
         Some(RequestTab::Body) => self.active = EditField::Body
+        Some(RequestTab::Auth) => self.active = EditField::AuthType
         None => self.active = EditField::Tab
       }
     HeaderKey => self.active = EditField::HeaderValue
-    HeaderValue | Body => self.active = EditField::Tab
+    AuthType =>
+      match self.auth_type {
+        NoAuth => self.active = EditField::Tab
+        Bearer | Basic | ApiKey => self.active = EditField::AuthField1
+      }
+    AuthField1 =>
+      match self.auth_type {
+        Basic | ApiKey => self.active = EditField::AuthField2
+        NoAuth | Bearer => self.active = EditField::Tab
+      }
+    AuthField2 =>
+      match self.auth_type {
+        ApiKey => self.active = EditField::AuthIn
+        NoAuth | Bearer | Basic => self.active = EditField::Tab
+      }
+    AuthIn | HeaderValue | Body => self.active = EditField::Tab
   }
 }
 
@@ -592,6 +779,13 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
           } else {
             self.active = EditField::HeaderValue
           }
+        Some(RequestTab::Auth) =>
+          match self.auth_type {
+            NoAuth => self.active = EditField::AuthType
+            Bearer => self.active = EditField::AuthField1
+            Basic => self.active = EditField::AuthField2
+            ApiKey => self.active = EditField::AuthIn
+          }
         None => self.active = EditField::Url
       }
     Method => self.active = EditField::Tab
@@ -604,6 +798,10 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
       }
     HeaderKey => self.active = EditField::Url
     HeaderValue => self.active = EditField::HeaderKey
+    AuthType => self.active = EditField::Url
+    AuthField1 => self.active = EditField::AuthType
+    AuthField2 => self.active = EditField::AuthField1
+    AuthIn => self.active = EditField::AuthField2
   }
 }
 
@@ -627,10 +825,27 @@ pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] 
 /// 编辑器内容 → 待发请求。
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_text = self.body.text()
+  let headers = self.header_pairs()
+  let auth = self.auth_config()
+  match auth.header() {
+    Some((key, value)) =>
+      if !has_header_ci(headers, key) {
+        headers.push((key, value))
+      }
+    None => ()
+  }
+  let base_url = self.url_text()
+  let url = match auth.query_param() {
+    Some((key, value)) => {
+      let sep = if base_url.contains("?") { "&" } else { "?" }
+      "\{base_url}\{sep}\{key}=\{value}"
+    }
+    None => base_url
+  }
   {
     http_method: self.verb,
-    url: self.url_text(),
-    headers: self.header_pairs(),
+    url,
+    headers,
     body: if body_text == "" {
       None
     } else {
@@ -642,7 +857,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
 ///|
 /// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。
 pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
-  let send = self.to_send_request()
+  let body_text = self.body.text()
   let name = self.name.text().trim()
   let fallback = match self.url.text().rev_find("/") {
     Some(index) if index + 1 < self.url.text().length() =>
@@ -658,23 +873,33 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     } else {
       "untitled"
     },
-    http_method: send.http_method,
-    url: send.url,
-    headers: send.headers,
-    body: send.body,
+    http_method: self.verb,
+    url: self.url_text(),
+    headers: self.header_pairs(),
+    body: if body_text == "" {
+      None
+    } else {
+      Some(body_text)
+    },
+    auth: self.auth_config(),
   }
 }
 
 ///|
 /// 编辑器内容 → 草稿（存进 `AppState.draft`，覆盖显示与发送）。
 pub fn EditorState::to_draft(self : EditorState) -> Draft {
-  let send = self.to_send_request()
+  let body_text = self.body.text()
   {
     path: self.path,
-    http_method: send.http_method,
-    url: send.url,
-    headers: send.headers,
-    body: send.body,
+    http_method: self.verb,
+    url: self.url_text(),
+    headers: self.header_pairs(),
+    body: if body_text == "" {
+      None
+    } else {
+      Some(body_text)
+    },
+    auth: self.auth_config(),
   }
 }
 
@@ -687,6 +912,7 @@ pub(all) struct Draft {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
 }
 
 ///|
@@ -714,6 +940,7 @@ pub fn apply_draft(
           Some(body) => Some(interpolate_into(body, vars, undefined))
           None => None
         }
+        let auth = draft.auth.interpolate(vars, undefined)
         Some({
           ..details,
           request: Some({
@@ -721,6 +948,7 @@ pub fn apply_draft(
             url,
             headers,
             body,
+            auth,
             description: None,
           }),
           undefined_vars: undefined,

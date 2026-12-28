@@ -179,6 +179,30 @@ test "request: 未定义变量报错而不是静默成空串" {
 }
 
 ///|
+test "request: noauth 不报错也不追加 Authorization 头" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "GET",
+          "url": "http://example.com/ping",
+          "auth": { "type": "noauth" },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let r = @http_client.HttpRequest::from_collection(
+    req,
+    @collection.VarScope::new(),
+  )
+  assert_true(r.header("Authorization") is None)
+}
+
+///|
 test "request: unsupported body mode is reported" {
   let json : Json = {
     "info": { "name": "c" },

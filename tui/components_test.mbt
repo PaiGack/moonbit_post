@@ -35,7 +35,7 @@ async test "paint_pane draws a box around the pane" {
 async test "paint_pane marks the focused pane in its title" {
   let screen = Screen::new(80, 24)
   paint_pane(screen, pane_fixture(), true)
-  assert_true(screen.row_string(1).contains(">workspace"))
+  assert_true(screen.row_string(1).contains("─> workspace ─"))
 }
 
 ///|

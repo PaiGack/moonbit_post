@@ -52,13 +52,15 @@ fn paint_border(screen : Screen, pane : Pane, focused : Bool) -> Unit {
   if pane.title.is_empty() {
     return
   }
-  let label = if focused { ">\{pane.title}" } else { pane.title }
-  let budget = rect.width() - 6
+  let prefix = if focused { "> " } else { " " }
+  let budget = rect.width() - 7
   if budget <= 0 {
     return
   }
-  screen.write_text(left + 3, top, " " + truncate_to_width(label, budget))
-  for col = left + 4 + display_width(label); col < right; col = col + 1 {
+  let shown = truncate_to_width(pane.title, budget)
+  let text = prefix + shown + " "
+  screen.write_text(left + 3, top, text)
+  for col = left + 3 + display_width(text); col < right; col = col + 1 {
     screen.set(col, top, "─")
   }
 }

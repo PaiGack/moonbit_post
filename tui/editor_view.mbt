@@ -22,6 +22,30 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         2
       }
+    EditField::AuthType =>
+      if editor.tab == Some(RequestTab::Auth) {
+        4
+      } else {
+        2
+      }
+    EditField::AuthField1 =>
+      if editor.tab == Some(RequestTab::Auth) {
+        5
+      } else {
+        2
+      }
+    EditField::AuthField2 =>
+      if editor.tab == Some(RequestTab::Auth) {
+        6
+      } else {
+        2
+      }
+    EditField::AuthIn =>
+      if editor.tab == Some(RequestTab::Auth) {
+        7
+      } else {
+        2
+      }
   }
 }
 
@@ -180,6 +204,7 @@ pub fn editor_lines(
   // 第 2 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法，支持同时折叠）
   let body_open = editor.tab == Some(RequestTab::Body)
   let headers_open = editor.tab == Some(RequestTab::Headers)
+  let auth_open = editor.tab == Some(RequestTab::Auth)
   let body_label = tab_label(
     body_open,
     "body",
@@ -198,7 +223,12 @@ pub fn editor_lines(
       Some(editor.headers.length())
     },
   )
-  let tabs = tab_line([(body_label, body_open), (headers_label, headers_open)])
+  let auth_label = auth_tab_label(auth_open, editor.auth_config())
+  let tabs = tab_line([
+    (body_label, body_open),
+    (headers_label, headers_open),
+    (auth_label, auth_open),
+  ])
   if editor.active == EditField::Tab {
     lines.push(
       DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),
@@ -286,9 +316,186 @@ pub fn editor_lines(
         )
       }
     }
+    Some(RequestTab::Auth) => {
+      lines.push(separator_line(1))
+      let type_active = editor.active == EditField::AuthType
+      let mark = if type_active { "> " } else { "  " }
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(mark, style_title),
+            Span::new("[", style_title),
+            Span::new(
+              editor.auth_type.label(),
+              if type_active {
+                style_cursor
+              } else {
+                style_active
+              },
+            ),
+            Span::new("]", style_title),
+          ],
+          None,
+        ),
+      )
+      match editor.auth_type {
+        NoAuth => ()
+        Bearer =>
+          lines.push(
+            auth_input_line(
+              "token",
+              editor.auth_token,
+              editor.active == EditField::AuthField1,
+            ),
+          )
+        Basic => {
+          lines.push(
+            auth_input_line(
+              "username",
+              editor.auth_username,
+              editor.active == EditField::AuthField1,
+            ),
+          )
+          lines.push(
+            auth_input_line(
+              "password",
+              editor.auth_password,
+              editor.active == EditField::AuthField2,
+            ),
+          )
+        }
+        ApiKey => {
+          lines.push(
+            auth_input_line(
+              "key",
+              editor.auth_key,
+              editor.active == EditField::AuthField1,
+            ),
+          )
+          lines.push(
+            auth_input_line(
+              "value",
+              editor.auth_value,
+              editor.active == EditField::AuthField2,
+            ),
+          )
+          lines.push(
+            auth_pills_line(
+              "in",
+              auth_in_options(),
+              editor.auth_in,
+              editor.active == EditField::AuthIn,
+            ),
+          )
+        }
+      }
+      match auth_preview_line(editor) {
+        Some(line) => lines.push(line)
+        None => ()
+      }
+    }
     None => ()
   }
   lines
+}
+
+///|
+/// 内联分段选择行：`> type      : [noauth]  bearer  basic  apikey`。
+fn auth_pills_line(
+  label : String,
+  options : Array[String],
+  current : String,
+  active : Bool,
+) -> DetailLine {
+  let mark = if active { "> " } else { "  " }
+  let spans : Array[Span] = [
+    Span::new(mark, style_title),
+    Span::new(pad_to_width(label, 10), style_key),
+    Span::new(": ", style_dim),
+  ]
+  for i, option in options {
+    if i > 0 {
+      spans.push(Span::new("  ", style_default))
+    }
+    let is_selected = option == current
+    if is_selected {
+      let pill = "[\{option}]"
+      spans.push(
+        Span::new(pill, if active { style_cursor } else { style_active }),
+      )
+    } else {
+      spans.push(Span::new(option, style_dim))
+    }
+  }
+  DetailLine::new(spans, None)
+}
+
+///|
+/// 根据面板内列偏移反算点击了哪个分段选项。
+pub fn auth_pill_at_col(
+  options : Array[String],
+  current : String,
+  col_in_pane : Int32,
+) -> String? {
+  let mut x : Int32 = 14
+  for i, option in options {
+    if i > 0 {
+      x = x + 2
+    }
+    let w = display_width(option) + (if option == current { 2 } else { 0 })
+    if col_in_pane >= x && col_in_pane < x + w {
+      return Some(option)
+    }
+    x = x + w
+  }
+  None
+}
+
+///|
+/// 预览 auth 自动生成的请求头或 query 参数；若被显式同名头覆盖则给出提示。
+fn auth_preview_line(editor : EditorState) -> DetailLine? {
+  let auth = editor.auth_config()
+  match auth.header() {
+    Some((key, value)) =>
+      if has_header_ci(editor.header_pairs(), key) {
+        Some(
+          DetailLine::plain(
+            "  note: overridden by explicit \{key} header",
+            style_warn,
+          ),
+        )
+      } else {
+        Some(DetailLine::plain("  → \{key}: \{value}", style_dim))
+      }
+    None =>
+      match auth.query_param() {
+        Some((key, value)) =>
+          Some(DetailLine::plain("  → query: ?\{key}=\{value}", style_dim))
+        None => None
+      }
+  }
+}
+
+///|
+fn auth_input_line(
+  label : String,
+  buf : TextBuffer,
+  active : Bool,
+) -> DetailLine {
+  let mark = if active { "> " } else { "  " }
+  let spans : Array[Span] = [
+    Span::new(mark, style_title),
+    Span::new(pad_to_width(label, 10), style_key),
+    Span::new(": ", style_dim),
+  ]
+  if active {
+    append_caret_spans(spans, buf.text(), buf.caret, style_active)
+  } else if buf.is_empty() {
+    spans.push(Span::new("(empty)", style_dim))
+  } else {
+    spans.push(Span::new(buf.text(), style_default))
+  }
+  DetailLine::new(spans, None)
 }
 
 ///|

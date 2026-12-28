@@ -273,12 +273,15 @@ async test "esc unwinds one layer at a time" {
   assert_eq(handle_text_mode(key(@input.KeyCode::Enter), state), Some(true))
   assert_false(state.confirm_quit)
   assert_false(state.confirm_quit_yes)
-  // 按 Esc 取消，按 y 直接退出
+  // 按 Esc 取消，按 y 或 q 直接退出
   assert_false(apply_action(Action::ConfirmQuit, state))
   assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
   assert_false(state.confirm_quit)
   assert_false(apply_action(Action::ConfirmQuit, state))
   assert_eq(handle_text_mode(key(@input.KeyCode::Char('y')), state), Some(true))
+  assert_false(state.confirm_quit)
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(@input.KeyCode::Char('q')), state), Some(true))
   assert_false(state.confirm_quit)
   // q / Ctrl+C 直接退出
   assert_true(apply_action(Action::Quit, state))

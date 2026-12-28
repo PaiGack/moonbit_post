@@ -58,9 +58,10 @@ pub(all) enum Action {
   SwitchView
   /// 进入过滤输入（`/`）
   StartFilter
-  /// 切到请求内容标签 body / headers（`Ctrl+B` / `Ctrl+H` 编辑态；`b` 浏览态）
+  /// 切到请求内容标签 body / headers / auth（`Ctrl+B` / `Ctrl+H` / `Ctrl+T` 编辑态；`b` / `H` / `A` 浏览态）
   RequestTabBody
   RequestTabHeaders
+  RequestTabAuth
   Quit
   /// 最外层按 `Esc` 弹出退出确认
   ConfirmQuit
@@ -87,6 +88,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
       @input.KeyCode::Char(' ') => Action::ToggleCollapseAll
       @input.KeyCode::Char('b') => Action::RequestTabBody
       @input.KeyCode::Char('h') => Action::RequestTabHeaders
+      @input.KeyCode::Char('t') => Action::RequestTabAuth
       _ => Action::None
     }
   }
@@ -123,6 +125,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('m') => Action::LoadMoreResponse
     @input.KeyCode::Char('b') => Action::RequestTabBody
     @input.KeyCode::Char('H') => Action::RequestTabHeaders
+    @input.KeyCode::Char('A') => Action::RequestTabAuth
     @input.KeyCode::Char('z') => Action::FoldAll
     @input.KeyCode::Char('Z') => Action::UnfoldAll
     @input.KeyCode::Char('/') => Action::StartFilter
@@ -212,6 +215,16 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         None
       } else {
         Some(RequestTab::Headers)
+      }
+      state.request_cursor = 0
+      state.request_scroll.to_top()
+      return false
+    }
+    Action::RequestTabAuth => {
+      state.request_tab = if state.request_tab == Some(RequestTab::Auth) {
+        None
+      } else {
+        Some(RequestTab::Auth)
       }
       state.request_cursor = 0
       state.request_scroll.to_top()
@@ -402,7 +415,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         return Some(confirmed)
       }
       _ => {
-        let confirmed = event.code == @input.KeyCode::Char('y') &&
+        let confirmed = (
+            event.code == @input.KeyCode::Char('y') ||
+            event.code == @input.KeyCode::Char('q')
+          ) &&
           !event.modifiers.ctrl()
         state.confirm_quit = false
         state.confirm_quit_yes = false
@@ -483,6 +499,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('h') => {
         match state.editor {
           Some(editor) => editor.toggle_tab(RequestTab::Headers)
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('t') => {
+        match state.editor {
+          Some(editor) => editor.toggle_tab(RequestTab::Auth)
           None => ()
         }
         return Some(false)
@@ -580,6 +603,20 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      if editor.auth_menu_open {
+        match event.code {
+          @input.KeyCode::Escape | @input.KeyCode::Tab =>
+            editor.close_auth_menu()
+          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+            editor.move_auth_menu(-1)
+          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+            editor.move_auth_menu(1)
+          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+            editor.select_auth_index(editor.auth_menu_index)
+          _ => ()
+        }
+        return Some(false)
+      }
       if event.modifiers.alt() {
         match event.code {
           @input.KeyCode::Left => editor.prev_field()
@@ -609,17 +646,22 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 None => editor.set_tab(RequestTab::Body)
               }
             EditField::Method => editor.open_method_menu()
+            EditField::AuthType => editor.open_auth_menu()
+            EditField::AuthIn => editor.cycle_next()
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::Body => editor.body.insert('\n')
+            EditField::AuthField1 | EditField::AuthField2 =>
+              editor_move_down(editor)
           }
         @input.KeyCode::Left =>
           if editor.active.is_select() {
             editor.cycle_prev()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Body) => Some(RequestTab::Headers)
-              Some(RequestTab::Headers) | None => Some(RequestTab::Body)
+              Some(RequestTab::Body) => Some(RequestTab::Auth)
+              Some(RequestTab::Headers) => Some(RequestTab::Body)
+              Some(RequestTab::Auth) | None => Some(RequestTab::Headers)
             }
           } else {
             editor.active_buffer().move_left()
@@ -630,14 +672,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Body) | None => Some(RequestTab::Headers)
-              Some(RequestTab::Headers) => Some(RequestTab::Body)
+              Some(RequestTab::Headers) => Some(RequestTab::Auth)
+              Some(RequestTab::Auth) => Some(RequestTab::Body)
             }
           } else {
             editor.active_buffer().move_right()
           }
         @input.KeyCode::Char(' ') =>
-          if editor.active.is_select() {
+          if editor.active == EditField::Method {
             editor.open_method_menu()
+          } else if editor.active == EditField::AuthType {
+            editor.open_auth_menu()
+          } else if editor.active.is_select() {
+            editor.cycle_next()
           } else if editor.active == EditField::Tab {
             match editor.tab {
               Some(_) => editor.tab = None
@@ -694,6 +741,10 @@ fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
     EditField::Method | EditField::Url => ()
     EditField::Tab => editor.active = EditField::Url
+    EditField::AuthType => editor.active = EditField::Tab
+    EditField::AuthField1 => editor.active = EditField::AuthType
+    EditField::AuthField2 => editor.active = EditField::AuthField1
+    EditField::AuthIn => editor.active = EditField::AuthField2
     EditField::HeaderKey | EditField::HeaderValue =>
       if editor.header_index > 0 {
         editor.header_index = editor.header_index - 1
@@ -742,8 +793,25 @@ fn editor_move_down(editor : EditorState) -> Unit {
             editor.active = EditField::HeaderKey
           }
         Some(RequestTab::Body) => editor.active = EditField::Body
+        Some(RequestTab::Auth) => editor.active = EditField::AuthType
         None => ()
       }
+    EditField::AuthType =>
+      match editor.auth_type {
+        NoAuth => ()
+        Bearer | Basic | ApiKey => editor.active = EditField::AuthField1
+      }
+    EditField::AuthField1 =>
+      match editor.auth_type {
+        Basic | ApiKey => editor.active = EditField::AuthField2
+        NoAuth | Bearer => ()
+      }
+    EditField::AuthField2 =>
+      match editor.auth_type {
+        ApiKey => editor.active = EditField::AuthIn
+        NoAuth | Bearer | Basic => ()
+      }
+    EditField::AuthIn => ()
     EditField::HeaderKey | EditField::HeaderValue =>
       editor.header_index = min(
         editor.header_index + 1,

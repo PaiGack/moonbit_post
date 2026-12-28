@@ -114,6 +114,8 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   match frame.editor {
     Some(editor) if editor.method_menu_open =>
       draw_method_dropdown(screen, layout, editor)
+    Some(editor) if editor.auth_menu_open =>
+      draw_auth_dropdown(screen, layout, editor)
     _ => ()
   }
 }
@@ -648,70 +650,83 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
 ///|
 /// 状态行左侧的按键提示（按模式与焦点切换，按键着色，80 列内完整可读）。
 fn status_hint_spans(frame : Frame) -> Array[Span] {
-  let pairs : Array[(String, String)] = if frame.editor is Some(_) {
-    [
-      ("tab", "move"),
-      ("esc", "save"),
-      ("ctrl+enter", "send"),
-      ("ctrl+h/ctrl+b", "tab"),
-    ]
-  } else if frame.confirm_quit {
-    [
-      ("←→", "select"),
-      ("enter", "confirm"),
-      ("y", "quit"),
-      ("esc", "cancel"),
-    ]
-  } else if frame.confirm_delete is Some(_) {
-    [("y", "delete"), ("enter/esc", "cancel")]
-  } else if frame.filter_input {
-    [("type", "filter"), ("enter", "keep"), ("esc", "clear")]
-  } else if frame.view.has_query() {
-    [("/", "filter: \{frame.view.query}"), ("esc", "clear"), ("?", "keys")]
-  } else if layout_is_single(frame.layout) {
-    [
-      ("1", "tree"),
-      ("2", "req"),
-      ("3", "resp"),
-      ("↵/space", "send"),
-      ("/", "find"),
-      ("?", "keys"),
-    ]
-  } else {
-    match frame.focus.canonical() {
-      Focus::List =>
+  let pairs : Array[(String, String)] = match frame.editor {
+    Some(editor) =>
+      if editor.active == EditField::AuthType ||
+        editor.active == EditField::AuthIn {
         [
-          ("↵/space", "send"),
-          ("/", "find"),
-          ("i", "edit"),
-          ("a", "new"),
-          ("?", "keys"),
+          ("←→/space", "pick"),
+          ("tab", "move"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
         ]
-      Focus::Request =>
+      } else {
         [
-          ("↑↓", "move"),
-          ("i", "edit"),
-          ("↵/space", "send"),
+          ("tab", "move"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+          ("ctrl+b/h/t", "tab"),
+        ]
+      }
+    None =>
+      if frame.confirm_quit {
+        [
+          ("←→", "select"),
+          ("enter", "confirm"),
+          ("y/q", "quit"),
+          ("esc", "cancel"),
+        ]
+      } else if frame.confirm_delete is Some(_) {
+        [("y", "delete"), ("enter/esc", "cancel")]
+      } else if frame.filter_input {
+        [("type", "filter"), ("enter", "keep"), ("esc", "clear")]
+      } else if frame.view.has_query() {
+        [("/", "filter: \{frame.view.query}"), ("esc", "clear"), ("?", "keys")]
+      } else if layout_is_single(frame.layout) {
+        [
           ("1", "tree"),
+          ("2", "req"),
           ("3", "resp"),
-        ]
-      Focus::Response =>
-        [
-          ("↑↓", "move"),
-          ("←→", "fold"),
-          ("r", "view"),
-          ("↵/space", "send"),
-          ("1", "tree"),
-        ]
-      Focus::Detail =>
-        [
           ("↵/space", "send"),
           ("/", "find"),
-          ("i", "edit"),
-          ("a", "new"),
           ("?", "keys"),
         ]
-    }
+      } else {
+        match frame.focus.canonical() {
+          Focus::List =>
+            [
+              ("↵/space", "send"),
+              ("/", "find"),
+              ("i", "edit"),
+              ("a", "new"),
+              ("?", "keys"),
+            ]
+          Focus::Request =>
+            [
+              ("↑↓", "move"),
+              ("i", "edit"),
+              ("↵/space", "send"),
+              ("1", "tree"),
+              ("3", "resp"),
+            ]
+          Focus::Response =>
+            [
+              ("↑↓", "move"),
+              ("←→", "fold"),
+              ("r", "view"),
+              ("↵/space", "send"),
+              ("1", "tree"),
+            ]
+          Focus::Detail =>
+            [
+              ("↵/space", "send"),
+              ("/", "find"),
+              ("i", "edit"),
+              ("a", "new"),
+              ("?", "keys"),
+            ]
+        }
+      }
   }
   build_hint_spans(pairs)
 }
@@ -805,7 +820,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  b/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
+    "request  2 focus  i edit  b/H/A tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
@@ -937,6 +952,78 @@ fn draw_method_dropdown(
     let item_style = if selected {
       style_cursor
     } else if option == editor.verb {
+      style_active
+    } else {
+      style_default
+    }
+    screen.write_styled(rect.left, row, "│", style_title)
+    screen.write_styled(
+      rect.left + 1,
+      row,
+      pad_to_width("\{mark}\{option}", inner_w),
+      item_style,
+    )
+    screen.write_styled(rect.right, row, "│", style_title)
+  }
+  screen.write_styled(rect.left, rect.bottom, "└\{rule}┘", style_title)
+}
+
+///|
+/// auth 类型下拉框在屏幕上的矩形区域（0-based）。
+pub fn auth_dropdown_rect(layout : Layout) -> Rect? {
+  let pane = if layout.single_column {
+    layout.pane(PaneId::List)
+  } else {
+    layout.pane(PaneId::Request)
+  }
+  let pane = match pane {
+    Some(p) => p
+    None => return None
+  }
+  let options = auth_type_options()
+  let left = pane.inner_left() + 2
+  let top = pane.inner_top() + 5
+  let width : Int32 = 12
+  let height : Int32 = options.length() + 2
+  if top + height > layout.rows || left + width > layout.cols {
+    return None
+  }
+  Some({ left, top, right: left + width - 1, bottom: top + height - 1, })
+}
+
+///|
+/// 在 `[none v]` 下方绘制 auth 类型下拉选择框。
+fn draw_auth_dropdown(
+  screen : Screen,
+  layout : Layout,
+  editor : EditorState,
+) -> Unit {
+  let rect = match auth_dropdown_rect(layout) {
+    Some(r) => r
+    None => return
+  }
+  let options = auth_type_options()
+  let current = editor.auth_type.label()
+  let inner_w = rect.width() - 2
+  let hline = StringBuilder()
+  for _i = 0; _i < inner_w; _i = _i + 1 {
+    hline.write_char('─')
+  }
+  let rule = hline.to_string()
+  screen.write_styled(rect.left, rect.top, "┌\{rule}┐", style_title)
+  for i, option in options {
+    let row = rect.top + 1 + i
+    let selected = i == editor.auth_menu_index
+    let mark = if selected {
+      "> "
+    } else if option == current {
+      "* "
+    } else {
+      "  "
+    }
+    let item_style = if selected {
+      style_cursor
+    } else if option == current {
       style_active
     } else {
       style_default

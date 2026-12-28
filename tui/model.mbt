@@ -120,6 +120,175 @@ pub(all) struct DetailSource {
 }
 
 ///|
+/// 支持的认证方式。
+#derive(Eq, Debug)
+pub(all) enum AuthType {
+  NoAuth
+  Bearer
+  Basic
+  ApiKey
+}
+
+///|
+pub fn AuthType::label(self : AuthType) -> String {
+  match self {
+    NoAuth => "none"
+    Bearer => "bearer"
+    Basic => "basic"
+    ApiKey => "apikey"
+  }
+}
+
+///|
+pub fn AuthType::from_label(label : String) -> AuthType {
+  match label.trim().to_lower() {
+    "bearer" => Bearer
+    "basic" => Basic
+    "apikey" => ApiKey
+    _ => NoAuth
+  }
+}
+
+///|
+/// 认证配置（由 `collection.Auth` 规整而来，或由编辑器编辑）。
+#derive(Eq, Debug)
+pub(all) struct AuthConfig {
+  auth_type : AuthType
+  token : String
+  username : String
+  password : String
+  key : String
+  value : String
+  in_location : String
+}
+
+///|
+pub fn AuthConfig::none() -> AuthConfig {
+  {
+    auth_type: AuthType::NoAuth,
+    token: "",
+    username: "",
+    password: "",
+    key: "",
+    value: "",
+    in_location: "header",
+  }
+}
+
+///|
+pub fn AuthConfig::from_collection(auth : @collection.Auth?) -> AuthConfig {
+  match auth {
+    None => AuthConfig::none()
+    Some(a) => {
+      let auth_type = AuthType::from_label(a.type_)
+      {
+        auth_type,
+        token: a.params.get("token").unwrap_or(""),
+        username: a.params.get("username").unwrap_or(""),
+        password: a.params.get("password").unwrap_or(""),
+        key: a.params.get("key").unwrap_or(""),
+        value: a.params.get("value").unwrap_or(""),
+        in_location: match a.params.get("in") {
+          Some(loc) if loc.trim().to_lower() == "query" => "query"
+          _ => "header"
+        },
+      }
+    }
+  }
+}
+
+///|
+pub fn AuthConfig::to_collection_auth(self : AuthConfig) -> @collection.Auth? {
+  match self.auth_type {
+    NoAuth => None
+    Bearer =>
+      Some(@collection.Auth::make("bearer", Map([("token", self.token)])))
+    Basic =>
+      Some(
+        @collection.Auth::make(
+          "basic",
+          Map([("username", self.username), ("password", self.password)]),
+        ),
+      )
+    ApiKey =>
+      Some(
+        @collection.Auth::make(
+          "apikey",
+          Map([
+            ("key", self.key),
+            ("value", self.value),
+            ("in", self.in_location),
+          ]),
+        ),
+      )
+  }
+}
+
+///|
+pub fn AuthConfig::interpolate(
+  self : AuthConfig,
+  vars : @collection.VarScope,
+  undefined : Array[String],
+) -> AuthConfig {
+  match self.auth_type {
+    NoAuth => self
+    Bearer => { ..self, token: interpolate_into(self.token, vars, undefined), }
+    Basic =>
+      {
+        ..self,
+        username: interpolate_into(self.username, vars, undefined),
+        password: interpolate_into(self.password, vars, undefined),
+      }
+    ApiKey =>
+      {
+        ..self,
+        key: interpolate_into(self.key, vars, undefined),
+        value: interpolate_into(self.value, vars, undefined),
+      }
+  }
+}
+
+///|
+/// 计算 auth 自动生成的请求头（`apikey` 在 `query` 位置时返回 `None`）。
+pub fn AuthConfig::header(self : AuthConfig) -> (String, String)? {
+  match self.auth_type {
+    NoAuth => None
+    Bearer => Some(("Authorization", "Bearer " + self.token))
+    Basic => {
+      let raw = self.username + ":" + self.password
+      Some(("Authorization", "Basic " + @base64.encode(@utf8.encode(raw))))
+    }
+    ApiKey =>
+      if self.in_location == "query" {
+        None
+      } else {
+        let k = self.key.trim().to_owned()
+        if k == "" {
+          None
+        } else {
+          Some((k, self.value))
+        }
+      }
+  }
+}
+
+///|
+/// 计算 auth 自动生成的 query 参数（仅 `apikey` 且 `in == "query"` 时非空）。
+pub fn AuthConfig::query_param(self : AuthConfig) -> (String, String)? {
+  match self.auth_type {
+    ApiKey if self.in_location == "query" => {
+      let k = self.key.trim().to_owned()
+      if k == "" {
+        None
+      } else {
+        Some((k, self.value))
+      }
+    }
+    _ => None
+  }
+}
+
+///|
 /// 插值后的请求详情（展示用）。
 #derive(Eq, Debug)
 pub(all) struct PreparedRequest {
@@ -127,6 +296,7 @@ pub(all) struct PreparedRequest {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
   description : String?
 }
 
@@ -206,6 +376,7 @@ pub fn raw_request_of(
         url: request.url.to_string(),
         headers,
         body,
+        auth: AuthConfig::from_collection(request.auth),
         description: request.description,
       })
     }
@@ -321,12 +492,16 @@ fn prepare_request(
       }
     None => None
   }
+  let auth = AuthConfig::from_collection(request.auth).interpolate(
+    vars, undefined,
+  )
   (
     {
       http_method: request.http_method,
       url,
       headers,
       body,
+      auth,
       description: request.description,
     },
     undefined,
@@ -354,14 +529,109 @@ fn interpolate_into(
 }
 
 ///|
+fn has_header_ci(headers : Array[(String, String)], name : String) -> Bool {
+  let wanted = name.to_lower()
+  for (key, _) in headers {
+    if key.to_lower() == wanted {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn extract_host_header(url : String) -> String? {
+  let lower = url.to_lower()
+  let rest = if lower.has_prefix("https://") {
+    url[8:].to_owned()
+  } else if lower.has_prefix("http://") {
+    url[7:].to_owned()
+  } else {
+    return None
+  }
+  let mut end = rest.length()
+  for i = 0; i < rest.length(); i = i + 1 {
+    let ch = rest.code_unit_at(i)
+    if ch == '/' || ch == '?' || ch == '#' {
+      end = i
+      break
+    }
+  }
+  let authority = rest[:end].to_owned()
+  let hostport = match authority.rev_find("@") {
+    Some(idx) => authority[idx + 1:].to_owned()
+    None => authority
+  }
+  if hostport == "" || hostport.contains("{{") {
+    None
+  } else {
+    Some(hostport)
+  }
+}
+
+///|
+/// 实际发送时的完整请求头：主动设置的 headers + auth 自动生成的头 + 内置默认头
+///（`Host`、`Connection`、`Accept`、`Accept-Encoding`、`User-Agent: mpost`、`Content-Length`）。
+/// 同名头（大小写不敏感）以主动设置的为准，不重复追加。
+pub fn PreparedRequest::effective_headers(
+  self : PreparedRequest,
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = self.headers.copy()
+  match self.auth.header() {
+    Some((key, value)) => if !has_header_ci(out, key) { out.push((key, value)) }
+    None => ()
+  }
+  match extract_host_header(self.url) {
+    Some(host) => if !has_header_ci(out, "Host") { out.push(("Host", host)) }
+    None => ()
+  }
+  if !has_header_ci(out, "Connection") {
+    out.push(("Connection", "close"))
+  }
+  if !has_header_ci(out, "Accept") {
+    out.push(("Accept", "*/*"))
+  }
+  if !has_header_ci(out, "Accept-Encoding") {
+    out.push(("Accept-Encoding", "gzip, deflate"))
+  }
+  if !has_header_ci(out, "User-Agent") {
+    out.push(("User-Agent", "mpost"))
+  }
+  if !has_header_ci(out, "Content-Length") &&
+    !has_header_ci(out, "Transfer-Encoding") {
+    match self.body {
+      Some(b) if b != "" =>
+        out.push(("Content-Length", @utf8.encode(b).length().to_string()))
+      _ => {
+        let m = self.http_method.to_upper()
+        if m == "POST" || m == "PUT" || m == "PATCH" {
+          out.push(("Content-Length", "0"))
+        }
+      }
+    }
+  }
+  out
+}
+
+///|
 /// 详情数据源 → 发送器要的请求。没有请求（文件夹）时给 `None`。
 pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
-  {
-    http_method: self.http_method,
-    url: self.url,
-    headers: self.headers,
-    body: self.body,
+  let headers : Array[(String, String)] = self.headers.copy()
+  match self.auth.header() {
+    Some((key, value)) =>
+      if !has_header_ci(headers, key) {
+        headers.push((key, value))
+      }
+    None => ()
   }
+  let url = match self.auth.query_param() {
+    Some((key, value)) => {
+      let sep = if self.url.contains("?") { "&" } else { "?" }
+      "\{self.url}\{sep}\{key}=\{value}"
+    }
+    None => self.url
+  }
+  { http_method: self.http_method, url, headers, body: self.body, }
 }
 
 ///|

@@ -18,6 +18,7 @@ pub(all) struct RequestDraft {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
 }
 
 ///|

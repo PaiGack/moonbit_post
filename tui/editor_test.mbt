@@ -458,6 +458,7 @@ async test "long url shows overflow indicators and maps click col to caret" {
     url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
     headers: [],
     body: None,
+    auth: AuthConfig::none(),
     description: None,
   })
   editor.active = EditField::Url
@@ -566,4 +567,87 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
   assert_eq(collapsed.length(), 3)
   assert_true(collapsed[2].text().contains("[+ body (empty)]"))
   assert_true(collapsed[2].text().contains("[+ headers (empty)]"))
+  assert_true(collapsed[2].text().contains("[+ auth (none)]"))
+}
+
+///|
+/// 编辑器支持切到 auth 标签、轮转 auth 类型并输入认证信息，保存后自动带出请求头。
+async test "editor supports configuring bearer, basic, and apikey auth" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  // Ctrl+T 切到 auth 标签
+  ignore(handle_text_mode(key(@input.KeyCode::Char('t'), ctrl=true), state))
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  // 从 Url ↓ 到 Tab，再 ↓ 到 AuthType
+  editor.active = EditField::Tab
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::AuthType)
+  // → 轮转到 bearer
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.auth_type, AuthType::Bearer)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::AuthField1)
+  editor.auth_token.insert_text("tok-xyz")
+  assert_true(editor.is_dirty())
+  let bearer_send = editor.to_send_request()
+  assert_true(bearer_send.headers.contains(("Authorization", "Bearer tok-xyz")))
+  // 切到 basic
+  editor.active = EditField::AuthType
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.auth_type, AuthType::Basic)
+  editor.auth_username.insert_text("alice")
+  editor.auth_password.insert_text("secret")
+  let basic_send = editor.to_send_request()
+  assert_true(
+    basic_send.headers.contains(("Authorization", "Basic YWxpY2U6c2VjcmV0")),
+  )
+  // 切到 apikey (header -> query)
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.auth_type, AuthType::ApiKey)
+  editor.auth_key.insert_text("X-Key")
+  editor.auth_value.insert_text("k1")
+  let apikey_header_send = editor.to_send_request()
+  assert_true(apikey_header_send.headers.contains(("X-Key", "k1")))
+  editor.active = EditField::AuthIn
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.auth_in, "query")
+  let apikey_query_send = editor.to_send_request()
+  assert_false(apikey_query_send.headers.contains(("X-Key", "k1")))
+  assert_true(apikey_query_send.url.contains("X-Key=k1"))
+  // Esc 保存进草稿并退出编辑
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  let draft_auth = state.details.unwrap().request.unwrap().auth
+  assert_eq(draft_auth.auth_type, AuthType::ApiKey)
+  assert_eq(draft_auth.key, "X-Key")
+}
+
+///|
+/// 浏览态按 A 切到 auth 后再按 i，直接打开 auth 编辑区；下拉选择 auth 类型后按类型展示对应输入框与预览。
+async test "auth tab preserves focus on edit, uses dropdown selector and preview" {
+  let state = AppState::new(test_collection(), start=StartConfig::new())
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  // 浏览态按 A 切到 auth 标签
+  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('A'))), state))
+  assert_eq(state.request_tab, Some(RequestTab::Auth))
+  // 按 i 直接落到 auth 编辑区且聚焦 AuthType
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  assert_eq(editor.active, EditField::AuthType)
+  // 无 type 标签，直接是 `[none]` 下拉触发器
+  let lines0 = editor_lines(editor)
+  assert_eq(lines0[4].text(), "> [none]")
+  // 按 Enter 展开 auth 类型下拉框，↓ 移动到 bearer，Enter 选中并跳到 token 输入框
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(editor.auth_menu_open)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_false(editor.auth_menu_open)
+  assert_eq(editor.auth_type, AuthType::Bearer)
+  assert_eq(editor.active, EditField::AuthField1)
+  editor.auth_token.insert_text("live-tok")
+  let preview_lines = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(preview_lines.contains("→ Authorization: Bearer live-tok"))
 }

@@ -298,6 +298,26 @@ pub fn HttpRequest::from_collection(
       }
     None => ()
   }
+  match req.auth {
+    Some(a) if a.type_ == "apikey" &&
+      a.params.get("in").unwrap_or("header") == "query" => {
+      let key = interp(a.params.get("key").unwrap_or(""), scope)
+      let value = interp(a.params.get("value").unwrap_or(""), scope)
+      if key != "" {
+        let mut exists = false
+        for existing in out.url.query {
+          if existing.key == key && existing.value == value {
+            exists = true
+            break
+          }
+        }
+        if !exists {
+          out.url.query.push({ key, value, })
+        }
+      }
+    }
+    _ => ()
+  }
   match req.body {
     None => ()
     Some(body) => {
@@ -340,6 +360,7 @@ fn apply_auth(
     None => None
     Some(a) =>
       match a.type_ {
+        "noauth" | "" => None
         "basic" => {
           let user = interp(a.params.get("username").unwrap_or(""), scope)
           let pass = interp(a.params.get("password").unwrap_or(""), scope)
@@ -354,7 +375,7 @@ fn apply_auth(
           let key = interp(a.params.get("key").unwrap_or(""), scope)
           let value = interp(a.params.get("value").unwrap_or(""), scope)
           let location = a.params.get("in").unwrap_or("header")
-          if location == "header" {
+          if location == "header" && key != "" {
             Some((key, value))
           } else {
             None

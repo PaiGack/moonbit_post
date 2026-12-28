@@ -654,6 +654,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
       request,
       name=details.name,
       id=details.id,
+      initial_tab=self.request_tab,
     ),
   )
 }
@@ -1403,6 +1404,28 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
+      if editor.auth_menu_open {
+        if action == MouseAction::Select {
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          match auth_dropdown_rect(layout) {
+            Some(rect) if col0 >= rect.left &&
+              col0 <= rect.right &&
+              row0 >= rect.top &&
+              row0 <= rect.bottom => {
+              if row0 > rect.top && row0 < rect.bottom {
+                editor.select_auth_index(row0 - rect.top - 1)
+              }
+              return false
+            }
+            _ => {
+              editor.close_auth_menu()
+              return false
+            }
+          }
+        }
+        return false
+      }
       if action == MouseAction::Select && event.row == 1 {
         let buttons = "[SEND]"
         let start = layout.cols - display_width(buttons) + 1
@@ -1444,6 +1467,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
         } else if row_in_pane == 2 {
           let body_open = editor.tab == Some(RequestTab::Body)
+          let headers_open = editor.tab == Some(RequestTab::Headers)
           let body_label = tab_label(
             body_open,
             "body",
@@ -1453,12 +1477,24 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               None
             },
           )
-          let body_end = (if editor.active == EditField::Tab { 2 } else { 0 }) +
-            display_width(body_label)
+          let headers_label = tab_label(
+            headers_open,
+            "headers",
+            if editor.headers.is_empty() {
+              Some(0)
+            } else {
+              Some(editor.headers.length())
+            },
+          )
+          let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
+          let body_end = prefix + display_width(body_label)
+          let headers_end = body_end + 2 + display_width(headers_label)
           if col_in_pane <= body_end {
             editor.toggle_tab(RequestTab::Body)
-          } else {
+          } else if col_in_pane <= headers_end {
             editor.toggle_tab(RequestTab::Headers)
+          } else {
+            editor.toggle_tab(RequestTab::Auth)
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
@@ -1475,6 +1511,32 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 editor.header_index = idx
                 editor.active = EditField::HeaderKey
               }
+            Some(RequestTab::Auth) => {
+              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              if idx == 0 {
+                editor.active = EditField::AuthType
+                editor.toggle_auth_menu()
+              } else if idx == 1 && editor.auth_type != AuthType::NoAuth {
+                editor.active = EditField::AuthField1
+              } else if idx == 2 &&
+                (
+                  editor.auth_type == AuthType::Basic ||
+                  editor.auth_type == AuthType::ApiKey
+                ) {
+                editor.active = EditField::AuthField2
+              } else if idx == 3 && editor.auth_type == AuthType::ApiKey {
+                editor.active = EditField::AuthIn
+                match
+                  auth_pill_at_col(
+                    auth_in_options(),
+                    editor.auth_in,
+                    col_in_pane,
+                  ) {
+                  Some(opt) => editor.auth_in = opt
+                  None => ()
+                }
+              }
+            }
             None => ()
           }
         }
@@ -1528,6 +1590,16 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if action == MouseAction::Select {
     if pane_id == PaneId::Request && row_in_pane == 1 {
       state.open_editor()
+      return false
+    }
+    if pane_id == PaneId::Request &&
+      state.request_tab == Some(RequestTab::Auth) &&
+      row_in_pane == 4 {
+      state.open_editor()
+      match state.editor {
+        Some(editor) => editor.active = EditField::AuthType
+        None => ()
+      }
       return false
     }
     if pane_id == PaneId::Request &&
@@ -1655,12 +1727,14 @@ pub fn AppState::select_request_tab_at_col(
   let body_count = if body_empty { Some(0) } else { None }
   let body_open = self.request_tab == Some(RequestTab::Body)
   let headers_open = self.request_tab == Some(RequestTab::Headers)
+  let auth_open = self.request_tab == Some(RequestTab::Auth)
   let body = tab_label(body_open, "body", body_count)
   let headers = tab_label(
     headers_open,
     "headers",
-    Some(request.headers.length()),
+    Some(request.effective_headers().length()),
   )
+  let auth = auth_tab_label(auth_open, request.auth)
   let offset_body = 0
   if col_in_pane >= offset_body &&
     col_in_pane < offset_body + display_width(body) {
@@ -1677,6 +1751,14 @@ pub fn AppState::select_request_tab_at_col(
     } else {
       Some(RequestTab::Headers)
     }
+    self.request_cursor = 0
+    self.request_scroll.to_top()
+    return true
+  }
+  let offset_auth = offset_headers + display_width(headers) + 2
+  if col_in_pane >= offset_auth &&
+    col_in_pane < offset_auth + display_width(auth) {
+    self.request_tab = if auth_open { None } else { Some(RequestTab::Auth) }
     self.request_cursor = 0
     self.request_scroll.to_top()
     return true

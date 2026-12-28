@@ -296,25 +296,28 @@ async test "request pane renders banner, single-select tabs and active content" 
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_true(body_texts[0].contains("── request"))
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
-  assert_eq(body_texts[2], "[- body]  [+ headers (1)]")
+  assert_eq(body_texts[2], "[- body]  [+ headers (7)]  [+ auth (none)]")
   assert_true(body_texts[3].contains("─"))
   assert_eq(body_texts[4], "{ \"user\": \"a\" }")
   let headers_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
   let headers_texts = headers_lines.map(fn(line) { line.text() })
   assert_eq(headers_texts[0], body_texts[0])
   assert_eq(headers_texts[1], body_texts[1])
-  assert_eq(headers_texts[2], "[+ body]  [- headers (1)]")
+  assert_eq(headers_texts[2], "[+ body]  [- headers (7)]  [+ auth (none)]")
   assert_eq(headers_texts[3], body_texts[3])
   assert_true(headers_texts[4].contains("Content-Type"))
-  assert_eq(headers_texts.length(), 5)
+  assert_eq(headers_texts.length(), 11)
   let header_row = headers_lines[4]
   assert_eq(header_row.spans[0].style, style_key)
-  assert_eq(header_row.spans[0].text, "Content-Type  ")
+  assert_eq(header_row.spans[0].text, "Content-Type     ")
   assert_eq(header_row.spans[1].text, "application/json")
+  let joined_headers = headers_texts.join("\n")
+  assert_true(joined_headers.contains("User-Agent"))
+  assert_true(joined_headers.contains("mpost"))
   let collapsed_lines = request_lines_for(details, tab=None)
   let collapsed_texts = collapsed_lines.map(fn(line) { line.text() })
   assert_eq(collapsed_texts.length(), 3)
-  assert_eq(collapsed_texts[2], "[+ body]  [+ headers (1)]")
+  assert_eq(collapsed_texts[2], "[+ body]  [+ headers (7)]  [+ auth (none)]")
 }
 
 ///|
@@ -356,8 +359,40 @@ async test "empty headers and body collapse to placeholders" {
   })
   assert_true(texts[0].contains("── request"))
   assert_eq(texts[1], "[GET] https://example.com/bare")
-  assert_eq(texts[2], "[- body (empty)]  [+ headers (empty)]")
+  assert_eq(texts[2], "[- body (empty)]  [+ headers (5)]  [+ auth (none)]")
   assert_eq(texts[4], "- body (empty)")
+}
+
+///|
+/// auth 配置会自动体现在有效请求头列表与 auth 标签页中；显式设置同名头时以显式为准。
+async test "auth config generates request header and displays in headers and auth tabs" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(@collection.Auth::make("bearer", Map([("token", "sec-123")])))
+  let collection = @collection.Collection::new(
+    "auth-demo",
+    [@collection.Item::new("me", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  let header_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let header_text = header_lines.map(fn(l) { l.text() }).join("\n")
+  assert_true(header_text.contains("Authorization"))
+  assert_true(header_text.contains("Bearer sec-123"))
+  assert_true(header_text.contains("User-Agent"))
+  assert_true(header_text.contains("mpost"))
+  let auth_lines = request_lines_for(details, tab=Some(RequestTab::Auth))
+  let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
+  assert_true(auth_text.contains("[+ body (empty)]"))
+  assert_true(auth_text.contains("[- auth (bearer)]"))
+  assert_true(auth_text.contains("bearer"))
+  assert_true(auth_text.contains("sec-123"))
+  let send = details.request.unwrap().to_send_request()
+  assert_true(send.headers.contains(("Authorization", "Bearer sec-123")))
 }
 
 ///|

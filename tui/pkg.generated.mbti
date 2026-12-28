@@ -18,6 +18,16 @@ pub fn apply_action(Action, AppState) -> Bool
 
 pub fn apply_draft(DetailSource?, Draft?, @collection.VarScope) -> DetailSource?
 
+pub fn auth_dropdown_rect(Layout) -> Rect?
+
+pub fn auth_in_options() -> Array[String]
+
+pub fn auth_pill_at_col(Array[String], String, Int32) -> String?
+
+pub fn auth_tab_label(Bool, AuthConfig) -> String
+
+pub fn auth_type_options() -> Array[String]
+
 pub fn char_width(Char) -> Int32
 
 pub fn clamp(Int32, Int32, Int32) -> Int32
@@ -223,6 +233,7 @@ pub(all) enum Action {
   StartFilter
   RequestTabBody
   RequestTabHeaders
+  RequestTabAuth
   Quit
   ConfirmQuit
   None
@@ -334,6 +345,33 @@ pub fn AppState::toggle_response_wrap(Self) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
+pub(all) struct AuthConfig {
+  auth_type : AuthType
+  token : String
+  username : String
+  password : String
+  key : String
+  value : String
+  in_location : String
+}
+pub fn AuthConfig::from_collection(@collection.Auth?) -> Self
+pub fn AuthConfig::header(Self) -> (String, String)?
+pub fn AuthConfig::interpolate(Self, @collection.VarScope, Array[String]) -> Self
+pub fn AuthConfig::none() -> Self
+pub fn AuthConfig::query_param(Self) -> (String, String)?
+pub fn AuthConfig::to_collection_auth(Self) -> @collection.Auth?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AuthType {
+  NoAuth
+  Bearer
+  Basic
+  ApiKey
+}
+pub fn AuthType::from_label(String) -> Self
+pub fn AuthType::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub(all) struct DetailLine {
   spans : Array[Span]
   fold_path : String?
@@ -362,6 +400,7 @@ pub(all) struct Draft {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
 }
 
 #derive(Eq, @debug.Debug)
@@ -372,6 +411,10 @@ pub(all) enum EditField {
   HeaderKey
   HeaderValue
   Body
+  AuthType
+  AuthField1
+  AuthField2
+  AuthIn
 }
 pub fn EditField::is_select(Self) -> Bool
 pub fn EditField::label(Self) -> String
@@ -388,26 +431,40 @@ pub(all) struct EditorState {
   headers : Array[HeaderRow]
   mut header_index : Int32
   body : TextBuffer
+  mut auth_type : AuthType
+  auth_token : TextBuffer
+  auth_username : TextBuffer
+  auth_password : TextBuffer
+  auth_key : TextBuffer
+  auth_value : TextBuffer
+  mut auth_in : String
   mut active : EditField
   mut method_menu_open : Bool
   mut method_menu_index : Int32
+  mut auth_menu_open : Bool
+  mut auth_menu_index : Int32
   mut original : String
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::add_header(Self) -> Unit
+pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
+pub fn EditorState::close_auth_menu(Self) -> Unit
 pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
-pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool) -> Self
+pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?) -> Self
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::is_dirty(Self) -> Bool
+pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_method_menu(Self, Int32) -> Unit
 pub fn EditorState::next_field(Self) -> Unit
+pub fn EditorState::open_auth_menu(Self) -> Unit
 pub fn EditorState::open_method_menu(Self) -> Unit
 pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
+pub fn EditorState::select_auth_index(Self, Int32) -> Unit
 pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
@@ -415,6 +472,7 @@ pub fn EditorState::snapshot(Self) -> String
 pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
+pub fn EditorState::toggle_auth_menu(Self) -> Unit
 pub fn EditorState::toggle_header_side(Self) -> Unit
 pub fn EditorState::toggle_method_menu(Self) -> Unit
 pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
@@ -651,8 +709,10 @@ pub(all) struct PreparedRequest {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
   description : String?
 }
+pub fn PreparedRequest::effective_headers(Self) -> Array[(String, String)]
 pub fn PreparedRequest::equal(Self, Self) -> Bool
 pub fn PreparedRequest::not_equal(Self, Self) -> Bool
 pub fn PreparedRequest::to_repr(Self) -> @debug.Repr
@@ -679,12 +739,14 @@ pub(all) struct RequestDraft {
   url : String
   headers : Array[(String, String)]
   body : String?
+  auth : AuthConfig
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RequestTab {
   Body
   Headers
+  Auth
 }
 pub fn RequestTab::label(Self) -> String
 

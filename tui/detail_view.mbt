@@ -36,11 +36,12 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
-/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`body` / `headers`）。
+/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`body` / `headers` / `auth`）。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
   Body
   Headers
+  Auth
 }
 
 ///|
@@ -48,7 +49,15 @@ pub fn RequestTab::label(self : RequestTab) -> String {
   match self {
     Body => "body"
     Headers => "headers"
+    Auth => "auth"
   }
+}
+
+///|
+/// auth 标签文本：`[+ auth (noauth)]` / `[- auth (bearer)]`。
+pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
+  let mark = if shown { "-" } else { "+" }
+  "[\{mark} auth (\{auth.auth_type.label()})]"
 }
 
 ///|
@@ -161,6 +170,7 @@ pub fn request_lines_for(
   workspace~ : String = "",
   max_width~ : Int32 = 57,
 ) -> Array[DetailLine] {
+  ignore(max_rows)
   let lines : Array[DetailLine] = []
   match details.request {
     Some(request) => {
@@ -191,45 +201,38 @@ pub fn request_lines_for(
           },
         ),
       )
-      // 第 2 行：`[- body]  [+ headers (n)]` 标签行（支持同时折叠）
+      // 第 2 行：`[- body]  [+ headers (n)]  [+ auth (noauth)]` 标签行（支持同时折叠）
       let body_empty = match request.body {
         Some(body) => body == ""
         None => true
       }
       let body_count = if body_empty { Some(0) } else { None }
-      let header_count = if request.headers.is_empty() {
+      let effective = request.effective_headers()
+      let header_count = if effective.is_empty() {
         Some(0)
       } else {
-        Some(request.headers.length())
+        Some(effective.length())
       }
       let body_open = tab == Some(RequestTab::Body)
       let headers_open = tab == Some(RequestTab::Headers)
+      let auth_open = tab == Some(RequestTab::Auth)
       lines.push(
         tab_line([
           (tab_label(body_open, "body", body_count), body_open),
           (tab_label(headers_open, "headers", header_count), headers_open),
+          (auth_tab_label(auth_open, request.auth), auth_open),
         ]),
       )
       // 第 3 行起：仅在有标签展开时画横线与内容
       match tab {
         Some(RequestTab::Headers) => {
           lines.push(separator_line(1))
-          if request.headers.is_empty() {
+          if effective.is_empty() {
             lines.push(DetailLine::plain("(none)", style_dim))
           } else {
-            let table = table_lines(request.headers)
-            let limit = if max_rows <= 6 { 2 } else { max_header_rows }
-            let shown = min(table.length(), limit)
-            for i = 0; i < shown; i = i + 1 {
-              lines.push(table[i])
-            }
-            if table.length() > shown {
-              lines.push(
-                DetailLine::plain(
-                  "… +\{table.length() - shown} more",
-                  style_dim,
-                ),
-              )
+            let table = table_lines(effective)
+            for row in table {
+              lines.push(row)
             }
           }
         }
@@ -241,6 +244,44 @@ pub fn request_lines_for(
                 lines.push(DetailLine::plain(trim_cr(body_line), style_default))
               }
             _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
+          }
+        }
+        Some(RequestTab::Auth) => {
+          lines.push(separator_line(1))
+          let auth = request.auth
+          lines.push(
+            DetailLine::new(
+              [
+                Span::new("[", style_title),
+                Span::new(auth.auth_type.label(), style_active),
+                Span::new("]", style_title),
+              ],
+              None,
+            ),
+          )
+          match auth.auth_type {
+            NoAuth => ()
+            Bearer =>
+              for row in table_lines([("token", auth.token)]) {
+                lines.push(row)
+              }
+            Basic =>
+              for
+                row in table_lines([
+                  ("username", auth.username),
+                  ("password", auth.password),
+                ]) {
+                lines.push(row)
+              }
+            ApiKey =>
+              for
+                row in table_lines([
+                  ("in", auth.in_location),
+                  ("key", auth.key),
+                  ("value", auth.value),
+                ]) {
+                lines.push(row)
+              }
           }
         }
         None => ()

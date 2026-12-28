@@ -60,7 +60,7 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
-  assert_true(text.contains("[- body]  [+ headers (1)]"))
+  assert_true(text.contains("[- body]  [+ headers (7)]  [+ auth (none)]"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
   assert_eq(screen.get(frame.layout.cols - 1, 8), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
@@ -519,4 +519,27 @@ async test "response cursor on last overflowing timeline line stays above bottom
   assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
   assert_true(screen.row_string(pane.rect.bottom).contains("└────"))
   assert_false(screen.row_string(pane.rect.bottom).contains("step-24"))
+}
+
+///|
+/// 退出确认弹窗：仅保留标题与下方的 cancel/quit 选项，中间留 1 行空行，不展示冗余文案。
+async test "quit confirm dialog omits redundant text and keeps top spacing" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, { ..frame, confirm_quit: true, confirm_quit_yes: false, })
+  let mut body = ""
+  let mut cancel_row = -1
+  for row = 1; row < 23; row = row + 1 {
+    let line = screen.row_string(row)
+    if line.contains("[cancel]") {
+      cancel_row = row
+    }
+    body = body + line + "\n"
+  }
+  assert_false(body.contains("quit mpost?"))
+  assert_false(body.contains("enter ok"))
+  assert_true(cancel_row > 2)
+  assert_true(screen.row_string(cancel_row - 2).contains("─> quit ─"))
+  assert_false(screen.row_string(cancel_row - 1).contains("quit"))
+  assert_true(screen.row_string(23).contains("Keyboard: ←→ select"))
+  assert_true(screen.row_string(23).contains("y/q quit"))
 }
