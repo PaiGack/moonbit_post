@@ -584,7 +584,7 @@ pub fn response_style(response : ResponseState) -> Style {
 /// 80 列内完整可读，消息出现时不抹掉全部键位。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.status_row)
-  let hints = status_hints(frame)
+  let hints = status_hint_spans(frame)
   let position = status_position(frame)
   let right = if frame.focus.canonical() == Focus::List {
     position + "  " + status_method_badge(frame)
@@ -616,46 +616,104 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       screen.write_styled(0, layout.status_row, msg, style)
       let used = display_width(msg) + 2
       if used < left_budget {
-        screen.write_text(
-          used,
-          layout.status_row,
-          truncate_to_width(hints, left_budget - used),
-        )
+        write_spans(screen, used, layout.status_row, left_budget - used, hints)
       }
     }
-    None =>
-      screen.write_text(
-        0,
-        layout.status_row,
-        truncate_to_width(hints, left_budget),
-      )
+    None => write_spans(screen, 0, layout.status_row, left_budget, hints)
   }
 }
 
 ///|
-/// 状态行左侧的按键提示（按模式与焦点切换，80 列内 ≤ 60 列）。
-fn status_hints(frame : Frame) -> String {
-  if frame.editor is Some(_) {
-    "tab move  esc save  ctrl+enter send  ctrl+h/ctrl+b tab"
-  } else if frame.confirm_quit {
-    "←→ select  enter confirm  y quit  esc cancel"
-  } else if frame.confirm_delete is Some(_) {
-    "y delete  enter/esc cancel"
-  } else if frame.filter_input {
-    "type filter  enter keep  esc clear"
-  } else if frame.view.has_query() {
-    "/ filter: \{frame.view.query}  esc clear  ? keys"
-  } else if layout_is_single(frame.layout) {
-    "1 tree  2 req  3 resp  ↵/space send  / find  ? keys"
-  } else {
-    match frame.focus.canonical() {
-      Focus::List => "↵/space send  / find  i edit  a new  ? keys"
-      Focus::Request => "↑↓ move  i edit  ↵/space send  1 tree  3 resp"
-      Focus::Response =>
-        "↑↓ move  ←→ fold  r view  ↵/space send  1 tree"
-      Focus::Detail => "↵/space send  / find  i edit  a new  ? keys"
+/// 把 `(按键, 操作说明)` 列表拼成带颜色的片段：`Keyboard: 按键1 说明1  按键2 说明2 ...`。
+fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
+  let spans : Array[Span] = [Span::new("Keyboard: ", style_title)]
+  for i, pair in pairs {
+    let (key, desc) = pair
+    if i > 0 {
+      spans.push(Span::new("  ", style_default))
+    }
+    if key != "" {
+      spans.push(Span::new(key, style_key))
+      if desc != "" {
+        spans.push(Span::new(" ", style_default))
+      }
+    }
+    if desc != "" {
+      spans.push(Span::new(desc, style_default))
     }
   }
+  spans
+}
+
+///|
+/// 状态行左侧的按键提示（按模式与焦点切换，按键着色，80 列内完整可读）。
+fn status_hint_spans(frame : Frame) -> Array[Span] {
+  let pairs : Array[(String, String)] = if frame.editor is Some(_) {
+    [
+      ("tab", "move"),
+      ("esc", "save"),
+      ("ctrl+enter", "send"),
+      ("ctrl+h/ctrl+b", "tab"),
+    ]
+  } else if frame.confirm_quit {
+    [
+      ("←→", "select"),
+      ("enter", "confirm"),
+      ("y", "quit"),
+      ("esc", "cancel"),
+    ]
+  } else if frame.confirm_delete is Some(_) {
+    [("y", "delete"), ("enter/esc", "cancel")]
+  } else if frame.filter_input {
+    [("type", "filter"), ("enter", "keep"), ("esc", "clear")]
+  } else if frame.view.has_query() {
+    [("/", "filter: \{frame.view.query}"), ("esc", "clear"), ("?", "keys")]
+  } else if layout_is_single(frame.layout) {
+    [
+      ("1", "tree"),
+      ("2", "req"),
+      ("3", "resp"),
+      ("↵/space", "send"),
+      ("/", "find"),
+      ("?", "keys"),
+    ]
+  } else {
+    match frame.focus.canonical() {
+      Focus::List =>
+        [
+          ("↵/space", "send"),
+          ("/", "find"),
+          ("i", "edit"),
+          ("a", "new"),
+          ("?", "keys"),
+        ]
+      Focus::Request =>
+        [
+          ("↑↓", "move"),
+          ("i", "edit"),
+          ("↵/space", "send"),
+          ("1", "tree"),
+          ("3", "resp"),
+        ]
+      Focus::Response =>
+        [
+          ("↑↓", "move"),
+          ("←→", "fold"),
+          ("r", "view"),
+          ("↵/space", "send"),
+          ("1", "tree"),
+        ]
+      Focus::Detail =>
+        [
+          ("↵/space", "send"),
+          ("/", "find"),
+          ("i", "edit"),
+          ("a", "new"),
+          ("?", "keys"),
+        ]
+    }
+  }
+  build_hint_spans(pairs)
 }
 
 ///|

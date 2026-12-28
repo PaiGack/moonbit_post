@@ -223,21 +223,24 @@ async test "undefined variables are highlighted" {
 }
 
 ///|
-/// 80 列状态行完整可读、无 `...` 截断；消息出现时不抹掉键位提示。
+/// 80 列状态行完整可读、无 `...` 截断；带 `Keyboard: ` 前缀且按键着色；消息出现时不抹掉键位提示。
 async test "status bar fits 80 columns and keeps hints with a message" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let row = screen.row_string(23)
   assert_false(row.contains("..."))
-  assert_true(row.contains("↵/space send"))
+  assert_true(row.contains("Keyboard: ↵/space send"))
   assert_true(row.contains("/ find"))
   assert_true(row.contains("? keys"))
   assert_true(row.contains("[2/5]"))
+  assert_eq(screen.style_at(0, 23), style_title)
+  assert_eq(screen.style_at(10, 23), style_key)
+  assert_eq(screen.style_at(18, 23), style_default)
   let (screen2, _) = frame_fixture()
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
   assert_true(with_message.contains("saved"))
-  assert_true(with_message.contains("↵/space send"))
+  assert_true(with_message.contains("Keyboard: ↵/space send"))
   assert_true(with_message.contains("? keys"))
 }
 
