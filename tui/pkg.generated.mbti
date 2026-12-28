@@ -108,11 +108,11 @@ pub fn response_divider_line(Bool) -> DetailLine
 
 pub fn response_header_rows(ResponseState, view? : ResponseView?) -> Int32
 
-pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool) -> Array[DetailLine]
+pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool, preview_bytes? : Int32, wrap_width? : Int32) -> Array[DetailLine]
 
 pub fn response_style(ResponseState) -> Style
 
-pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit]) -> Array[DetailLine]
+pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview_bytes? : Int32) -> Array[DetailLine]
 
 pub fn response_view_tabs() -> Array[ResponseView]
 
@@ -178,9 +178,15 @@ pub fn truncate_keep_tail(String, Int32) -> String
 
 pub fn truncate_to_width(StringView, Int32) -> String
 
+pub fn utf8_safe_prefix_len(Bytes, Int32) -> Int32
+
 pub fn window_size(@tty.Tty) -> WindowSize
 
+pub fn wrap_detail_line(DetailLine, Int32) -> Array[DetailLine]
+
 pub fn write_spans(Screen, Int32, Int32, Int32, Array[Span]) -> Unit
+
+pub fn write_spans_offset(Screen, Int32, Int32, Int32, Int32, Array[Span]) -> Unit
 
 pub let zero_width_ranges : ReadOnlyArray[(Int32, Int32)]
 
@@ -212,6 +218,8 @@ pub(all) enum Action {
   NewRequest
   DeleteRequest
   ImportFile
+  ToggleWrap
+  LoadMoreResponse
   EditEnv
   SwitchView
   StartFilter
@@ -252,6 +260,12 @@ pub(all) struct AppState {
   mut request_tab : RequestTab?
   mut single_view : SingleView
   folds : Map[String, Unit]
+  mut response_version : Int32
+  mut folds_version : Int32
+  mut response_preview_bytes : Int32
+  mut response_wrap : Bool
+  mut response_hscroll : Int32
+  mut response_cache : ResponseLinesCache?
   mut request_cursor : Int32
   mut response_cursor : Int32
   mut detail_cursor : Int32
@@ -269,6 +283,7 @@ pub(all) struct AppState {
   mut vars : @collection.VarScope
 }
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
+pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
@@ -280,6 +295,7 @@ pub fn AppState::focus_list_pane(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
 pub fn AppState::focus_response_pane(Self) -> Unit
 pub fn AppState::fold_json_all(Self) -> Unit
+pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self
@@ -299,6 +315,9 @@ pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : St
 pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
+pub fn AppState::response_cursor_has_fold(Self) -> Bool
+pub fn AppState::response_wrap_width(Self) -> Int32
+pub fn AppState::scroll_response_horizontal(Self, Int32) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::select_pane_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::select_request_tab_at_col(Self, Int32) -> Bool
@@ -310,6 +329,7 @@ pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
+pub fn AppState::toggle_response_wrap(Self) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
@@ -452,6 +472,8 @@ pub(all) struct Frame {
   request_cursor : Int32
   response_cursor : Int32
   detail_cursor : Int32
+  response_hscroll : Int32
+  response_lines : Array[DetailLine]?
   editor : EditorState?
   filter_input : Bool
   status : String?
@@ -656,6 +678,16 @@ pub(all) enum RequestTab {
   Headers
 }
 pub fn RequestTab::label(Self) -> String
+
+pub(all) struct ResponseLinesCache {
+  response_version : Int32
+  folds_version : Int32
+  view : ResponseView?
+  preview_bytes : Int32
+  wrap : Bool
+  wrap_width : Int32
+  lines : Array[DetailLine]
+}
 
 pub(all) struct ResponseRenderOptions {
   view : ResponseView?

@@ -288,6 +288,8 @@ pub fn response_lines_for(
   response : ResponseState,
   opts : ResponseRenderOptions,
   leading_space~ : Bool = true,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+  wrap_width~ : Int32 = 0,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let prefix = ""
@@ -365,13 +367,24 @@ pub fn response_lines_for(
       lines.push(separator_line(1))
       match response {
         Received(outcome) =>
-          for line in response_view_lines(outcome, view, opts.folds) {
-            lines.push(
-              DetailLine::new(
-                [Span::new(prefix, style_default), ..line.spans],
-                line.fold_path,
-              ),
+          for
+            line in response_view_lines(
+              outcome,
+              view,
+              opts.folds,
+              preview_bytes~,
+            ) {
+            let with_prefix = DetailLine::new(
+              [Span::new(prefix, style_default), ..line.spans],
+              line.fold_path,
             )
+            if wrap_width > 0 {
+              for wrapped in wrap_detail_line(with_prefix, wrap_width) {
+                lines.push(wrapped)
+              }
+            } else {
+              lines.push(with_prefix)
+            }
           }
         _ => ()
       }
@@ -488,16 +501,17 @@ pub fn response_view_lines(
   outcome : SendOutcome,
   view : ResponseView,
   folds : Map[String, Unit],
+  preview_bytes~ : Int32 = max_body_preview_bytes,
 ) -> Array[DetailLine] {
   match view {
     Headers => response_header_lines(outcome)
-    Raw => response_raw_lines(outcome)
+    Raw => response_raw_lines(outcome, preview_bytes~)
     Timeline => response_timeline_lines(outcome)
     Body =>
       if looks_binary(outcome) {
         response_binary_lines(outcome)
       } else {
-        response_body_lines(outcome, folds)
+        response_body_lines(outcome, folds, preview_bytes~)
       }
   }
 }
@@ -533,7 +547,10 @@ fn response_header_lines(outcome : SendOutcome) -> Array[DetailLine] {
 
 ///|
 /// `raw` 视图：原始 HTTP 响应报文（状态行 + header + 空行 + body 原文，不着色、不格式化）。
-fn response_raw_lines(outcome : SendOutcome) -> Array[DetailLine] {
+fn response_raw_lines(
+  outcome : SendOutcome,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   lines.push(
     DetailLine::plain("HTTP/1.1 \{outcome.status} \{outcome.reason}", style_dim),
@@ -542,31 +559,51 @@ fn response_raw_lines(outcome : SendOutcome) -> Array[DetailLine] {
     lines.push(DetailLine::plain("\{key}: \{value}", style_dim))
   }
   lines.push(DetailLine::empty())
-  let text = body_preview_text(outcome)
+  let text = body_preview_text(outcome, preview_bytes~)
   for line in text.split("\n") {
     lines.push(DetailLine::plain(trim_cr(line), style_dim))
   }
-  push_truncation_notice(lines, outcome)
+  push_truncation_notice(lines, outcome, preview_bytes~)
   lines
+}
+
+///|
+fn should_skip_json_parse(text : String) -> Bool {
+  if text.length() > 262144 {
+    return true
+  }
+  for ch in text {
+    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+      continue
+    }
+    return ch != '{' && ch != '['
+  }
+  true
 }
 
 ///|
 fn response_body_lines(
   outcome : SendOutcome,
   folds : Map[String, Unit],
+  preview_bytes~ : Int32 = max_body_preview_bytes,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
-  let text = body_preview_text(outcome)
-  match try_json_parse(text) {
+  let text = body_preview_text(outcome, preview_bytes~)
+  let parsed : Json? = if should_skip_json_parse(text) {
+    Option::None
+  } else {
+    try_json_parse(text)
+  }
+  match parsed {
     Some(json) => {
       emit_json_node(lines, "$", None, json, 0, false, folds)
-      push_truncation_notice(lines, outcome)
+      push_truncation_notice(lines, outcome, preview_bytes~)
     }
     None => {
       for line in text.split("\n") {
         lines.push(DetailLine::plain(trim_cr(line), style_default))
       }
-      push_truncation_notice(lines, outcome)
+      push_truncation_notice(lines, outcome, preview_bytes~)
     }
   }
   lines
@@ -589,28 +626,121 @@ fn response_binary_lines(outcome : SendOutcome) -> Array[DetailLine] {
       lines.push(DetailLine::plain(text, style_dim))
     }
   }
-  push_truncation_notice(lines, outcome)
+  push_truncation_notice(lines, outcome, preview_bytes=max_binary_preview_bytes)
   lines
 }
 
 ///|
-/// 大响应截断提示：「…截断，共 N 字节」。
+/// 大响应截断提示：「…截断，共 N 字节」，可按 m 继续加载更多字节。
 fn push_truncation_notice(
   lines : Array[DetailLine],
   outcome : SendOutcome,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
 ) -> Unit {
-  if outcome.truncated || outcome.size() > max_body_preview_bytes {
-    lines.push(
-      DetailLine::plain("…截断，共 \{outcome.size()} 字节", style_dim),
-    )
+  let limit = max(preview_bytes, 0)
+  if outcome.truncated ||
+    outcome.size() > limit ||
+    outcome.body.length() > limit {
+    let shown = min(outcome.body.length(), limit)
+    let notice = if outcome.body.length() > limit {
+      "…截断，共 \{outcome.size()} 字节（已显示 \{shown} 字节，按 m 加载更多）"
+    } else {
+      "…截断，共 \{outcome.size()} 字节"
+    }
+    lines.push(DetailLine::plain(notice, style_dim))
   }
 }
 
 ///|
-/// 响应体前 64KB 的文本视图（坏字节替换成 U+FFFD）。
-fn body_preview_text(outcome : SendOutcome) -> String {
-  let n = min(outcome.body.length(), max_body_preview_bytes)
+/// 对 UTF-8 字节前缀在 `limit` 内对齐到完整字符边界（最多回退 3 字节）。
+pub fn utf8_safe_prefix_len(bytes : Bytes, limit : Int32) -> Int32 {
+  let n = min(bytes.length(), max(limit, 0))
+  if n == 0 || n == bytes.length() {
+    return n
+  }
+  // 如果截断点落在多字节 UTF-8 序列中间（后续字节 10xxxxxx），回退到序列起始前
+  if (bytes[n].to_int() & 0xC0) != 0x80 {
+    return n
+  }
+  let mut i = n - 1
+  while i > 0 && n - i < 4 && (bytes[i].to_int() & 0xC0) == 0x80 {
+    i = i - 1
+  }
+  let lead = bytes[i].to_int()
+  let seq_len : Int32 = if (lead & 0xE0) == 0xC0 {
+    2
+  } else if (lead & 0xF0) == 0xE0 {
+    3
+  } else if (lead & 0xF8) == 0xF0 {
+    4
+  } else {
+    1
+  }
+  if seq_len > 1 && n - i < seq_len {
+    i
+  } else {
+    n
+  }
+}
+
+///|
+/// 响应体前 `preview_bytes` 字节的文本视图（坏字节替换成 U+FFFD）。
+fn body_preview_text(
+  outcome : SendOutcome,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> String {
+  let n = utf8_safe_prefix_len(outcome.body, preview_bytes)
   @utf8.decode_lossy(outcome.body[:n])
+}
+
+///|
+/// 按显示宽度对单行 `DetailLine` 做软折行，保留 `fold_path`。
+pub fn wrap_detail_line(
+  line : DetailLine,
+  max_width : Int32,
+) -> Array[DetailLine] {
+  if max_width <= 0 || line.spans.is_empty() {
+    return [line]
+  }
+  let mut total_w : Int32 = 0
+  for span in line.spans {
+    total_w = total_w + display_width(span.text)
+    if total_w > max_width {
+      break
+    }
+  }
+  if total_w <= max_width {
+    return [line]
+  }
+  let out : Array[DetailLine] = []
+  let mut cur_spans : Array[Span] = []
+  let mut cur_w : Int32 = 0
+  for span in line.spans {
+    let buf = StringBuilder()
+    for cluster in graphemes(span.text) {
+      let w = display_width(cluster)
+      if cur_w > 0 && cur_w + w > max_width {
+        let part = buf.to_string()
+        if part != "" {
+          cur_spans.push(Span::new(part, span.style))
+          buf.reset()
+        }
+        out.push(DetailLine::new(cur_spans, line.fold_path))
+        cur_spans = []
+        cur_w = 0
+      }
+      buf.write_view(cluster)
+      cur_w = cur_w + w
+    }
+    let rest = buf.to_string()
+    if rest != "" {
+      cur_spans.push(Span::new(rest, span.style))
+    }
+  }
+  if !cur_spans.is_empty() || out.is_empty() {
+    out.push(DetailLine::new(cur_spans, line.fold_path))
+  }
+  out
 }
 
 ///|

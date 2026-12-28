@@ -359,3 +359,35 @@ async test "empty headers and body collapse to placeholders" {
   assert_eq(texts[2], "[- body (empty)]  [+ headers (empty)]")
   assert_eq(texts[4], "- body (empty)")
 }
+
+///|
+/// UTF-8 边界对齐：截断落在多字节字符中间时不劈开字符，不产生 U+FFFD。
+async test "utf8_safe_prefix_len aligns to character boundary" {
+  let bytes = @utf8.encode("abc中文def")
+  // "abc" = 3 字节，"中" = 3 字节（索引 3..6）
+  assert_eq(utf8_safe_prefix_len(bytes, 4), 3)
+  assert_eq(utf8_safe_prefix_len(bytes, 5), 3)
+  assert_eq(utf8_safe_prefix_len(bytes, 6), 6)
+  assert_eq(utf8_safe_prefix_len(bytes, 100), bytes.length())
+}
+
+///|
+/// 超长单行软折行：把 100KB 单行 HTML 拆成多行，光标可逐行移动。
+async test "response_lines_for wraps long single-line HTML when wrap_width is set" {
+  let html = "<!DOCTYPE html><html><body>" + "a".repeat(500) + "</body></html>"
+  let outcome = outcome_with(html, content_type="text/html; charset=utf-8")
+  let state = detail_state(response=ResponseState::Received(outcome))
+  let unwrapped = response_lines_for(state.details, state.response, {
+    view: Some(ResponseView::Body),
+    folds: state.folds,
+  })
+  let wrapped = response_lines_for(
+    state.details,
+    state.response,
+    { view: Some(ResponseView::Body), folds: state.folds, },
+    wrap_width=40,
+  )
+  // header 4 行 + 未折行 1 行 = 5 行；折行后应明显多于 5 行
+  assert_eq(unwrapped.length(), 5)
+  assert_true(wrapped.length() > 15)
+}

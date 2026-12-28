@@ -266,3 +266,59 @@ async test "collapsed request keeps a blank gap before response pane" {
   editor.tab = None
   assert_eq(state.desired_request_rows(), 3)
 }
+
+///|
+/// 超大响应：默认 64KB 预览，按 m 递增加载，关闭折行后 ←/→ 可水平滚动。
+async test "large response supports load more (m), wrap toggle (w), and hscroll" {
+  let body = "<html>" + "x".repeat(150 * 1024) + "</html>"
+  let outcome : SendOutcome = {
+    status: 200,
+    reason: "OK",
+    headers: [("Content-Type", "text/html")],
+    body: @utf8.encode(body),
+    body_total: None,
+    truncated: false,
+    elapsed_ms: 10,
+    timeline: [],
+  }
+  let collection = @collection.Collection::new(
+    "large",
+    [
+      @collection.Item::new(
+        "page",
+        Some(
+          @collection.Request::new(
+            "GET",
+            @collection.Url::make("https://example.com/"),
+          ),
+        ),
+      ),
+    ],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details()
+  state.on_send_done(Some(outcome), None)
+  state.last_layout = Some(Layout::compute(80, 24))
+  ignore(apply_action(Action::FocusResponse, state))
+  // 默认开启折行，150KB（前 64KB 预览）折成很多行，光标可向下移动
+  assert_true(state.response_wrap)
+  let wrapped_len = state.pane_content_length(PaneId::Response)
+  assert_true(wrapped_len > 50)
+  ignore(apply_action(Action::MoveDown, state))
+  assert_eq(state.response_cursor, 1)
+  // 按 m 加载更多字节（64KB -> 128KB）
+  assert_eq(state.response_preview_bytes, 65536)
+  ignore(apply_action(Action::LoadMoreResponse, state))
+  assert_eq(state.response_preview_bytes, 131072)
+  assert_true(state.pane_content_length(PaneId::Response) > wrapped_len)
+  // 按 w 关闭折行后，非 JSON 行用 →/← 水平滚动
+  ignore(apply_action(Action::ToggleWrap, state))
+  assert_false(state.response_wrap)
+  assert_eq(state.response_hscroll, 0)
+  ignore(apply_action(Action::Expand, state))
+  assert_eq(state.response_hscroll, 8)
+  ignore(apply_action(Action::Collapse, state))
+  assert_eq(state.response_hscroll, 0)
+}

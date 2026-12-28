@@ -44,6 +44,10 @@ pub(all) struct Frame {
   response_cursor : Int32
   /// P3：详情面板光标所在行（兼容旧称）
   detail_cursor : Int32
+  /// 响应区水平滚动列偏移
+  response_hscroll : Int32
+  /// 预计算的响应区行缓存（为空时由 `draw_response_pane` 现场计算）
+  response_lines : Array[DetailLine]?
   /// P3：编辑器（非空时画就地表单）
   editor : EditorState?
   /// P3：过滤输入态
@@ -482,10 +486,14 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let width = pane.inner_width()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::Response
-  let lines = response_lines_for(frame.details, frame.response, {
-    view: frame.response_view,
-    folds: frame.folds,
-  })
+  let lines = match frame.response_lines {
+    Some(cached) => cached
+    None =>
+      response_lines_for(frame.details, frame.response, {
+        view: frame.response_view,
+        folds: frame.folds,
+      })
+  }
   let header_rows = response_header_rows(
     frame.response,
     view=frame.response_view,
@@ -512,9 +520,23 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         row >= header_rows
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
-        write_spans(screen, origin_col, origin_row + row, width, marker)
+        write_spans_offset(
+          screen,
+          origin_col,
+          origin_row + row,
+          width,
+          frame.response_hscroll,
+          marker,
+        )
       } else {
-        write_spans(screen, origin_col, origin_row + row, width, line.spans)
+        write_spans_offset(
+          screen,
+          origin_col,
+          origin_row + row,
+          width,
+          frame.response_hscroll,
+          line.spans,
+        )
       }
     }
   }
@@ -740,7 +762,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  b/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→/space fold json  r view",
+    "request  2 focus  i edit  b/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]

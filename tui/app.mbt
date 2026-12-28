@@ -17,6 +17,19 @@
 ///
 /// 进 alternate screen 之前先探 `/dev/tty`：拿不到就退化成一行错误提示、不切屏
 /// （见 `probe_terminal`）。
+/// 响应区文本行缓存，避免每帧与每次光标移动都重复解码/解析/折行。
+pub(all) struct ResponseLinesCache {
+  response_version : Int32
+  folds_version : Int32
+  view : ResponseView?
+  preview_bytes : Int32
+  wrap : Bool
+  wrap_width : Int32
+  lines : Array[DetailLine]
+}
+
+///|
+/// TUI 主状态：列表视图、左右面板滚动、编辑器状态与工作区后端。
 pub(all) struct AppState {
   /// collection 名（标题行）
   title : String
@@ -53,6 +66,18 @@ pub(all) struct AppState {
   mut single_view : SingleView
   /// P3：折叠的 JSON 节点路径
   folds : Map[String, Unit]
+  /// 响应区版本号（响应变更时递增，用于行缓存失效）
+  mut response_version : Int32
+  /// 折叠版本号（folds 变更时递增，用于行缓存失效）
+  mut folds_version : Int32
+  /// 响应体预览字节上限（默认 64KB，按 n 递增加载）
+  mut response_preview_bytes : Int32
+  /// 响应区是否开启软折行
+  mut response_wrap : Bool
+  /// 响应区水平滚动列偏移（关闭折行或超宽行时使用）
+  mut response_hscroll : Int32
+  /// 响应区行缓存
+  mut response_cache : ResponseLinesCache?
   /// 请求区光标所在行（相对内容）
   mut request_cursor : Int32
   /// 响应区光标所在行（相对内容）
@@ -127,6 +152,12 @@ pub fn AppState::new(
     request_tab: Some(RequestTab::Body),
     single_view: Tree,
     folds: {},
+    response_version: 0,
+    folds_version: 0,
+    response_preview_bytes: max_body_preview_bytes,
+    response_wrap: true,
+    response_hscroll: 0,
+    response_cache: None,
     request_cursor: 0,
     response_cursor: 0,
     detail_cursor: 0,
@@ -214,10 +245,7 @@ fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
   }
   let pane = focus_pane_id(target)
   if pane == PaneId::Response {
-    let len = response_lines_for(self.details, self.response, {
-      view: self.response_view,
-      folds: self.folds,
-    }).length()
+    let len = self.cached_response_lines().length()
     self.response_scroll.set_content(max(len - 4, 0))
   } else {
     ignore(self.pane_content_length(pane))
@@ -237,6 +265,8 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   self.response_scroll.to_top()
   self.request_cursor = 0
   self.response_cursor = 0
+  self.response_hscroll = 0
+  self.response_preview_bytes = max_body_preview_bytes
   self.detail_scroll.to_top()
   self.detail_cursor = 0
 }
@@ -254,6 +284,121 @@ pub fn AppState::sync_response(self : AppState) -> Unit {
     Some(response) => response
     None => ResponseState::Idle
   }
+  self.response_version = self.response_version + 1
+}
+
+///|
+/// 当前布局下响应区软折行的可用列宽（为选中行前缀 `"> "` 预留 2 列）。
+pub fn AppState::response_wrap_width(self : AppState) -> Int32 {
+  if !self.response_wrap {
+    return 0
+  }
+  match self.last_layout {
+    Some(layout) => {
+      let pane = if layout.single_column {
+        layout.pane(PaneId::List)
+      } else {
+        layout.pane(PaneId::Response)
+      }
+      match pane {
+        Some(pane) => max(pane.inner_width() - 2, 1)
+        None => 0
+      }
+    }
+    None => 0
+  }
+}
+
+///|
+/// 获取（并在必要时重建）缓存的响应区渲染行。
+pub fn AppState::cached_response_lines(
+  self : AppState,
+  wrap_width? : Int32,
+) -> Array[DetailLine] {
+  let effective_width = match wrap_width {
+    Some(w) => if self.response_wrap { max(w, 0) } else { 0 }
+    None => self.response_wrap_width()
+  }
+  match self.response_cache {
+    Some(cache) =>
+      if cache.response_version == self.response_version &&
+        cache.folds_version == self.folds_version &&
+        cache.view == self.response_view &&
+        cache.preview_bytes == self.response_preview_bytes &&
+        cache.wrap == self.response_wrap &&
+        cache.wrap_width == effective_width {
+        return cache.lines
+      }
+    None => ()
+  }
+  let lines = response_lines_for(
+    self.details,
+    self.response,
+    { view: self.response_view, folds: self.folds, },
+    leading_space=false,
+    preview_bytes=self.response_preview_bytes,
+    wrap_width=effective_width,
+  )
+  self.response_cache = Some({
+    response_version: self.response_version,
+    folds_version: self.folds_version,
+    view: self.response_view,
+    preview_bytes: self.response_preview_bytes,
+    wrap: self.response_wrap,
+    wrap_width: effective_width,
+    lines,
+  })
+  lines
+}
+
+///|
+/// 扩充响应体预览窗口（每次 +64KB），到达完整长度后返回 `false`。
+pub fn AppState::load_more_response_bytes(self : AppState) -> Bool {
+  match self.response {
+    Received(outcome) => {
+      if self.response_preview_bytes >= outcome.body.length() {
+        return false
+      }
+      self.response_preview_bytes = min(
+        self.response_preview_bytes + max_body_preview_bytes,
+        outcome.body.length(),
+      )
+      true
+    }
+    _ => false
+  }
+}
+
+///|
+/// 切换响应区软折行开关。
+pub fn AppState::toggle_response_wrap(self : AppState) -> Unit {
+  self.response_wrap = !self.response_wrap
+  if self.response_wrap {
+    self.response_hscroll = 0
+  }
+  self.response_cursor = 0
+  self.response_scroll.to_top()
+}
+
+///|
+/// 响应区水平滚动 `delta` 列（夹在 >= 0）。
+pub fn AppState::scroll_response_horizontal(
+  self : AppState,
+  delta : Int32,
+) -> Unit {
+  self.response_hscroll = max(self.response_hscroll + delta, 0)
+}
+
+///|
+/// 当前响应区光标所在行是否对应可折叠 JSON 节点。
+pub fn AppState::response_cursor_has_fold(self : AppState) -> Bool {
+  let lines = self.cached_response_lines()
+  let header_rows = response_header_rows(self.response, view=self.response_view)
+  let index = self.response_cursor + header_rows
+  if index < 0 || index >= lines.length() {
+    return false
+  }
+  lines[index].fold_path is Some(_)
 }
 
 ///|
@@ -284,10 +429,7 @@ pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
           }
       }
     PaneId::Response => {
-      let total = response_lines_for(self.details, self.response, {
-        view: self.response_view,
-        folds: self.folds,
-      }).length()
+      let total = self.cached_response_lines().length()
       let header_rows = response_header_rows(
         self.response,
         view=self.response_view,
@@ -387,44 +529,40 @@ pub fn AppState::ensure_detail_cursor_visible(self : AppState) -> Unit {
 ///|
 /// 全折 / 全展响应区 JSON 节点（`z` / `Z`）。
 pub fn AppState::fold_json_all(self : AppState) -> Unit {
-  guard self.details is Some(details) else { return }
-  let lines = response_lines_for(Some(details), self.response, {
-    view: self.response_view,
-    folds: self.folds,
-  })
+  let lines = self.cached_response_lines()
   for line in lines {
     match line.fold_path {
       Some(path) => self.folds.set(path, ())
       None => ()
     }
   }
+  self.folds_version = self.folds_version + 1
 }
 
 ///|
 pub fn AppState::unfold_json_all(self : AppState) -> Unit {
   self.folds.clear()
+  self.folds_version = self.folds_version + 1
 }
 
 ///|
 /// 响应区光标所在行对应的可折叠 JSON 节点 → 切折叠态。
 pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
-  guard self.details is Some(details) else { return }
-  let lines = response_lines_for(Some(details), self.response, {
-    view: self.response_view,
-    folds: self.folds,
-  })
+  let lines = self.cached_response_lines()
   let header_rows = response_header_rows(self.response, view=self.response_view)
   let index = self.response_cursor + header_rows
   if index < 0 || index >= lines.length() {
     return
   }
   match lines[index].fold_path {
-    Some(path) =>
+    Some(path) => {
       if self.folds.contains(path) {
         self.folds.remove(path)
       } else {
         self.folds.set(path, ())
       }
+      self.folds_version = self.folds_version + 1
+    }
     None => ()
   }
 }
@@ -611,6 +749,10 @@ pub fn AppState::replace_collection(
   self.responses.clear()
   self.draft = None
   self.folds.clear()
+  self.folds_version = self.folds_version + 1
+  self.response_version = self.response_version + 1
+  self.response_preview_bytes = max_body_preview_bytes
+  self.response_hscroll = 0
   self.request_cursor = 0
   self.response_cursor = 0
   self.detail_cursor = 0
@@ -880,6 +1022,9 @@ pub fn AppState::request_send(self : AppState) -> Unit {
       match details.request {
         Some(_) => {
           self.response = ResponseState::Sending
+          self.response_version = self.response_version + 1
+          self.response_preview_bytes = max_body_preview_bytes
+          self.response_hscroll = 0
           self.pending_send = true
         }
         None => ()
@@ -904,6 +1049,9 @@ pub fn AppState::on_send_done(
       }
   }
   self.response = state
+  self.response_version = self.response_version + 1
+  self.response_preview_bytes = max_body_preview_bytes
+  self.response_hscroll = 0
   // 与当前选中请求绑定缓存，切走再切回来时恢复最近一次响应
   match self.view.cursor_path_from_visible() {
     Some(path) => self.responses.set(path, state)
@@ -1148,6 +1296,29 @@ async fn draw_frame(
   }
   state.detail_scroll.window = layout.request_rows
   state.detail_scroll.clamp()
+  let resp_wrap_w = match layout.pane(PaneId::Response) {
+    Some(pane) =>
+      if state.response_wrap {
+        max(pane.inner_width() - 2, 1)
+      } else {
+        0
+      }
+    None =>
+      if layout.single_column {
+        match layout.pane(PaneId::List) {
+          Some(pane) =>
+            if state.response_wrap {
+              max(pane.inner_width() - 2, 1)
+            } else {
+              0
+            }
+          None => 0
+        }
+      } else {
+        0
+      }
+  }
+  let cached_resp_lines = state.cached_response_lines(wrap_width=resp_wrap_w)
   let screen = Screen::new(layout.cols, layout.rows)
   draw(screen, {
     layout,
@@ -1166,6 +1337,8 @@ async fn draw_frame(
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
+    response_hscroll: state.response_hscroll,
+    response_lines: Some(cached_resp_lines),
     editor: state.editor,
     filter_input: state.filter_input,
     status: state.status,

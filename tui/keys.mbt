@@ -48,6 +48,10 @@ pub(all) enum Action {
   DeleteRequest
   /// 导入文件（`o`）
   ImportFile
+  /// 切换响应区软折行（`w`）
+  ToggleWrap
+  /// 加载更多响应体字节（`m`）
+  LoadMoreResponse
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
   /// 切换响应视图 body / headers / raw（`r`）
@@ -113,6 +117,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('2') => Action::FocusDetail
     @input.KeyCode::Char('3') => Action::FocusResponse
     @input.KeyCode::Char('r') => Action::SwitchView
+    @input.KeyCode::Char('w') => Action::ToggleWrap
+    @input.KeyCode::Char('m') => Action::LoadMoreResponse
     @input.KeyCode::Char('b') => Action::RequestTabBody
     @input.KeyCode::Char('H') => Action::RequestTabHeaders
     @input.KeyCode::Char('z') => Action::FoldAll
@@ -178,7 +184,9 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         None => Some(ResponseView::Body)
       }
       state.folds.clear()
+      state.folds_version = state.folds_version + 1
       state.response_cursor = 0
+      state.response_hscroll = 0
       state.response_scroll.to_top()
       return false
     }
@@ -258,8 +266,33 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       Action::Home => state.set_pane_cursor(pane, 0)
       Action::End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
-      Action::Collapse | Action::Expand | Action::Toggle =>
-        state.toggle_fold_at_cursor()
+      Action::Collapse =>
+        if state.response_cursor_has_fold() {
+          state.toggle_fold_at_cursor()
+        } else {
+          state.scroll_response_horizontal(-8)
+        }
+      Action::Expand =>
+        if state.response_cursor_has_fold() {
+          state.toggle_fold_at_cursor()
+        } else {
+          state.scroll_response_horizontal(8)
+        }
+      Action::Toggle => state.toggle_fold_at_cursor()
+      Action::ToggleWrap => {
+        state.toggle_response_wrap()
+        state.set_status(
+          if state.response_wrap {
+            "response wrap: on"
+          } else {
+            "response wrap: off (use ←/→ to scroll)"
+          },
+        )
+      }
+      Action::LoadMoreResponse =>
+        if !state.load_more_response_bytes() {
+          state.set_status("already showing full response")
+        }
       Action::FoldAll => state.fold_json_all()
       Action::UnfoldAll => state.unfold_json_all()
       _ => ()

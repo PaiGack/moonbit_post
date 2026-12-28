@@ -71,8 +71,22 @@ pub fn write_spans(
   max_width : Int32,
   spans : Array[Span],
 ) -> Unit {
+  write_spans_offset(screen, col, row, max_width, 0, spans)
+}
+
+///|
+/// 把一行的片段按水平偏移 `hscroll` 写进画布；跳过前 `hscroll` 列后超出 `max_width` 就停。
+pub fn write_spans_offset(
+  screen : Screen,
+  col : Int32,
+  row : Int32,
+  max_width : Int32,
+  hscroll : Int32,
+  spans : Array[Span],
+) -> Unit {
   let limit = col + max_width
   let mut x = col
+  let mut skip = max(hscroll, 0)
   for span in spans {
     if x >= limit {
       break
@@ -84,6 +98,21 @@ pub fn write_spans(
       let safe = sanitize_span_cluster(cluster)
       let width = display_width(safe[:])
       if width == 0 {
+        continue
+      }
+      if skip > 0 {
+        if width <= skip {
+          skip = skip - width
+          continue
+        }
+        // 宽字符被水平滚动劈半时，补 1 个空格占位
+        let rem = width - skip
+        skip = 0
+        if x + rem > limit {
+          break
+        }
+        screen.set_styled(x, row, " ", span.style)
+        x += rem
         continue
       }
       if x + width > limit {
