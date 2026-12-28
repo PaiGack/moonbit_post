@@ -21,9 +21,12 @@ async test "i opens the editor with the raw request filled in" {
   assert_eq(editor.verb, "POST")
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.url_text(), "{{baseUrl}}/auth/login")
-  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.headers.length(), 2)
   assert_eq(editor.headers[0].key.text(), "Content-Type")
   assert_eq(editor.headers[0].value.text(), "application/json")
+  assert_true(editor.headers[0].enabled)
+  assert_eq(editor.headers[1].key.text(), "X-Legacy")
+  assert_false(editor.headers[1].enabled)
   assert_eq(editor.body.text(), "{ \"user\": \"a\" }")
   assert_eq(editor.tab, Some(RequestTab::Body))
 }
@@ -237,6 +240,9 @@ async test "structured header key value editing" {
   assert_eq(editor.active, EditField::Url)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_eq(editor.active, EditField::Tab)
+  // 内置头在最前面：Tab ↓ 先到 BuiltinHeaders，再 ↓ 到第 1 条自定义 header
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::BuiltinHeaders)
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::HeaderKey)
   ignore(handle_text_mode(key(@input.KeyCode::Char('X')), state))
@@ -247,9 +253,11 @@ async test "structured header key value editing" {
   assert_eq(editor.headers[0].value.text(), "application/json!")
   // `d` 是普通字符，不删行
   ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
-  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.headers.length(), 2)
   assert_eq(editor.headers[0].value.text(), "application/json!d")
-  // `Ctrl+D` 才删整行
+  // `Ctrl+D` 才删整行（删掉第 1 行后剩 X-Legacy）
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  assert_eq(editor.headers.length(), 1)
   ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
   assert_eq(editor.headers.length(), 0)
   assert_eq(editor.active, EditField::Tab)
@@ -295,6 +303,7 @@ async test "editor is painted in place in the right pane" {
     help_visible: false,
     response_view: state.response_view,
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -323,7 +332,7 @@ async test "editor is painted in place in the right pane" {
   assert_true(screen.row_string(2).contains("{{baseUrl}}/auth/login"))
   // 标签行
   assert_true(screen.row_string(3).contains("[- body]"))
-  assert_true(screen.row_string(3).contains("[+ headers (1)]"))
+  assert_true(screen.row_string(3).contains("[+ headers (1+5)]"))
   assert_true(text.contains("esc save"))
 }
 
@@ -337,17 +346,20 @@ async test "in-place editor lays out the request row and kv table" {
   assert_true(lines[1].text().contains("[POST]"))
   assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
   assert_true(lines[2].text().contains("[- body]"))
-  assert_true(lines[2].text().contains("[+ headers (1)]"))
+  assert_true(lines[2].text().contains("[+ headers (1+5)]"))
   assert_true(lines[4].text().contains("[raw]"))
   assert_eq(lines[5].text(), "{ \"user\": \"a\" }")
   editor.set_tab(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let kv = editor_lines(editor)
   assert_true(kv[2].text().contains("[+ body]"))
-  assert_true(kv[2].text().contains("[- headers (1)]"))
-  assert_true(kv[4].text().contains("Content-Type"))
-  assert_true(kv[4].text().contains("application/json"))
-  assert_eq(editor_caret_line(editor), 4)
+  assert_true(kv[2].text().contains("[- headers (1+5)]"))
+  // 内置在最前面（第 4 行），自定义在后面（第 5 行起）
+  assert_true(kv[4].text().contains("[+ builtin (6)]"))
+  assert_true(kv[5].text().contains("[x] Content-Type"))
+  assert_true(kv[5].text().contains("application/json"))
+  assert_true(kv[6].text().contains("[ ] X-Legacy"))
+  assert_eq(editor_caret_line(editor), 5)
 }
 
 ///|
@@ -401,6 +413,7 @@ async test "method dropdown renders and handles mouse click selection" {
     help_visible: false,
     response_view: state.response_view,
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -463,6 +476,8 @@ async test "long url shows overflow indicators and maps click col to caret" {
     url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
     query_params: [],
     headers: [],
+    header_items: [],
+    disabled_builtins: [],
     body: None,
     body_config: BodyConfig::none(),
     auth: AuthConfig::none(),
@@ -506,6 +521,7 @@ async test "in-place editor keeps the fixed response divider" {
     help_visible: false,
     response_view: state.response_view,
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -587,7 +603,7 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
   let collapsed = editor_lines(editor, max_width=40)
   assert_eq(collapsed.length(), 3)
   assert_true(collapsed[2].text().contains("[+ body (none)]"))
-  assert_true(collapsed[2].text().contains("[+ headers]"))
+  assert_true(collapsed[2].text().contains("[+ headers (0+5)]"))
   assert_true(collapsed[2].text().contains("[+ auth]"))
   assert_true(collapsed[2].text().contains("[+ params]"))
 }
@@ -780,4 +796,69 @@ async test "editor supports switching all body modes and editing file/formdata/u
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.body_mode, BodyMode::None)
   assert_true(editor.to_send_request().body is None)
+}
+
+///|
+/// 编辑态 headers 支持查看/隐藏内置请求头（mpost / auth / body 类型设置），不触发脏标记，并同步回浏览态。
+async test "editor toggles builtin headers without marking dirty and reflects auth/body changes" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  assert_false(editor.show_builtin_headers)
+  // 切到 headers 标签，内置头切换行在最前面（第 4 行），按 Space 展开
+  ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
+  editor.active = EditField::BuiltinHeaders
+  assert_eq(editor_caret_line(editor), 4)
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_true(editor.show_builtin_headers)
+  assert_false(editor.is_dirty())
+  let shown_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(shown_text.contains("[- headers (1+5)]"))
+  assert_true(shown_text.contains("[- builtin (6)]"))
+  assert_true(shown_text.contains("  [body content-type]"))
+  assert_true(shown_text.contains("(overridden)"))
+  assert_true(shown_text.contains("  [mpost default]"))
+  assert_true(shown_text.contains("User-Agent"))
+  assert_false(shown_text.contains("[mpost]"))
+  // 禁用自定义 Content-Type 后，内置 body Content-Type 自动恢复生效（不再显示 overridden）
+  editor.active = EditField::HeaderCheck
+  editor.header_index = 0
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_false(editor.headers[0].enabled)
+  assert_true(editor.is_dirty())
+  let after_uncheck = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(after_uncheck.contains("[- headers (0+6)]"))
+  assert_false(after_uncheck.contains("(overridden)"))
+  // 勾选禁用 BuiltinItem（如 User-Agent）：不可输入编辑文本，只可切换勾选，且反映在 SendRequest.disabled_builtins 中
+  editor.active = EditField::BuiltinItem
+  editor.builtin_index = 4
+  let before_ua = editor.builtin_headers()[4].key
+  assert_eq(before_ua, "User-Agent")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('x')), state))
+  assert_eq(editor.builtin_headers()[4].key, "User-Agent")
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_false(editor.builtin_headers()[4].enabled)
+  assert_true(editor.to_send_request().disabled_builtins.contains("user-agent"))
+  // 再开启 Bearer auth 提供 Authorization
+  editor.auth_type = AuthType::Bearer
+  editor.auth_token.insert_text("tok-edit")
+  let live_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(live_text.contains("[- headers (0+6)]"))
+  assert_true(live_text.contains("  [auth]"))
+  assert_true(live_text.contains("Bearer tok-edit"))
+  // Esc 保存退出后，浏览态保留内置请求头展开状态与禁用内置头状态
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  assert_true(state.show_builtin_headers)
+  let send_after = state.details.unwrap().request.unwrap().to_send_request()
+  assert_true(send_after.disabled_builtins.contains("user-agent"))
+  assert_true(send_after.headers.contains(("Authorization", "Bearer tok-edit")))
+  // 自定义 Content-Type 被禁用后，内置 body Content-Type 恢复生效
+  assert_true(send_after.headers.contains(("Content-Type", "application/json")))
+  // 若再将内置 Content-Type 也取消勾选，则不再发送 Content-Type 且列入 disabled_builtins
+  state.toggle_builtin_header_by_name("Content-Type")
+  let send_no_ct = state.details.unwrap().request.unwrap().to_send_request()
+  assert_false(
+    send_no_ct.headers.contains(("Content-Type", "application/json")),
+  )
+  assert_true(send_no_ct.disabled_builtins.contains("content-type"))
 }

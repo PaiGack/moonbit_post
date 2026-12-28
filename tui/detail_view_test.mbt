@@ -296,32 +296,61 @@ async test "request pane renders banner, single-select tabs and active content" 
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_true(body_texts[0].contains("── request"))
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
-  assert_eq(body_texts[2], "[+ params]  [- body]  [+ auth]  [+ headers (7)]")
+  assert_eq(body_texts[2], "[+ params]  [- body]  [+ auth]  [+ headers (1+6)]")
   assert_true(body_texts[3].contains("─"))
   assert_eq(body_texts[4], "- {")
   assert_eq(body_texts[5], "    \"user\": \"a\"")
   assert_eq(body_texts[6], "  }")
+  // 默认隐藏内置请求头：内置切换行在最前面，下方显示自定义请求头（含禁用项）
   let headers_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
   let headers_texts = headers_lines.map(fn(line) { line.text() })
   assert_eq(headers_texts[0], body_texts[0])
   assert_eq(headers_texts[1], body_texts[1])
-  assert_eq(headers_texts[2], "[+ params]  [+ body]  [+ auth]  [- headers (7)]")
+  assert_eq(
+    headers_texts[2],
+    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]",
+  )
   assert_eq(headers_texts[3], body_texts[3])
-  assert_true(headers_texts[4].contains("Content-Type"))
-  assert_eq(headers_texts.length(), 11)
-  let header_row = headers_lines[4]
-  assert_eq(header_row.spans[0].style, style_key)
-  assert_eq(header_row.spans[0].text, "Content-Type     ")
-  assert_eq(header_row.spans[1].text, "application/json")
-  let joined_headers = headers_texts.join("\n")
+  assert_eq(headers_texts[4], "[+ builtin (7)]")
+  assert_true(headers_texts[5].contains("[x] Content-Type"))
+  assert_true(headers_texts[6].contains("[ ] X-Legacy"))
+  assert_eq(headers_texts.length(), 7)
+  let header_row = headers_lines[5]
+  assert_eq(header_row.spans[0].text, "[x] ")
+  assert_eq(header_row.spans[1].style, style_key)
+  assert_eq(header_row.spans[1].text, "Content-Type  ")
+  assert_eq(header_row.spans[2].text, "application/json")
+  let disabled_row = headers_lines[6]
+  assert_eq(disabled_row.spans[0].text, "[ ] ")
+  assert_eq(disabled_row.spans[1].style, style_dim)
+  let hidden_joined = headers_texts.join("\n")
+  assert_false(hidden_joined.contains("User-Agent"))
+  // 展开内置请求头后：内置头在最前面按来源分组展示，被自定义覆盖的 body Content-Type 显示为阴影 `(overridden)`
+  let shown_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Headers),
+    show_builtin=true,
+  )
+  let shown_texts = shown_lines.map(fn(line) { line.text() })
+  assert_eq(shown_texts[2], "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]")
+  assert_eq(shown_texts[4], "[- builtin (7)]")
+  assert_eq(shown_texts[5], "  [body content-type]")
+  assert_true(shown_texts[6].contains("Content-Type"))
+  assert_true(shown_texts[6].contains("(overridden)"))
+  assert_eq(shown_lines[6].spans[0].style, style_dim)
+  assert_eq(shown_lines[6].spans[1].style, style_dim)
+  assert_eq(shown_texts[7], "  [mpost default]")
+  assert_true(shown_texts.contains("[custom]"))
+  let joined_headers = shown_texts.join("\n")
   assert_true(joined_headers.contains("User-Agent"))
   assert_true(joined_headers.contains("mpost"))
+  assert_false(joined_headers.contains("mpost  [mpost]"))
   let collapsed_lines = request_lines_for(details, tab=None)
   let collapsed_texts = collapsed_lines.map(fn(line) { line.text() })
   assert_eq(collapsed_texts.length(), 3)
   assert_eq(
     collapsed_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [+ headers (7)]",
+    "[+ params]  [+ body]  [+ auth]  [+ headers (1+6)]",
   )
 }
 
@@ -364,7 +393,10 @@ async test "empty headers and body collapse to placeholders" {
   })
   assert_true(texts[0].contains("── request"))
   assert_eq(texts[1], "[GET] https://example.com/bare")
-  assert_eq(texts[2], "[+ params]  [- body (none)]  [+ auth]  [+ headers (5)]")
+  assert_eq(
+    texts[2],
+    "[+ params]  [- body (none)]  [+ auth]  [+ headers (0+5)]",
+  )
   assert_eq(texts[4], "- body (none)")
 }
 
@@ -384,12 +416,26 @@ async test "auth config generates request header and displays in headers and aut
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let header_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let hidden_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let hidden_text = hidden_lines.map(fn(l) { l.text() }).join("\n")
+  assert_true(hidden_text.contains("[- headers (0+6)]"))
+  assert_true(hidden_text.contains("[+ builtin (6)]"))
+  assert_false(hidden_text.contains("Authorization"))
+  let header_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Headers),
+    show_builtin=true,
+  )
   let header_text = header_lines.map(fn(l) { l.text() }).join("\n")
+  assert_true(header_text.contains("[- headers (0+6)]"))
+  assert_true(header_text.contains("[- builtin (6)]"))
+  assert_true(header_text.contains("  [auth]"))
   assert_true(header_text.contains("Authorization"))
   assert_true(header_text.contains("Bearer sec-123"))
+  assert_true(header_text.contains("  [mpost default]"))
   assert_true(header_text.contains("User-Agent"))
   assert_true(header_text.contains("mpost"))
+  assert_false(header_text.contains("mpost  [mpost]"))
   let auth_lines = request_lines_for(details, tab=Some(RequestTab::Auth))
   let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(auth_text.contains("[+ body (none)]"))
@@ -469,4 +515,97 @@ async test "request pane renders params tab and non-raw body modes" {
   assert_true(params_text.contains("[- params (2)]"))
   assert_true(params_text.contains("bucket"))
   assert_true(params_text.contains("{{tag}}"))
+}
+
+///|
+/// 内置请求头包含 auth / body 类型 / mpost 三类来源，默认隐藏，展开后带来源标注且不重复显式头。
+async test "builtin headers include auth, body content-type, and mpost defaults" {
+  let req = @collection.Request::new(
+      "POST",
+      @collection.Url::make("https://api.example.com/submit"),
+    )
+    .with_headers([@collection.Header::make("X-Custom", "v1")])
+    .with_auth(@collection.Auth::make("bearer", Map([("token", "tok-1")])))
+    .with_body(
+      @collection.Body::make("urlencoded", urlencoded=[
+        @collection.Param::make("a", "1"),
+      ]),
+    )
+  let collection = @collection.Collection::new(
+    "builtin-demo",
+    [@collection.Item::new("submit", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  let entries = details.request.unwrap().effective_header_entries()
+  let (explicit, builtin) = split_header_entries(entries)
+  assert_eq(explicit, [
+    {
+      key: "X-Custom",
+      value: "v1",
+      source: HeaderSource::Explicit,
+      enabled: true,
+      overridden: false,
+    },
+  ])
+  // auth(Authorization) + body(Content-Type) + mpost(Host, Connection, Accept, Accept-Encoding, User-Agent, Content-Length) = 8
+  assert_eq(builtin.length(), 8)
+  assert_true(
+    builtin.contains({
+      key: "Authorization",
+      value: "Bearer tok-1",
+      source: HeaderSource::Auth,
+      enabled: true,
+      overridden: false,
+    }),
+  )
+  assert_true(
+    builtin.contains({
+      key: "Content-Type",
+      value: "application/x-www-form-urlencoded",
+      source: HeaderSource::Body,
+      enabled: true,
+      overridden: false,
+    }),
+  )
+  assert_true(
+    builtin.contains({
+      key: "User-Agent",
+      value: "mpost",
+      source: HeaderSource::Mpost,
+      enabled: true,
+      overridden: false,
+    }),
+  )
+  // 默认隐藏：顶部显示 1+8，正文只有 X-Custom 和 `[+ builtin (8)]`
+  let hidden = request_lines_for(details, tab=Some(RequestTab::Headers))
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(hidden.contains("[- headers (1+8)]"))
+  assert_true(hidden.contains("X-Custom"))
+  assert_true(hidden.contains("[+ builtin (8)]"))
+  assert_false(hidden.contains("Authorization"))
+  assert_false(hidden.contains("application/x-www-form-urlencoded"))
+  assert_false(hidden.contains("User-Agent"))
+  // 展开后顶部仍显示 1+8，按分组展示三类内置头，且行尾不带后缀
+  let shown = request_lines_for(
+      details,
+      tab=Some(RequestTab::Headers),
+      show_builtin=true,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(shown.contains("[- headers (1+8)]"))
+  assert_true(shown.contains("[- builtin (8)]"))
+  assert_true(shown.contains("  [auth]"))
+  assert_true(shown.contains("Bearer tok-1"))
+  assert_true(shown.contains("  [body content-type]"))
+  assert_true(shown.contains("application/x-www-form-urlencoded"))
+  assert_true(shown.contains("  [mpost default]"))
+  assert_true(shown.contains("User-Agent"))
+  assert_false(shown.contains("[body]"))
+  assert_false(shown.contains("[mpost]"))
 }

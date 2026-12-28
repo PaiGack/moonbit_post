@@ -22,8 +22,11 @@ pub(all) enum EditField {
   Method
   Url
   Tab
+  HeaderCheck
   HeaderKey
   HeaderValue
+  BuiltinHeaders
+  BuiltinItem
   ParamKey
   ParamValue
   BodyMode
@@ -48,7 +51,14 @@ pub fn edit_field_order() -> Array[EditField] {
 /// 这个字段是不是下拉/切换选择（不是文本输入）。
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
-    Method | AuthType | AuthIn | BodyMode | FormKind => true
+    Method
+    | AuthType
+    | AuthIn
+    | BodyMode
+    | FormKind
+    | BuiltinHeaders
+    | BuiltinItem
+    | HeaderCheck => true
     Tab
     | Url
     | HeaderKey
@@ -70,8 +80,11 @@ pub fn EditField::label(self : EditField) -> String {
     Method => "method"
     Url => "url"
     Tab => "tab"
+    HeaderCheck => "header_enabled"
     HeaderKey => "key"
     HeaderValue => "value"
+    BuiltinHeaders => "builtin_headers"
+    BuiltinItem => "builtin_item"
     ParamKey => "param_key"
     ParamValue => "param_value"
     BodyMode => "body_mode"
@@ -290,16 +303,26 @@ pub fn TextBuffer::delete_word_backward(self : TextBuffer) -> Unit {
 pub(all) struct HeaderRow {
   key : TextBuffer
   value : TextBuffer
+  mut enabled : Bool
 }
 
 ///|
-pub fn HeaderRow::from_pair(key : String, value : String) -> HeaderRow {
-  { key: TextBuffer::from_string(key), value: TextBuffer::from_string(value), }
+pub fn HeaderRow::from_pair(
+  key : String,
+  value : String,
+  enabled~ : Bool = true,
+) -> HeaderRow {
+  {
+    key: TextBuffer::from_string(key),
+    value: TextBuffer::from_string(value),
+    enabled,
+  }
 }
 
 ///|
 pub fn HeaderRow::snapshot(self : HeaderRow) -> String {
-  "\{self.key.text()}\t\{self.value.text()}"
+  let flag = if self.enabled { "1" } else { "0" }
+  "\{flag}\t\{self.key.text()}\t\{self.value.text()}"
 }
 
 ///|
@@ -351,6 +374,12 @@ pub(all) struct EditorState {
   headers : Array[HeaderRow]
   /// 当前选中的 header 行下标
   mut header_index : Int32
+  /// 是否展开显示内置请求头（默认隐藏）
+  mut show_builtin_headers : Bool
+  /// 当前选中的内置请求头行下标
+  mut builtin_index : Int32
+  /// 被禁用的内置请求头名称（小写）
+  disabled_builtins : Array[String]
   /// 结构化 query 参数表（与 `url` 的 `?k=v` 双向同步）
   params : Array[HeaderRow]
   /// 当前选中的 param 行下标
@@ -405,9 +434,12 @@ pub fn EditorState::from_prepared(
   initial_tab~ : RequestTab? = None,
 ) -> EditorState {
   let headers : Array[HeaderRow] = []
-  for (key, value) in request.headers {
-    headers.push(HeaderRow::from_pair(key, value))
+  for item in request.custom_header_items() {
+    headers.push(
+      HeaderRow::from_pair(item.key, item.value, enabled=item.enabled),
+    )
   }
+  let disabled_builtins = request.disabled_builtins.map(fn(s) { s.to_lower() })
   let raw_params = if request.query_params.is_empty() {
     parse_url_query_pairs(request.url)
   } else {
@@ -467,6 +499,9 @@ pub fn EditorState::from_prepared(
     tab,
     headers,
     header_index: 0,
+    show_builtin_headers: false,
+    builtin_index: 0,
+    disabled_builtins,
     params,
     param_index: 0,
     body_mode: body_cfg.mode,
@@ -509,6 +544,9 @@ pub fn EditorState::blank() -> EditorState {
     tab: Some(RequestTab::Body),
     headers: [],
     header_index: 0,
+    show_builtin_headers: false,
+    builtin_index: 0,
+    disabled_builtins: [],
     params: [],
     param_index: 0,
     body_mode: BodyMode::None,
@@ -632,12 +670,77 @@ pub fn EditorState::select_value(
         "text"
       }
     }
+    BuiltinHeaders => if self.show_builtin_headers { "shown" } else { "hidden" }
+    BuiltinItem => {
+      let builtin = self.builtin_headers()
+      if self.builtin_index >= 0 && self.builtin_index < builtin.length() {
+        if builtin[self.builtin_index].enabled {
+          "enabled"
+        } else {
+          "disabled"
+        }
+      } else {
+        ""
+      }
+    }
+    HeaderCheck =>
+      if self.header_index >= 0 && self.header_index < self.headers.length() {
+        if self.headers[self.header_index].enabled {
+          "enabled"
+        } else {
+          "disabled"
+        }
+      } else {
+        ""
+      }
     _ => ""
   }
 }
 
 ///|
-/// 下一个候选（`→` / `Space`）：只对下拉字段有意义。
+/// 切换当前选中的内置请求头启用/禁用状态。
+pub fn EditorState::toggle_current_builtin(self : EditorState) -> Unit {
+  let builtin = self.builtin_headers()
+  if self.builtin_index < 0 || self.builtin_index >= builtin.length() {
+    return
+  }
+  self.toggle_builtin_by_name(builtin[self.builtin_index].key)
+}
+
+///|
+/// 按名称切换内置请求头启用/禁用状态（大小写不敏感）。
+pub fn EditorState::toggle_builtin_by_name(
+  self : EditorState,
+  name : String,
+) -> Unit {
+  let lower = name.trim().to_lower().to_owned()
+  if lower == "" {
+    return
+  }
+  let mut found : Int32 = -1
+  for i, item in self.disabled_builtins {
+    if item == lower {
+      found = i
+      break
+    }
+  }
+  if found >= 0 {
+    ignore(self.disabled_builtins.remove(found))
+  } else {
+    self.disabled_builtins.push(lower)
+  }
+}
+
+///|
+/// 切换当前选中的自定义请求头启用/禁用状态。
+pub fn EditorState::toggle_current_header_enabled(self : EditorState) -> Unit {
+  if self.header_index >= 0 && self.header_index < self.headers.length() {
+    self.headers[self.header_index].enabled = !self.headers[self.header_index].enabled
+  }
+}
+
+///|
+/// 下一个候选（`→` / `Space`）：只对下拉/切换字段有意义。
 pub fn EditorState::cycle_next(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, 1)
@@ -656,12 +759,15 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
         self.form_index < self.formdata.length() {
         self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
       }
+    BuiltinHeaders => self.show_builtin_headers = !self.show_builtin_headers
+    BuiltinItem => self.toggle_current_builtin()
+    HeaderCheck => self.toggle_current_header_enabled()
     _ => ()
   }
 }
 
 ///|
-/// 上一个候选（`←`）：只对下拉字段有意义。
+/// 上一个候选（`←`）：只对下拉/切换字段有意义。
 pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
   match self.active {
     Method => self.verb = cycle_option(http_method_options(), self.verb, -1)
@@ -680,6 +786,9 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
         self.form_index < self.formdata.length() {
         self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
       }
+    BuiltinHeaders => self.show_builtin_headers = !self.show_builtin_headers
+    BuiltinItem => self.toggle_current_builtin()
+    HeaderCheck => self.toggle_current_header_enabled()
     _ => ()
   }
 }
@@ -879,8 +988,15 @@ pub fn EditorState::active_form_rows(self : EditorState) -> Array[FormRow] {
 /// 取某个文本字段的缓冲。下拉字段与标签行没有文本缓冲，给一个空缓冲兜底。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Method | Tab | AuthType | AuthIn | BodyMode | FormKind =>
-      TextBuffer::from_string("")
+    Method
+    | Tab
+    | AuthType
+    | AuthIn
+    | BodyMode
+    | FormKind
+    | BuiltinHeaders
+    | BuiltinItem
+    | HeaderCheck => TextBuffer::from_string("")
     Url => self.url
     HeaderKey =>
       if self.header_index >= 0 && self.header_index < self.headers.length() {
@@ -1120,7 +1236,9 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
     Url =>
       match self.tab {
         Some(RequestTab::Headers) =>
-          if self.headers.is_empty() {
+          if self.builtin_header_count() > 0 {
+            self.active = EditField::BuiltinHeaders
+          } else if self.headers.is_empty() {
             self.add_header()
           } else {
             self.active = EditField::HeaderKey
@@ -1135,7 +1253,26 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         Some(RequestTab::Auth) => self.active = EditField::AuthType
         None => self.active = EditField::Tab
       }
+    HeaderCheck => self.active = EditField::HeaderKey
     HeaderKey => self.active = EditField::HeaderValue
+    HeaderValue => self.active = EditField::Tab
+    BuiltinHeaders => {
+      let builtin = self.builtin_headers()
+      if self.show_builtin_headers && !builtin.is_empty() {
+        self.builtin_index = clamp(self.builtin_index, 0, builtin.length() - 1)
+        self.active = EditField::BuiltinItem
+      } else if self.headers.is_empty() {
+        self.active = EditField::Tab
+      } else {
+        self.active = EditField::HeaderKey
+      }
+    }
+    BuiltinItem =>
+      if self.headers.is_empty() {
+        self.active = EditField::Tab
+      } else {
+        self.active = EditField::HeaderKey
+      }
     ParamKey => self.active = EditField::ParamValue
     BodyMode =>
       match self.body_mode {
@@ -1176,7 +1313,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         ApiKey => self.active = EditField::AuthIn
         NoAuth | Bearer | Basic => self.active = EditField::Tab
       }
-    AuthIn | HeaderValue | ParamValue | Body | BodyFile | FormValue =>
+    AuthIn | ParamValue | Body | BodyFile | FormValue =>
       self.active = EditField::Tab
   }
 }
@@ -1200,10 +1337,15 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
               }
           }
         Some(RequestTab::Headers) =>
-          if self.headers.is_empty() {
-            self.active = EditField::Url
-          } else {
+          if !self.headers.is_empty() {
             self.active = EditField::HeaderValue
+          } else if self.show_builtin_headers && self.builtin_header_count() > 0 {
+            self.builtin_index = max(self.builtin_header_count() - 1, 0)
+            self.active = EditField::BuiltinItem
+          } else if self.builtin_header_count() > 0 {
+            self.active = EditField::BuiltinHeaders
+          } else {
+            self.active = EditField::Url
           }
         Some(RequestTab::Params) =>
           if self.params.is_empty() {
@@ -1232,8 +1374,19 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
       } else {
         self.active = EditField::FormKey
       }
-    HeaderKey => self.active = EditField::Url
+    HeaderCheck =>
+      if self.show_builtin_headers && self.builtin_header_count() > 0 {
+        self.builtin_index = max(self.builtin_header_count() - 1, 0)
+        self.active = EditField::BuiltinItem
+      } else if self.builtin_header_count() > 0 {
+        self.active = EditField::BuiltinHeaders
+      } else {
+        self.active = EditField::Url
+      }
+    HeaderKey => self.active = EditField::HeaderCheck
     HeaderValue => self.active = EditField::HeaderKey
+    BuiltinHeaders => self.active = EditField::Url
+    BuiltinItem => self.active = EditField::BuiltinHeaders
     ParamKey => self.active = EditField::Url
     ParamValue => self.active = EditField::ParamKey
     AuthType => self.active = EditField::Url
@@ -1244,9 +1397,36 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
 }
 
 ///|
-/// 结构化 header 表 → 键值对数组（空 key 或空行不落盘）。
+/// 结构化 header 表 → 启用的键值对数组（空 key 或禁用行不发送）。
 pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] {
-  kv_pairs_of(self.headers, trim_value=true)
+  let out : Array[(String, String)] = []
+  for row in self.headers {
+    if !row.enabled {
+      continue
+    }
+    let key = row.key.text().trim().to_owned()
+    if key != "" {
+      out.push((key, row.value.text().trim().to_owned()))
+    }
+  }
+  out
+}
+
+///|
+/// 结构化 header 表 → 完整自定义条目列表（保留启用/禁用状态用于持久化与展示）。
+pub fn EditorState::header_items(self : EditorState) -> Array[HeaderItem] {
+  let out : Array[HeaderItem] = []
+  for row in self.headers {
+    let key = row.key.text().trim().to_owned()
+    if key != "" {
+      out.push({
+        key,
+        value: row.value.text().trim().to_owned(),
+        enabled: row.enabled,
+      })
+    }
+  }
+  out
 }
 
 ///|
@@ -1276,40 +1456,69 @@ fn kv_pairs_of(
 }
 
 ///|
+/// 编辑器当前生效的完整请求头（含来源、启用状态与覆盖标记）。
+pub fn EditorState::effective_header_entries(
+  self : EditorState,
+) -> Array[HeaderEntry] {
+  let body_cfg = self.body_config()
+  resolve_effective_headers(
+    self.header_items(),
+    self.auth_config(),
+    body_cfg,
+    body_cfg.summary_text(),
+    self.url_text(),
+    self.verb,
+    disabled_builtins=self.disabled_builtins,
+  )
+}
+
+///|
+/// 编辑器当前的内置请求头列表（auth / body / mpost）。
+pub fn EditorState::builtin_headers(self : EditorState) -> Array[HeaderEntry] {
+  let (_, builtin) = split_header_entries(self.effective_header_entries())
+  builtin
+}
+
+///|
+/// 编辑器当前的内置请求头数量。
+pub fn EditorState::builtin_header_count(self : EditorState) -> Int32 {
+  self.builtin_headers().length()
+}
+
+///|
+/// 编辑器顶部 headers 标签文本（与鼠标点击列宽共用）。
+pub fn EditorState::headers_tab_label(
+  self : EditorState,
+  shown : Bool,
+) -> String {
+  let (active_custom, active_builtin, builtin_total) = header_counts(
+    self.effective_header_entries(),
+  )
+  headers_tab_label(
+    shown,
+    active_custom,
+    builtin_count=active_builtin,
+    has_builtin=builtin_total > 0,
+  )
+}
+
+///|
 /// 编辑器内容 → 待发请求。
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_cfg = self.body_config()
-  let headers = self.header_pairs()
-  let auth = self.auth_config()
-  match auth.header() {
-    Some((key, value)) =>
-      if !has_header_ci(headers, key) {
-        headers.push((key, value))
-      }
-    None => ()
-  }
-  match body_cfg.content_type() {
-    Some(ct) =>
-      if !has_header_ci(headers, "Content-Type") {
-        headers.push(("Content-Type", ct))
-      }
-    None => ()
-  }
-  let base_url = self.url_text()
-  let url = match auth.query_param() {
-    Some((key, value)) => {
-      let sep = if base_url.contains("?") { "&" } else { "?" }
-      "\{base_url}\{sep}\{key}=\{value}"
-    }
-    None => base_url
-  }
-  {
+  let prepared : PreparedRequest = {
     http_method: self.verb,
-    url,
-    headers,
+    url: self.url_text(),
+    query_params: self.param_pairs(),
+    headers: self.header_pairs(),
+    header_items: self.header_items(),
+    disabled_builtins: self.disabled_builtins.copy(),
     body: body_cfg.summary_text(),
     body_config: body_cfg,
+    auth: self.auth_config(),
+    description: None,
   }
+  prepared.to_send_request()
 }
 
 ///|
@@ -1335,6 +1544,7 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
+    header_items: self.header_items(),
     body: body_cfg.summary_text(),
     body_config: body_cfg,
     auth: self.auth_config(),
@@ -1351,6 +1561,8 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
+    header_items: self.header_items(),
+    disabled_builtins: self.disabled_builtins.copy(),
     body: body_cfg.summary_text(),
     body_config: body_cfg,
     auth: self.auth_config(),
@@ -1366,6 +1578,8 @@ pub(all) struct Draft {
   url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
+  header_items : Array[HeaderItem]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
@@ -1397,9 +1611,24 @@ pub fn apply_draft(
             ),
           )
         }
+        let items = if !draft.header_items.is_empty() {
+          draft.header_items
+        } else {
+          draft.headers.map(fn(kv) {
+            { key: kv.0, value: kv.1, enabled: true, }
+          })
+        }
         let headers : Array[(String, String)] = []
-        for (key, value) in draft.headers {
-          headers.push((key, interpolate_into(value, vars, undefined)))
+        let header_items : Array[HeaderItem] = []
+        for item in items {
+          if item.enabled {
+            let val = interpolate_into(item.value, vars, undefined)
+            headers.push((item.key, val))
+            header_items.push({ key: item.key, value: val, enabled: true, })
+          } else {
+            let val = interpolate_into(item.value, vars, [])
+            header_items.push({ key: item.key, value: val, enabled: false, })
+          }
         }
         let body_config = draft.body_config.interpolate(vars, undefined)
         let auth = draft.auth.interpolate(vars, undefined)
@@ -1410,6 +1639,8 @@ pub fn apply_draft(
             url,
             query_params,
             headers,
+            header_items,
+            disabled_builtins: draft.disabled_builtins.copy(),
             body: body_config.summary_text(),
             body_config,
             auth,

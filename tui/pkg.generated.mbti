@@ -34,6 +34,8 @@ pub fn body_mode_options() -> Array[String]
 
 pub fn body_tab_label(Bool, BodyConfig) -> String
 
+pub fn builtin_headers_toggle_label(Bool, Int32) -> String
+
 pub fn char_width(Char) -> Int32
 
 pub fn clamp(Int32, Int32, Int32) -> Int32
@@ -55,6 +57,8 @@ pub fn draw_header(Screen, Layout, Frame) -> Unit
 pub fn edit_field_order() -> Array[EditField]
 
 pub fn editor_caret_line(EditorState) -> Int32
+
+pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, Int32)
 
 pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String) -> Array[DetailLine]
 
@@ -78,15 +82,19 @@ pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
 
 pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
 
+pub fn header_counts(Array[HeaderEntry]) -> (Int32, Int32, Int32)
+
 pub fn header_style(String) -> Style
 
-pub fn headers_tab_label(Bool, Int32) -> String
+pub fn headers_tab_label(Bool, Int32, builtin_count? : Int32, has_builtin? : Bool) -> String
 
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
 
 pub fn http_method_options() -> Array[String]
 
 pub fn human_size(Int32) -> String
+
+pub fn is_header_disabled_ci(Array[String], String) -> Bool
 
 pub fn looks_binary(SendOutcome) -> Bool
 
@@ -128,13 +136,19 @@ pub fn replace_url_query_pairs(String, Array[(String, String)]) -> String
 
 pub fn request_banner_line(String, String, style? : Style) -> DetailLine
 
+pub fn request_header_pad_width(DetailSource, Bool) -> Int32
+
+pub fn request_header_row_target(DetailSource, Bool, Int32) -> RequestHeaderRowTarget?
+
 pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit]) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool) -> Array[DetailLine]
 
 pub fn request_title_line(String, String, String, max_width? : Int32, style? : Style) -> DetailLine
+
+pub fn resolve_effective_headers(Array[HeaderItem], AuthConfig, BodyConfig, String?, String, String, disabled_builtins? : Array[String]) -> Array[HeaderEntry]
 
 pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 
@@ -167,6 +181,8 @@ pub fn single_view_of_focus(Focus) -> SingleView
 pub fn single_view_pane_id(SingleView) -> PaneId
 
 pub fn spaces(Int32) -> String
+
+pub fn split_header_entries(Array[HeaderEntry]) -> (Array[HeaderEntry], Array[HeaderEntry])
 
 pub let style_active : Style
 
@@ -257,6 +273,7 @@ pub(all) enum Action {
   RequestTabHeaders
   RequestTabAuth
   RequestTabParams
+  ToggleBuiltinHeaders
   Quit
   ConfirmQuit
   None
@@ -291,6 +308,9 @@ pub(all) struct AppState {
   mut send_after_commit : Bool
   mut response_view : ResponseView?
   mut request_tab : RequestTab?
+  mut show_builtin_headers : Bool
+  disabled_builtins_by_path : Map[String, Array[String]]
+  mut last_header_click_index : Int32?
   mut single_view : SingleView
   folds : Map[String, Unit]
   mut response_version : Int32
@@ -338,6 +358,7 @@ pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (a
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
+pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
@@ -348,8 +369,11 @@ pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
 pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : String?) -> Unit
+pub fn AppState::request_builtin_toggle_row(Self) -> Int32?
 pub fn AppState::request_cursor_has_fold(Self) -> Bool
+pub fn AppState::request_cursor_is_builtin_toggle(Self) -> Bool
 pub fn AppState::request_delete(Self) -> Unit
+pub fn AppState::request_header_target_at_cursor(Self) -> RequestHeaderRowTarget?
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
@@ -363,6 +387,9 @@ pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
 pub fn AppState::sync_response(Self) -> Unit
+pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
+pub fn AppState::toggle_builtin_headers(Self) -> Unit
+pub fn AppState::toggle_custom_header_enabled(Self, Int32) -> Unit
 pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
@@ -455,6 +482,8 @@ pub(all) struct Draft {
   url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
+  header_items : Array[HeaderItem]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
@@ -465,8 +494,11 @@ pub(all) enum EditField {
   Method
   Url
   Tab
+  HeaderCheck
   HeaderKey
   HeaderValue
+  BuiltinHeaders
+  BuiltinItem
   ParamKey
   ParamValue
   BodyMode
@@ -484,6 +516,15 @@ pub fn EditField::is_select(Self) -> Bool
 pub fn EditField::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) enum EditorHeaderRowTarget {
+  BuiltinToggle
+  BuiltinRow(Int32)
+  CustomRow(Int32)
+  AddHeader
+  None
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct EditorState {
   path : String
   id : String?
@@ -494,6 +535,9 @@ pub(all) struct EditorState {
   mut tab : RequestTab?
   headers : Array[HeaderRow]
   mut header_index : Int32
+  mut show_builtin_headers : Bool
+  mut builtin_index : Int32
+  disabled_builtins : Array[String]
   params : Array[HeaderRow]
   mut param_index : Int32
   mut body_mode : BodyMode
@@ -528,13 +572,18 @@ pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
+pub fn EditorState::builtin_header_count(Self) -> Int32
+pub fn EditorState::builtin_headers(Self) -> Array[HeaderEntry]
 pub fn EditorState::close_auth_menu(Self) -> Unit
 pub fn EditorState::close_body_menu(Self) -> Unit
 pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
+pub fn EditorState::effective_header_entries(Self) -> Array[HeaderEntry]
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?) -> Self
+pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
+pub fn EditorState::headers_tab_label(Self, Bool) -> String
 pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_body_menu(Self, Int32) -> Unit
@@ -561,6 +610,9 @@ pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
 pub fn EditorState::toggle_auth_menu(Self) -> Unit
 pub fn EditorState::toggle_body_menu(Self) -> Unit
+pub fn EditorState::toggle_builtin_by_name(Self, String) -> Unit
+pub fn EditorState::toggle_current_builtin(Self) -> Unit
+pub fn EditorState::toggle_current_header_enabled(Self) -> Unit
 pub fn EditorState::toggle_header_side(Self) -> Unit
 pub fn EditorState::toggle_method_menu(Self) -> Unit
 pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
@@ -645,6 +697,7 @@ pub(all) struct Frame {
   help_visible : Bool
   response_view : ResponseView?
   request_tab : RequestTab?
+  show_builtin_headers : Bool
   folds : Map[String, Unit]
   request_cursor : Int32
   response_cursor : Int32
@@ -664,12 +717,39 @@ pub(all) struct Frame {
 pub fn Frame::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) struct HeaderEntry {
+  key : String
+  value : String
+  source : HeaderSource
+  enabled : Bool
+  overridden : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HeaderItem {
+  key : String
+  value : String
+  enabled : Bool
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct HeaderRow {
   key : TextBuffer
   value : TextBuffer
+  mut enabled : Bool
 }
-pub fn HeaderRow::from_pair(String, String) -> Self
+pub fn HeaderRow::from_pair(String, String, enabled? : Bool) -> Self
 pub fn HeaderRow::snapshot(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HeaderSource {
+  Explicit
+  Auth
+  Body
+  Mpost
+}
+pub fn HeaderSource::group_title(Self) -> String
+pub fn HeaderSource::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportState {
@@ -821,11 +901,15 @@ pub(all) struct PreparedRequest {
   url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
+  header_items : Array[HeaderItem]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
   description : String?
 }
+pub fn PreparedRequest::custom_header_items(Self) -> Array[HeaderItem]
+pub fn PreparedRequest::effective_header_entries(Self) -> Array[HeaderEntry]
 pub fn PreparedRequest::effective_headers(Self) -> Array[(String, String)]
 pub fn PreparedRequest::equal(Self, Self) -> Bool
 pub fn PreparedRequest::not_equal(Self, Self) -> Bool
@@ -853,9 +937,17 @@ pub(all) struct RequestDraft {
   url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
+  header_items : Array[HeaderItem]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RequestHeaderRowTarget {
+  BuiltinToggle
+  BuiltinRow(String)
+  CustomRow(Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -959,6 +1051,7 @@ pub(all) struct SendRequest {
   http_method : String
   url : String
   headers : Array[(String, String)]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
 }

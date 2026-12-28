@@ -314,3 +314,36 @@ async test "response cursor clamps to the last body line" {
   ignore(apply_action(Action::End, state))
   assert_eq(state.response_cursor, body_len - 1)
 }
+
+///|
+/// `B` 与请求区切换行 `←→` 均可查看/隐藏内置请求头，默认隐藏且切换请求后重置隐藏。
+async test "B key and cursor toggle builtin headers in browse mode" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_false(state.show_builtin_headers)
+  // `B` 直接切到 headers 并展开内置请求头
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('B'))),
+    Action::ToggleBuiltinHeaders,
+  )
+  ignore(apply_action(Action::ToggleBuiltinHeaders, state))
+  assert_eq(state.request_tab, Some(RequestTab::Headers))
+  assert_true(state.show_builtin_headers)
+  // 再按 `B` 隐藏内置请求头
+  ignore(apply_action(Action::ToggleBuiltinHeaders, state))
+  assert_false(state.show_builtin_headers)
+  // 焦点在请求区且光标落在第 0 行 `[+ builtin (7)]` 时，`←`/`→` 可展开与收起
+  ignore(apply_action(Action::FocusDetail, state))
+  assert_true(state.request_cursor_is_builtin_toggle())
+  ignore(apply_action(Action::Expand, state))
+  assert_true(state.show_builtin_headers)
+  ignore(apply_action(Action::Collapse, state))
+  assert_false(state.show_builtin_headers)
+  // 切到另一条请求时默认重新隐藏内置请求头
+  ignore(apply_action(Action::ToggleBuiltinHeaders, state))
+  assert_true(state.show_builtin_headers)
+  state.view.move_to(3)
+  state.refresh_details_after_action()
+  assert_false(state.show_builtin_headers)
+}

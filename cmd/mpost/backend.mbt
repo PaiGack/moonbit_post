@@ -75,8 +75,16 @@ async fn save_draft(
 /// body 支持 `none` / `raw` / `urlencoded` / `formdata` / `file`。
 fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
   let headers : Array[@collection.Header] = []
-  for (key, value) in draft.headers {
-    headers.push(@collection.Header::make(key, value))
+  if !draft.header_items.is_empty() {
+    for item in draft.header_items {
+      headers.push(
+        @collection.Header::make(item.key, item.value, disabled=!item.enabled),
+      )
+    }
+  } else {
+    for (key, value) in draft.headers {
+      headers.push(@collection.Header::make(key, value))
+    }
   }
   let query : Array[@collection.Param] = []
   for (key, value) in draft.query_params {

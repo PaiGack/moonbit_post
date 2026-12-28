@@ -5,6 +5,30 @@
 /// 行构造是纯函数（不碰终端）：`render.mbt` 拿它画，`app.mbt` 拿它算旋转位置。
 
 ///|
+/// 编辑态 `headers` 内容行的交互目标类型（渲染、光标定位、鼠标命中共用）。
+#derive(Eq, Debug)
+pub(all) enum EditorHeaderRowTarget {
+  BuiltinToggle
+  BuiltinRow(Int32)
+  CustomRow(Int32)
+  AddHeader
+  None
+}
+
+///|
+fn find_editor_header_line(
+  targets : Array[EditorHeaderRowTarget],
+  wanted : EditorHeaderRowTarget,
+) -> Int32? {
+  for i, target in targets {
+    if target == wanted {
+      return Some(4 + i)
+    }
+  }
+  None
+}
+
+///|
 /// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
@@ -39,9 +63,40 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         2
       }
-    EditField::HeaderKey | EditField::HeaderValue =>
+    EditField::BuiltinHeaders =>
       if editor.tab == Some(RequestTab::Headers) {
-        4 + clamp(editor.header_index, 0, max(editor.headers.length() - 1, 0))
+        4
+      } else {
+        2
+      }
+    EditField::BuiltinItem =>
+      if editor.tab == Some(RequestTab::Headers) {
+        let (_, targets, _) = build_editor_header_rows(editor)
+        find_editor_header_line(
+          targets,
+          EditorHeaderRowTarget::BuiltinRow(editor.builtin_index),
+        ).unwrap_or(4)
+      } else {
+        2
+      }
+    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
+      if editor.tab == Some(RequestTab::Headers) {
+        let (_, targets, _) = build_editor_header_rows(editor)
+        if editor.headers.is_empty() {
+          find_editor_header_line(targets, EditorHeaderRowTarget::AddHeader).unwrap_or(
+            4,
+          )
+        } else {
+          let idx = clamp(
+            editor.header_index,
+            0,
+            max(editor.headers.length() - 1, 0),
+          )
+          find_editor_header_line(
+            targets,
+            EditorHeaderRowTarget::CustomRow(idx),
+          ).unwrap_or(4)
+        }
       } else {
         2
       }
@@ -238,7 +293,7 @@ pub fn editor_lines(
   let params_label = params_tab_label(params_open, editor.params.length())
   let body_label = body_tab_label(body_open, editor.body_config())
   let auth_label = auth_tab_label(auth_open, editor.auth_config())
-  let headers_label = headers_tab_label(headers_open, editor.headers.length())
+  let headers_label = editor.headers_tab_label(headers_open)
   let tabs = tab_line([
     (params_label, params_open),
     (body_label, body_open),
@@ -346,15 +401,10 @@ pub fn editor_lines(
     }
     Some(RequestTab::Headers) => {
       lines.push(separator_line(1))
-      emit_kv_table_lines(
-        lines,
-        editor.headers,
-        editor.header_index,
-        editor.active == EditField::HeaderKey,
-        editor.active == EditField::HeaderValue,
-        editor.active == EditField::Tab,
-        "add header",
-      )
+      let (hdr_lines, _, _) = build_editor_header_rows(editor)
+      for line in hdr_lines {
+        lines.push(line)
+      }
     }
     Some(RequestTab::Params) => {
       lines.push(separator_line(1))
@@ -570,8 +620,9 @@ fn emit_kv_table_lines(
   val_focused : Bool,
   tab_focused : Bool,
   empty_label : String,
+  min_key_width~ : Int32 = 14,
 ) -> Unit {
-  let key_width = max_kv_key_width(rows)
+  let key_width = min(max(max_kv_key_width(rows), min_key_width), 24)
   let pad_width = max(key_width + 2, 2)
   for index, row in rows {
     let selected = index == selected_index
@@ -686,6 +737,169 @@ fn emit_form_table_lines(
         style_dim,
       ),
     )
+  }
+}
+
+///|
+/// 构造编辑态 `headers` 内容区行列表与交互目标（内置头始终在前，自定义头在后）。
+fn build_editor_header_rows(
+  editor : EditorState,
+) -> (Array[DetailLine], Array[EditorHeaderRowTarget], Int32) {
+  let builtin = editor.builtin_headers()
+  let mut min_key_w : Int32 = 14
+  if editor.show_builtin_headers {
+    for entry in builtin {
+      min_key_w = max(min_key_w, display_width(entry.key))
+    }
+    min_key_w = min(min_key_w, 24)
+  }
+  let key_width = min(max(max_kv_key_width(editor.headers), min_key_w), 24)
+  let pad_width = max(key_width + 2, 2)
+  let lines : Array[DetailLine] = []
+  let targets : Array[EditorHeaderRowTarget] = []
+  // 1. 内置请求头始终在最前面（只读，可勾选是否启用）
+  if !builtin.is_empty() {
+    let toggle_active = editor.active == EditField::BuiltinHeaders
+    let mark = if toggle_active { "> " } else { "  " }
+    let toggle_text = builtin_headers_toggle_label(
+      editor.show_builtin_headers,
+      builtin.length(),
+    )
+    let toggle_style = if toggle_active {
+      style_cursor
+    } else if editor.show_builtin_headers {
+      style_active
+    } else {
+      style_dim
+    }
+    lines.push(
+      DetailLine::new(
+        [Span::new(mark, style_title), Span::new(toggle_text, toggle_style)],
+        None,
+      ),
+    )
+    targets.push(EditorHeaderRowTarget::BuiltinToggle)
+    if editor.show_builtin_headers {
+      let mut last_source : HeaderSource? = None
+      for index, entry in builtin {
+        if last_source != Some(entry.source) {
+          lines.push(
+            DetailLine::plain("  " + entry.source.group_title(), style_dim),
+          )
+          targets.push(EditorHeaderRowTarget::None)
+          last_source = Some(entry.source)
+        }
+        let focused = editor.active == EditField::BuiltinItem &&
+          editor.builtin_index == index
+        let row_mark = if focused { "> " } else { "  " }
+        let box = if entry.enabled { "[x] " } else { "[ ] " }
+        let shadowed = !entry.enabled || entry.overridden
+        let head = pad_to_width(
+          truncate_to_width(entry.key, key_width),
+          pad_width,
+        )
+        let spans : Array[Span] = [
+          Span::new(row_mark, style_title),
+          Span::new(
+            box,
+            if focused {
+              style_cursor
+            } else if shadowed {
+              style_dim
+            } else {
+              style_default
+            },
+          ),
+          Span::new(head, if shadowed { style_dim } else { style_default }),
+          Span::new(": ", style_dim),
+          Span::new(
+            entry.value,
+            if shadowed {
+              style_dim
+            } else {
+              header_style(entry.value)
+            },
+          ),
+        ]
+        if entry.overridden {
+          spans.push(Span::new("  (overridden)", style_dim))
+        }
+        lines.push(DetailLine::new(spans, None))
+        targets.push(EditorHeaderRowTarget::BuiltinRow(index))
+      }
+      lines.push(DetailLine::plain("  [custom]", style_dim))
+      targets.push(EditorHeaderRowTarget::None)
+    }
+  }
+  // 2. 自定义请求头（可勾选启用 + 可编辑 key/value）
+  let custom_active = editor.active == EditField::HeaderCheck ||
+    editor.active == EditField::HeaderKey ||
+    editor.active == EditField::HeaderValue
+  let selected_hdr = if custom_active { editor.header_index } else { -1 }
+  for index, row in editor.headers {
+    let selected = index == selected_hdr
+    let check_active = selected && editor.active == EditField::HeaderCheck
+    let key_active = selected && editor.active == EditField::HeaderKey
+    let val_active = selected && editor.active == EditField::HeaderValue
+    let mark = if selected { "> " } else { "  " }
+    let box = if row.enabled { "[x] " } else { "[ ] " }
+    let box_style = if check_active {
+      style_cursor
+    } else if row.enabled {
+      style_added
+    } else {
+      style_dim
+    }
+    let key = row.key.text()
+    let val = row.value.text()
+    let key_style = if row.enabled { style_key } else { style_dim }
+    let val_style = if row.enabled { header_style(val) } else { style_dim }
+    let spans : Array[Span] = [
+      Span::new(mark, style_title),
+      Span::new(box, box_style),
+    ]
+    if key_active {
+      append_caret_spans(spans, key, row.key.caret, style_key)
+      let pad = max(pad_width - display_width(key), 0)
+      if pad > 0 {
+        spans.push(Span::new(spaces(pad), style_key))
+      }
+    } else {
+      let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+      spans.push(Span::new(head, key_style))
+    }
+    spans.push(Span::new(": ", style_dim))
+    if val_active {
+      append_caret_spans(spans, val, row.value.caret, style_active)
+    } else {
+      spans.push(Span::new(val, val_style))
+    }
+    lines.push(DetailLine::new(spans, None))
+    targets.push(EditorHeaderRowTarget::CustomRow(index))
+  }
+  if editor.headers.is_empty() {
+    let add_mark = if editor.active == EditField::Tab && builtin.is_empty() {
+      "> "
+    } else {
+      "  "
+    }
+    lines.push(DetailLine::plain(add_mark + "add header", style_dim))
+    targets.push(EditorHeaderRowTarget::AddHeader)
+  }
+  (lines, targets, pad_width)
+}
+
+///|
+/// 编辑态 `headers` 内容区第 `content_row` 行的命中目标与 key 列宽。
+pub fn editor_header_hit_target(
+  editor : EditorState,
+  content_row : Int32,
+) -> (EditorHeaderRowTarget, Int32) {
+  let (_, targets, pad_width) = build_editor_header_rows(editor)
+  if content_row >= 0 && content_row < targets.length() {
+    (targets[content_row], pad_width)
+  } else {
+    (EditorHeaderRowTarget::None, pad_width)
   }
 }
 

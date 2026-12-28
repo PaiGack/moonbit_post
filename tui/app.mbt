@@ -62,6 +62,12 @@ pub(all) struct AppState {
   mut response_view : ResponseView?
   /// 请求内容标签（body / headers，`None` 表示同时折叠）
   mut request_tab : RequestTab?
+  /// 是否展示内置请求头（默认隐藏）
+  mut show_builtin_headers : Bool
+  /// 每条请求被用户取消勾选的内置请求头名称（按路径存储，小写）
+  disabled_builtins_by_path : Map[String, Array[String]]
+  /// 浏览态上一次单击自定义请求头的行号（用于双击直接进入编辑态）
+  mut last_header_click_index : Int32?
   /// 单栏下当前激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）
   mut single_view : SingleView
   /// P3：折叠的 JSON 节点路径
@@ -154,6 +160,9 @@ pub fn AppState::new(
     send_after_commit: false,
     response_view: Some(ResponseView::Body),
     request_tab: Some(RequestTab::Body),
+    show_builtin_headers: false,
+    disabled_builtins_by_path: Map([]),
+    last_header_click_index: None,
     single_view: Tree,
     folds: {},
     response_version: 0,
@@ -264,7 +273,9 @@ fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
-  self.details = apply_draft(next, self.draft, self.vars)
+  self.details = self.apply_disabled_builtins(
+    apply_draft(next, self.draft, self.vars),
+  )
   self.sync_response()
   self.request_tab = Some(RequestTab::Body)
   self.request_scroll.to_top()
@@ -275,6 +286,25 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   self.response_preview_bytes = max_body_preview_bytes
   self.detail_scroll.to_top()
   self.detail_cursor = 0
+}
+
+///|
+fn AppState::apply_disabled_builtins(
+  self : AppState,
+  details : DetailSource?,
+) -> DetailSource? {
+  match details {
+    Some(d) =>
+      match (d.request, self.disabled_builtins_by_path.get(d.path)) {
+        (Some(req), Some(disabled)) =>
+          Some({
+            ..d,
+            request: Some({ ..req, disabled_builtins: disabled.copy(), }),
+          })
+        _ => Some(d)
+      }
+    None => None
+  }
 }
 
 ///|
@@ -414,7 +444,12 @@ fn AppState::desired_request_rows(self : AppState) -> Int32 {
     None =>
       match self.details {
         Some(details) =>
-          request_lines_for(details, tab=self.request_tab, folds=self.folds).length()
+          request_lines_for(
+            details,
+            tab=self.request_tab,
+            folds=self.folds,
+            show_builtin=self.show_builtin_headers,
+          ).length()
         None => 1
       }
   }
@@ -430,7 +465,12 @@ pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
         None =>
           match self.details {
             Some(details) =>
-              request_lines_for(details, tab=self.request_tab, folds=self.folds).length()
+              request_lines_for(
+                details,
+                tab=self.request_tab,
+                folds=self.folds,
+                show_builtin=self.show_builtin_headers,
+              ).length()
             None => 1
           }
       }
@@ -612,6 +652,155 @@ pub fn AppState::unfold_request_all(self : AppState) -> Unit {
 }
 
 ///|
+/// 浏览态 `headers` 标签下 `[+ builtin (n)]` 切换行在内容区中的相对行号（无内置头时返回 `None`）。
+pub fn AppState::request_builtin_toggle_row(self : AppState) -> Int32? {
+  guard self.editor is None && self.request_tab == Some(RequestTab::Headers) else {
+    return None
+  }
+  match self.details {
+    Some(details) =>
+      match request_header_row_target(details, self.show_builtin_headers, 0) {
+        Some(RequestHeaderRowTarget::BuiltinToggle) => Some(0)
+        _ => None
+      }
+    None => None
+  }
+}
+
+///|
+/// 浏览态 `headers` 标签下当前请求区光标所在行的交互目标。
+pub fn AppState::request_header_target_at_cursor(
+  self : AppState,
+) -> RequestHeaderRowTarget? {
+  guard self.editor is None && self.request_tab == Some(RequestTab::Headers) else {
+    return None
+  }
+  match self.details {
+    Some(details) =>
+      request_header_row_target(
+        details,
+        self.show_builtin_headers,
+        self.request_cursor,
+      )
+    None => None
+  }
+}
+
+///|
+/// 当前请求区光标是否停在 `[+ builtin (n)]` 切换行上。
+pub fn AppState::request_cursor_is_builtin_toggle(self : AppState) -> Bool {
+  match self.request_builtin_toggle_row() {
+    Some(row) => self.request_cursor == row
+    None => false
+  }
+}
+
+///|
+/// 切换请求区内置请求头（mpost / auth / body）的查看与隐藏。
+pub fn AppState::toggle_builtin_headers(self : AppState) -> Unit {
+  self.show_builtin_headers = !self.show_builtin_headers
+  let hdr = request_header_rows(self.request_tab)
+  self.request_scroll.set_content(
+    max(self.pane_content_length(PaneId::Request) - hdr, 0),
+  )
+  self.request_scroll.clamp()
+  self.ensure_pane_cursor_visible(PaneId::Request)
+}
+
+///|
+/// 浏览态勾选/取消勾选某条内置请求头（按名称大小写不敏感）。
+pub fn AppState::toggle_builtin_header_by_name(
+  self : AppState,
+  name : String,
+) -> Unit {
+  let lower = name.trim().to_lower().to_owned()
+  if lower == "" {
+    return
+  }
+  guard self.details is Some(details) else { return }
+  let current = match self.disabled_builtins_by_path.get(details.path) {
+    Some(arr) => arr.copy()
+    None => []
+  }
+  let mut found : Int32 = -1
+  for i, item in current {
+    if item == lower {
+      found = i
+      break
+    }
+  }
+  if found >= 0 {
+    ignore(current.remove(found))
+  } else {
+    current.push(lower)
+  }
+  self.disabled_builtins_by_path.set(details.path, current.copy())
+  match self.draft {
+    Some(draft) if draft.path == details.path =>
+      self.draft = Some({ ..draft, disabled_builtins: current.copy(), })
+    _ => ()
+  }
+  self.details = self.apply_disabled_builtins(self.details)
+}
+
+///|
+/// 浏览态勾选/取消勾选第 `index` 条自定义请求头（同步写回草稿并在工作区会话中落盘）。
+pub fn AppState::toggle_custom_header_enabled(
+  self : AppState,
+  index : Int32,
+) -> Unit {
+  guard self.details is Some(details) else { return }
+  guard raw_request_of(self.collection, details.path) is Some(raw) else {
+    return
+  }
+  let editor = EditorState::from_prepared(
+    details.path,
+    raw,
+    name=details.name,
+    id=details.id,
+    initial_tab=self.request_tab,
+  )
+  match self.draft {
+    Some(draft) if draft.path == details.path => {
+      editor.verb = draft.http_method
+      editor.url.chars.clear()
+      for ch in draft.url {
+        editor.url.chars.push(ch)
+      }
+      editor.url.caret = editor.url.chars.length()
+      editor.headers.clear()
+      let items = if !draft.header_items.is_empty() {
+        draft.header_items
+      } else {
+        draft.headers.map(fn(kv) { { key: kv.0, value: kv.1, enabled: true, } })
+      }
+      for item in items {
+        editor.headers.push(
+          HeaderRow::from_pair(item.key, item.value, enabled=item.enabled),
+        )
+      }
+    }
+    _ => ()
+  }
+  if index < 0 || index >= editor.headers.length() {
+    return
+  }
+  editor.headers[index].enabled = !editor.headers[index].enabled
+  let saved_tab = self.request_tab
+  let saved_cursor = self.request_cursor
+  let saved_offset = self.request_scroll.offset
+  self.draft = Some(editor.to_draft())
+  self.refresh_details()
+  self.request_tab = saved_tab
+  self.request_cursor = saved_cursor
+  self.request_scroll.offset = saved_offset
+  self.request_scroll.clamp()
+  if self.backend is Some(_) && details.id is Some(_) {
+    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+  }
+}
+
+///|
 /// 当前请求区光标所在行是否对应可折叠 JSON/XML 节点。
 pub fn AppState::request_cursor_has_fold(self : AppState) -> Bool {
   guard self.editor is None else { return false }
@@ -619,7 +808,12 @@ pub fn AppState::request_cursor_has_fold(self : AppState) -> Bool {
     Some(details) => details
     None => return false
   }
-  let lines = request_lines_for(details, tab=self.request_tab, folds=self.folds)
+  let lines = request_lines_for(
+    details,
+    tab=self.request_tab,
+    folds=self.folds,
+    show_builtin=self.show_builtin_headers,
+  )
   let header_rows = request_header_rows(self.request_tab)
   let index = self.request_cursor + header_rows
   if index < 0 || index >= lines.length() {
@@ -636,7 +830,12 @@ pub fn AppState::toggle_request_fold_at_cursor(self : AppState) -> Bool {
     Some(details) => details
     None => return false
   }
-  let lines = request_lines_for(details, tab=self.request_tab, folds=self.folds)
+  let lines = request_lines_for(
+    details,
+    tab=self.request_tab,
+    folds=self.folds,
+    show_builtin=self.show_builtin_headers,
+  )
   let header_rows = request_header_rows(self.request_tab)
   let index = self.request_cursor + header_rows
   if index < 0 || index >= lines.length() {
@@ -743,15 +942,44 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
   guard raw_request_of(self.collection, details.path) is Some(request) else {
     return
   }
-  self.editor = Some(
-    EditorState::from_prepared(
-      details.path,
-      request,
-      name=details.name,
-      id=details.id,
-      initial_tab=self.request_tab,
-    ),
+  let editor = EditorState::from_prepared(
+    details.path,
+    request,
+    name=details.name,
+    id=details.id,
+    initial_tab=self.request_tab,
   )
+  editor.show_builtin_headers = self.show_builtin_headers
+  match self.disabled_builtins_by_path.get(details.path) {
+    Some(disabled) => {
+      editor.disabled_builtins.clear()
+      for item in disabled {
+        editor.disabled_builtins.push(item)
+      }
+    }
+    None => ()
+  }
+  self.editor = Some(editor)
+}
+
+///|
+/// 打开编辑态并直接聚焦到第 `index` 条自定义请求头（双击进入编辑用）。
+pub fn AppState::open_editor_on_header(
+  self : AppState,
+  index : Int32,
+  field : EditField,
+) -> Unit {
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Headers)
+      if !editor.headers.is_empty() {
+        editor.header_index = clamp(index, 0, editor.headers.length() - 1)
+        editor.active = field
+      }
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -764,7 +992,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
 ///
 /// 两件与 #53 相关的事：
 /// - **没改过就不落盘**：`Esc` 只是退出编辑模式，不该因为它常常被按而反复写文件；
-/// - 落盘是异步的，所以提交的当下就先把内容套在 `draft` 上（`replace_collection`
+/// -落盘是异步的，所以提交的当下就先把内容套在 `draft` 上（`replace_collection`
 ///   回执到了会清掉），这样「Esc 完马上 Enter」发出去的是刚改过的内容。
 pub fn AppState::commit_editor(
   self : AppState,
@@ -772,7 +1000,22 @@ pub fn AppState::commit_editor(
   then_send~ : Bool = false,
 ) -> Unit {
   self.editor = None
+  self.show_builtin_headers = editor.show_builtin_headers
+  if editor.path != "" {
+    self.disabled_builtins_by_path.set(
+      editor.path,
+      editor.disabled_builtins.copy(),
+    )
+  }
   if !editor.is_dirty() {
+    let saved_tab = self.request_tab
+    let saved_cursor = self.request_cursor
+    let saved_offset = self.request_scroll.offset
+    self.refresh_details()
+    self.request_tab = saved_tab
+    self.request_cursor = saved_cursor
+    self.request_scroll.offset = saved_offset
+    self.request_scroll.clamp()
     if then_send {
       self.request_send()
     }
@@ -1334,6 +1577,8 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
   if changed {
     // 换了请求：响应从缓存恢复（没有则 Idle），折叠路径与光标不再有意义
     self.folds.clear()
+    self.show_builtin_headers = false
+    self.last_header_click_index = None
     self.request_cursor = 0
     self.response_cursor = 0
     self.detail_cursor = 0
@@ -1435,6 +1680,7 @@ async fn draw_frame(
     help_visible: layout.help_visible,
     response_view: state.response_view,
     request_tab: state.request_tab,
+    show_builtin_headers: state.show_builtin_headers,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -1593,10 +1839,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           )
           let body_label = body_tab_label(body_open, editor.body_config())
           let auth_label = auth_tab_label(auth_open, editor.auth_config())
-          let headers_label = headers_tab_label(
-            headers_open,
-            editor.headers.length(),
-          )
+          let headers_label = editor.headers_tab_label(headers_open)
           let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
           match
             request_tab_at_col(
@@ -1658,18 +1901,34 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 }
               }
             }
-            Some(RequestTab::Headers) =>
-              if editor.headers.is_empty() {
-                editor.add_header()
-              } else {
-                let idx = clamp(
-                  state.request_scroll.offset + (row_in_pane - 4),
-                  0,
-                  editor.headers.length() - 1,
-                )
-                editor.header_index = idx
-                editor.active = EditField::HeaderKey
+            Some(RequestTab::Headers) => {
+              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              let (row_target, pad_w) = editor_header_hit_target(editor, idx)
+              match row_target {
+                EditorHeaderRowTarget::BuiltinToggle => {
+                  editor.active = EditField::BuiltinHeaders
+                  editor.show_builtin_headers = !editor.show_builtin_headers
+                }
+                EditorHeaderRowTarget::BuiltinRow(b_idx) => {
+                  editor.builtin_index = b_idx
+                  editor.active = EditField::BuiltinItem
+                  editor.toggle_current_builtin()
+                }
+                EditorHeaderRowTarget::AddHeader => editor.add_header()
+                EditorHeaderRowTarget::CustomRow(c_idx) => {
+                  editor.header_index = c_idx
+                  if col_in_pane >= 2 && col_in_pane < 6 {
+                    editor.active = EditField::HeaderCheck
+                    editor.toggle_current_header_enabled()
+                  } else if col_in_pane < 6 + pad_w {
+                    editor.active = EditField::HeaderKey
+                  } else {
+                    editor.active = EditField::HeaderValue
+                  }
+                }
+                EditorHeaderRowTarget::None => ()
               }
+            }
             Some(RequestTab::Params) =>
               if editor.params.is_empty() {
                 editor.add_param()
@@ -1790,6 +2049,71 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         state.single_view = Tree
       }
     } else if pane_id == PaneId::Request {
+      if state.request_tab == Some(RequestTab::Headers) &&
+        row_in_pane >= req_hdr {
+        let content_row = state.request_scroll.offset + (row_in_pane - req_hdr)
+        match state.details {
+          Some(details) =>
+            match
+              request_header_row_target(
+                details,
+                state.show_builtin_headers,
+                content_row,
+              ) {
+              Some(RequestHeaderRowTarget::BuiltinToggle) => {
+                state.last_header_click_index = None
+                state.toggle_builtin_headers()
+                return false
+              }
+              Some(RequestHeaderRowTarget::BuiltinRow(key)) => {
+                state.last_header_click_index = None
+                state.toggle_builtin_header_by_name(key)
+                return false
+              }
+              Some(RequestHeaderRowTarget::CustomRow(c_idx)) => {
+                let col_in_pane = match layout.pane(PaneId::Request) {
+                  Some(p) => event.col - 1 - p.inner_left()
+                  None =>
+                    match layout.pane(PaneId::List) {
+                      Some(p) => event.col - 1 - p.inner_left()
+                      None => 0
+                    }
+                }
+                if col_in_pane < 4 {
+                  state.last_header_click_index = None
+                  state.toggle_custom_header_enabled(c_idx)
+                  return false
+                }
+                if state.last_header_click_index == Some(c_idx) {
+                  state.last_header_click_index = None
+                  let pad_w = request_header_pad_width(
+                    details,
+                    state.show_builtin_headers,
+                  )
+                  let field = if col_in_pane >= 4 + pad_w {
+                    EditField::HeaderValue
+                  } else {
+                    EditField::HeaderKey
+                  }
+                  state.open_editor_on_header(c_idx, field)
+                  return false
+                }
+                state.last_header_click_index = Some(c_idx)
+                ignore(
+                  state.select_pane_at_screen_row(
+                    PaneId::Request,
+                    row_in_pane - req_hdr,
+                  ),
+                )
+                return false
+              }
+              None => state.last_header_click_index = None
+            }
+          None => state.last_header_click_index = None
+        }
+      } else {
+        state.last_header_click_index = None
+      }
       if state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr) {
         ignore(state.toggle_request_fold_at_cursor())
         state.request_scroll.set_content(
@@ -1933,9 +2257,14 @@ pub fn AppState::select_request_tab_at_col(
   let params = params_tab_label(params_open, request.query_params.length())
   let body = body_tab_label(body_open, body_cfg)
   let auth = auth_tab_label(auth_open, request.auth)
+  let (active_custom, active_builtin, builtin_total) = header_counts(
+    request.effective_header_entries(),
+  )
   let headers = headers_tab_label(
     headers_open,
-    request.effective_headers().length(),
+    active_custom,
+    builtin_count=active_builtin,
+    has_builtin=builtin_total > 0,
   )
   match
     request_tab_at_col(

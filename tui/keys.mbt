@@ -63,6 +63,8 @@ pub(all) enum Action {
   RequestTabHeaders
   RequestTabAuth
   RequestTabParams
+  /// 查看 / 隐藏请求内置请求头（`B` 浏览态）
+  ToggleBuiltinHeaders
   Quit
   /// 最外层按 `Esc` 弹出退出确认
   ConfirmQuit
@@ -129,6 +131,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('H') => Action::RequestTabHeaders
     @input.KeyCode::Char('A') => Action::RequestTabAuth
     @input.KeyCode::Char('p') => Action::RequestTabParams
+    @input.KeyCode::Char('B') => Action::ToggleBuiltinHeaders
     @input.KeyCode::Char('z') => Action::FoldAll
     @input.KeyCode::Char('Z') => Action::UnfoldAll
     @input.KeyCode::Char('/') => Action::StartFilter
@@ -143,6 +146,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
 pub fn apply_action(action : Action, state : AppState) -> Bool {
   state.status = None
   state.status_error = false
+  state.last_header_click_index = None
   if state.help_visible {
     match action {
       Action::Quit | Action::ConfirmQuit | Action::ToggleHelp => {
@@ -241,6 +245,17 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       state.request_cursor = 0
       state.request_scroll.to_top()
+      return false
+    }
+    Action::ToggleBuiltinHeaders => {
+      if state.request_tab == Some(RequestTab::Headers) {
+        state.toggle_builtin_headers()
+      } else {
+        state.request_tab = Some(RequestTab::Headers)
+        state.show_builtin_headers = true
+        state.request_cursor = 0
+        state.request_scroll.to_top()
+      }
       return false
     }
     Action::StartFilter => {
@@ -353,7 +368,17 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       Action::End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
       Action::Collapse | Action::Expand | Action::Toggle =>
-        if state.request_cursor_has_fold() {
+        if state.request_tab == Some(RequestTab::Headers) {
+          match state.request_header_target_at_cursor() {
+            Some(RequestHeaderRowTarget::BuiltinToggle) =>
+              state.toggle_builtin_headers()
+            Some(RequestHeaderRowTarget::BuiltinRow(key)) =>
+              state.toggle_builtin_header_by_name(key)
+            Some(RequestHeaderRowTarget::CustomRow(idx)) =>
+              state.toggle_custom_header_enabled(idx)
+            None => ()
+          }
+        } else if state.request_cursor_has_fold() {
           ignore(state.toggle_request_fold_at_cursor())
         }
       Action::FoldAll => state.fold_request_all()
@@ -404,6 +429,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
     @input.KeyEventKind::Release => return Some(false)
   }
+  state.last_header_click_index = None
   if event.modifiers.ctrl() {
     match event.code {
       @input.KeyCode::Char('c') => return Some(true)
@@ -538,8 +564,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         match state.editor {
           Some(editor) =>
             match editor.active {
-              EditField::HeaderKey | EditField::HeaderValue =>
-                editor.remove_current_header()
+              EditField::HeaderCheck
+              | EditField::HeaderKey
+              | EditField::HeaderValue => editor.remove_current_header()
               EditField::ParamKey | EditField::ParamValue =>
                 editor.remove_current_param()
               EditField::FormKey | EditField::FormKind | EditField::FormValue =>
@@ -694,7 +721,11 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             EditField::Method => editor.open_method_menu()
             EditField::BodyMode => editor.open_body_menu()
             EditField::AuthType => editor.open_auth_menu()
-            EditField::AuthIn | EditField::FormKind => editor.cycle_next()
+            EditField::AuthIn
+            | EditField::FormKind
+            | EditField::BuiltinHeaders
+            | EditField::BuiltinItem
+            | EditField::HeaderCheck => editor.cycle_next()
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::ParamKey | EditField::ParamValue => editor.add_param()
@@ -824,9 +855,21 @@ fn editor_move_up(editor : EditorState) -> Unit {
     EditField::AuthField1 => editor.active = EditField::AuthType
     EditField::AuthField2 => editor.active = EditField::AuthField1
     EditField::AuthIn => editor.active = EditField::AuthField2
-    EditField::HeaderKey | EditField::HeaderValue =>
+    EditField::BuiltinHeaders => editor.active = EditField::Tab
+    EditField::BuiltinItem =>
+      if editor.builtin_index > 0 {
+        editor.builtin_index = editor.builtin_index - 1
+      } else {
+        editor.active = EditField::BuiltinHeaders
+      }
+    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
       if editor.header_index > 0 {
         editor.header_index = editor.header_index - 1
+      } else if editor.show_builtin_headers && editor.builtin_header_count() > 0 {
+        editor.builtin_index = editor.builtin_header_count() - 1
+        editor.active = EditField::BuiltinItem
+      } else if editor.builtin_header_count() > 0 {
+        editor.active = EditField::BuiltinHeaders
       } else {
         editor.active = EditField::Tab
       }
@@ -872,7 +915,9 @@ fn editor_move_down(editor : EditorState) -> Unit {
     EditField::Tab =>
       match editor.tab {
         Some(RequestTab::Headers) =>
-          if editor.headers.is_empty() {
+          if editor.builtin_header_count() > 0 {
+            editor.active = EditField::BuiltinHeaders
+          } else if editor.headers.is_empty() {
             editor.add_header()
           } else {
             editor.active = EditField::HeaderKey
@@ -926,11 +971,27 @@ fn editor_move_down(editor : EditorState) -> Unit {
         NoAuth | Bearer | Basic => ()
       }
     EditField::AuthIn => ()
-    EditField::HeaderKey | EditField::HeaderValue =>
-      editor.header_index = min(
-        editor.header_index + 1,
-        max(editor.headers.length() - 1, 0),
-      )
+    EditField::BuiltinHeaders => {
+      let builtin_count = editor.builtin_header_count()
+      if editor.show_builtin_headers && builtin_count > 0 {
+        editor.builtin_index = 0
+        editor.active = EditField::BuiltinItem
+      } else if !editor.headers.is_empty() {
+        editor.header_index = 0
+        editor.active = EditField::HeaderKey
+      }
+    }
+    EditField::BuiltinItem =>
+      if editor.builtin_index < editor.builtin_header_count() - 1 {
+        editor.builtin_index = editor.builtin_index + 1
+      } else if !editor.headers.is_empty() {
+        editor.header_index = 0
+        editor.active = EditField::HeaderKey
+      }
+    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
+      if editor.header_index < editor.headers.length() - 1 {
+        editor.header_index = editor.header_index + 1
+      }
     EditField::ParamKey | EditField::ParamValue =>
       editor.param_index = min(
         editor.param_index + 1,

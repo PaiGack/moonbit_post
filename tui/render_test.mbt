@@ -26,6 +26,7 @@ fn frame_fixture(
       help_visible: false,
       response_view: Some(ResponseView::Body),
       request_tab: state.request_tab,
+      show_builtin_headers: false,
       folds: Map([]),
       request_cursor: 0,
       response_cursor: 0,
@@ -60,7 +61,9 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
-  assert_true(text.contains("[+ params]  [- body]  [+ auth]  [+ headers (7)]"))
+  assert_true(
+    text.contains("[+ params]  [- body]  [+ auth]  [+ headers (1+6)]"),
+  )
   assert_true(screen.row_string(8).contains("── response  ● idle"))
   assert_eq(screen.get(frame.layout.cols - 1, 8), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
@@ -146,6 +149,7 @@ async test "narrow terminal drops the detail pane" {
     help_visible: false,
     response_view: Some(ResponseView::Body),
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: Map([]),
     request_cursor: 0,
     response_cursor: 0,
@@ -199,6 +203,7 @@ async test "undefined variables are highlighted" {
     help_visible: false,
     response_view: Some(ResponseView::Body),
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: Map([]),
     request_cursor: 0,
     response_cursor: 0,
@@ -296,6 +301,7 @@ async test "editor paints request row and tabs in place" {
     help_visible: false,
     response_view: state.response_view,
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -318,7 +324,7 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
   assert_true(screen.row_string(3).contains("[- body (none)]"))
-  assert_true(screen.row_string(3).contains("[+ headers]"))
+  assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
   assert_true(screen.row_string(3).contains("[+ auth]"))
   assert_true(screen.row_string(3).contains("[+ params]"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
@@ -375,6 +381,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     help_visible: false,
     response_view: Some(ResponseView::Body),
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: Map([]),
     request_cursor: 5,
     response_cursor: 0,
@@ -445,6 +452,7 @@ async test "single column renders request and response views by focus" {
     help_visible: false,
     response_view: Some(ResponseView::Body),
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: Map([]),
     request_cursor: 0,
     response_cursor: 0,
@@ -502,6 +510,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
     help_visible: false,
     response_view: Some(ResponseView::Timeline),
     request_tab: state.request_tab,
+    show_builtin_headers: false,
     folds: Map([]),
     request_cursor: 0,
     response_cursor: 24,

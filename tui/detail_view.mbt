@@ -91,9 +91,38 @@ pub fn params_tab_label(shown : Bool, count : Int32) -> String {
 }
 
 ///|
-/// headers 标签文本：`[+ headers]` / `[- headers (5)]`。
-pub fn headers_tab_label(shown : Bool, count : Int32) -> String {
-  tab_label(shown, "headers", if count > 0 { Some(count) } else { None })
+/// headers 标签文本：有内置头时显示 `自定义+内置`（如 `[+ headers (1+6)]` / `[- headers (0+5)]`），
+/// 无内置头时退回 `[+ headers (n)]` / `[+ headers]`。
+pub fn headers_tab_label(
+  shown : Bool,
+  explicit_count : Int32,
+  builtin_count~ : Int32 = 0,
+  has_builtin~ : Bool = false,
+) -> String {
+  let mark = if shown { "-" } else { "+" }
+  if has_builtin || builtin_count > 0 {
+    "[\{mark} headers (\{explicit_count}+\{builtin_count})]"
+  } else {
+    tab_label(
+      shown,
+      "headers",
+      if explicit_count > 0 {
+        Some(explicit_count)
+      } else {
+        None
+      },
+    )
+  }
+}
+
+///|
+/// 内置请求头折叠/展开行文本：`[+ builtin (n)]` / `[- builtin (n)]`。
+pub fn builtin_headers_toggle_label(
+  show_builtin : Bool,
+  builtin_count : Int32,
+) -> String {
+  let mark = if show_builtin { "-" } else { "+" }
+  "[\{mark} builtin (\{builtin_count})]"
 }
 
 ///|
@@ -195,6 +224,166 @@ pub fn response_header_rows(
 }
 
 ///|
+/// 浏览态 `headers` 内容行的交互目标类型。
+#derive(Eq, Debug)
+pub(all) enum RequestHeaderRowTarget {
+  BuiltinToggle
+  BuiltinRow(String)
+  CustomRow(Int32)
+}
+
+///|
+/// 构造 `headers` 内容区的行列表及每行对应的交互目标（渲染与命中复用同一套布局）：
+/// - 内置请求头始终在最前面（`[+ builtin (n)]` / `[- builtin (n)]` + 分组条目）
+/// - 被启用的自定义头覆盖的内置头显示为阴影并带 `(overridden)`
+/// - 内置和自定义请求头均带 `[x]` / `[ ]` 启用勾选框
+fn build_request_header_rows(
+  request : PreparedRequest,
+  show_builtin : Bool,
+) -> (Array[DetailLine], Array[RequestHeaderRowTarget?], Int32) {
+  let entries = request.effective_header_entries()
+  let (custom_headers, builtin_headers) = split_header_entries(entries)
+  let lines : Array[DetailLine] = []
+  let targets : Array[RequestHeaderRowTarget?] = []
+  if custom_headers.is_empty() && builtin_headers.is_empty() {
+    lines.push(DetailLine::plain("(none)", style_dim))
+    targets.push(None)
+    return (lines, targets, 2)
+  }
+  let mut key_width = 0
+  for entry in custom_headers {
+    key_width = max(key_width, display_width(entry.key))
+  }
+  if show_builtin {
+    for entry in builtin_headers {
+      key_width = max(key_width, display_width(entry.key))
+    }
+  }
+  key_width = min(key_width, max_table_key_width)
+  let pad_width = max(key_width + 2, 2)
+  // 1. 内置请求头始终在最前面
+  if !builtin_headers.is_empty() {
+    lines.push(
+      DetailLine::plain(
+        builtin_headers_toggle_label(show_builtin, builtin_headers.length()),
+        if show_builtin {
+          style_active
+        } else {
+          style_dim
+        },
+      ),
+    )
+    targets.push(Some(RequestHeaderRowTarget::BuiltinToggle))
+    if show_builtin {
+      let mut last_source : HeaderSource? = None
+      for entry in builtin_headers {
+        if last_source != Some(entry.source) {
+          lines.push(
+            DetailLine::plain("  " + entry.source.group_title(), style_dim),
+          )
+          targets.push(None)
+          last_source = Some(entry.source)
+        }
+        let head = pad_to_width(
+          truncate_to_width(entry.key, key_width),
+          pad_width,
+        )
+        let box = if entry.enabled { "[x] " } else { "[ ] " }
+        let shadowed = !entry.enabled || entry.overridden
+        let spans : Array[Span] = if shadowed {
+          let s : Array[Span] = [
+            Span::new("  " + box, style_dim),
+            Span::new(head, style_dim),
+            Span::new(entry.value, style_dim),
+          ]
+          if entry.overridden {
+            s.push(Span::new("  (overridden)", style_dim))
+          }
+          s
+        } else {
+          [
+            Span::new("  " + box, style_default),
+            Span::new(head, style_default),
+            Span::new(entry.value, header_style(entry.value)),
+          ]
+        }
+        lines.push(DetailLine::new(spans, None))
+        targets.push(Some(RequestHeaderRowTarget::BuiltinRow(entry.key)))
+      }
+      if !custom_headers.is_empty() {
+        lines.push(DetailLine::plain("[custom]", style_dim))
+        targets.push(None)
+      }
+    }
+  }
+  // 2. 自定义请求头在内置请求头之后
+  for index, entry in custom_headers {
+    let head = pad_to_width(truncate_to_width(entry.key, key_width), pad_width)
+    let box = if entry.enabled { "[x] " } else { "[ ] " }
+    if entry.enabled {
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(box, style_added),
+            Span::new(head, style_key),
+            Span::new(entry.value, header_style(entry.value)),
+          ],
+          None,
+        ),
+      )
+    } else {
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(box, style_dim),
+            Span::new(head, style_dim),
+            Span::new(entry.value, style_dim),
+          ],
+          None,
+        ),
+      )
+    }
+    targets.push(Some(RequestHeaderRowTarget::CustomRow(index)))
+  }
+  (lines, targets, pad_width)
+}
+
+///|
+/// 浏览态 `headers` 内容区第 `content_row` 行对应的交互目标（`0` 起）。
+pub fn request_header_row_target(
+  details : DetailSource,
+  show_builtin : Bool,
+  content_row : Int32,
+) -> RequestHeaderRowTarget? {
+  match details.request {
+    Some(request) => {
+      let (_, targets, _) = build_request_header_rows(request, show_builtin)
+      if content_row >= 0 && content_row < targets.length() {
+        targets[content_row]
+      } else {
+        None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+/// 浏览态 `headers` 内容区中 key 列的补齐宽度（用于双击进入编辑时区分 key / value）。
+pub fn request_header_pad_width(
+  details : DetailSource,
+  show_builtin : Bool,
+) -> Int32 {
+  match details.request {
+    Some(request) => {
+      let (_, _, pad_width) = build_request_header_rows(request, show_builtin)
+      pad_width
+    }
+    None => 2
+  }
+}
+
+///|
 /// 请求区文本行（`request` 面板）：`── request · <workspace>/<name> ──` 标题行 +
 /// `[METHOD] <url>` 请求行 + 标签行 + （展开时）横线 + 当前标签内容。
 ///
@@ -206,6 +395,7 @@ pub fn request_lines_for(
   workspace~ : String = "",
   max_width~ : Int32 = 57,
   folds~ : Map[String, Unit] = Map([]),
+  show_builtin~ : Bool = false,
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -238,8 +428,11 @@ pub fn request_lines_for(
           },
         ),
       )
-      // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (n)]` 标签行（支持同时折叠）
-      let effective = request.effective_headers()
+      // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (自定义+内置)]` 标签行（支持同时折叠）
+      let entries = request.effective_header_entries()
+      let (active_custom, active_builtin, builtin_total) = header_counts(
+        entries,
+      )
       let params_open = tab == Some(RequestTab::Params)
       let body_open = tab == Some(RequestTab::Body)
       let auth_open = tab == Some(RequestTab::Auth)
@@ -259,20 +452,26 @@ pub fn request_lines_for(
           ),
           (body_tab_label(body_open, body_cfg), body_open),
           (auth_tab_label(auth_open, request.auth), auth_open),
-          (headers_tab_label(headers_open, effective.length()), headers_open),
+          (
+            headers_tab_label(
+              headers_open,
+              active_custom,
+              builtin_count=active_builtin,
+              has_builtin=builtin_total > 0,
+            ),
+            headers_open,
+          ),
         ]),
       )
       // 第 3 行起：仅在有标签展开时画横线与内容
       match tab {
         Some(RequestTab::Headers) => {
           lines.push(separator_line(1))
-          if effective.is_empty() {
-            lines.push(DetailLine::plain("(none)", style_dim))
-          } else {
-            let table = table_lines(effective)
-            for row in table {
-              lines.push(row)
-            }
+          let (hdr_lines, _, _) = build_request_header_rows(
+            request, show_builtin,
+          )
+          for row in hdr_lines {
+            lines.push(row)
           }
         }
         Some(RequestTab::Body) => {

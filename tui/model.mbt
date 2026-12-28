@@ -12,12 +12,22 @@
 /// 不用真发请求。
 
 ///|
+/// 自定义请求头条目（含启用状态）。
+#derive(Eq, Debug)
+pub(all) struct HeaderItem {
+  key : String
+  value : String
+  enabled : Bool
+}
+
+///|
 /// 一条插值后的请求描述（发送器要的全部输入）。
 #derive(Eq, Debug)
 pub(all) struct SendRequest {
   http_method : String
   url : String
   headers : Array[(String, String)]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
 }
@@ -703,6 +713,8 @@ pub(all) struct PreparedRequest {
   url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
+  header_items : Array[HeaderItem]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
@@ -766,11 +778,16 @@ pub fn raw_request_of(
     None => None
     Some(request) => {
       let headers : Array[(String, String)] = []
+      let header_items : Array[HeaderItem] = []
       for header in request.headers {
-        if header.disabled {
-          continue
+        header_items.push({
+          key: header.key,
+          value: header.value,
+          enabled: !header.disabled,
+        })
+        if !header.disabled {
+          headers.push((header.key, header.value))
         }
-        headers.push((header.key, header.value))
       }
       let (url, query_params) = merge_url_and_query(
         request.url.to_string(),
@@ -782,6 +799,8 @@ pub fn raw_request_of(
         url,
         query_params,
         headers,
+        header_items,
+        disabled_builtins: [],
         body: body_config.summary_text(),
         body_config,
         auth: AuthConfig::from_collection(request.auth),
@@ -863,11 +882,20 @@ fn prepare_request(
     )
   }
   let headers : Array[(String, String)] = []
+  let header_items : Array[HeaderItem] = []
   for header in request.headers {
     if header.disabled {
-      continue
+      let disabled_val = interpolate_into(header.value, vars, [])
+      header_items.push({
+        key: header.key,
+        value: disabled_val,
+        enabled: false,
+      })
+    } else {
+      let val = interpolate_into(header.value, vars, undefined)
+      headers.push((header.key, val))
+      header_items.push({ key: header.key, value: val, enabled: true, })
     }
-    headers.push((header.key, interpolate_into(header.value, vars, undefined)))
   }
   let body_config = BodyConfig::from_collection(request.body).interpolate(
     vars, undefined,
@@ -881,6 +909,8 @@ fn prepare_request(
       url,
       query_params,
       headers,
+      header_items,
+      disabled_builtins: [],
       body: body_config.summary_text(),
       body_config,
       auth,
@@ -972,89 +1002,276 @@ pub fn detect_body_content_type(body : String?) -> String? {
 }
 
 ///|
-/// 实际发送时的完整请求头：主动设置的 headers + auth 自动生成的头 +
-/// json/xml 自动推断的 `Content-Type` + 内置默认头
-///（`Host`、`Connection`、`Accept`、`Accept-Encoding`、`User-Agent: mpost`、`Content-Length`）。
-/// 同名头（大小写不敏感）以主动设置的为准，不重复追加。
-pub fn PreparedRequest::effective_headers(
-  self : PreparedRequest,
-) -> Array[(String, String)] {
-  let out : Array[(String, String)] = self.headers.copy()
-  match self.auth.header() {
-    Some((key, value)) => if !has_header_ci(out, key) { out.push((key, value)) }
+/// 请求头来源：用户显式设置 / auth 自动生成 / req body 类型设置 / mpost 内置默认头。
+#derive(Eq, Debug)
+pub(all) enum HeaderSource {
+  Explicit
+  Auth
+  Body
+  Mpost
+}
+
+///|
+pub fn HeaderSource::label(self : HeaderSource) -> String {
+  match self {
+    Explicit => "custom"
+    Auth => "auth"
+    Body => "body"
+    Mpost => "mpost"
+  }
+}
+
+///|
+/// 内置请求头分组小标题。
+pub fn HeaderSource::group_title(self : HeaderSource) -> String {
+  match self {
+    Explicit => "custom"
+    Auth => "[auth]"
+    Body => "[body content-type]"
+    Mpost => "[mpost default]"
+  }
+}
+
+///|
+/// 带来源标记的请求头条目（含启用状态与是否被自定义头覆盖）。
+#derive(Eq, Debug)
+pub(all) struct HeaderEntry {
+  key : String
+  value : String
+  source : HeaderSource
+  enabled : Bool
+  overridden : Bool
+}
+
+///|
+fn has_entry_ci(entries : Array[HeaderEntry], name : String) -> Bool {
+  let wanted = name.to_lower()
+  for entry in entries {
+    if entry.key.to_lower() == wanted {
+      return true
+    }
+  }
+  false
+}
+
+///|
+pub fn is_header_disabled_ci(
+  disabled_names : Array[String],
+  name : String,
+) -> Bool {
+  let wanted = name.to_lower()
+  for item in disabled_names {
+    if item.to_lower() == wanted {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn enabled_custom_names_ci(items : Array[HeaderItem]) -> Array[String] {
+  let out : Array[String] = []
+  for item in items {
+    if item.enabled && item.key.trim() != "" {
+      let lower = item.key.trim().to_lower().to_owned()
+      if !out.contains(lower) {
+        out.push(lower)
+      }
+    }
+  }
+  out
+}
+
+///|
+/// 计算请求头完整条目列表（内置请求头始终在前，自定义请求头在后）：
+/// 1. `Auth` 自动生成的头
+/// 2. `Body` 类型设置 / 推断的 `Content-Type`
+/// 3. `Mpost` 内置默认头 (`Host`/`Connection`/`Accept`/`Accept-Encoding`/`User-Agent`/`Content-Length`)
+/// 4. `Explicit` 用户自定义头（启用且同名的自定义头会覆盖对应的内置头，被覆盖的内置头标记 `overridden = true`）
+pub fn resolve_effective_headers(
+  custom_items : Array[HeaderItem],
+  auth : AuthConfig,
+  body_config : BodyConfig,
+  body_text : String?,
+  url : String,
+  http_method : String,
+  disabled_builtins~ : Array[String] = [],
+) -> Array[HeaderEntry] {
+  let out : Array[HeaderEntry] = []
+  let overridden_names = enabled_custom_names_ci(custom_items)
+  fn push_builtin(key : String, value : String, source : HeaderSource) -> Unit {
+    if has_entry_ci(out, key) {
+      return
+    }
+    let lower = key.to_lower()
+    let overridden = overridden_names.contains(lower) ||
+      (
+        lower == "content-length" &&
+        overridden_names.contains("transfer-encoding")
+      )
+    let enabled = !is_header_disabled_ci(disabled_builtins, key)
+    out.push({ key, value, source, enabled, overridden, })
+  }
+  match auth.header() {
+    Some((key, value)) => push_builtin(key, value, HeaderSource::Auth)
     None => ()
   }
-  let inferred_ct = match self.body_config.content_type() {
+  let inferred_ct = match body_config.content_type() {
     Some(ct) => Some(ct)
     None =>
-      if self.body_config.mode == BodyMode::None {
-        detect_body_content_type(self.body)
+      if body_config.mode == BodyMode::None {
+        detect_body_content_type(body_text)
       } else {
         None
       }
   }
   match inferred_ct {
-    Some(ct) =>
-      if !has_header_ci(out, "Content-Type") {
-        out.push(("Content-Type", ct))
+    Some(ct) => push_builtin("Content-Type", ct, HeaderSource::Body)
+    None => ()
+  }
+  match extract_host_header(url) {
+    Some(host) => push_builtin("Host", host, HeaderSource::Mpost)
+    None => ()
+  }
+  push_builtin("Connection", "close", HeaderSource::Mpost)
+  push_builtin("Accept", "*/*", HeaderSource::Mpost)
+  push_builtin("Accept-Encoding", "gzip, deflate", HeaderSource::Mpost)
+  push_builtin("User-Agent", "mpost", HeaderSource::Mpost)
+  match body_config.mode {
+    Raw =>
+      if body_config.raw != "" {
+        push_builtin(
+          "Content-Length",
+          @utf8.encode(body_config.raw).length().to_string(),
+          HeaderSource::Mpost,
+        )
+      } else {
+        let m = http_method.to_upper()
+        if m == "POST" || m == "PUT" || m == "PATCH" {
+          push_builtin("Content-Length", "0", HeaderSource::Mpost)
+        }
       }
-    None => ()
-  }
-  match extract_host_header(self.url) {
-    Some(host) => if !has_header_ci(out, "Host") { out.push(("Host", host)) }
-    None => ()
-  }
-  if !has_header_ci(out, "Connection") {
-    out.push(("Connection", "close"))
-  }
-  if !has_header_ci(out, "Accept") {
-    out.push(("Accept", "*/*"))
-  }
-  if !has_header_ci(out, "Accept-Encoding") {
-    out.push(("Accept-Encoding", "gzip, deflate"))
-  }
-  if !has_header_ci(out, "User-Agent") {
-    out.push(("User-Agent", "mpost"))
-  }
-  if !has_header_ci(out, "Content-Length") &&
-    !has_header_ci(out, "Transfer-Encoding") {
-    match self.body_config.mode {
-      Raw =>
-        if self.body_config.raw != "" {
-          out.push(
-            (
-              "Content-Length",
-              @utf8.encode(self.body_config.raw).length().to_string(),
-            ),
+    UrlEncoded =>
+      match body_config.summary_text() {
+        Some(b) if b != "" =>
+          push_builtin(
+            "Content-Length",
+            @utf8.encode(b).length().to_string(),
+            HeaderSource::Mpost,
           )
-        } else {
-          let m = self.http_method.to_upper()
+        _ => {
+          let m = http_method.to_upper()
           if m == "POST" || m == "PUT" || m == "PATCH" {
-            out.push(("Content-Length", "0"))
+            push_builtin("Content-Length", "0", HeaderSource::Mpost)
           }
         }
-      UrlEncoded =>
-        match self.body_config.summary_text() {
-          Some(b) if b != "" =>
-            out.push(("Content-Length", @utf8.encode(b).length().to_string()))
-          _ => {
-            let m = self.http_method.to_upper()
-            if m == "POST" || m == "PUT" || m == "PATCH" {
-              out.push(("Content-Length", "0"))
-            }
+      }
+    File | FormData => ()
+    None =>
+      match body_text {
+        Some(b) if b != "" =>
+          push_builtin(
+            "Content-Length",
+            @utf8.encode(b).length().to_string(),
+            HeaderSource::Mpost,
+          )
+        _ => {
+          let m = http_method.to_upper()
+          if m == "POST" || m == "PUT" || m == "PATCH" {
+            push_builtin("Content-Length", "0", HeaderSource::Mpost)
           }
         }
-      File | FormData => ()
-      None =>
-        match self.body {
-          Some(b) if b != "" =>
-            out.push(("Content-Length", @utf8.encode(b).length().to_string()))
-          _ => {
-            let m = self.http_method.to_upper()
-            if m == "POST" || m == "PUT" || m == "PATCH" {
-              out.push(("Content-Length", "0"))
-            }
-          }
+      }
+  }
+  for item in custom_items {
+    out.push({
+      key: item.key,
+      value: item.value,
+      source: HeaderSource::Explicit,
+      enabled: item.enabled,
+      overridden: false,
+    })
+  }
+  out
+}
+
+///|
+/// 把请求头拆成「用户自定义」与「内置生成（auth / body / mpost）」两组。
+pub fn split_header_entries(
+  entries : Array[HeaderEntry],
+) -> (Array[HeaderEntry], Array[HeaderEntry]) {
+  let explicit : Array[HeaderEntry] = []
+  let builtin : Array[HeaderEntry] = []
+  for entry in entries {
+    match entry.source {
+      Explicit => explicit.push(entry)
+      Auth | Body | Mpost => builtin.push(entry)
+    }
+  }
+  (explicit, builtin)
+}
+
+///|
+/// 统计 `(启用的自定义数, 生效的内置数, 内置总数)`。
+pub fn header_counts(entries : Array[HeaderEntry]) -> (Int32, Int32, Int32) {
+  let mut active_custom : Int32 = 0
+  let mut active_builtin : Int32 = 0
+  let mut builtin_total : Int32 = 0
+  for entry in entries {
+    match entry.source {
+      Explicit => if entry.enabled { active_custom = active_custom + 1 }
+      Auth | Body | Mpost => {
+        builtin_total = builtin_total + 1
+        if entry.enabled && !entry.overridden {
+          active_builtin = active_builtin + 1
+        }
+      }
+    }
+  }
+  (active_custom, active_builtin, builtin_total)
+}
+
+///|
+/// 取规范化后的自定义请求头列表（兼容旧 `headers` 构造）。
+pub fn PreparedRequest::custom_header_items(
+  self : PreparedRequest,
+) -> Array[HeaderItem] {
+  if !self.header_items.is_empty() {
+    self.header_items
+  } else {
+    self.headers.map(fn(kv) { { key: kv.0, value: kv.1, enabled: true, } })
+  }
+}
+
+///|
+/// 实际发送时的完整请求头（含来源、启用状态与覆盖标记）。
+pub fn PreparedRequest::effective_header_entries(
+  self : PreparedRequest,
+) -> Array[HeaderEntry] {
+  resolve_effective_headers(
+    self.custom_header_items(),
+    self.auth,
+    self.body_config,
+    self.body,
+    self.url,
+    self.http_method,
+    disabled_builtins=self.disabled_builtins,
+  )
+}
+
+///|
+/// 实际发送时生效的请求头（跳过被禁用与被覆盖的条目）。
+pub fn PreparedRequest::effective_headers(
+  self : PreparedRequest,
+) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  let entries = self.effective_header_entries()
+  for entry in entries {
+    match entry.source {
+      Explicit => if entry.enabled { out.push((entry.key, entry.value)) }
+      Auth | Body | Mpost =>
+        if entry.enabled && !entry.overridden {
+          out.push((entry.key, entry.value))
         }
     }
   }
@@ -1064,29 +1281,35 @@ pub fn PreparedRequest::effective_headers(
 ///|
 /// 详情数据源 → 发送器要的请求。没有请求（文件夹）时给 `None`。
 pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
-  let headers : Array[(String, String)] = self.headers.copy()
-  match self.auth.header() {
-    Some((key, value)) =>
-      if !has_header_ci(headers, key) {
-        headers.push((key, value))
-      }
-    None => ()
+  let custom = self.custom_header_items()
+  let headers : Array[(String, String)] = []
+  for item in custom {
+    if item.enabled {
+      headers.push((item.key, item.value))
+    }
   }
-  let inferred_ct = match self.body_config.content_type() {
-    Some(ct) => Some(ct)
-    None =>
-      if self.body_config.mode == BodyMode::None {
-        detect_body_content_type(self.body)
-      } else {
-        None
-      }
-  }
-  match inferred_ct {
-    Some(ct) =>
-      if !has_header_ci(headers, "Content-Type") {
-        headers.push(("Content-Type", ct))
-      }
-    None => ()
+  let entries = self.effective_header_entries()
+  let disabled_builtins : Array[String] = []
+  for entry in entries {
+    match entry.source {
+      Auth | Body =>
+        if !entry.enabled {
+          let lower = entry.key.to_lower()
+          if !disabled_builtins.contains(lower) {
+            disabled_builtins.push(lower)
+          }
+        } else if !entry.overridden && !has_header_ci(headers, entry.key) {
+          headers.push((entry.key, entry.value))
+        }
+      Mpost =>
+        if !entry.enabled {
+          let lower = entry.key.to_lower()
+          if !disabled_builtins.contains(lower) {
+            disabled_builtins.push(lower)
+          }
+        }
+      Explicit => ()
+    }
   }
   let url = match self.auth.query_param() {
     Some((key, value)) => {
@@ -1099,6 +1322,7 @@ pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
     http_method: self.http_method,
     url,
     headers,
+    disabled_builtins,
     body: self.body,
     body_config: self.body_config,
   }

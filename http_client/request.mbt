@@ -16,6 +16,8 @@ pub struct HttpRequest {
   verb : String
   url : HttpUrl
   headers : Array[Header]
+  /// 被用户显式禁用的内置默认请求头名称（小写）
+  suppressed_headers : Array[String]
   mut body : Bytes?
   /// 用 `Transfer-Encoding: chunked` 发 body（而不是 `Content-Length`）
   mut chunked : Bool
@@ -89,7 +91,31 @@ pub fn RequestOptions::with_max_redirects(
 
 ///|
 pub fn HttpRequest::new(verb : String, url : HttpUrl) -> HttpRequest {
-  { verb: verb.to_upper(), url, headers: [], body: None, chunked: false, }
+  {
+    verb: verb.to_upper(),
+    url,
+    headers: [],
+    suppressed_headers: [],
+    body: None,
+    chunked: false,
+  }
+}
+
+///|
+/// 标记禁用某个自动补齐的内置请求头（大小写不敏感）。
+pub fn HttpRequest::suppress_header(self : HttpRequest, name : String) -> Unit {
+  let lower = name.trim().to_lower().to_owned()
+  if lower != "" && !self.suppressed_headers.contains(lower) {
+    self.suppressed_headers.push(lower)
+  }
+}
+
+///|
+pub fn HttpRequest::is_header_suppressed(
+  self : HttpRequest,
+  name : String,
+) -> Bool {
+  self.suppressed_headers.contains(name.to_lower())
 }
 
 ///|
@@ -121,20 +147,21 @@ pub fn HttpRequest::has_header(self : HttpRequest, name : String) -> Bool {
 ///|
 /// 追加 `Content-Length` / `Host` / `Accept-Encoding` 这些必需头（已有的不动）。
 fn HttpRequest::apply_defaults(self : HttpRequest) -> Unit {
-  if !self.has_header("Host") {
+  if !self.has_header("Host") && !self.is_header_suppressed("Host") {
     // `Host` 放第一行（RFC 7230 推荐，也方便人读原始报文）
     self.headers.insert(0, Header::new("Host", self.url.host_header()))
   }
-  if !self.has_header("Connection") {
+  if !self.has_header("Connection") && !self.is_header_suppressed("Connection") {
     self.set_header("Connection", "close")
   }
-  if !self.has_header("Accept") {
+  if !self.has_header("Accept") && !self.is_header_suppressed("Accept") {
     self.set_header("Accept", "*/*")
   }
-  if !self.has_header("Accept-Encoding") {
+  if !self.has_header("Accept-Encoding") &&
+    !self.is_header_suppressed("Accept-Encoding") {
     self.set_header("Accept-Encoding", "gzip, deflate")
   }
-  if !self.has_header("User-Agent") {
+  if !self.has_header("User-Agent") && !self.is_header_suppressed("User-Agent") {
     self.set_header("User-Agent", "mpost")
   }
   match self.body {
@@ -144,13 +171,15 @@ fn HttpRequest::apply_defaults(self : HttpRequest) -> Unit {
           self.set_header("Transfer-Encoding", "chunked")
         }
       } else if !self.has_header("Content-Length") &&
-        !self.has_header("Transfer-Encoding") {
+        !self.has_header("Transfer-Encoding") &&
+        !self.is_header_suppressed("Content-Length") {
         self.set_header("Content-Length", body.length().to_string())
       }
     None =>
       if self.has_method_body() &&
         !self.has_header("Content-Length") &&
-        !self.has_header("Transfer-Encoding") {
+        !self.has_header("Transfer-Encoding") &&
+        !self.is_header_suppressed("Content-Length") {
         self.set_header("Content-Length", "0")
       }
   }
@@ -328,7 +357,8 @@ fn apply_resolved_body(
   out.body = bytes
   match content_type {
     Some(ct) =>
-      if !out.has_header("Content-Type") {
+      if !out.has_header("Content-Type") &&
+        !out.is_header_suppressed("Content-Type") {
         out.headers.push(Header::new("Content-Type", ct))
       }
     None => ()

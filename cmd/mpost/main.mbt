@@ -155,6 +155,9 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
     for (key, value) in request.headers {
       http_request.set_header(key, value)
     }
+    for name in request.disabled_builtins {
+      http_request.suppress_header(name)
+    }
     match request.body_config.to_collection_body() {
       Some(body) => http_request.with_collection_body_async(body)
       None =>

@@ -36,6 +36,8 @@ pub(all) struct Frame {
   response_view : ResponseView?
   /// 请求内容标签（body / headers，支持同时折叠为 None）
   request_tab : RequestTab?
+  /// 是否展示内置请求头（默认隐藏）
+  show_builtin_headers : Bool
   /// 折叠的 JSON 节点路径
   folds : Map[String, Unit]
   /// 请求区光标所在行
@@ -345,6 +347,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             workspace=frame.title,
             max_width=width,
             folds=frame.folds,
+            show_builtin=frame.show_builtin_headers,
           )
         None => [DetailLine::plain("(no selection)", style_default)]
       }
@@ -772,6 +775,7 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
                 tab=self.request_tab,
                 max_rows=self.layout.request_rows,
                 folds=self.folds,
+                show_builtin=self.show_builtin_headers,
               ).length()
             None => 1
           }
@@ -823,7 +827,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  p/b/A/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
+    "request  2 focus  i edit  p/b/A/H tab  B builtin  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]

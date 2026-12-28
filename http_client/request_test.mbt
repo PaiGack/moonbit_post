@@ -329,3 +329,17 @@ async test "request: formdata 混合文本与文件字段组装 multipart/form-d
     ),
   )
 }
+
+///|
+async test "request: suppress_header 禁止追加对应的默认或 body Content-Type 头" {
+  let r = req_of("POST", "http://example.com/x")
+  r.suppress_header("User-Agent")
+  r.suppress_header("Content-Type")
+  let r = r.with_collection_body_async(
+    @collection.Body::make("raw", raw="{\"a\":1}"),
+  )
+  let head = r.head_text()
+  assert_false(head.contains("User-Agent:"))
+  assert_false(head.contains("Content-Type:"))
+  assert_true(head.contains("Accept: */*\r\n"))
+}

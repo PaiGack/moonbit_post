@@ -84,6 +84,7 @@ pub struct HttpRequest {
   verb : String
   url : HttpUrl
   headers : Array[Header]
+  suppressed_headers : Array[String]
   mut body : Bytes?
   mut chunked : Bool
 }
@@ -92,8 +93,10 @@ pub async fn HttpRequest::from_collection_async(@collection.Request, @collection
 pub fn HttpRequest::has_header(Self, String) -> Bool
 pub fn HttpRequest::head_text(Self) -> String
 pub fn HttpRequest::header(Self, String) -> String?
+pub fn HttpRequest::is_header_suppressed(Self, String) -> Bool
 pub fn HttpRequest::new(String, HttpUrl) -> Self
 pub fn HttpRequest::set_header(Self, String, String) -> Unit
+pub fn HttpRequest::suppress_header(Self, String) -> Unit
 pub fn HttpRequest::to_bytes(Self) -> Bytes
 pub fn HttpRequest::with_body(Self, Bytes) -> Self
 pub fn HttpRequest::with_chunked(Self, Bool) -> Self

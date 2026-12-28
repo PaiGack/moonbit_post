@@ -555,3 +555,157 @@ async test "click params tab and body mode dropdown" {
   assert_eq(editor.body_mode, BodyMode::File)
   assert_eq(editor.active, EditField::BodyFile)
 }
+
+///|
+/// 浏览态与编辑态下左键点击 `[+ builtin (n)]` / `[- builtin (n)]` 可展开/隐藏内置请求头；
+/// 点击内置/自定义勾选框可切换启用状态；双击自定义请求头可直接进入编辑模式。
+async test "click builtin headers toggle in browse and edit modes" {
+  let state = click_state()
+  state.request_tab = Some(RequestTab::Headers)
+  assert_false(state.show_builtin_headers)
+  let layout = state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  // 浏览态：内置切换行在最前面（第 4 行，1-based = inner_top + 4 + 1），自定义头在下方第 5 行
+  let toggle_row = req_pane.inner_top() + 4 + 1
+  let toggle_col = req_pane.inner_left() + 3
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.show_builtin_headers)
+  assert_eq(state.focus, Focus::List)
+  // 模拟重绘后布局按请求内容扩高，然后点击第 6 行 `[x] Content-Type (overridden)` 取消勾选
+  state.last_layout = Some(
+    Layout::compute(
+      80,
+      24,
+      request_rows_hint=Some(state.desired_request_rows()),
+    ),
+  )
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row + 2,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_false(
+    state.details.unwrap().request.unwrap().disabled_builtins.is_empty(),
+  )
+  // 再点一次恢复勾选，然后收起内置头
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row + 2,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(
+    state.details.unwrap().request.unwrap().disabled_builtins.is_empty(),
+  )
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.show_builtin_headers)
+  // 浏览态点击自定义头 `[x]` 勾选框（第 5 行，第 1 列）可禁用自定义头，再点恢复启用
+  let custom_row = req_pane.inner_top() + 5 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        custom_row,
+        req_pane.inner_left() + 2,
+      ),
+      state,
+    ),
+  )
+  assert_false(
+    state.details.unwrap().request.unwrap().custom_header_items()[0].enabled,
+  )
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        custom_row,
+        req_pane.inner_left() + 2,
+      ),
+      state,
+    ),
+  )
+  assert_true(
+    state.details.unwrap().request.unwrap().custom_header_items()[0].enabled,
+  )
+  // 浏览态双击自定义请求头的 key/value 区域（col_in_pane >= 4）直接进入编辑态对应字段
+  let key_col = req_pane.inner_left() + 8
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        custom_row,
+        key_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        custom_row,
+        key_col,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Headers))
+  assert_eq(editor.header_index, 0)
+  assert_eq(editor.active, EditField::HeaderKey)
+  // 编辑态点击 `[+ builtin]` 展开，再点击只读内置行只切换其勾选框，不改 editor.headers
+  let hdr_count_before = editor.headers.length()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.show_builtin_headers)
+  assert_eq(editor.active, EditField::BuiltinHeaders)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        toggle_row + 2,
+        toggle_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.headers.length(), hdr_count_before)
+  assert_eq(editor.active, EditField::BuiltinItem)
+  assert_false(editor.disabled_builtins.is_empty())
+}
