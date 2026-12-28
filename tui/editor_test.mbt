@@ -67,9 +67,13 @@ async test "typing edits the active field" {
   ignore(handle_text_mode(key(@input.KeyCode::Char('/')), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('v')), state))
   assert_eq(state.editor.unwrap().url.text(), "{{baseUrl}}/auth/logi/v")
-  // Tab 从 Url 到标签行后的内容字段
+  // Tab 从 Url 到 body 模式选择，再 Tab 进入 body 文本内容
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(state.editor.unwrap().active, EditField::BodyMode)
   ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
   assert_eq(state.editor.unwrap().active, EditField::Body)
+  ignore(handle_text_mode(key(@input.KeyCode::Tab, shift=true), state))
+  assert_eq(state.editor.unwrap().active, EditField::BodyMode)
   ignore(handle_text_mode(key(@input.KeyCode::Tab, shift=true), state))
   assert_eq(state.editor.unwrap().active, EditField::Url)
 }
@@ -334,7 +338,8 @@ async test "in-place editor lays out the request row and kv table" {
   assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
   assert_true(lines[2].text().contains("[- body]"))
   assert_true(lines[2].text().contains("[+ headers (1)]"))
-  assert_eq(lines[4].text(), "{ \"user\": \"a\" }")
+  assert_true(lines[4].text().contains("[raw]"))
+  assert_eq(lines[5].text(), "{ \"user\": \"a\" }")
   editor.set_tab(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let kv = editor_lines(editor)
@@ -456,8 +461,10 @@ async test "long url shows overflow indicators and maps click col to caret" {
   let editor = EditorState::from_prepared("p", {
     http_method: "GET",
     url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
+    query_params: [],
     headers: [],
     body: None,
+    body_config: BodyConfig::none(),
     auth: AuthConfig::none(),
     description: None,
   })
@@ -535,17 +542,31 @@ async test "editor up/down navigation and tab focus visibility" {
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
   assert_true(editor_lines(editor)[2].text().has_prefix("> "))
-  // Left/Right on Tab switches between body and headers without leaving Tab
+  // Left/Right on Tab switches in order: params -> body -> auth -> headers
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.active, EditField::Tab)
-  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.tab, Some(RequestTab::Params))
+  assert_eq(editor.active, EditField::Tab)
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Body))
   assert_eq(editor.active, EditField::Tab)
-  // Tab ↓ enters Body, Body first-line ↑ returns to Tab, Tab ↑ returns to Url
+  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  assert_eq(editor.tab, Some(RequestTab::Params))
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.tab, Some(RequestTab::Body))
+  // Tab ↓ enters BodyMode, ↓ enters Body, Body first-line ↑ returns to BodyMode, ↑ returns to Tab, ↑ returns to Url
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::BodyMode)
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Body)
   editor.body.move_home()
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::BodyMode)
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
   assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
@@ -565,9 +586,10 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
   assert_eq(editor.tab, None)
   let collapsed = editor_lines(editor, max_width=40)
   assert_eq(collapsed.length(), 3)
-  assert_true(collapsed[2].text().contains("[+ body (empty)]"))
-  assert_true(collapsed[2].text().contains("[+ headers (empty)]"))
-  assert_true(collapsed[2].text().contains("[+ auth (none)]"))
+  assert_true(collapsed[2].text().contains("[+ body (none)]"))
+  assert_true(collapsed[2].text().contains("[+ headers]"))
+  assert_true(collapsed[2].text().contains("[+ auth]"))
+  assert_true(collapsed[2].text().contains("[+ params]"))
 }
 
 ///|
@@ -650,4 +672,112 @@ async test "auth tab preserves focus on edit, uses dropdown selector and preview
   editor.auth_token.insert_text("live-tok")
   let preview_lines = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
   assert_true(preview_lines.contains("→ Authorization: Bearer live-tok"))
+}
+
+///|
+/// query 参数与 URL 双向同步：改 URL 更新 params；增改删 params 同步写回 URL，且可与 body 一起发送。
+async test "params tab syncs bidirectionally with URL and sends alongside body" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  // 1. 在 URL 里加上 ?page=1&tag={{tag}}#top → params 自动同步
+  editor.url.move_end()
+  editor.url.insert_text("?page=1&tag={{tag}}#top")
+  editor.sync_params_from_url()
+  assert_eq(editor.params.length(), 2)
+  assert_eq(editor.params[0].key.text(), "page")
+  assert_eq(editor.params[0].value.text(), "1")
+  assert_eq(editor.params[1].key.text(), "tag")
+  assert_eq(editor.params[1].value.text(), "{{tag}}")
+  // 2. Ctrl+Q 切到 params 标签，修改第 1 行 value 为 2 并新增一行 → URL 同步保留 #top
+  ignore(handle_text_mode(key(@input.KeyCode::Char('q'), ctrl=true), state))
+  assert_eq(editor.tab, Some(RequestTab::Params))
+  editor.active = EditField::ParamValue
+  editor.param_index = 0
+  ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  assert_eq(editor.url.text(), "{{baseUrl}}/auth/login?page=2&tag={{tag}}#top")
+  // Enter 新增一行并输入 key/value
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.active, EditField::ParamKey)
+  for ch in "limit" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  for ch in "10" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  assert_eq(
+    editor.url.text(),
+    "{{baseUrl}}/auth/login?page=2&tag={{tag}}&limit=10#top",
+  )
+  // Ctrl+D 删除第 2 行 (`tag`) → URL 同步移除
+  editor.param_index = 1
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  assert_eq(editor.url.text(), "{{baseUrl}}/auth/login?page=2&limit=10#top")
+  // 与 body 一起生成发送请求和持久化草稿
+  let send = editor.to_send_request()
+  assert_true(send.url.contains("?page=2&limit=10#top"))
+  assert_eq(send.body, Some("{ \"user\": \"a\" }"))
+  let draft = editor.to_request_draft()
+  assert_eq(draft.query_params, [("page", "2"), ("limit", "10")])
+}
+
+///|
+/// body 模式选择：支持 none / raw / urlencoded / formdata (text/file) / file 切换与编辑。
+async test "editor supports switching all body modes and editing file/formdata/urlencoded" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  assert_eq(editor.body_mode, BodyMode::Raw)
+  // 打开 body 模式下拉框，切到 urlencoded（下标 2）
+  editor.active = EditField::BodyMode
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(editor.body_menu_open)
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  // 从 raw(1) 移到 none(0) 再往下移两步到 urlencoded(2)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_false(editor.body_menu_open)
+  assert_eq(editor.body_mode, BodyMode::UrlEncoded)
+  assert_eq(editor.active, EditField::FormKey)
+  for ch in "user" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::FormValue)
+  for ch in "alice" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  assert_eq(editor.body_config().urlencoded, [("user", "alice")])
+  // 切到 formdata 并切换字段类型为 file
+  editor.active = EditField::BodyMode
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.body_mode, BodyMode::FormData)
+  editor.add_form_row()
+  editor.formdata[0].key.insert_text("avatar")
+  editor.active = EditField::FormKind
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_eq(editor.formdata[0].kind, FormFieldKind::File)
+  editor.active = EditField::FormValue
+  editor.formdata[0].value.insert_text("./avatar.png")
+  let fd = editor.body_config()
+  assert_eq(fd.formdata, [
+    { key: "avatar", value: "./avatar.png", kind: FormFieldKind::File, },
+  ])
+  // 切到 file 模式并填入带变量的路径
+  editor.active = EditField::BodyMode
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.body_mode, BodyMode::File)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::BodyFile)
+  editor.body_file.insert_text("{{dir}}/payload.json")
+  let send = editor.to_send_request()
+  assert_eq(send.body_config.mode, BodyMode::File)
+  assert_eq(send.body_config.file_src, "{{dir}}/payload.json")
+  assert_true(send.headers.contains(("Content-Type", "application/json")))
+  // 切到 none 模式
+  editor.active = EditField::BodyMode
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.body_mode, BodyMode::None)
+  assert_true(editor.to_send_request().body is None)
 }

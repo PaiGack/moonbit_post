@@ -71,25 +71,33 @@ async fn save_draft(
 }
 
 ///|
-/// 编辑器字段 → `collection.Request`：url 拆出来的字段（host / path / query）
-/// 跟着 `raw` 走，不保留旧的拆分结果——编辑后的 `raw` 才是权威。
+/// 编辑器字段 → `collection.Request`：query 参数与 `url.raw` 同步写入，
+/// body 支持 `none` / `raw` / `urlencoded` / `formdata` / `file`。
 fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
   let headers : Array[@collection.Header] = []
   for (key, value) in draft.headers {
     headers.push(@collection.Header::make(key, value))
   }
+  let query : Array[@collection.Param] = []
+  for (key, value) in draft.query_params {
+    query.push(@collection.Param::make(key, value))
+  }
   let request = @collection.Request::new(
     draft.http_method,
-    @collection.Url::make(draft.url),
+    @collection.Url::make(draft.url, query~),
   ).with_headers(headers)
   let request = match draft.auth.to_collection_auth() {
     Some(auth) => request.with_auth(auth)
     None => request
   }
-  match draft.body {
-    Some(body) if body != "" =>
-      request.with_body(@collection.Body::make("raw", raw=body))
-    _ => request
+  match draft.body_config.to_collection_body() {
+    Some(body) => request.with_body(body)
+    None =>
+      match draft.body {
+        Some(body) if body != "" =>
+          request.with_body(@collection.Body::make("raw", raw=body))
+        _ => request
+      }
   }
 }
 

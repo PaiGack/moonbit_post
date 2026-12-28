@@ -296,7 +296,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_true(body_texts[0].contains("── request"))
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
-  assert_eq(body_texts[2], "[- body]  [+ headers (7)]  [+ auth (none)]")
+  assert_eq(body_texts[2], "[+ params]  [- body]  [+ auth]  [+ headers (7)]")
   assert_true(body_texts[3].contains("─"))
   assert_eq(body_texts[4], "- {")
   assert_eq(body_texts[5], "    \"user\": \"a\"")
@@ -305,7 +305,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   let headers_texts = headers_lines.map(fn(line) { line.text() })
   assert_eq(headers_texts[0], body_texts[0])
   assert_eq(headers_texts[1], body_texts[1])
-  assert_eq(headers_texts[2], "[+ body]  [- headers (7)]  [+ auth (none)]")
+  assert_eq(headers_texts[2], "[+ params]  [+ body]  [+ auth]  [- headers (7)]")
   assert_eq(headers_texts[3], body_texts[3])
   assert_true(headers_texts[4].contains("Content-Type"))
   assert_eq(headers_texts.length(), 11)
@@ -319,7 +319,10 @@ async test "request pane renders banner, single-select tabs and active content" 
   let collapsed_lines = request_lines_for(details, tab=None)
   let collapsed_texts = collapsed_lines.map(fn(line) { line.text() })
   assert_eq(collapsed_texts.length(), 3)
-  assert_eq(collapsed_texts[2], "[+ body]  [+ headers (7)]  [+ auth (none)]")
+  assert_eq(
+    collapsed_texts[2],
+    "[+ params]  [+ body]  [+ auth]  [+ headers (7)]",
+  )
 }
 
 ///|
@@ -361,8 +364,8 @@ async test "empty headers and body collapse to placeholders" {
   })
   assert_true(texts[0].contains("── request"))
   assert_eq(texts[1], "[GET] https://example.com/bare")
-  assert_eq(texts[2], "[- body (empty)]  [+ headers (5)]  [+ auth (none)]")
-  assert_eq(texts[4], "- body (empty)")
+  assert_eq(texts[2], "[+ params]  [- body (none)]  [+ auth]  [+ headers (5)]")
+  assert_eq(texts[4], "- body (none)")
 }
 
 ///|
@@ -389,7 +392,7 @@ async test "auth config generates request header and displays in headers and aut
   assert_true(header_text.contains("mpost"))
   let auth_lines = request_lines_for(details, tab=Some(RequestTab::Auth))
   let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
-  assert_true(auth_text.contains("[+ body (empty)]"))
+  assert_true(auth_text.contains("[+ body (none)]"))
   assert_true(auth_text.contains("[- auth (bearer)]"))
   assert_true(auth_text.contains("bearer"))
   assert_true(auth_text.contains("sec-123"))
@@ -427,4 +430,43 @@ async test "response_lines_for wraps long single-line HTML when wrap_width is se
   // header 4 行 + 未折行 1 行 = 5 行；折行后应明显多于 5 行
   assert_eq(unwrapped.length(), 5)
   assert_true(wrapped.length() > 15)
+}
+
+///|
+/// 浏览态渲染 `params` 与多模式 `body`（`file` / `urlencoded` / `formdata`）。
+async test "request pane renders params tab and non-raw body modes" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("https://api.example.com/upload?bucket=img", query=[
+      @collection.Param::make("bucket", "img"),
+      @collection.Param::make("tag", "{{tag}}"),
+    ]),
+  ).with_body(
+    @collection.Body::make("formdata", formdata=[
+      @collection.Param::make("title", "hi"),
+      @collection.Param::make_file("file", "./a.png"),
+    ]),
+  )
+  let collection = @collection.Collection::new(
+    "upload-demo",
+    [@collection.Item::new("upload", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  let body_text = request_lines_for(details, tab=Some(RequestTab::Body))
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(body_text.contains("[- body (formdata)]"))
+  assert_true(body_text.contains("[+ params (2)]"))
+  assert_true(body_text.contains("[formdata]"))
+  assert_true(body_text.contains("[file] ./a.png"))
+  let params_text = request_lines_for(details, tab=Some(RequestTab::Params))
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(params_text.contains("[- params (2)]"))
+  assert_true(params_text.contains("bucket"))
+  assert_true(params_text.contains("{{tag}}"))
 }

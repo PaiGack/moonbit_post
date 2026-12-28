@@ -1521,6 +1521,28 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
+      if editor.body_menu_open {
+        if action == MouseAction::Select {
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          match body_dropdown_rect(layout) {
+            Some(rect) if col0 >= rect.left &&
+              col0 <= rect.right &&
+              row0 >= rect.top &&
+              row0 <= rect.bottom => {
+              if row0 > rect.top && row0 < rect.bottom {
+                editor.select_body_index(row0 - rect.top - 1)
+              }
+              return false
+            }
+            _ => {
+              editor.close_body_menu()
+              return false
+            }
+          }
+        }
+        return false
+      }
       if action == MouseAction::Select && event.row == 1 {
         let buttons = "[SEND]"
         let start = layout.cols - display_width(buttons) + 1
@@ -1561,39 +1583,81 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             )
           }
         } else if row_in_pane == 2 {
+          let params_open = editor.tab == Some(RequestTab::Params)
           let body_open = editor.tab == Some(RequestTab::Body)
+          let auth_open = editor.tab == Some(RequestTab::Auth)
           let headers_open = editor.tab == Some(RequestTab::Headers)
-          let body_label = tab_label(
-            body_open,
-            "body",
-            if editor.body.is_empty() {
-              Some(0)
-            } else {
-              None
-            },
+          let params_label = params_tab_label(
+            params_open,
+            editor.params.length(),
           )
-          let headers_label = tab_label(
+          let body_label = body_tab_label(body_open, editor.body_config())
+          let auth_label = auth_tab_label(auth_open, editor.auth_config())
+          let headers_label = headers_tab_label(
             headers_open,
-            "headers",
-            if editor.headers.is_empty() {
-              Some(0)
-            } else {
-              Some(editor.headers.length())
-            },
+            editor.headers.length(),
           )
           let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
-          let body_end = prefix + display_width(body_label)
-          let headers_end = body_end + 2 + display_width(headers_label)
-          if col_in_pane <= body_end {
-            editor.toggle_tab(RequestTab::Body)
-          } else if col_in_pane <= headers_end {
-            editor.toggle_tab(RequestTab::Headers)
-          } else {
-            editor.toggle_tab(RequestTab::Auth)
+          match
+            request_tab_at_col(
+              [
+                (RequestTab::Params, params_label),
+                (RequestTab::Body, body_label),
+                (RequestTab::Auth, auth_label),
+                (RequestTab::Headers, headers_label),
+              ],
+              prefix,
+              col_in_pane,
+            ) {
+            Some(tab) => editor.toggle_tab(tab)
+            None => ()
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
-            Some(RequestTab::Body) => editor.active = EditField::Body
+            Some(RequestTab::Body) => {
+              let idx = state.request_scroll.offset + (row_in_pane - 4)
+              if idx == 0 {
+                editor.active = EditField::BodyMode
+                editor.toggle_body_menu()
+              } else {
+                match editor.body_mode {
+                  BodyMode::None => ()
+                  BodyMode::Raw => editor.active = EditField::Body
+                  BodyMode::File => editor.active = EditField::BodyFile
+                  BodyMode::UrlEncoded =>
+                    if editor.urlencoded.is_empty() {
+                      editor.add_form_row()
+                    } else {
+                      let r = clamp(idx - 1, 0, editor.urlencoded.length() - 1)
+                      editor.form_index = r
+                      let pad_w = form_table_pad_width(editor.urlencoded)
+                      editor.active = if col_in_pane >= 2 + pad_w + 2 {
+                        EditField::FormValue
+                      } else {
+                        EditField::FormKey
+                      }
+                    }
+                  BodyMode::FormData =>
+                    if editor.formdata.is_empty() {
+                      editor.add_form_row()
+                    } else {
+                      let r = clamp(idx - 1, 0, editor.formdata.length() - 1)
+                      editor.form_index = r
+                      let pad_w = form_table_pad_width(editor.formdata)
+                      let kind_start = 2 + pad_w
+                      let kind_end = kind_start + 7
+                      if col_in_pane >= kind_start && col_in_pane < kind_end {
+                        editor.active = EditField::FormKind
+                        editor.cycle_next()
+                      } else if col_in_pane >= kind_end + 2 {
+                        editor.active = EditField::FormValue
+                      } else {
+                        editor.active = EditField::FormKey
+                      }
+                    }
+                }
+              }
+            }
             Some(RequestTab::Headers) =>
               if editor.headers.is_empty() {
                 editor.add_header()
@@ -1605,6 +1669,18 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 )
                 editor.header_index = idx
                 editor.active = EditField::HeaderKey
+              }
+            Some(RequestTab::Params) =>
+              if editor.params.is_empty() {
+                editor.add_param()
+              } else {
+                let idx = clamp(
+                  state.request_scroll.offset + (row_in_pane - 4),
+                  0,
+                  editor.params.length() - 1,
+                )
+                editor.param_index = idx
+                editor.active = EditField::ParamKey
               }
             Some(RequestTab::Auth) => {
               let idx = state.request_scroll.offset + (row_in_pane - 4)
@@ -1795,7 +1871,29 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
 }
 
 ///|
-/// 点击请求内容标签 `[- body]` / `[+ headers (n)]`：支持再次点击折叠为 `None`，不抢焦点。
+/// 按标签顺序与列偏移反算命中的请求标签（编辑态与浏览态共用）。
+fn request_tab_at_col(
+  tabs : Array[(RequestTab, String)],
+  prefix : Int32,
+  col_in_pane : Int32,
+) -> RequestTab? {
+  let mut offset = prefix
+  for i, item in tabs {
+    let (tab, label) = item
+    if i > 0 {
+      offset = offset + 2
+    }
+    let width = display_width(label)
+    if col_in_pane >= offset && col_in_pane < offset + width {
+      return Some(tab)
+    }
+    offset = offset + width
+  }
+  None
+}
+
+///|
+/// 点击请求内容标签 `[+ params]  [- body]  [+ auth]  [+ headers]`：支持再次点击折叠为 `None`，不抢焦点。
 pub fn AppState::select_request_tab_at_col(
   self : AppState,
   col : Int32,
@@ -1821,50 +1919,47 @@ pub fn AppState::select_request_tab_at_col(
     return false
   }
   let col_in_pane = col0 - pane.inner_left()
-  let body_empty = match request.body {
-    Some(body) => body == ""
-    None => true
-  }
-  let body_count = if body_empty { Some(0) } else { None }
+  let params_open = self.request_tab == Some(RequestTab::Params)
   let body_open = self.request_tab == Some(RequestTab::Body)
-  let headers_open = self.request_tab == Some(RequestTab::Headers)
   let auth_open = self.request_tab == Some(RequestTab::Auth)
-  let body = tab_label(body_open, "body", body_count)
-  let headers = tab_label(
-    headers_open,
-    "headers",
-    Some(request.effective_headers().length()),
-  )
+  let headers_open = self.request_tab == Some(RequestTab::Headers)
+  let body_cfg = if request.body_config.mode == BodyMode::None &&
+    request.body is Some(b) &&
+    b != "" {
+    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+  } else {
+    request.body_config
+  }
+  let params = params_tab_label(params_open, request.query_params.length())
+  let body = body_tab_label(body_open, body_cfg)
   let auth = auth_tab_label(auth_open, request.auth)
-  let offset_body = 0
-  if col_in_pane >= offset_body &&
-    col_in_pane < offset_body + display_width(body) {
-    self.request_tab = if body_open { None } else { Some(RequestTab::Body) }
-    self.request_cursor = 0
-    self.request_scroll.to_top()
-    return true
-  }
-  let offset_headers = offset_body + display_width(body) + 2
-  if col_in_pane >= offset_headers &&
-    col_in_pane < offset_headers + display_width(headers) {
-    self.request_tab = if headers_open {
-      None
-    } else {
-      Some(RequestTab::Headers)
+  let headers = headers_tab_label(
+    headers_open,
+    request.effective_headers().length(),
+  )
+  match
+    request_tab_at_col(
+      [
+        (RequestTab::Params, params),
+        (RequestTab::Body, body),
+        (RequestTab::Auth, auth),
+        (RequestTab::Headers, headers),
+      ],
+      0,
+      col_in_pane,
+    ) {
+    Some(tab) => {
+      self.request_tab = if self.request_tab == Some(tab) {
+        None
+      } else {
+        Some(tab)
+      }
+      self.request_cursor = 0
+      self.request_scroll.to_top()
+      true
     }
-    self.request_cursor = 0
-    self.request_scroll.to_top()
-    return true
+    None => false
   }
-  let offset_auth = offset_headers + display_width(headers) + 2
-  if col_in_pane >= offset_auth &&
-    col_in_pane < offset_auth + display_width(auth) {
-    self.request_tab = if auth_open { None } else { Some(RequestTab::Auth) }
-    self.request_cursor = 0
-    self.request_scroll.to_top()
-    return true
-  }
-  false
 }
 
 ///|

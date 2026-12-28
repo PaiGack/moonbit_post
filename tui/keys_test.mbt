@@ -65,6 +65,14 @@ async test "action_of_key maps fold, send and focus keys" {
     action_of_key(key(@input.KeyCode::Char('h'), ctrl=true)),
     Action::RequestTabHeaders,
   )
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('q'), ctrl=true)),
+    Action::RequestTabParams,
+  )
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('p'))),
+    Action::RequestTabParams,
+  )
 }
 
 ///|

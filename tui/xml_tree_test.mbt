@@ -37,8 +37,10 @@ async test "xml request body renders foldable tree" {
     request: Some({
       http_method: "POST",
       url: "https://example.com/orders",
+      query_params: [],
       headers: [],
       body: Some(xml),
+      body_config: BodyConfig::none(),
       auth: AuthConfig::none(),
       description: None,
     }),
@@ -63,8 +65,10 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let json_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    query_params: [],
     headers: [],
     body: Some("{\"a\":1}"),
+    body_config: BodyConfig::none(),
     auth: AuthConfig::none(),
     description: None,
   }
@@ -79,8 +83,10 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let xml_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    query_params: [],
     headers: [],
     body: Some("<root><a/></root>"),
+    body_config: BodyConfig::none(),
     auth: AuthConfig::none(),
     description: None,
   }
@@ -95,8 +101,10 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let explicit_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    query_params: [],
     headers: [("content-type", "application/soap+xml")],
     body: Some("<root><a/></root>"),
+    body_config: BodyConfig::none(),
     auth: AuthConfig::none(),
     description: None,
   }

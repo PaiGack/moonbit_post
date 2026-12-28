@@ -36,28 +36,64 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
-/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`body` / `headers` / `auth`）。
+/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`params` / `body` / `auth` / `headers`）。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
+  Params
   Body
-  Headers
   Auth
+  Headers
 }
 
 ///|
 pub fn RequestTab::label(self : RequestTab) -> String {
   match self {
+    Params => "params"
     Body => "body"
-    Headers => "headers"
     Auth => "auth"
+    Headers => "headers"
   }
 }
 
 ///|
-/// auth 标签文本：`[+ auth (noauth)]` / `[- auth (bearer)]`。
+/// auth 标签文本：`[+ auth]` / `[- auth (bearer)]`。
 pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
   let mark = if shown { "-" } else { "+" }
-  "[\{mark} auth (\{auth.auth_type.label()})]"
+  if auth.auth_type == AuthType::NoAuth {
+    "[\{mark} auth]"
+  } else {
+    "[\{mark} auth (\{auth.auth_type.label()})]"
+  }
+}
+
+///|
+/// body 标签文本：`[- body]` / `[+ body (none)]` / `[+ body (file)]` 等。
+pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
+  let mark = if shown { "-" } else { "+" }
+  match body.mode {
+    BodyMode::None => "[\{mark} body (none)]"
+    BodyMode::Raw =>
+      if body.raw == "" {
+        "[\{mark} body (empty)]"
+      } else {
+        "[\{mark} body]"
+      }
+    BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
+    BodyMode::FormData => "[\{mark} body (formdata)]"
+    BodyMode::File => "[\{mark} body (file)]"
+  }
+}
+
+///|
+/// params 标签文本：`[+ params]` / `[- params (2)]`。
+pub fn params_tab_label(shown : Bool, count : Int32) -> String {
+  tab_label(shown, "params", if count > 0 { Some(count) } else { None })
+}
+
+///|
+/// headers 标签文本：`[+ headers]` / `[- headers (5)]`。
+pub fn headers_tab_label(shown : Bool, count : Int32) -> String {
+  tab_label(shown, "headers", if count > 0 { Some(count) } else { None })
 }
 
 ///|
@@ -202,26 +238,28 @@ pub fn request_lines_for(
           },
         ),
       )
-      // 第 2 行：`[- body]  [+ headers (n)]  [+ auth (noauth)]` 标签行（支持同时折叠）
-      let body_empty = match request.body {
-        Some(body) => body == ""
-        None => true
-      }
-      let body_count = if body_empty { Some(0) } else { None }
+      // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (n)]` 标签行（支持同时折叠）
       let effective = request.effective_headers()
-      let header_count = if effective.is_empty() {
-        Some(0)
-      } else {
-        Some(effective.length())
-      }
+      let params_open = tab == Some(RequestTab::Params)
       let body_open = tab == Some(RequestTab::Body)
-      let headers_open = tab == Some(RequestTab::Headers)
       let auth_open = tab == Some(RequestTab::Auth)
+      let headers_open = tab == Some(RequestTab::Headers)
+      let body_cfg = if request.body_config.mode == BodyMode::None &&
+        request.body is Some(b) &&
+        b != "" {
+        { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+      } else {
+        request.body_config
+      }
       lines.push(
         tab_line([
-          (tab_label(body_open, "body", body_count), body_open),
-          (tab_label(headers_open, "headers", header_count), headers_open),
+          (
+            params_tab_label(params_open, request.query_params.length()),
+            params_open,
+          ),
+          (body_tab_label(body_open, body_cfg), body_open),
           (auth_tab_label(auth_open, request.auth), auth_open),
+          (headers_tab_label(headers_open, effective.length()), headers_open),
         ]),
       )
       // 第 3 行起：仅在有标签展开时画横线与内容
@@ -239,10 +277,78 @@ pub fn request_lines_for(
         }
         Some(RequestTab::Body) => {
           lines.push(separator_line(1))
-          match request.body {
-            Some(body) if body != "" =>
-              emit_structured_body_lines(lines, body, "req:$", folds)
-            _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
+          match body_cfg.mode {
+            BodyMode::None =>
+              lines.push(DetailLine::plain("- body (none)", style_dim))
+            BodyMode::Raw =>
+              if body_cfg.raw != "" {
+                emit_structured_body_lines(lines, body_cfg.raw, "req:$", folds)
+              } else {
+                lines.push(DetailLine::plain("- body (empty)", style_dim))
+              }
+            BodyMode::UrlEncoded => {
+              lines.push(
+                DetailLine::new(
+                  [
+                    Span::new("[", style_title),
+                    Span::new("urlencoded", style_active),
+                    Span::new("]", style_title),
+                  ],
+                  None,
+                ),
+              )
+              if body_cfg.urlencoded.is_empty() {
+                lines.push(DetailLine::plain("(empty)", style_dim))
+              } else {
+                for row in table_lines(body_cfg.urlencoded) {
+                  lines.push(row)
+                }
+              }
+            }
+            BodyMode::FormData => {
+              lines.push(
+                DetailLine::new(
+                  [
+                    Span::new("[", style_title),
+                    Span::new("formdata", style_active),
+                    Span::new("]", style_title),
+                  ],
+                  None,
+                ),
+              )
+              if body_cfg.formdata.is_empty() {
+                lines.push(DetailLine::plain("(empty)", style_dim))
+              } else {
+                let rows = body_cfg.formdata.map(fn(f) {
+                  match f.kind {
+                    Text => (f.key, f.value)
+                    File => (f.key, "[file] " + f.value)
+                  }
+                })
+                for row in table_lines(rows) {
+                  lines.push(row)
+                }
+              }
+            }
+            BodyMode::File => {
+              lines.push(
+                DetailLine::new(
+                  [
+                    Span::new("[", style_title),
+                    Span::new("file", style_active),
+                    Span::new("]", style_title),
+                  ],
+                  None,
+                ),
+              )
+              if body_cfg.file_src.trim().is_empty() {
+                lines.push(DetailLine::plain("(empty)", style_dim))
+              } else {
+                for row in table_lines([("src", body_cfg.file_src)]) {
+                  lines.push(row)
+                }
+              }
+            }
           }
         }
         Some(RequestTab::Auth) => {
@@ -281,6 +387,16 @@ pub fn request_lines_for(
                 ]) {
                 lines.push(row)
               }
+          }
+        }
+        Some(RequestTab::Params) => {
+          lines.push(separator_line(1))
+          if request.query_params.is_empty() {
+            lines.push(DetailLine::plain("(none)", style_dim))
+          } else {
+            for row in table_lines(request.query_params) {
+              lines.push(row)
+            }
           }
         }
         None => ()

@@ -149,15 +149,19 @@ async fn launch_tui(
 /// socket / 解析代码已经删掉）：URL 解析、请求拼装、chunked / gzip、
 /// 超时都归 `http_client`。
 async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
-  fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
+  async fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
     let http_request = @http_client.HttpRequest::new(request.http_method, url)
     for (key, value) in request.headers {
       http_request.set_header(key, value)
     }
-    match request.body {
-      Some(body) => http_request.with_body(@utf8.encode(body))
-      None => http_request
+    match request.body_config.to_collection_body() {
+      Some(body) => http_request.with_collection_body_async(body)
+      None =>
+        match request.body {
+          Some(body) => http_request.with_body(@utf8.encode(body))
+          None => http_request
+        }
     }
   }
   async fn run() -> @tui.SendOutcome raise @http_client.HttpError {

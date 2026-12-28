@@ -230,10 +230,8 @@ fn interp(
 }
 
 ///|
-/// 把 collection 的一条 `Request`（+ 变量作用域）组装成 `HttpRequest`。
-/// URL / header / body / auth 里的 `{{var}}` 都用同一份作用域快照展开，
-/// 未定义变量直接报错（不静默成空串）。
-pub fn HttpRequest::from_collection(
+/// 组装 URL / header / auth（不含 body，供同步与异步构造共用）。
+fn build_base_request(
   req : @collection.Request,
   scope : @collection.VarScope,
 ) -> HttpRequest raise HttpError {
@@ -318,22 +316,65 @@ pub fn HttpRequest::from_collection(
     }
     _ => ()
   }
-  match req.body {
-    None => ()
-    Some(body) => {
-      let (bytes, content_type, chunked) = body_bytes(body, scope)
-      out.body = bytes
-      match content_type {
-        Some(ct) =>
-          if !out.has_header("Content-Type") {
-            out.headers.push(Header::new("Content-Type", ct))
-          }
-        None => ()
-      }
-      out.chunked = chunked
-    }
-  }
   out
+}
+
+///|
+fn apply_resolved_body(
+  out : HttpRequest,
+  resolved : (Bytes?, String?, Bool),
+) -> HttpRequest {
+  let (bytes, content_type, chunked) = resolved
+  out.body = bytes
+  match content_type {
+    Some(ct) =>
+      if !out.has_header("Content-Type") {
+        out.headers.push(Header::new("Content-Type", ct))
+      }
+    None => ()
+  }
+  out.chunked = chunked
+  out
+}
+
+///|
+/// 把 collection 的一条 `Request`（+ 变量作用域）组装成 `HttpRequest`。
+/// URL / header / body / auth 里的 `{{var}}` 都用同一份作用域快照展开，
+/// 未定义变量直接报错（不静默成空串）。
+pub fn HttpRequest::from_collection(
+  req : @collection.Request,
+  scope : @collection.VarScope,
+) -> HttpRequest raise HttpError {
+  let out = build_base_request(req, scope)
+  match req.body {
+    None => out
+    Some(body) => apply_resolved_body(out, body_bytes(body, scope))
+  }
+}
+
+///|
+/// 异步组装 `HttpRequest`：与 `from_collection` 一致，额外支持读取本地文件
+///（`mode: "file"` 以及 `formdata` 中的文件字段）。
+pub async fn HttpRequest::from_collection_async(
+  req : @collection.Request,
+  scope : @collection.VarScope,
+) -> HttpRequest raise HttpError {
+  let out = build_base_request(req, scope)
+  match req.body {
+    None => out
+    Some(body) => out.with_collection_body_async(body, scope~)
+  }
+}
+
+///|
+/// 异步套用 `collection.Body`（支持 `raw` / `urlencoded` / `formdata` 含文件 / `file`）。
+pub async fn HttpRequest::with_collection_body_async(
+  self : HttpRequest,
+  body : @collection.Body,
+  scope~ : @collection.VarScope = @collection.VarScope::new(),
+) -> HttpRequest raise HttpError {
+  let resolved = body_bytes_async(body, scope)
+  apply_resolved_body(self, resolved)
 }
 
 ///|
@@ -427,6 +468,9 @@ fn body_bytes(
       let buf = @buffer.Buffer()
       for p in body.formdata {
         if !p.disabled {
+          if p.is_file() {
+            raise UnsupportedBody("formdata:file")
+          }
           buf.write_string_utf8("--" + boundary + "\r\n")
           buf.write_string_utf8(
             "Content-Disposition: form-data; name=\"" +
@@ -447,6 +491,114 @@ fn body_bytes(
     "file" => raise UnsupportedBody("file")
     "graphql" => raise UnsupportedBody("graphql")
     other => raise UnsupportedBody(other)
+  }
+}
+
+///|
+/// 异步版本：支持 `file` 模式以及 `formdata` 中的文件字段读取。
+async fn body_bytes_async(
+  body : @collection.Body,
+  scope : @collection.VarScope,
+) -> (Bytes?, String?, Bool) raise HttpError {
+  match body.mode {
+    "file" => {
+      let src = interp(body.file_src.unwrap_or(""), scope).trim().to_owned()
+      if src == "" {
+        raise Io("missing file path for file body")
+      }
+      let data = @async_fs.read_file(src).binary() catch {
+        err => raise Io("cannot read body file " + src + ": " + err.to_string())
+      }
+      (Some(data), Some(infer_file_content_type(src)), false)
+    }
+    "formdata" => {
+      let boundary = "----moonbitpost7MA4YWxkTrZu0gW"
+      let buf = @buffer.Buffer()
+      for p in body.formdata {
+        if p.disabled {
+          continue
+        }
+        let key = interp(p.key, scope)
+        buf.write_string_utf8("--" + boundary + "\r\n")
+        if p.is_file() {
+          let src = interp(p.file_src(), scope).trim().to_owned()
+          if src == "" {
+            raise Io("missing file path for formdata field " + key)
+          }
+          let data = @async_fs.read_file(src).binary() catch {
+            err =>
+              raise Io(
+                "cannot read formdata file " + src + ": " + err.to_string(),
+              )
+          }
+          let filename = file_basename(src)
+          let part_ct = infer_file_content_type(src)
+          buf.write_string_utf8(
+            "Content-Disposition: form-data; name=\"" +
+            key +
+            "\"; filename=\"" +
+            filename +
+            "\"\r\n",
+          )
+          buf.write_string_utf8("Content-Type: " + part_ct + "\r\n\r\n")
+          buf.write_bytesview(data)
+          buf.write_string_utf8("\r\n")
+        } else {
+          buf.write_string_utf8(
+            "Content-Disposition: form-data; name=\"" + key + "\"\r\n\r\n",
+          )
+          buf.write_string_utf8(interp(p.value, scope))
+          buf.write_string_utf8("\r\n")
+        }
+      }
+      buf.write_string_utf8("--" + boundary + "--\r\n")
+      (
+        Some(buf.to_bytes()),
+        Some("multipart/form-data; boundary=" + boundary),
+        false,
+      )
+    }
+    _ => body_bytes(body, scope)
+  }
+}
+
+///|
+fn file_basename(path : String) -> String {
+  let slash = path.rev_find("/")
+  let backslash = path.rev_find("\\")
+  let split_at = match (slash, backslash) {
+    (Some(a), Some(b)) => Some(@cmp.maximum(a, b))
+    (Some(a), None) => Some(a)
+    (None, Some(b)) => Some(b)
+    (None, None) => None
+  }
+  match split_at {
+    Some(idx) if idx + 1 < path.length() => path[idx + 1:].to_owned()
+    _ => path
+  }
+}
+
+///|
+fn infer_file_content_type(path : String) -> String {
+  let base = file_basename(path).to_lower()
+  match base.rev_find(".") {
+    Some(dot) if dot + 1 < base.length() =>
+      match base[dot + 1:] {
+        "json" => "application/json"
+        "xml" => "application/xml"
+        "html" | "htm" => "text/html"
+        "txt" | "log" | "md" => "text/plain"
+        "csv" => "text/csv"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "webp" => "image/webp"
+        "svg" => "image/svg+xml"
+        "pdf" => "application/pdf"
+        "zip" => "application/zip"
+        _ => "application/octet-stream"
+      }
+    _ => "application/octet-stream"
   }
 }
 

@@ -19,6 +19,7 @@ pub(all) struct SendRequest {
   url : String
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
 }
 
 ///|
@@ -289,13 +290,421 @@ pub fn AuthConfig::query_param(self : AuthConfig) -> (String, String)? {
 }
 
 ///|
+/// 支持的请求体模式。
+#derive(Eq, Debug)
+pub(all) enum BodyMode {
+  None
+  Raw
+  UrlEncoded
+  FormData
+  File
+}
+
+///|
+pub fn BodyMode::label(self : BodyMode) -> String {
+  match self {
+    None => "none"
+    Raw => "raw"
+    UrlEncoded => "urlencoded"
+    FormData => "formdata"
+    File => "file"
+  }
+}
+
+///|
+pub fn BodyMode::from_label(label : String) -> BodyMode {
+  match label.trim().to_lower() {
+    "raw" => Raw
+    "urlencoded" => UrlEncoded
+    "formdata" => FormData
+    "file" => File
+    _ => None
+  }
+}
+
+///|
+/// `formdata` 单行字段类型：文本 / 文件。
+#derive(Eq, Debug)
+pub(all) enum FormFieldKind {
+  Text
+  File
+}
+
+///|
+pub fn FormFieldKind::label(self : FormFieldKind) -> String {
+  match self {
+    Text => "text"
+    File => "file"
+  }
+}
+
+///|
+pub fn FormFieldKind::toggle(self : FormFieldKind) -> FormFieldKind {
+  match self {
+    Text => File
+    File => Text
+  }
+}
+
+///|
+/// `formdata` 表单项（名称、文本值或文件路径、类型）。
+#derive(Eq, Debug)
+pub(all) struct FormField {
+  key : String
+  value : String
+  kind : FormFieldKind
+}
+
+///|
+/// 请求体结构化配置（由 `collection.Body` 规整而来，或由编辑器编辑）。
+#derive(Eq, Debug)
+pub(all) struct BodyConfig {
+  mode : BodyMode
+  raw : String
+  raw_language : String?
+  urlencoded : Array[(String, String)]
+  formdata : Array[FormField]
+  file_src : String
+}
+
+///|
+pub fn BodyConfig::none() -> BodyConfig {
+  {
+    mode: BodyMode::None,
+    raw: "",
+    raw_language: None,
+    urlencoded: [],
+    formdata: [],
+    file_src: "",
+  }
+}
+
+///|
+pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
+  match body {
+    None => BodyConfig::none()
+    Some(b) =>
+      match b.mode {
+        "raw" =>
+          {
+            ..BodyConfig::none(),
+            mode: BodyMode::Raw,
+            raw: b.raw.unwrap_or(""),
+            raw_language: b.raw_language,
+          }
+        "urlencoded" => {
+          let pairs : Array[(String, String)] = []
+          for p in b.urlencoded {
+            if !p.disabled {
+              pairs.push((p.key, p.value))
+            }
+          }
+          {
+            ..BodyConfig::none(),
+            mode: BodyMode::UrlEncoded,
+            urlencoded: pairs,
+          }
+        }
+        "formdata" => {
+          let fields : Array[FormField] = []
+          for p in b.formdata {
+            if !p.disabled {
+              if p.is_file() {
+                fields.push({
+                  key: p.key,
+                  value: p.file_src(),
+                  kind: FormFieldKind::File,
+                })
+              } else {
+                fields.push({
+                  key: p.key,
+                  value: p.value,
+                  kind: FormFieldKind::Text,
+                })
+              }
+            }
+          }
+          { ..BodyConfig::none(), mode: BodyMode::FormData, formdata: fields, }
+        }
+        "file" =>
+          {
+            ..BodyConfig::none(),
+            mode: BodyMode::File,
+            file_src: b.file_src.unwrap_or(""),
+          }
+        _ => BodyConfig::none()
+      }
+  }
+}
+
+///|
+pub fn BodyConfig::to_collection_body(self : BodyConfig) -> @collection.Body? {
+  match self.mode {
+    None => None
+    Raw =>
+      if self.raw == "" && self.raw_language is None {
+        None
+      } else {
+        Some(
+          @collection.Body::make(
+            "raw",
+            raw=self.raw,
+            raw_language=self.raw_language.unwrap_or(""),
+          ),
+        )
+      }
+    UrlEncoded => {
+      let params = self.urlencoded.map(fn(kv) {
+        @collection.Param::make(kv.0, kv.1)
+      })
+      Some(@collection.Body::make("urlencoded", urlencoded=params))
+    }
+    FormData => {
+      let params = self.formdata.map(fn(f) {
+        match f.kind {
+          Text => @collection.Param::make(f.key, f.value)
+          File => @collection.Param::make_file(f.key, f.value)
+        }
+      })
+      Some(@collection.Body::make("formdata", formdata=params))
+    }
+    File => Some(@collection.Body::make("file", file_src=self.file_src))
+  }
+}
+
+///|
+pub fn BodyConfig::interpolate(
+  self : BodyConfig,
+  vars : @collection.VarScope,
+  undefined : Array[String],
+) -> BodyConfig {
+  match self.mode {
+    None => self
+    Raw => { ..self, raw: interpolate_into(self.raw, vars, undefined), }
+    UrlEncoded => {
+      let pairs : Array[(String, String)] = []
+      for (k, v) in self.urlencoded {
+        pairs.push(
+          (
+            interpolate_into(k, vars, undefined),
+            interpolate_into(v, vars, undefined),
+          ),
+        )
+      }
+      { ..self, urlencoded: pairs, }
+    }
+    FormData => {
+      let fields : Array[FormField] = []
+      for f in self.formdata {
+        fields.push({
+          key: interpolate_into(f.key, vars, undefined),
+          value: interpolate_into(f.value, vars, undefined),
+          kind: f.kind,
+        })
+      }
+      { ..self, formdata: fields, }
+    }
+    File =>
+      { ..self, file_src: interpolate_into(self.file_src, vars, undefined), }
+  }
+}
+
+///|
+pub fn BodyConfig::is_empty(self : BodyConfig) -> Bool {
+  match self.mode {
+    None => true
+    Raw => self.raw == ""
+    UrlEncoded => self.urlencoded.is_empty()
+    FormData => self.formdata.is_empty()
+    File => self.file_src.trim().is_empty()
+  }
+}
+
+///|
+/// 兼容旧 `body : String?` 的文本视图。
+pub fn BodyConfig::summary_text(self : BodyConfig) -> String? {
+  match self.mode {
+    None => None
+    Raw => if self.raw == "" { None } else { Some(self.raw) }
+    UrlEncoded =>
+      if self.urlencoded.is_empty() {
+        None
+      } else {
+        Some(self.urlencoded.map(fn(kv) { "\{kv.0}=\{kv.1}" }).join("&"))
+      }
+    FormData =>
+      if self.formdata.is_empty() {
+        None
+      } else {
+        Some(
+          self.formdata
+          .map(fn(f) {
+            match f.kind {
+              Text => "\{f.key}=\{f.value}"
+              File => "\{f.key}=@\{f.value}"
+            }
+          })
+          .join("&"),
+        )
+      }
+    File =>
+      if self.file_src.trim().is_empty() {
+        None
+      } else {
+        Some("@" + self.file_src.trim().to_owned())
+      }
+  }
+}
+
+///|
+fn infer_file_mime(path : String) -> String {
+  let trimmed = path.trim().to_owned()
+  let base = match trimmed.rev_find("/") {
+    Some(i) if i + 1 < trimmed.length() => trimmed[i + 1:].to_owned()
+    _ => trimmed
+  }
+  let lower = base.to_lower()
+  match lower.rev_find(".") {
+    Some(dot) if dot + 1 < lower.length() =>
+      match lower[dot + 1:] {
+        "json" => "application/json"
+        "xml" => "application/xml"
+        "html" | "htm" => "text/html"
+        "txt" | "log" | "md" => "text/plain"
+        "csv" => "text/csv"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "webp" => "image/webp"
+        "svg" => "image/svg+xml"
+        "pdf" => "application/pdf"
+        "zip" => "application/zip"
+        _ => "application/octet-stream"
+      }
+    _ => "application/octet-stream"
+  }
+}
+
+///|
+/// 按 body 模式与内容推断默认的 `Content-Type`。
+pub fn BodyConfig::content_type(self : BodyConfig) -> String? {
+  match self.mode {
+    None => None
+    Raw =>
+      match self.raw_language {
+        Some("json") => Some("application/json")
+        Some("xml") => Some("application/xml")
+        Some("html") => Some("text/html")
+        Some("text") => Some("text/plain")
+        _ => detect_body_content_type(Some(self.raw))
+      }
+    UrlEncoded => Some("application/x-www-form-urlencoded")
+    FormData =>
+      Some("multipart/form-data; boundary=----moonbitpost7MA4YWxkTrZu0gW")
+    File =>
+      if self.file_src.trim().is_empty() {
+        None
+      } else {
+        Some(infer_file_mime(self.file_src))
+      }
+  }
+}
+
+///|
+/// 从 URL 字符串中解析 query 参数（保留 `{{var}}` 原文）。
+pub fn parse_url_query_pairs(url : String) -> Array[(String, String)] {
+  let no_frag = match url.find("#") {
+    Some(i) => url[:i]
+    None => url[:]
+  }
+  let q_part = match no_frag.find("?") {
+    Some(i) => no_frag[i + 1:]
+    None => return []
+  }
+  let out : Array[(String, String)] = []
+  for seg in q_part.split("&") {
+    if seg.is_empty() {
+      continue
+    }
+    match seg.find("=") {
+      Some(eq) => out.push((seg[:eq].to_owned(), seg[eq + 1:].to_owned()))
+      None => out.push((seg.to_owned(), ""))
+    }
+  }
+  out
+}
+
+///|
+/// 用结构化 query 参数替换 URL 中的 `?query` 部分（保留 base 与 `#fragment`）。
+pub fn replace_url_query_pairs(
+  url : String,
+  pairs : Array[(String, String)],
+) -> String {
+  let (before_frag, frag) = match url.find("#") {
+    Some(i) => (url[:i].to_owned(), url[i:].to_owned())
+    None => (url, "")
+  }
+  let base = match before_frag.find("?") {
+    Some(i) => before_frag[:i].to_owned()
+    None => before_frag
+  }
+  let parts : Array[String] = []
+  for (k, v) in pairs {
+    let key = k.trim().to_owned()
+    if key == "" {
+      continue
+    }
+    parts.push("\{key}=\{v}")
+  }
+  if parts.is_empty() {
+    base + frag
+  } else {
+    base + "?" + parts.join("&") + frag
+  }
+}
+
+///|
+/// 合并 `url.raw` 中的 query 与结构化的 `url.query`（跳过 disabled）。
+pub fn merge_url_and_query(
+  url_raw : String,
+  url_query : Array[@collection.Param],
+) -> (String, Array[(String, String)]) {
+  let pairs = parse_url_query_pairs(url_raw)
+  let mut added = false
+  for q in url_query {
+    if q.disabled {
+      continue
+    }
+    let mut exists = false
+    for (ek, ev) in pairs {
+      if ek == q.key && ev == q.value {
+        exists = true
+        break
+      }
+    }
+    if !exists {
+      pairs.push((q.key, q.value))
+      added = true
+    }
+  }
+  let merged_url = if added {
+    replace_url_query_pairs(url_raw, pairs)
+  } else {
+    url_raw
+  }
+  (merged_url, pairs)
+}
+
+///|
 /// 插值后的请求详情（展示用）。
 #derive(Eq, Debug)
 pub(all) struct PreparedRequest {
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
   description : String?
 }
@@ -363,19 +772,18 @@ pub fn raw_request_of(
         }
         headers.push((header.key, header.value))
       }
-      let body = match request.body {
-        Some(body) =>
-          match body.raw {
-            Some(raw) => Some(raw)
-            None => None
-          }
-        None => None
-      }
+      let (url, query_params) = merge_url_and_query(
+        request.url.to_string(),
+        request.url.query,
+      )
+      let body_config = BodyConfig::from_collection(request.body)
       Some({
         http_method: request.http_method,
-        url: request.url.to_string(),
+        url,
+        query_params,
         headers,
-        body,
+        body: body_config.summary_text(),
+        body_config,
         auth: AuthConfig::from_collection(request.auth),
         description: request.description,
       })
@@ -440,7 +848,20 @@ fn prepare_request(
   vars : @collection.VarScope,
 ) -> (PreparedRequest, Array[String]) {
   let undefined : Array[String] = []
-  let url = interpolate_into(request.url.to_string(), vars, undefined)
+  let (raw_url, raw_query) = merge_url_and_query(
+    request.url.to_string(),
+    request.url.query,
+  )
+  let url = interpolate_into(raw_url, vars, undefined)
+  let query_params : Array[(String, String)] = []
+  for (k, v) in raw_query {
+    query_params.push(
+      (
+        interpolate_into(k, vars, undefined),
+        interpolate_into(v, vars, undefined),
+      ),
+    )
+  }
   let headers : Array[(String, String)] = []
   for header in request.headers {
     if header.disabled {
@@ -448,50 +869,9 @@ fn prepare_request(
     }
     headers.push((header.key, interpolate_into(header.value, vars, undefined)))
   }
-  let body = match request.body {
-    Some(body) =>
-      match body.mode {
-        "raw" =>
-          match body.raw {
-            Some(raw) => Some(interpolate_into(raw, vars, undefined))
-            None => None
-          }
-        "urlencoded" => {
-          let pairs : Array[String] = []
-          for param in body.urlencoded {
-            if param.disabled {
-              continue
-            }
-            pairs.push(
-              "\{param.key}=\{interpolate_into(param.value, vars, undefined)}",
-            )
-          }
-          if pairs.is_empty() {
-            None
-          } else {
-            Some(pairs.join("&"))
-          }
-        }
-        "formdata" => {
-          let pairs : Array[String] = []
-          for param in body.formdata {
-            if param.disabled {
-              continue
-            }
-            pairs.push(
-              "\{param.key}=\{interpolate_into(param.value, vars, undefined)}",
-            )
-          }
-          if pairs.is_empty() {
-            None
-          } else {
-            Some(pairs.join("&"))
-          }
-        }
-        _ => None
-      }
-    None => None
-  }
+  let body_config = BodyConfig::from_collection(request.body).interpolate(
+    vars, undefined,
+  )
   let auth = AuthConfig::from_collection(request.auth).interpolate(
     vars, undefined,
   )
@@ -499,8 +879,10 @@ fn prepare_request(
     {
       http_method: request.http_method,
       url,
+      query_params,
       headers,
-      body,
+      body: body_config.summary_text(),
+      body_config,
       auth,
       description: request.description,
     },
@@ -602,7 +984,16 @@ pub fn PreparedRequest::effective_headers(
     Some((key, value)) => if !has_header_ci(out, key) { out.push((key, value)) }
     None => ()
   }
-  match detect_body_content_type(self.body) {
+  let inferred_ct = match self.body_config.content_type() {
+    Some(ct) => Some(ct)
+    None =>
+      if self.body_config.mode == BodyMode::None {
+        detect_body_content_type(self.body)
+      } else {
+        None
+      }
+  }
+  match inferred_ct {
     Some(ct) =>
       if !has_header_ci(out, "Content-Type") {
         out.push(("Content-Type", ct))
@@ -627,15 +1018,44 @@ pub fn PreparedRequest::effective_headers(
   }
   if !has_header_ci(out, "Content-Length") &&
     !has_header_ci(out, "Transfer-Encoding") {
-    match self.body {
-      Some(b) if b != "" =>
-        out.push(("Content-Length", @utf8.encode(b).length().to_string()))
-      _ => {
-        let m = self.http_method.to_upper()
-        if m == "POST" || m == "PUT" || m == "PATCH" {
-          out.push(("Content-Length", "0"))
+    match self.body_config.mode {
+      Raw =>
+        if self.body_config.raw != "" {
+          out.push(
+            (
+              "Content-Length",
+              @utf8.encode(self.body_config.raw).length().to_string(),
+            ),
+          )
+        } else {
+          let m = self.http_method.to_upper()
+          if m == "POST" || m == "PUT" || m == "PATCH" {
+            out.push(("Content-Length", "0"))
+          }
         }
-      }
+      UrlEncoded =>
+        match self.body_config.summary_text() {
+          Some(b) if b != "" =>
+            out.push(("Content-Length", @utf8.encode(b).length().to_string()))
+          _ => {
+            let m = self.http_method.to_upper()
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+              out.push(("Content-Length", "0"))
+            }
+          }
+        }
+      File | FormData => ()
+      None =>
+        match self.body {
+          Some(b) if b != "" =>
+            out.push(("Content-Length", @utf8.encode(b).length().to_string()))
+          _ => {
+            let m = self.http_method.to_upper()
+            if m == "POST" || m == "PUT" || m == "PATCH" {
+              out.push(("Content-Length", "0"))
+            }
+          }
+        }
     }
   }
   out
@@ -652,7 +1072,16 @@ pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
       }
     None => ()
   }
-  match detect_body_content_type(self.body) {
+  let inferred_ct = match self.body_config.content_type() {
+    Some(ct) => Some(ct)
+    None =>
+      if self.body_config.mode == BodyMode::None {
+        detect_body_content_type(self.body)
+      } else {
+        None
+      }
+  }
+  match inferred_ct {
     Some(ct) =>
       if !has_header_ci(headers, "Content-Type") {
         headers.push(("Content-Type", ct))
@@ -666,7 +1095,13 @@ pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
     }
     None => self.url
   }
-  { http_method: self.http_method, url, headers, body: self.body, }
+  {
+    http_method: self.http_method,
+    url,
+    headers,
+    body: self.body,
+    body_config: self.body_config,
+  }
 }
 
 ///|

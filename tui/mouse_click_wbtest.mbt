@@ -25,12 +25,13 @@ fn click_state() -> AppState {
 }
 
 ///|
-/// 左键点请求内容标签 `[+ headers (1)]` → 单选展开 headers，不动树光标。
+/// 左键点请求内容标签 `[+ headers (7)]` → 单选展开 headers，不动树光标。
 async test "click request content tab switches single-select" {
   let state = click_state()
   assert_eq(state.request_tab, Some(RequestTab::Body))
   let layout = state.last_layout.unwrap()
-  let col = layout.request_inner_origin().0 + 1 + 12
+  // 标签行：`[+ params]` (10) + 2 + `[- body]` (8) + 2 + `[+ auth]` (8) + 2 = 32
+  let col = layout.request_inner_origin().0 + 1 + 34
   let row = layout.request_inner_origin().1 + 2 + 1
   ignore(
     handle_mouse(
@@ -499,4 +500,58 @@ fn foldable_screen_row(lines : Array[DetailLine]) -> Int32? {
     }
   }
   None
+}
+
+///|
+/// 鼠标点击 `[+ params]` 切换参数标签，编辑态点击 body 模式下拉框并选择 `file`。
+async test "click params tab and body mode dropdown" {
+  let state = click_state()
+  let layout = state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  // 标签行：`[+ params]  [- body]  [+ auth]  [+ headers (7)]`，点击第 1 个标签 `[+ params]`
+  let tab_row = req_pane.inner_top() + 2 + 1
+  let params_col = req_pane.inner_left() + 1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        tab_row,
+        params_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.request_tab, Some(RequestTab::Params))
+  // 切回 Body 并进入编辑态
+  state.request_tab = Some(RequestTab::Body)
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  let mode_row = req_pane.inner_top() + 4 + 1
+  let mode_col = req_pane.inner_left() + 3
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        mode_row,
+        mode_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.body_menu_open)
+  let rect = body_dropdown_rect(layout).unwrap()
+  // 第 5 项是 `file`（下标 4）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1 + 4 + 1,
+        rect.left + 3,
+      ),
+      state,
+    ),
+  )
+  assert_false(editor.body_menu_open)
+  assert_eq(editor.body_mode, BodyMode::File)
+  assert_eq(editor.active, EditField::BodyFile)
 }

@@ -28,6 +28,12 @@ pub fn auth_tab_label(Bool, AuthConfig) -> String
 
 pub fn auth_type_options() -> Array[String]
 
+pub fn body_dropdown_rect(Layout) -> Rect?
+
+pub fn body_mode_options() -> Array[String]
+
+pub fn body_tab_label(Bool, BodyConfig) -> String
+
 pub fn char_width(Char) -> Int32
 
 pub fn clamp(Int32, Int32, Int32) -> Int32
@@ -60,6 +66,10 @@ pub fn focus_order() -> Array[Focus]
 
 pub fn focus_pane_id(Focus) -> PaneId
 
+pub fn form_kind_options() -> Array[String]
+
+pub fn form_table_pad_width(Array[FormRow]) -> Int32
+
 pub fn format_env_lines(Array[(String, String)]) -> String
 
 pub fn graphemes(StringView) -> Iter[StringView]
@@ -69,6 +79,8 @@ pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
 pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
 
 pub fn header_style(String) -> Style
+
+pub fn headers_tab_label(Bool, Int32) -> String
 
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
 
@@ -86,6 +98,8 @@ pub let max_body_preview_bytes : Int32
 
 pub let max_header_rows : Int32
 
+pub fn merge_url_and_query(String, Array[@collection.Param]) -> (String, Array[(String, String)])
+
 pub fn method_dropdown_rect(Layout) -> Rect?
 
 pub fn min(Int32, Int32) -> Int32
@@ -100,11 +114,17 @@ pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
 
 pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
+pub fn params_tab_label(Bool, Int32) -> String
+
 pub fn parse_env_lines(String) -> Array[(String, String)]
+
+pub fn parse_url_query_pairs(String) -> Array[(String, String)]
 
 pub async fn probe_terminal() -> String?
 
 pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
+
+pub fn replace_url_query_pairs(String, Array[(String, String)]) -> String
 
 pub fn request_banner_line(String, String, style? : Style) -> DetailLine
 
@@ -236,6 +256,7 @@ pub(all) enum Action {
   RequestTabBody
   RequestTabHeaders
   RequestTabAuth
+  RequestTabParams
   Quit
   ConfirmQuit
   None
@@ -378,6 +399,34 @@ pub fn AuthType::from_label(String) -> Self
 pub fn AuthType::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
+pub(all) struct BodyConfig {
+  mode : BodyMode
+  raw : String
+  raw_language : String?
+  urlencoded : Array[(String, String)]
+  formdata : Array[FormField]
+  file_src : String
+}
+pub fn BodyConfig::content_type(Self) -> String?
+pub fn BodyConfig::from_collection(@collection.Body?) -> Self
+pub fn BodyConfig::interpolate(Self, @collection.VarScope, Array[String]) -> Self
+pub fn BodyConfig::is_empty(Self) -> Bool
+pub fn BodyConfig::none() -> Self
+pub fn BodyConfig::summary_text(Self) -> String?
+pub fn BodyConfig::to_collection_body(Self) -> @collection.Body?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BodyMode {
+  None
+  Raw
+  UrlEncoded
+  FormData
+  File
+}
+pub fn BodyMode::from_label(String) -> Self
+pub fn BodyMode::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
 pub(all) struct DetailLine {
   spans : Array[Span]
   fold_path : String?
@@ -404,8 +453,10 @@ pub(all) struct Draft {
   path : String
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
 }
 
@@ -416,7 +467,14 @@ pub(all) enum EditField {
   Tab
   HeaderKey
   HeaderValue
+  ParamKey
+  ParamValue
+  BodyMode
   Body
+  BodyFile
+  FormKey
+  FormKind
+  FormValue
   AuthType
   AuthField1
   AuthField2
@@ -436,7 +494,15 @@ pub(all) struct EditorState {
   mut tab : RequestTab?
   headers : Array[HeaderRow]
   mut header_index : Int32
+  params : Array[HeaderRow]
+  mut param_index : Int32
+  mut body_mode : BodyMode
+  body_raw_language : String?
   body : TextBuffer
+  body_file : TextBuffer
+  urlencoded : Array[FormRow]
+  formdata : Array[FormRow]
+  mut form_index : Int32
   mut auth_type : AuthType
   auth_token : TextBuffer
   auth_username : TextBuffer
@@ -449,14 +515,21 @@ pub(all) struct EditorState {
   mut method_menu_index : Int32
   mut auth_menu_open : Bool
   mut auth_menu_index : Int32
+  mut body_menu_open : Bool
+  mut body_menu_index : Int32
   mut original : String
 }
 pub fn EditorState::active_buffer(Self) -> TextBuffer
+pub fn EditorState::active_form_rows(Self) -> Array[FormRow]
+pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
+pub fn EditorState::add_param(Self) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
+pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::close_auth_menu(Self) -> Unit
+pub fn EditorState::close_body_menu(Self) -> Unit
 pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
@@ -464,21 +537,30 @@ pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? :
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
+pub fn EditorState::move_body_menu(Self, Int32) -> Unit
 pub fn EditorState::move_method_menu(Self, Int32) -> Unit
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::open_auth_menu(Self) -> Unit
+pub fn EditorState::open_body_menu(Self) -> Unit
 pub fn EditorState::open_method_menu(Self) -> Unit
+pub fn EditorState::param_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::prev_field(Self) -> Unit
+pub fn EditorState::remove_current_form_row(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
+pub fn EditorState::remove_current_param(Self) -> Unit
 pub fn EditorState::select_auth_index(Self, Int32) -> Unit
+pub fn EditorState::select_body_index(Self, Int32) -> Unit
 pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
 pub fn EditorState::snapshot(Self) -> String
+pub fn EditorState::sync_params_from_url(Self) -> Unit
+pub fn EditorState::sync_url_from_params(Self) -> Unit
 pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
 pub fn EditorState::toggle_auth_menu(Self) -> Unit
+pub fn EditorState::toggle_body_menu(Self) -> Unit
 pub fn EditorState::toggle_header_side(Self) -> Unit
 pub fn EditorState::toggle_method_menu(Self) -> Unit
 pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
@@ -524,6 +606,30 @@ pub fn Focus::next(Self) -> Self
 pub fn Focus::not_equal(Self, Self) -> Bool
 pub fn Focus::prev(Self) -> Self
 pub fn Focus::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FormField {
+  key : String
+  value : String
+  kind : FormFieldKind
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FormFieldKind {
+  Text
+  File
+}
+pub fn FormFieldKind::label(Self) -> String
+pub fn FormFieldKind::toggle(Self) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FormRow {
+  key : TextBuffer
+  value : TextBuffer
+  mut kind : FormFieldKind
+}
+pub fn FormRow::from_pair(String, String, kind? : FormFieldKind) -> Self
+pub fn FormRow::snapshot(Self) -> String
 
 #derive(@debug.Debug)
 pub(all) struct Frame {
@@ -713,8 +819,10 @@ pub fn PaneId::to_repr(Self) -> @debug.Repr
 pub(all) struct PreparedRequest {
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
   description : String?
 }
@@ -743,16 +851,19 @@ pub(all) struct RequestDraft {
   name : String
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RequestTab {
+  Params
   Body
-  Headers
   Auth
+  Headers
 }
 pub fn RequestTab::label(Self) -> String
 
@@ -849,6 +960,7 @@ pub(all) struct SendRequest {
   url : String
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
 }
 pub fn SendRequest::equal(Self, Self) -> Bool
 pub fn SendRequest::not_equal(Self, Self) -> Bool

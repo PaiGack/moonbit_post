@@ -58,10 +58,11 @@ pub(all) enum Action {
   SwitchView
   /// 进入过滤输入（`/`）
   StartFilter
-  /// 切到请求内容标签 body / headers / auth（`Ctrl+B` / `Ctrl+H` / `Ctrl+T` 编辑态；`b` / `H` / `A` 浏览态）
+  /// 切到请求内容标签 body / headers / auth / params（`Ctrl+B` / `Ctrl+H` / `Ctrl+T` / `Ctrl+Q` 编辑态；`b` / `H` / `A` / `p` 浏览态）
   RequestTabBody
   RequestTabHeaders
   RequestTabAuth
+  RequestTabParams
   Quit
   /// 最外层按 `Esc` 弹出退出确认
   ConfirmQuit
@@ -89,6 +90,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
       @input.KeyCode::Char('b') => Action::RequestTabBody
       @input.KeyCode::Char('h') => Action::RequestTabHeaders
       @input.KeyCode::Char('t') => Action::RequestTabAuth
+      @input.KeyCode::Char('q') => Action::RequestTabParams
       _ => Action::None
     }
   }
@@ -126,6 +128,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('b') => Action::RequestTabBody
     @input.KeyCode::Char('H') => Action::RequestTabHeaders
     @input.KeyCode::Char('A') => Action::RequestTabAuth
+    @input.KeyCode::Char('p') => Action::RequestTabParams
     @input.KeyCode::Char('z') => Action::FoldAll
     @input.KeyCode::Char('Z') => Action::UnfoldAll
     @input.KeyCode::Char('/') => Action::StartFilter
@@ -225,6 +228,16 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         None
       } else {
         Some(RequestTab::Auth)
+      }
+      state.request_cursor = 0
+      state.request_scroll.to_top()
+      return false
+    }
+    Action::RequestTabParams => {
+      state.request_tab = if state.request_tab == Some(RequestTab::Params) {
+        None
+      } else {
+        Some(RequestTab::Params)
       }
       state.request_cursor = 0
       state.request_scroll.to_top()
@@ -514,12 +527,24 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      @input.KeyCode::Char('q') => {
+        match state.editor {
+          Some(editor) => editor.toggle_tab(RequestTab::Params)
+          None => ()
+        }
+        return Some(false)
+      }
       @input.KeyCode::Char('d') => {
         match state.editor {
           Some(editor) =>
-            if editor.active == EditField::HeaderKey ||
-              editor.active == EditField::HeaderValue {
-              editor.remove_current_header()
+            match editor.active {
+              EditField::HeaderKey | EditField::HeaderValue =>
+                editor.remove_current_header()
+              EditField::ParamKey | EditField::ParamValue =>
+                editor.remove_current_param()
+              EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+                editor.remove_current_form_row()
+              _ => ()
             }
           None => ()
         }
@@ -550,6 +575,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           Some(editor) =>
             if editor.active != EditField::Tab && !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
+              sync_editor_url_params(editor)
             }
           None => ()
         }
@@ -560,6 +586,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           Some(editor) =>
             if editor.active != EditField::Tab && !editor.active.is_select() {
               editor.active_buffer().kill_to_end()
+              sync_editor_url_params(editor)
             }
           None => ()
         }
@@ -570,6 +597,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           Some(editor) =>
             if editor.active != EditField::Tab && !editor.active.is_select() {
               editor.active_buffer().delete_word_backward()
+              sync_editor_url_params(editor)
             }
           None => ()
         }
@@ -621,6 +649,20 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      if editor.body_menu_open {
+        match event.code {
+          @input.KeyCode::Escape | @input.KeyCode::Tab =>
+            editor.close_body_menu()
+          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+            editor.move_body_menu(-1)
+          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+            editor.move_body_menu(1)
+          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+            editor.select_body_index(editor.body_menu_index)
+          _ => ()
+        }
+        return Some(false)
+      }
       if event.modifiers.alt() {
         match event.code {
           @input.KeyCode::Left => editor.prev_field()
@@ -650,11 +692,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 None => editor.set_tab(RequestTab::Body)
               }
             EditField::Method => editor.open_method_menu()
+            EditField::BodyMode => editor.open_body_menu()
             EditField::AuthType => editor.open_auth_menu()
-            EditField::AuthIn => editor.cycle_next()
+            EditField::AuthIn | EditField::FormKind => editor.cycle_next()
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
+            EditField::ParamKey | EditField::ParamValue => editor.add_param()
+            EditField::FormKey | EditField::FormValue => editor.add_form_row()
             EditField::Body => editor.body.insert('\n')
+            EditField::BodyFile => ()
             EditField::AuthField1 | EditField::AuthField2 =>
               editor_move_down(editor)
           }
@@ -663,9 +709,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.cycle_prev()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Body) => Some(RequestTab::Auth)
-              Some(RequestTab::Headers) => Some(RequestTab::Body)
-              Some(RequestTab::Auth) | None => Some(RequestTab::Headers)
+              Some(RequestTab::Params) => Some(RequestTab::Headers)
+              Some(RequestTab::Body) => Some(RequestTab::Params)
+              Some(RequestTab::Auth) => Some(RequestTab::Body)
+              Some(RequestTab::Headers) | None => Some(RequestTab::Auth)
             }
           } else {
             editor.active_buffer().move_left()
@@ -675,9 +722,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.cycle_next()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Body) | None => Some(RequestTab::Headers)
-              Some(RequestTab::Headers) => Some(RequestTab::Auth)
-              Some(RequestTab::Auth) => Some(RequestTab::Body)
+              Some(RequestTab::Params) => Some(RequestTab::Body)
+              Some(RequestTab::Body) | None => Some(RequestTab::Auth)
+              Some(RequestTab::Auth) => Some(RequestTab::Headers)
+              Some(RequestTab::Headers) => Some(RequestTab::Params)
             }
           } else {
             editor.active_buffer().move_right()
@@ -685,6 +733,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Char(' ') =>
           if editor.active == EditField::Method {
             editor.open_method_menu()
+          } else if editor.active == EditField::BodyMode {
+            editor.open_body_menu()
           } else if editor.active == EditField::AuthType {
             editor.open_auth_menu()
           } else if editor.active.is_select() {
@@ -696,9 +746,16 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             }
           } else if editor.active != EditField::Url {
             editor.active_buffer().insert(' ')
+            sync_editor_url_params(editor)
           }
-        @input.KeyCode::Backspace => editor.active_buffer().backspace()
-        @input.KeyCode::Delete => editor.active_buffer().delete()
+        @input.KeyCode::Backspace => {
+          editor.active_buffer().backspace()
+          sync_editor_url_params(editor)
+        }
+        @input.KeyCode::Delete => {
+          editor.active_buffer().delete()
+          sync_editor_url_params(editor)
+        }
         @input.KeyCode::Home => editor.active_buffer().move_home()
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
@@ -706,6 +763,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             let is_single_line = editor.active != EditField::Body
             if !is_single_line || (ch != '\n' && ch != '\r' && ch != '\t') {
               editor.active_buffer().insert(ch)
+              sync_editor_url_params(editor)
             }
           }
         _ => ()
@@ -739,12 +797,29 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
 }
 
 ///|
-/// 编辑态 `↑`：标签行 → 请求行 method；请求行 → 标签行；
-/// headers 表内上下移动 header 行；body 内上移光标行。
+fn sync_editor_url_params(editor : EditorState) -> Unit {
+  match editor.active {
+    EditField::Url => editor.sync_params_from_url()
+    EditField::ParamKey | EditField::ParamValue => editor.sync_url_from_params()
+    _ => ()
+  }
+}
+
+///|
+/// 编辑态 `↑`：标签行 → 请求行；内容区 → 标签行；
+/// headers / params / form 表内上下移动行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
     EditField::Method | EditField::Url => ()
     EditField::Tab => editor.active = EditField::Url
+    EditField::BodyMode => editor.active = EditField::Tab
+    EditField::BodyFile => editor.active = EditField::BodyMode
+    EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+      if editor.form_index > 0 {
+        editor.form_index = editor.form_index - 1
+      } else {
+        editor.active = EditField::BodyMode
+      }
     EditField::AuthType => editor.active = EditField::Tab
     EditField::AuthField1 => editor.active = EditField::AuthType
     EditField::AuthField2 => editor.active = EditField::AuthField1
@@ -755,8 +830,14 @@ fn editor_move_up(editor : EditorState) -> Unit {
       } else {
         editor.active = EditField::Tab
       }
+    EditField::ParamKey | EditField::ParamValue =>
+      if editor.param_index > 0 {
+        editor.param_index = editor.param_index - 1
+      } else {
+        editor.active = EditField::Tab
+      }
     EditField::Body => {
-      // 在首行时往上回到标签行；否则跳到上一行的行首
+      // 在首行时往上回到 BodyMode；否则跳到上一行的行首
       let caret = editor.body.caret
       let mut has_prev_newline = false
       for i = 0; i < caret; i = i + 1 {
@@ -766,7 +847,7 @@ fn editor_move_up(editor : EditorState) -> Unit {
         }
       }
       if !has_prev_newline {
-        editor.active = EditField::Tab
+        editor.active = EditField::BodyMode
         return
       }
       let mut pos = caret - 1
@@ -782,8 +863,8 @@ fn editor_move_up(editor : EditorState) -> Unit {
 }
 
 ///|
-/// 编辑态 `↓`：请求行 → URI → 标签行 → body / headers 内容；
-/// headers 表内下移 header 行；body 内下移光标行。
+/// 编辑态 `↓`：请求行 → URI → 标签行 → 内容区；
+/// headers / params / form 表内下移行；body 内下移光标行。
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
     EditField::Method => editor.open_method_menu()
@@ -796,10 +877,39 @@ fn editor_move_down(editor : EditorState) -> Unit {
           } else {
             editor.active = EditField::HeaderKey
           }
-        Some(RequestTab::Body) => editor.active = EditField::Body
+        Some(RequestTab::Params) =>
+          if editor.params.is_empty() {
+            editor.add_param()
+          } else {
+            editor.active = EditField::ParamKey
+          }
+        Some(RequestTab::Body) => editor.active = EditField::BodyMode
         Some(RequestTab::Auth) => editor.active = EditField::AuthType
         None => ()
       }
+    EditField::BodyMode =>
+      match editor.body_mode {
+        BodyMode::None => ()
+        BodyMode::Raw => editor.active = EditField::Body
+        BodyMode::File => editor.active = EditField::BodyFile
+        BodyMode::UrlEncoded | BodyMode::FormData =>
+          if editor.active_form_rows().is_empty() {
+            editor.add_form_row()
+          } else {
+            editor.form_index = clamp(
+              editor.form_index,
+              0,
+              editor.active_form_rows().length() - 1,
+            )
+            editor.active = EditField::FormKey
+          }
+      }
+    EditField::BodyFile => ()
+    EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+      editor.form_index = min(
+        editor.form_index + 1,
+        max(editor.active_form_rows().length() - 1, 0),
+      )
     EditField::AuthType =>
       match editor.auth_type {
         NoAuth => ()
@@ -820,6 +930,11 @@ fn editor_move_down(editor : EditorState) -> Unit {
       editor.header_index = min(
         editor.header_index + 1,
         max(editor.headers.length() - 1, 0),
+      )
+    EditField::ParamKey | EditField::ParamValue =>
+      editor.param_index = min(
+        editor.param_index + 1,
+        max(editor.params.length() - 1, 0),
       )
     EditField::Body => {
       let len = editor.body.chars.length()

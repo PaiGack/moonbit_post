@@ -261,3 +261,71 @@ async test "request: 真实 fixture 的每条请求都能组装出来（变量�
     assert_false(head.contains("{{"))
   }
 }
+
+///|
+async test "request: file body 与 query 参数同发并按扩展名推断 Content-Type" {
+  let tmp = "_build/http_test_payload.json"
+  @async_fs.write_file(tmp, "{\"ok\":true}")
+  defer (@async_fs.remove(tmp, allow_missing=true) catch { _ => () })
+  let json : Json = {
+    "info": { "name": "c" },
+    "variable": [{ "key": "payload", "value": tmp }],
+    "item": [
+      {
+        "name": "upload",
+        "request": {
+          "method": "POST",
+          "url": {
+            "raw": "http://api.example.com/upload?overwrite=true",
+            "query": [
+              { "key": "overwrite", "value": "true" },
+              { "key": "tag", "value": "v1" },
+            ],
+          },
+          "body": { "mode": "file", "file": { "src": "{{payload}}" } },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let scope = @collection.VarScope::from_collection(c)
+  let req = c.request_items()[0].request.unwrap()
+  let r = @http_client.HttpRequest::from_collection_async(req, scope)
+  let head = r.head_text()
+  assert_true(
+    head.has_prefix("POST /upload?overwrite=true&tag=v1 HTTP/1.1\r\n"),
+  )
+  assert_true(head.contains("Content-Type: application/json\r\n"))
+  assert_true(head.contains("Content-Length: 11\r\n"))
+  assert_eq(@utf8.decode_lossy(r.body.unwrap()), "{\"ok\":true}")
+}
+
+///|
+async test "request: formdata 混合文本与文件字段组装 multipart/form-data" {
+  let tmp = "_build/http_test_upload.txt"
+  @async_fs.write_file(tmp, "hello-file")
+  defer (@async_fs.remove(tmp, allow_missing=true) catch { _ => () })
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://api.example.com/form?mode=fast"),
+  ).with_body(
+    @collection.Body::make("formdata", formdata=[
+      @collection.Param::make("title", "demo"),
+      @collection.Param::make_file("doc", tmp),
+    ]),
+  )
+  let r = @http_client.HttpRequest::from_collection_async(
+    req,
+    @collection.VarScope::new(),
+  )
+  let head = r.head_text()
+  assert_true(head.has_prefix("POST /form?mode=fast HTTP/1.1\r\n"))
+  assert_true(head.contains("Content-Type: multipart/form-data; boundary="))
+  let body_text = @utf8.decode_lossy(r.body.unwrap())
+  assert_true(body_text.contains("name=\"title\"\r\n\r\ndemo\r\n"))
+  assert_true(
+    body_text.contains(
+      "name=\"doc\"; filename=\"http_test_upload.txt\"\r\nContent-Type: text/plain\r\n\r\nhello-file\r\n",
+    ),
+  )
+}

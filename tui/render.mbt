@@ -116,6 +116,8 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
       draw_method_dropdown(screen, layout, editor)
     Some(editor) if editor.auth_menu_open =>
       draw_auth_dropdown(screen, layout, editor)
+    Some(editor) if editor.body_menu_open =>
+      draw_body_dropdown(screen, layout, editor)
     _ => ()
   }
 }
@@ -653,8 +655,7 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
 fn status_hint_spans(frame : Frame) -> Array[Span] {
   let pairs : Array[(String, String)] = match frame.editor {
     Some(editor) =>
-      if editor.active == EditField::AuthType ||
-        editor.active == EditField::AuthIn {
+      if editor.active.is_select() && editor.active != EditField::Method {
         [
           ("←→/space", "pick"),
           ("tab", "move"),
@@ -666,7 +667,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
           ("tab", "move"),
           ("esc", "save"),
           ("ctrl+enter", "send"),
-          ("ctrl+b/h/t", "tab"),
+          ("ctrl+q/b/t/h", "tab"),
         ]
       }
     None =>
@@ -822,7 +823,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  b/H/A tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
+    "request  2 focus  i edit  p/b/A/H tab  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
@@ -900,6 +901,51 @@ pub fn truncate_keep_tail(text : String, width : Int32) -> String {
 }
 
 ///|
+/// 共用下拉菜单框绘制（请求方法 / auth 类型 / body 模式共用）。
+fn draw_dropdown_box(
+  screen : Screen,
+  rect : Rect,
+  options : Array[String],
+  current : String,
+  menu_index : Int32,
+) -> Unit {
+  let inner_w = rect.width() - 2
+  let hline = StringBuilder()
+  for _i = 0; _i < inner_w; _i = _i + 1 {
+    hline.write_char('─')
+  }
+  let rule = hline.to_string()
+  screen.write_styled(rect.left, rect.top, "┌\{rule}┐", style_title)
+  for i, option in options {
+    let row = rect.top + 1 + i
+    let selected = i == menu_index
+    let mark = if selected {
+      "> "
+    } else if option == current {
+      "* "
+    } else {
+      "  "
+    }
+    let item_style = if selected {
+      style_cursor
+    } else if option == current {
+      style_active
+    } else {
+      style_default
+    }
+    screen.write_styled(rect.left, row, "│", style_title)
+    screen.write_styled(
+      rect.left + 1,
+      row,
+      pad_to_width("\{mark}\{option}", inner_w),
+      item_style,
+    )
+    screen.write_styled(rect.right, row, "│", style_title)
+  }
+  screen.write_styled(rect.left, rect.bottom, "└\{rule}┘", style_title)
+}
+
+///|
 /// 请求方法下拉框在屏幕上的矩形区域（0-based）。
 pub fn method_dropdown_rect(layout : Layout) -> Rect? {
   let pane = if layout.single_column {
@@ -929,45 +975,17 @@ fn draw_method_dropdown(
   layout : Layout,
   editor : EditorState,
 ) -> Unit {
-  let rect = match method_dropdown_rect(layout) {
-    Some(r) => r
-    None => return
+  match method_dropdown_rect(layout) {
+    Some(rect) =>
+      draw_dropdown_box(
+        screen,
+        rect,
+        http_method_options(),
+        editor.verb,
+        editor.method_menu_index,
+      )
+    None => ()
   }
-  let options = http_method_options()
-  let inner_w = rect.width() - 2
-  let hline = StringBuilder()
-  for _i = 0; _i < inner_w; _i = _i + 1 {
-    hline.write_char('─')
-  }
-  let rule = hline.to_string()
-  screen.write_styled(rect.left, rect.top, "┌\{rule}┐", style_title)
-  for i, option in options {
-    let row = rect.top + 1 + i
-    let selected = i == editor.method_menu_index
-    let mark = if selected {
-      "> "
-    } else if option == editor.verb {
-      "* "
-    } else {
-      "  "
-    }
-    let item_style = if selected {
-      style_cursor
-    } else if option == editor.verb {
-      style_active
-    } else {
-      style_default
-    }
-    screen.write_styled(rect.left, row, "│", style_title)
-    screen.write_styled(
-      rect.left + 1,
-      row,
-      pad_to_width("\{mark}\{option}", inner_w),
-      item_style,
-    )
-    screen.write_styled(rect.right, row, "│", style_title)
-  }
-  screen.write_styled(rect.left, rect.bottom, "└\{rule}┘", style_title)
 }
 
 ///|
@@ -1000,46 +1018,60 @@ fn draw_auth_dropdown(
   layout : Layout,
   editor : EditorState,
 ) -> Unit {
-  let rect = match auth_dropdown_rect(layout) {
-    Some(r) => r
-    None => return
+  match auth_dropdown_rect(layout) {
+    Some(rect) =>
+      draw_dropdown_box(
+        screen,
+        rect,
+        auth_type_options(),
+        editor.auth_type.label(),
+        editor.auth_menu_index,
+      )
+    None => ()
   }
-  let options = auth_type_options()
-  let current = editor.auth_type.label()
-  let inner_w = rect.width() - 2
-  let hline = StringBuilder()
-  for _i = 0; _i < inner_w; _i = _i + 1 {
-    hline.write_char('─')
+}
+
+///|
+/// body 模式下拉框在屏幕上的矩形区域（0-based）。
+pub fn body_dropdown_rect(layout : Layout) -> Rect? {
+  let pane = if layout.single_column {
+    layout.pane(PaneId::List)
+  } else {
+    layout.pane(PaneId::Request)
   }
-  let rule = hline.to_string()
-  screen.write_styled(rect.left, rect.top, "┌\{rule}┐", style_title)
-  for i, option in options {
-    let row = rect.top + 1 + i
-    let selected = i == editor.auth_menu_index
-    let mark = if selected {
-      "> "
-    } else if option == current {
-      "* "
-    } else {
-      "  "
-    }
-    let item_style = if selected {
-      style_cursor
-    } else if option == current {
-      style_active
-    } else {
-      style_default
-    }
-    screen.write_styled(rect.left, row, "│", style_title)
-    screen.write_styled(
-      rect.left + 1,
-      row,
-      pad_to_width("\{mark}\{option}", inner_w),
-      item_style,
-    )
-    screen.write_styled(rect.right, row, "│", style_title)
+  let pane = match pane {
+    Some(p) => p
+    None => return None
   }
-  screen.write_styled(rect.left, rect.bottom, "└\{rule}┘", style_title)
+  let options = body_mode_options()
+  let left = pane.inner_left() + 2
+  let top = pane.inner_top() + 5
+  let width : Int32 = 16
+  let height : Int32 = options.length() + 2
+  if top + height > layout.rows || left + width > layout.cols {
+    return None
+  }
+  Some({ left, top, right: left + width - 1, bottom: top + height - 1, })
+}
+
+///|
+/// 在 `[raw]` 下方绘制 body 模式下拉选择框。
+fn draw_body_dropdown(
+  screen : Screen,
+  layout : Layout,
+  editor : EditorState,
+) -> Unit {
+  match body_dropdown_rect(layout) {
+    Some(rect) =>
+      draw_dropdown_box(
+        screen,
+        rect,
+        body_mode_options(),
+        editor.body_mode.label(),
+        editor.body_menu_index,
+      )
+    None => ()
+  }
 }
 
 ///|

@@ -16,8 +16,10 @@ pub(all) struct RequestDraft {
   name : String
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
 }
 

@@ -10,15 +10,44 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
     EditField::Method | EditField::Url => 1
     EditField::Tab => 2
+    EditField::BodyMode =>
+      if editor.tab == Some(RequestTab::Body) {
+        4
+      } else {
+        2
+      }
     EditField::Body =>
       if editor.tab == Some(RequestTab::Body) {
-        4 + caret_line_offset(editor.body)
+        5 + caret_line_offset(editor.body)
+      } else {
+        2
+      }
+    EditField::BodyFile =>
+      if editor.tab == Some(RequestTab::Body) {
+        5
+      } else {
+        2
+      }
+    EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+      if editor.tab == Some(RequestTab::Body) {
+        5 +
+        clamp(
+          editor.form_index,
+          0,
+          max(editor.active_form_rows().length() - 1, 0),
+        )
       } else {
         2
       }
     EditField::HeaderKey | EditField::HeaderValue =>
       if editor.tab == Some(RequestTab::Headers) {
         4 + clamp(editor.header_index, 0, max(editor.headers.length() - 1, 0))
+      } else {
+        2
+      }
+    EditField::ParamKey | EditField::ParamValue =>
+      if editor.tab == Some(RequestTab::Params) {
+        4 + clamp(editor.param_index, 0, max(editor.params.length() - 1, 0))
       } else {
         2
       }
@@ -201,33 +230,20 @@ pub fn editor_lines(
     )
   }
   lines.push(DetailLine::new(uri_spans, None))
-  // 第 2 行：标签行（与响应区共用 `[- 已显示] [+ 未显示]` 语法，支持同时折叠）
+  // 第 2 行：标签行（`params` / `body` / `auth` / `headers`，支持同时折叠）
+  let params_open = editor.tab == Some(RequestTab::Params)
   let body_open = editor.tab == Some(RequestTab::Body)
-  let headers_open = editor.tab == Some(RequestTab::Headers)
   let auth_open = editor.tab == Some(RequestTab::Auth)
-  let body_label = tab_label(
-    body_open,
-    "body",
-    if editor.body.is_empty() {
-      Some(0)
-    } else {
-      None
-    },
-  )
-  let headers_label = tab_label(
-    headers_open,
-    "headers",
-    if editor.headers.is_empty() {
-      Some(0)
-    } else {
-      Some(editor.headers.length())
-    },
-  )
+  let headers_open = editor.tab == Some(RequestTab::Headers)
+  let params_label = params_tab_label(params_open, editor.params.length())
+  let body_label = body_tab_label(body_open, editor.body_config())
   let auth_label = auth_tab_label(auth_open, editor.auth_config())
+  let headers_label = headers_tab_label(headers_open, editor.headers.length())
   let tabs = tab_line([
+    (params_label, params_open),
     (body_label, body_open),
-    (headers_label, headers_open),
     (auth_label, auth_open),
+    (headers_label, headers_open),
   ])
   if editor.active == EditField::Tab {
     lines.push(
@@ -241,80 +257,116 @@ pub fn editor_lines(
   match editor.tab {
     Some(RequestTab::Body) => {
       lines.push(separator_line(1))
-      let text_lines = editor.body
-        .text()
-        .split("\n")
-        .map(fn(line) { line.to_owned() })
-        .collect()
-      let active = editor.active == EditField::Body
-      for index, text_line in text_lines {
-        let spans : Array[Span] = []
-        if active && index == caret_line {
-          let chars : Array[Char] = text_line.to_array()
-          let caret = clamp(caret_col, 0, chars.length())
-          let before = slice_chars(chars, 0, caret)
-          let at = slice_chars(chars, caret, caret + 1)
-          let after = slice_chars(chars, caret + 1, chars.length())
-          if before != "" {
-            spans.push(Span::new(before, style_default))
+      let mode_active = editor.active == EditField::BodyMode
+      let mode_mark = if mode_active { "> " } else { "  " }
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(mode_mark, style_title),
+            Span::new("[", style_title),
+            Span::new(
+              editor.body_mode.label(),
+              if mode_active {
+                style_cursor
+              } else {
+                style_active
+              },
+            ),
+            Span::new("]", style_title),
+          ],
+          None,
+        ),
+      )
+      match editor.body_mode {
+        BodyMode::None =>
+          lines.push(DetailLine::plain("  (no body)", style_dim))
+        BodyMode::Raw => {
+          let text_lines = editor.body
+            .text()
+            .split("\n")
+            .map(fn(line) { line.to_owned() })
+            .collect()
+          let active = editor.active == EditField::Body
+          for index, text_line in text_lines {
+            let spans : Array[Span] = []
+            if active && index == caret_line {
+              let chars : Array[Char] = text_line.to_array()
+              let caret = clamp(caret_col, 0, chars.length())
+              let before = slice_chars(chars, 0, caret)
+              let at = slice_chars(chars, caret, caret + 1)
+              let after = slice_chars(chars, caret + 1, chars.length())
+              if before != "" {
+                spans.push(Span::new(before, style_default))
+              }
+              spans.push(
+                Span::new(if at == "" { " " } else { at }, style_cursor),
+              )
+              if after != "" {
+                spans.push(Span::new(after, style_default))
+              }
+            } else {
+              spans.push(Span::new(text_line, style_default))
+            }
+            lines.push(DetailLine::new(spans, None))
           }
-          spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-          if after != "" {
-            spans.push(Span::new(after, style_default))
-          }
-        } else {
-          spans.push(Span::new(text_line, style_default))
         }
-        lines.push(DetailLine::new(spans, None))
+        BodyMode::File => {
+          lines.push(
+            auth_input_line(
+              "file",
+              editor.body_file,
+              editor.active == EditField::BodyFile,
+            ),
+          )
+          lines.push(
+            DetailLine::plain(
+              "  tip: path relative to cwd, supports {{var}}", style_dim,
+            ),
+          )
+        }
+        BodyMode::UrlEncoded =>
+          emit_form_table_lines(
+            lines,
+            editor.urlencoded,
+            editor.form_index,
+            editor.active,
+            with_kind=false,
+            empty_label="add param",
+          )
+        BodyMode::FormData =>
+          emit_form_table_lines(
+            lines,
+            editor.formdata,
+            editor.form_index,
+            editor.active,
+            with_kind=true,
+            empty_label="add field",
+          )
       }
     }
     Some(RequestTab::Headers) => {
       lines.push(separator_line(1))
-      let key_width = max_header_key_width(editor)
-      let pad_width = max(key_width + 2, 2)
-      for index, row in editor.headers {
-        let selected = index == editor.header_index
-        let key_active = selected && editor.active == EditField::HeaderKey
-        let val_active = selected && editor.active == EditField::HeaderValue
-        let mark = if selected { "> " } else { "  " }
-        let key = row.key.text()
-        let spans : Array[Span] = [Span::new(mark, style_title)]
-        if key_active {
-          append_caret_spans(spans, key, row.key.caret, style_key)
-          let pad = max(pad_width - display_width(key), 0)
-          if pad > 0 {
-            spans.push(Span::new(spaces(pad), style_key))
-          }
-        } else {
-          let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
-          spans.push(Span::new(pad_to_width(head, pad_width), style_key))
-        }
-        spans.push(Span::new(":", style_dim))
-        spans.push(Span::new(" ", style_default))
-        if val_active {
-          append_caret_spans(
-            spans,
-            row.value.text(),
-            row.value.caret,
-            style_active,
-          )
-        } else {
-          spans.push(Span::new(row.value.text(), style_default))
-        }
-        lines.push(DetailLine::new(spans, None))
-      }
-      if editor.headers.is_empty() {
-        lines.push(
-          DetailLine::plain(
-            if editor.active == EditField::Tab {
-              "> add header"
-            } else {
-              "  add header"
-            },
-            style_dim,
-          ),
-        )
-      }
+      emit_kv_table_lines(
+        lines,
+        editor.headers,
+        editor.header_index,
+        editor.active == EditField::HeaderKey,
+        editor.active == EditField::HeaderValue,
+        editor.active == EditField::Tab,
+        "add header",
+      )
+    }
+    Some(RequestTab::Params) => {
+      lines.push(separator_line(1))
+      emit_kv_table_lines(
+        lines,
+        editor.params,
+        editor.param_index,
+        editor.active == EditField::ParamKey,
+        editor.active == EditField::ParamValue,
+        editor.active == EditField::Tab,
+        "add param",
+      )
     }
     Some(RequestTab::Auth) => {
       lines.push(separator_line(1))
@@ -500,12 +552,141 @@ fn auth_input_line(
 
 ///|
 /// 结构化 k/v 表对齐用的 key 列宽。
-fn max_header_key_width(editor : EditorState) -> Int32 {
+fn max_kv_key_width(rows : Array[HeaderRow]) -> Int32 {
   let mut width = 14
-  for row in editor.headers {
+  for row in rows {
     width = max(width, display_width(row.key.text()))
   }
   min(width, 24)
+}
+
+///|
+/// 渲染结构化 k/v 表（`headers` 与 `params` 共用）。
+fn emit_kv_table_lines(
+  lines : Array[DetailLine],
+  rows : Array[HeaderRow],
+  selected_index : Int32,
+  key_focused : Bool,
+  val_focused : Bool,
+  tab_focused : Bool,
+  empty_label : String,
+) -> Unit {
+  let key_width = max_kv_key_width(rows)
+  let pad_width = max(key_width + 2, 2)
+  for index, row in rows {
+    let selected = index == selected_index
+    let key_active = selected && key_focused
+    let val_active = selected && val_focused
+    let mark = if selected { "> " } else { "  " }
+    let key = row.key.text()
+    let spans : Array[Span] = [Span::new(mark, style_title)]
+    if key_active {
+      append_caret_spans(spans, key, row.key.caret, style_key)
+      let pad = max(pad_width - display_width(key), 0)
+      if pad > 0 {
+        spans.push(Span::new(spaces(pad), style_key))
+      }
+    } else {
+      let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+      spans.push(Span::new(pad_to_width(head, pad_width), style_key))
+    }
+    spans.push(Span::new(":", style_dim))
+    spans.push(Span::new(" ", style_default))
+    if val_active {
+      append_caret_spans(spans, row.value.text(), row.value.caret, style_active)
+    } else {
+      spans.push(Span::new(row.value.text(), style_default))
+    }
+    lines.push(DetailLine::new(spans, None))
+  }
+  if rows.is_empty() {
+    lines.push(
+      DetailLine::plain(
+        if tab_focused {
+          "> " + empty_label
+        } else {
+          "  " + empty_label
+        },
+        style_dim,
+      ),
+    )
+  }
+}
+
+///|
+/// 计算表单 `FormRow` 表的 key 列宽（给鼠标点击列判定与渲染共用）。
+pub fn form_table_pad_width(rows : Array[FormRow]) -> Int32 {
+  let mut width = 14
+  for row in rows {
+    width = max(width, display_width(row.key.text()))
+  }
+  max(min(width, 24) + 2, 2)
+}
+
+///|
+/// 渲染 `urlencoded` / `formdata` 表单行（`with_kind = true` 时在冒号前画 `[text]` / `[file]` 徽标）。
+fn emit_form_table_lines(
+  lines : Array[DetailLine],
+  rows : Array[FormRow],
+  selected_index : Int32,
+  active : EditField,
+  with_kind~ : Bool,
+  empty_label~ : String,
+) -> Unit {
+  let pad_width = form_table_pad_width(rows)
+  let key_width = pad_width - 2
+  for index, row in rows {
+    let selected = index == selected_index
+    let key_active = selected && active == EditField::FormKey
+    let kind_active = selected && active == EditField::FormKind
+    let val_active = selected && active == EditField::FormValue
+    let mark = if selected { "> " } else { "  " }
+    let key = row.key.text()
+    let spans : Array[Span] = [Span::new(mark, style_title)]
+    if key_active {
+      append_caret_spans(spans, key, row.key.caret, style_key)
+      let pad = max(pad_width - display_width(key), 0)
+      if pad > 0 {
+        spans.push(Span::new(spaces(pad), style_key))
+      }
+    } else {
+      let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
+      spans.push(Span::new(pad_to_width(head, pad_width), style_key))
+    }
+    if with_kind {
+      let badge = "[\{row.kind.label()}]"
+      spans.push(
+        Span::new(
+          pad_to_width(badge, 7),
+          if kind_active {
+            style_cursor
+          } else {
+            style_title
+          },
+        ),
+      )
+    }
+    spans.push(Span::new(":", style_dim))
+    spans.push(Span::new(" ", style_default))
+    if val_active {
+      append_caret_spans(spans, row.value.text(), row.value.caret, style_active)
+    } else {
+      spans.push(Span::new(row.value.text(), style_default))
+    }
+    lines.push(DetailLine::new(spans, None))
+  }
+  if rows.is_empty() {
+    lines.push(
+      DetailLine::plain(
+        if active == EditField::BodyMode {
+          "> " + empty_label
+        } else {
+          "  " + empty_label
+        },
+        style_dim,
+      ),
+    )
+  }
 }
 
 ///|

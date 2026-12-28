@@ -79,7 +79,7 @@ pub struct Body {
   file_src : String?
   extra : Map[String, @json.Json]
 }
-pub fn Body::make(String, raw? : String, raw_language? : String, urlencoded? : Array[Param], formdata? : Array[Param]) -> Self
+pub fn Body::make(String, raw? : String, raw_language? : String, urlencoded? : Array[Param], formdata? : Array[Param], file_src? : String) -> Self
 pub fn Body::none() -> Self
 pub fn Body::to_json(Self) -> @json.Json
 
@@ -132,7 +132,10 @@ pub struct Param {
   description : String?
   extra : Map[String, @json.Json]
 }
+pub fn Param::file_src(Self) -> String
+pub fn Param::is_file(Self) -> Bool
 pub fn Param::make(String, String, disabled? : Bool) -> Self
+pub fn Param::make_file(String, String, disabled? : Bool) -> Self
 pub fn Param::new(String, String) -> Self
 pub fn Param::to_json(Self) -> @json.Json
 

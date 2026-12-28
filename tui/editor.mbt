@@ -15,7 +15,8 @@
 /// 与 `body` 共同受 `[- body] [+ headers (n)]` 单选标签控制。
 
 ///|
-/// 编辑焦点：请求行、URL 行、`[- body] [+ headers] [+ auth]` 标签行、headers 的 key / value 格、body、auth 字段。
+/// 编辑焦点：请求行、URL 行、`[- body] [+ headers] [+ auth] [+ params]` 标签行、
+/// headers / params / body(mode, text, file, form) / auth 字段。
 #derive(Eq, Debug)
 pub(all) enum EditField {
   Method
@@ -23,7 +24,14 @@ pub(all) enum EditField {
   Tab
   HeaderKey
   HeaderValue
+  ParamKey
+  ParamValue
+  BodyMode
   Body
+  BodyFile
+  FormKey
+  FormKind
+  FormValue
   AuthType
   AuthField1
   AuthField2
@@ -37,12 +45,22 @@ pub fn edit_field_order() -> Array[EditField] {
 }
 
 ///|
-/// 这个字段是不是下拉选择（不是文本输入）：`method` / `auth type` / `auth in`。
+/// 这个字段是不是下拉/切换选择（不是文本输入）。
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
-    Method | AuthType | AuthIn => true
-    Tab | Url | HeaderKey | HeaderValue | Body | AuthField1 | AuthField2 =>
-      false
+    Method | AuthType | AuthIn | BodyMode | FormKind => true
+    Tab
+    | Url
+    | HeaderKey
+    | HeaderValue
+    | ParamKey
+    | ParamValue
+    | Body
+    | BodyFile
+    | FormKey
+    | FormValue
+    | AuthField1
+    | AuthField2 => false
   }
 }
 
@@ -54,12 +72,31 @@ pub fn EditField::label(self : EditField) -> String {
     Tab => "tab"
     HeaderKey => "key"
     HeaderValue => "value"
+    ParamKey => "param_key"
+    ParamValue => "param_value"
+    BodyMode => "body_mode"
     Body => "body"
+    BodyFile => "file"
+    FormKey => "form_key"
+    FormKind => "form_kind"
+    FormValue => "form_value"
     AuthType => "auth"
     AuthField1 => "field1"
     AuthField2 => "field2"
     AuthIn => "in"
   }
+}
+
+///|
+/// 请求体模式的下拉候选。
+pub fn body_mode_options() -> Array[String] {
+  ["none", "raw", "urlencoded", "formdata", "file"]
+}
+
+///|
+/// `formdata` 字段类型的选项。
+pub fn form_kind_options() -> Array[String] {
+  ["text", "file"]
 }
 
 ///|
@@ -266,8 +303,35 @@ pub fn HeaderRow::snapshot(self : HeaderRow) -> String {
 }
 
 ///|
-/// 编辑器状态：请求行三字段 + 单选内容标签 + 结构化 headers + body，
-/// 外加当前字段、当前 header 行与正在编辑哪条请求（按路径回写）。
+/// 一条结构化表单行（`urlencoded` / `formdata` 共用，`kind` 区分 `text` / `file`）。
+#derive(Eq, Debug)
+pub(all) struct FormRow {
+  key : TextBuffer
+  value : TextBuffer
+  mut kind : FormFieldKind
+}
+
+///|
+pub fn FormRow::from_pair(
+  key : String,
+  value : String,
+  kind~ : FormFieldKind = FormFieldKind::Text,
+) -> FormRow {
+  {
+    key: TextBuffer::from_string(key),
+    value: TextBuffer::from_string(value),
+    kind,
+  }
+}
+
+///|
+pub fn FormRow::snapshot(self : FormRow) -> String {
+  "\{self.kind.label()}\t\{self.key.text()}\t\{self.value.text()}"
+}
+
+///|
+/// 编辑器状态：请求行三字段 + 单选内容标签 + 结构化 headers / params + body（多模式）+ auth，
+/// 外加当前字段、当前行下标与正在编辑哪条请求（按路径回写）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
   /// 正在编辑的请求的路径（存回草稿时用）
@@ -281,13 +345,30 @@ pub(all) struct EditorState {
   mut verb : String
   /// 完整 URL（含协议或环境变量前缀，例如 `https://...` / `{{baseUrl}}/login`）
   url : TextBuffer
-  /// 当前显示的内容标签（支持全部折叠：`None` 表示 body 与 headers 都收起）
+  /// 当前显示的内容标签（支持全部折叠：`None` 表示内容区收起）
   mut tab : RequestTab?
   /// 结构化 k/v 表；key/value 各自独立缓冲
   headers : Array[HeaderRow]
   /// 当前选中的 header 行下标
   mut header_index : Int32
+  /// 结构化 query 参数表（与 `url` 的 `?k=v` 双向同步）
+  params : Array[HeaderRow]
+  /// 当前选中的 param 行下标
+  mut param_index : Int32
+  /// 当前 body 模式
+  mut body_mode : BodyMode
+  /// 原始 `raw_language`（如 `json` / `xml`）
+  body_raw_language : String?
+  /// `raw` 模式多行文本缓冲
   body : TextBuffer
+  /// `file` 模式本地文件路径缓冲
+  body_file : TextBuffer
+  /// `urlencoded` 模式 k/v 行
+  urlencoded : Array[FormRow]
+  /// `formdata` 模式表单行（支持 `text` / `file`）
+  formdata : Array[FormRow]
+  /// 当前选中的表单行下标
+  mut form_index : Int32
   mut auth_type : AuthType
   auth_token : TextBuffer
   auth_username : TextBuffer
@@ -304,13 +385,17 @@ pub(all) struct EditorState {
   mut auth_menu_open : Bool
   /// auth 类型下拉菜单当前高亮下标
   mut auth_menu_index : Int32
+  /// body 模式下拉菜单是否展开
+  mut body_menu_open : Bool
+  /// body 模式下拉菜单当前高亮下标
+  mut body_menu_index : Int32
   /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
   /// 没改过就只关掉、不做无意义的落盘（`is_new` 的新建请求永远算改过）。
   mut original : String
 }
 
 ///|
-/// 从插值后的请求建编辑器：headers 拆成独立 k/v 缓冲，body 为空串表示没有 body。
+/// 从插值后的请求建编辑器：headers / params / body(多模式) 各自独立缓冲。
 pub fn EditorState::from_prepared(
   path : String,
   request : PreparedRequest,
@@ -323,16 +408,42 @@ pub fn EditorState::from_prepared(
   for (key, value) in request.headers {
     headers.push(HeaderRow::from_pair(key, value))
   }
+  let raw_params = if request.query_params.is_empty() {
+    parse_url_query_pairs(request.url)
+  } else {
+    request.query_params
+  }
+  let params : Array[HeaderRow] = []
+  for (key, value) in raw_params {
+    params.push(HeaderRow::from_pair(key, value))
+  }
+  let body_cfg = if request.body_config.mode == BodyMode::None &&
+    request.body is Some(b) &&
+    b != "" {
+    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+  } else {
+    request.body_config
+  }
+  let urlencoded : Array[FormRow] = []
+  for (k, v) in body_cfg.urlencoded {
+    urlencoded.push(FormRow::from_pair(k, v))
+  }
+  let formdata : Array[FormRow] = []
+  for f in body_cfg.formdata {
+    formdata.push(FormRow::from_pair(f.key, f.value, kind=f.kind))
+  }
   let auth = request.auth
   let tab = match initial_tab {
     Some(t) => Some(t)
     None =>
-      if request.body.unwrap_or("") != "" {
+      if !body_cfg.is_empty() {
         Some(RequestTab::Body)
       } else if !headers.is_empty() {
         Some(RequestTab::Headers)
       } else if auth.auth_type != AuthType::NoAuth {
         Some(RequestTab::Auth)
+      } else if !params.is_empty() {
+        Some(RequestTab::Params)
       } else {
         Some(RequestTab::Body)
       }
@@ -356,7 +467,15 @@ pub fn EditorState::from_prepared(
     tab,
     headers,
     header_index: 0,
-    body: TextBuffer::from_string(request.body.unwrap_or("")),
+    params,
+    param_index: 0,
+    body_mode: body_cfg.mode,
+    body_raw_language: body_cfg.raw_language,
+    body: TextBuffer::from_string(body_cfg.raw),
+    body_file: TextBuffer::from_string(body_cfg.file_src),
+    urlencoded,
+    formdata,
+    form_index: 0,
     auth_type: auth.auth_type,
     auth_token: TextBuffer::from_string(auth.token),
     auth_username: TextBuffer::from_string(auth.username),
@@ -369,6 +488,8 @@ pub fn EditorState::from_prepared(
     method_menu_index: 0,
     auth_menu_open: false,
     auth_menu_index: 0,
+    body_menu_open: false,
+    body_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -388,7 +509,15 @@ pub fn EditorState::blank() -> EditorState {
     tab: Some(RequestTab::Body),
     headers: [],
     header_index: 0,
+    params: [],
+    param_index: 0,
+    body_mode: BodyMode::None,
+    body_raw_language: None,
     body: TextBuffer::from_string(""),
+    body_file: TextBuffer::from_string(""),
+    urlencoded: [],
+    formdata: [],
+    form_index: 0,
     auth_type: AuthType::NoAuth,
     auth_token: TextBuffer::from_string(""),
     auth_username: TextBuffer::from_string(""),
@@ -401,10 +530,39 @@ pub fn EditorState::blank() -> EditorState {
     method_menu_index: 0,
     auth_menu_open: false,
     auth_menu_index: 0,
+    body_menu_open: false,
+    body_menu_index: 0,
     original: "",
   }
   editor.original = editor.snapshot()
   editor
+}
+
+///|
+/// 编辑器当前 body 配置。
+pub fn EditorState::body_config(self : EditorState) -> BodyConfig {
+  let urlencoded : Array[(String, String)] = []
+  for row in self.urlencoded {
+    let k = row.key.text().trim().to_owned()
+    if k != "" {
+      urlencoded.push((k, row.value.text()))
+    }
+  }
+  let formdata : Array[FormField] = []
+  for row in self.formdata {
+    let k = row.key.text().trim().to_owned()
+    if k != "" {
+      formdata.push({ key: k, value: row.value.text(), kind: row.kind, })
+    }
+  }
+  {
+    mode: self.body_mode,
+    raw: self.body.text(),
+    raw_language: self.body_raw_language,
+    urlencoded,
+    formdata,
+    file_src: self.body_file.text().trim().to_owned(),
+  }
 }
 
 ///|
@@ -429,9 +587,24 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
     header_part.write_string(row.snapshot())
     header_part.write_char('\n')
   }
+  let param_part = StringBuilder()
+  for row in self.params {
+    param_part.write_string(row.snapshot())
+    param_part.write_char('\n')
+  }
+  let urlencoded_part = StringBuilder()
+  for row in self.urlencoded {
+    urlencoded_part.write_string(row.snapshot())
+    urlencoded_part.write_char('\n')
+  }
+  let formdata_part = StringBuilder()
+  for row in self.formdata {
+    formdata_part.write_string(row.snapshot())
+    formdata_part.write_char('\n')
+  }
   let auth = self.auth_config()
   let auth_part = "\{auth.auth_type.label()}\t\{auth.token}\t\{auth.username}\t\{auth.password}\t\{auth.key}\t\{auth.value}\t\{auth.in_location}"
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{auth_part}\n\{self.body.text()}"
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}"
 }
 
 ///|
@@ -450,6 +623,15 @@ pub fn EditorState::select_value(
     Method => self.verb
     AuthType => self.auth_type.label()
     AuthIn => self.auth_in
+    BodyMode => self.body_mode.label()
+    FormKind => {
+      let rows = self.active_form_rows()
+      if self.form_index >= 0 && self.form_index < rows.length() {
+        rows[self.form_index].kind.label()
+      } else {
+        "text"
+      }
+    }
     _ => ""
   }
 }
@@ -464,6 +646,16 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
         cycle_option(auth_type_options(), self.auth_type.label(), 1),
       )
     AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, 1)
+    BodyMode =>
+      self.body_mode = BodyMode::from_label(
+        cycle_option(body_mode_options(), self.body_mode.label(), 1),
+      )
+    FormKind =>
+      if self.body_mode == BodyMode::FormData &&
+        self.form_index >= 0 &&
+        self.form_index < self.formdata.length() {
+        self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
+      }
     _ => ()
   }
 }
@@ -478,6 +670,16 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
         cycle_option(auth_type_options(), self.auth_type.label(), -1),
       )
     AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, -1)
+    BodyMode =>
+      self.body_mode = BodyMode::from_label(
+        cycle_option(body_mode_options(), self.body_mode.label(), -1),
+      )
+    FormKind =>
+      if self.body_mode == BodyMode::FormData &&
+        self.form_index >= 0 &&
+        self.form_index < self.formdata.length() {
+        self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
+      }
     _ => ()
   }
 }
@@ -596,11 +798,89 @@ pub fn EditorState::select_auth_index(
 }
 
 ///|
-/// 取某个文本字段的缓冲。下拉字段（`Method`）与标签行没有文本缓冲，
-/// 给一个空缓冲兜底（定位用；真正的取值走 `verb` / `tab` 字段）。
+/// 展开 body 模式下拉菜单，高亮当前选中的模式。
+pub fn EditorState::open_body_menu(self : EditorState) -> Unit {
+  let options = body_mode_options()
+  let current = self.body_mode.label()
+  let mut idx : Int32 = 0
+  for i, option in options {
+    if option == current {
+      idx = i
+      break
+    }
+  }
+  self.body_menu_index = idx
+  self.body_menu_open = true
+}
+
+///|
+pub fn EditorState::close_body_menu(self : EditorState) -> Unit {
+  self.body_menu_open = false
+}
+
+///|
+pub fn EditorState::toggle_body_menu(self : EditorState) -> Unit {
+  if self.body_menu_open {
+    self.close_body_menu()
+  } else {
+    self.open_body_menu()
+  }
+}
+
+///|
+pub fn EditorState::move_body_menu(self : EditorState, delta : Int32) -> Unit {
+  let n = body_mode_options().length()
+  if n == 0 {
+    return
+  }
+  self.body_menu_index = ((self.body_menu_index + delta) % n + n) % n
+}
+
+///|
+/// 选中 body 模式下拉菜单中的第 `index` 项，收起菜单；非 `none` 时焦点进对应内容区。
+pub fn EditorState::select_body_index(
+  self : EditorState,
+  index : Int32,
+) -> Unit {
+  let options = body_mode_options()
+  if index >= 0 && index < options.length() {
+    self.body_mode = BodyMode::from_label(options[index])
+  }
+  self.body_menu_open = false
+  match self.body_mode {
+    None => ()
+    Raw => self.active = EditField::Body
+    File => self.active = EditField::BodyFile
+    UrlEncoded | FormData =>
+      if self.active_form_rows().is_empty() {
+        self.add_form_row()
+      } else {
+        self.form_index = clamp(
+          self.form_index,
+          0,
+          self.active_form_rows().length() - 1,
+        )
+        self.active = EditField::FormKey
+      }
+  }
+}
+
+///|
+/// 当前模式对应的表单行列表（`urlencoded` 或 `formdata`）。
+pub fn EditorState::active_form_rows(self : EditorState) -> Array[FormRow] {
+  match self.body_mode {
+    UrlEncoded => self.urlencoded
+    FormData => self.formdata
+    _ => []
+  }
+}
+
+///|
+/// 取某个文本字段的缓冲。下拉字段与标签行没有文本缓冲，给一个空缓冲兜底。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Method | Tab | AuthType | AuthIn => TextBuffer::from_string("")
+    Method | Tab | AuthType | AuthIn | BodyMode | FormKind =>
+      TextBuffer::from_string("")
     Url => self.url
     HeaderKey =>
       if self.header_index >= 0 && self.header_index < self.headers.length() {
@@ -614,7 +894,36 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
       } else {
         TextBuffer::from_string("")
       }
+    ParamKey =>
+      if self.param_index >= 0 && self.param_index < self.params.length() {
+        self.params[self.param_index].key
+      } else {
+        TextBuffer::from_string("")
+      }
+    ParamValue =>
+      if self.param_index >= 0 && self.param_index < self.params.length() {
+        self.params[self.param_index].value
+      } else {
+        TextBuffer::from_string("")
+      }
     Body => self.body
+    BodyFile => self.body_file
+    FormKey => {
+      let rows = self.active_form_rows()
+      if self.form_index >= 0 && self.form_index < rows.length() {
+        rows[self.form_index].key
+      } else {
+        TextBuffer::from_string("")
+      }
+    }
+    FormValue => {
+      let rows = self.active_form_rows()
+      if self.form_index >= 0 && self.form_index < rows.length() {
+        rows[self.form_index].value
+      } else {
+        TextBuffer::from_string("")
+      }
+    }
     AuthField1 =>
       match self.auth_type {
         Bearer => self.auth_token
@@ -677,14 +986,9 @@ pub fn EditorState::set_tab(self : EditorState, tab : RequestTab) -> Unit {
 pub fn EditorState::toggle_tab(self : EditorState, tab : RequestTab) -> Unit {
   if self.tab == Some(tab) {
     self.tab = None
-    if self.active == EditField::Body ||
-      self.active == EditField::HeaderKey ||
-      self.active == EditField::HeaderValue ||
-      self.active == EditField::AuthType ||
-      self.active == EditField::AuthField1 ||
-      self.active == EditField::AuthField2 ||
-      self.active == EditField::AuthIn {
-      self.active = EditField::Tab
+    match self.active {
+      Method | Url | Tab => ()
+      _ => self.active = EditField::Tab
     }
   } else {
     self.set_tab(tab)
@@ -713,6 +1017,86 @@ pub fn EditorState::remove_current_header(self : EditorState) -> Unit {
 }
 
 ///|
+/// 根据 URL 的 `?query` 同步更新 `params` 列表。
+pub fn EditorState::sync_params_from_url(self : EditorState) -> Unit {
+  let pairs = parse_url_query_pairs(self.url.text())
+  self.params.clear()
+  for (k, v) in pairs {
+    self.params.push(HeaderRow::from_pair(k, v))
+  }
+  self.param_index = clamp(
+    self.param_index,
+    0,
+    max(self.params.length() - 1, 0),
+  )
+}
+
+///|
+/// 根据 `params` 列表同步更新顶部 `url` 中的 `?query` 部分。
+pub fn EditorState::sync_url_from_params(self : EditorState) -> Unit {
+  let next_url = replace_url_query_pairs(self.url.text(), self.param_pairs())
+  self.url.chars.clear()
+  for ch in next_url {
+    self.url.chars.push(ch)
+  }
+  self.url.caret = clamp(self.url.caret, 0, self.url.chars.length())
+}
+
+///|
+/// 新增一条空 query 参数行并聚焦其 key 格。
+pub fn EditorState::add_param(self : EditorState) -> Unit {
+  self.params.push(HeaderRow::from_pair("", ""))
+  self.param_index = self.params.length() - 1
+  self.active = EditField::ParamKey
+}
+
+///|
+/// 删除当前 query 参数行（`Ctrl+D`）并同步 URL。
+pub fn EditorState::remove_current_param(self : EditorState) -> Unit {
+  if self.param_index < 0 || self.param_index >= self.params.length() {
+    return
+  }
+  ignore(self.params.remove(self.param_index))
+  self.param_index = clamp(self.param_index, 0, self.params.length() - 1)
+  self.sync_url_from_params()
+  if self.params.is_empty() {
+    self.active = EditField::Tab
+  }
+}
+
+///|
+/// 新增一条表单项（`urlencoded` 或 `formdata`）并聚焦 key 格。
+pub fn EditorState::add_form_row(self : EditorState) -> Unit {
+  match self.body_mode {
+    UrlEncoded => {
+      self.urlencoded.push(FormRow::from_pair("", ""))
+      self.form_index = self.urlencoded.length() - 1
+      self.active = EditField::FormKey
+    }
+    FormData => {
+      self.formdata.push(FormRow::from_pair("", ""))
+      self.form_index = self.formdata.length() - 1
+      self.active = EditField::FormKey
+    }
+    _ => ()
+  }
+}
+
+///|
+/// 删除当前表单项（`Ctrl+D`）。
+pub fn EditorState::remove_current_form_row(self : EditorState) -> Unit {
+  let rows = self.active_form_rows()
+  if self.form_index < 0 || self.form_index >= rows.length() {
+    return
+  }
+  ignore(rows.remove(self.form_index))
+  self.form_index = clamp(self.form_index, 0, rows.length() - 1)
+  if rows.is_empty() {
+    self.active = EditField::BodyMode
+  }
+}
+
+///|
 /// 在同一个 header 行内 key ↔ value 切换（`Tab` / `Alt+←→`）。
 pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
   if self.headers.is_empty() {
@@ -728,8 +1112,7 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
 
 ///|
 /// 下一个字段（Tab / Alt+→）：标签行与请求行顺序为
-/// `Tab → Method → Url`，Url 之后按当前标签去 `Body` 或 `HeaderKey`。
-/// 焦点在 header k/v 表内时只在 `key ↔ value` 与上下行间移动，不线性穿过整张表。
+/// `Tab → Method → Url`，Url 之后按当前标签进入内容区。
 pub fn EditorState::next_field(self : EditorState) -> Unit {
   match self.active {
     Tab => self.active = EditField::Method
@@ -742,11 +1125,42 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
           } else {
             self.active = EditField::HeaderKey
           }
-        Some(RequestTab::Body) => self.active = EditField::Body
+        Some(RequestTab::Params) =>
+          if self.params.is_empty() {
+            self.add_param()
+          } else {
+            self.active = EditField::ParamKey
+          }
+        Some(RequestTab::Body) => self.active = EditField::BodyMode
         Some(RequestTab::Auth) => self.active = EditField::AuthType
         None => self.active = EditField::Tab
       }
     HeaderKey => self.active = EditField::HeaderValue
+    ParamKey => self.active = EditField::ParamValue
+    BodyMode =>
+      match self.body_mode {
+        None => self.active = EditField::Tab
+        Raw => self.active = EditField::Body
+        File => self.active = EditField::BodyFile
+        UrlEncoded | FormData =>
+          if self.active_form_rows().is_empty() {
+            self.add_form_row()
+          } else {
+            self.form_index = clamp(
+              self.form_index,
+              0,
+              self.active_form_rows().length() - 1,
+            )
+            self.active = EditField::FormKey
+          }
+      }
+    FormKey =>
+      if self.body_mode == BodyMode::FormData {
+        self.active = EditField::FormKind
+      } else {
+        self.active = EditField::FormValue
+      }
+    FormKind => self.active = EditField::FormValue
     AuthType =>
       match self.auth_type {
         NoAuth => self.active = EditField::Tab
@@ -762,7 +1176,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         ApiKey => self.active = EditField::AuthIn
         NoAuth | Bearer | Basic => self.active = EditField::Tab
       }
-    AuthIn | HeaderValue | Body => self.active = EditField::Tab
+    AuthIn | HeaderValue | ParamValue | Body | BodyFile | FormValue =>
+      self.active = EditField::Tab
   }
 }
 
@@ -772,12 +1187,29 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
   match self.active {
     Tab =>
       match self.tab {
-        Some(RequestTab::Body) => self.active = EditField::Body
+        Some(RequestTab::Body) =>
+          match self.body_mode {
+            None => self.active = EditField::BodyMode
+            Raw => self.active = EditField::Body
+            File => self.active = EditField::BodyFile
+            UrlEncoded | FormData =>
+              if self.active_form_rows().is_empty() {
+                self.active = EditField::BodyMode
+              } else {
+                self.active = EditField::FormValue
+              }
+          }
         Some(RequestTab::Headers) =>
           if self.headers.is_empty() {
             self.active = EditField::Url
           } else {
             self.active = EditField::HeaderValue
+          }
+        Some(RequestTab::Params) =>
+          if self.params.is_empty() {
+            self.active = EditField::Url
+          } else {
+            self.active = EditField::ParamValue
           }
         Some(RequestTab::Auth) =>
           match self.auth_type {
@@ -790,14 +1222,20 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
       }
     Method => self.active = EditField::Tab
     Url => self.active = EditField::Method
-    Body =>
-      if self.tab == Some(RequestTab::Headers) {
-        self.active = EditField::HeaderValue
+    BodyMode => self.active = EditField::Url
+    Body | BodyFile => self.active = EditField::BodyMode
+    FormKey => self.active = EditField::BodyMode
+    FormKind => self.active = EditField::FormKey
+    FormValue =>
+      if self.body_mode == BodyMode::FormData {
+        self.active = EditField::FormKind
       } else {
-        self.active = EditField::Url
+        self.active = EditField::FormKey
       }
     HeaderKey => self.active = EditField::Url
     HeaderValue => self.active = EditField::HeaderKey
+    ParamKey => self.active = EditField::Url
+    ParamValue => self.active = EditField::ParamKey
     AuthType => self.active = EditField::Url
     AuthField1 => self.active = EditField::AuthType
     AuthField2 => self.active = EditField::AuthField1
@@ -808,14 +1246,30 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
 ///|
 /// 结构化 header 表 → 键值对数组（空 key 或空行不落盘）。
 pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] {
+  kv_pairs_of(self.headers, trim_value=true)
+}
+
+///|
+/// 结构化 query 参数表 → 键值对数组（空 key 不落盘）。
+pub fn EditorState::param_pairs(self : EditorState) -> Array[(String, String)] {
+  kv_pairs_of(self.params, trim_value=false)
+}
+
+///|
+fn kv_pairs_of(
+  rows : Array[HeaderRow],
+  trim_value~ : Bool,
+) -> Array[(String, String)] {
   let out : Array[(String, String)] = []
-  for row in self.headers {
-    let key = row.key.text()
-    let value = row.value.text()
-    let trimmed : String = key.trim().to_owned()
-    if trimmed != "" {
-      let trimmed_value : String = value.trim().to_owned()
-      out.push((trimmed, trimmed_value))
+  for row in rows {
+    let key = row.key.text().trim().to_owned()
+    if key != "" {
+      let value = if trim_value {
+        row.value.text().trim().to_owned()
+      } else {
+        row.value.text()
+      }
+      out.push((key, value))
     }
   }
   out
@@ -824,8 +1278,7 @@ pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] 
 ///|
 /// 编辑器内容 → 待发请求。
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
-  let body_text = self.body.text()
-  let body : String? = if body_text == "" { None } else { Some(body_text) }
+  let body_cfg = self.body_config()
   let headers = self.header_pairs()
   let auth = self.auth_config()
   match auth.header() {
@@ -835,7 +1288,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
       }
     None => ()
   }
-  match detect_body_content_type(body) {
+  match body_cfg.content_type() {
     Some(ct) =>
       if !has_header_ci(headers, "Content-Type") {
         headers.push(("Content-Type", ct))
@@ -850,13 +1303,19 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     }
     None => base_url
   }
-  { http_method: self.verb, url, headers, body, }
+  {
+    http_method: self.verb,
+    url,
+    headers,
+    body: body_cfg.summary_text(),
+    body_config: body_cfg,
+  }
 }
 
 ///|
 /// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。
 pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
-  let body_text = self.body.text()
+  let body_cfg = self.body_config()
   let name = self.name.text().trim()
   let fallback = match self.url.text().rev_find("/") {
     Some(index) if index + 1 < self.url.text().length() =>
@@ -874,12 +1333,10 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     },
     http_method: self.verb,
     url: self.url_text(),
+    query_params: self.param_pairs(),
     headers: self.header_pairs(),
-    body: if body_text == "" {
-      None
-    } else {
-      Some(body_text)
-    },
+    body: body_cfg.summary_text(),
+    body_config: body_cfg,
     auth: self.auth_config(),
   }
 }
@@ -887,17 +1344,15 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
 ///|
 /// 编辑器内容 → 草稿（存进 `AppState.draft`，覆盖显示与发送）。
 pub fn EditorState::to_draft(self : EditorState) -> Draft {
-  let body_text = self.body.text()
+  let body_cfg = self.body_config()
   {
     path: self.path,
     http_method: self.verb,
     url: self.url_text(),
+    query_params: self.param_pairs(),
     headers: self.header_pairs(),
-    body: if body_text == "" {
-      None
-    } else {
-      Some(body_text)
-    },
+    body: body_cfg.summary_text(),
+    body_config: body_cfg,
     auth: self.auth_config(),
   }
 }
@@ -909,8 +1364,10 @@ pub(all) struct Draft {
   path : String
   http_method : String
   url : String
+  query_params : Array[(String, String)]
   headers : Array[(String, String)]
   body : String?
+  body_config : BodyConfig
   auth : AuthConfig
 }
 
@@ -931,22 +1388,30 @@ pub fn apply_draft(
       } else {
         let undefined : Array[String] = []
         let url = interpolate_into(draft.url, vars, undefined)
+        let query_params : Array[(String, String)] = []
+        for (k, v) in draft.query_params {
+          query_params.push(
+            (
+              interpolate_into(k, vars, undefined),
+              interpolate_into(v, vars, undefined),
+            ),
+          )
+        }
         let headers : Array[(String, String)] = []
         for (key, value) in draft.headers {
           headers.push((key, interpolate_into(value, vars, undefined)))
         }
-        let body = match draft.body {
-          Some(body) => Some(interpolate_into(body, vars, undefined))
-          None => None
-        }
+        let body_config = draft.body_config.interpolate(vars, undefined)
         let auth = draft.auth.interpolate(vars, undefined)
         Some({
           ..details,
           request: Some({
             http_method: draft.http_method,
             url,
+            query_params,
             headers,
-            body,
+            body: body_config.summary_text(),
+            body_config,
             auth,
             description: None,
           }),

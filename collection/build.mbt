@@ -14,6 +14,45 @@ pub fn Param::make(
 }
 
 ///|
+/// 构造 `formdata` 中的文件字段（`type: "file"`, `src: "<path>"`）。
+pub fn Param::make_file(
+  key : String,
+  src : String,
+  disabled~ : Bool = false,
+) -> Param {
+  {
+    key,
+    value: "",
+    disabled,
+    description: None,
+    extra: Map([("type", Json::string("file")), ("src", Json::string(src))]),
+  }
+}
+
+///|
+/// 该参数是否为 `formdata` 文件字段（`extra["type"] == "file"`）。
+pub fn Param::is_file(self : Param) -> Bool {
+  match self.extra.get("type") {
+    Some(String(t)) => t == "file"
+    _ => false
+  }
+}
+
+///|
+/// 读取 `formdata` 文件字段的路径（优先 `extra["src"]`，兜底 `value`）。
+pub fn Param::file_src(self : Param) -> String {
+  match self.extra.get("src") {
+    Some(String(s)) => s
+    Some(Array(arr)) =>
+      match arr.get(0) {
+        Some(String(s)) => s
+        _ => self.value
+      }
+    _ => self.value
+  }
+}
+
+///|
 pub fn Header::make(
   key : String,
   value : String,
@@ -61,6 +100,7 @@ pub fn Body::make(
   raw_language~ : String = "",
   urlencoded~ : Array[Param] = [],
   formdata~ : Array[Param] = [],
+  file_src~ : String = "",
 ) -> Body {
   {
     mode,
@@ -68,7 +108,7 @@ pub fn Body::make(
     raw_language: non_empty(raw_language),
     urlencoded,
     formdata,
-    file_src: None,
+    file_src: non_empty(file_src),
     extra: Map([]),
   }
 }

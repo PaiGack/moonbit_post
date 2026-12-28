@@ -201,7 +201,7 @@ async fn run_one(
   let url = request.url.to_string()
   let empty_assert : CaseAssert = { results: [], warnings: [], }
   let built : Result[@http_client.HttpRequest, @http_client.HttpError] = Ok(
-    @http_client.HttpRequest::from_collection(request, scope),
+    @http_client.HttpRequest::from_collection_async(request, scope),
   ) catch {
     err => Err(err)
   }

@@ -88,6 +88,7 @@ pub struct HttpRequest {
   mut chunked : Bool
 }
 pub fn HttpRequest::from_collection(@collection.Request, @collection.VarScope) -> Self raise HttpError
+pub async fn HttpRequest::from_collection_async(@collection.Request, @collection.VarScope) -> Self raise HttpError
 pub fn HttpRequest::has_header(Self, String) -> Bool
 pub fn HttpRequest::head_text(Self) -> String
 pub fn HttpRequest::header(Self, String) -> String?
@@ -96,6 +97,7 @@ pub fn HttpRequest::set_header(Self, String, String) -> Unit
 pub fn HttpRequest::to_bytes(Self) -> Bytes
 pub fn HttpRequest::with_body(Self, Bytes) -> Self
 pub fn HttpRequest::with_chunked(Self, Bool) -> Self
+pub async fn HttpRequest::with_collection_body_async(Self, @collection.Body, scope? : @collection.VarScope) -> Self raise HttpError
 
 pub struct HttpResponse {
   status : Int32
