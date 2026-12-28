@@ -414,7 +414,7 @@ fn AppState::desired_request_rows(self : AppState) -> Int32 {
     None =>
       match self.details {
         Some(details) =>
-          request_lines_for(details, tab=self.request_tab).length()
+          request_lines_for(details, tab=self.request_tab, folds=self.folds).length()
         None => 1
       }
   }
@@ -430,7 +430,7 @@ pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
         None =>
           match self.details {
             Some(details) =>
-              request_lines_for(details, tab=self.request_tab).length()
+              request_lines_for(details, tab=self.request_tab, folds=self.folds).length()
             None => 1
           }
       }
@@ -533,7 +533,31 @@ pub fn AppState::ensure_detail_cursor_visible(self : AppState) -> Unit {
 }
 
 ///|
-/// 全折 / 全展响应区 JSON 节点（`z` / `Z`）。
+fn AppState::toggle_fold_at_path(self : AppState, path : String) -> Unit {
+  if self.folds.contains(path) {
+    self.folds.remove(path)
+  } else {
+    self.folds.set(path, ())
+  }
+  self.folds_version = self.folds_version + 1
+}
+
+///|
+fn AppState::clear_response_folds(self : AppState) -> Unit {
+  let to_remove : Array[String] = []
+  for path, _ in self.folds {
+    if !path.has_prefix("req:") {
+      to_remove.push(path)
+    }
+  }
+  for path in to_remove {
+    self.folds.remove(path)
+  }
+  self.folds_version = self.folds_version + 1
+}
+
+///|
+/// 全折 / 全展响应区 JSON/XML 节点（`z` / `Z`）。
 pub fn AppState::fold_json_all(self : AppState) -> Unit {
   let lines = self.cached_response_lines()
   for line in lines {
@@ -547,12 +571,88 @@ pub fn AppState::fold_json_all(self : AppState) -> Unit {
 
 ///|
 pub fn AppState::unfold_json_all(self : AppState) -> Unit {
-  self.folds.clear()
+  self.clear_response_folds()
+}
+
+///|
+/// 全折 / 全展请求区 JSON/XML 节点（`z` / `Z`）。
+pub fn AppState::fold_request_all(self : AppState) -> Unit {
+  guard self.editor is None else { return }
+  match self.details {
+    Some(details) => {
+      let lines = request_lines_for(
+        details,
+        tab=self.request_tab,
+        folds=self.folds,
+      )
+      for line in lines {
+        match line.fold_path {
+          Some(path) => self.folds.set(path, ())
+          None => ()
+        }
+      }
+      self.folds_version = self.folds_version + 1
+    }
+    None => ()
+  }
+}
+
+///|
+pub fn AppState::unfold_request_all(self : AppState) -> Unit {
+  let to_remove : Array[String] = []
+  for path, _ in self.folds {
+    if path.has_prefix("req:") {
+      to_remove.push(path)
+    }
+  }
+  for path in to_remove {
+    self.folds.remove(path)
+  }
   self.folds_version = self.folds_version + 1
 }
 
 ///|
-/// 响应区光标所在行对应的可折叠 JSON 节点 → 切折叠态。
+/// 当前请求区光标所在行是否对应可折叠 JSON/XML 节点。
+pub fn AppState::request_cursor_has_fold(self : AppState) -> Bool {
+  guard self.editor is None else { return false }
+  let details = match self.details {
+    Some(details) => details
+    None => return false
+  }
+  let lines = request_lines_for(details, tab=self.request_tab, folds=self.folds)
+  let header_rows = request_header_rows(self.request_tab)
+  let index = self.request_cursor + header_rows
+  if index < 0 || index >= lines.length() {
+    return false
+  }
+  lines[index].fold_path is Some(_)
+}
+
+///|
+/// 请求区光标所在行对应的可折叠 JSON/XML 节点 → 切折叠态。
+pub fn AppState::toggle_request_fold_at_cursor(self : AppState) -> Bool {
+  guard self.editor is None else { return false }
+  let details = match self.details {
+    Some(details) => details
+    None => return false
+  }
+  let lines = request_lines_for(details, tab=self.request_tab, folds=self.folds)
+  let header_rows = request_header_rows(self.request_tab)
+  let index = self.request_cursor + header_rows
+  if index < 0 || index >= lines.length() {
+    return false
+  }
+  match lines[index].fold_path {
+    Some(path) => {
+      self.toggle_fold_at_path(path)
+      true
+    }
+    None => false
+  }
+}
+
+///|
+/// 响应区光标所在行对应的可折叠 JSON/XML 节点 → 切折叠态。
 pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
   let lines = self.cached_response_lines()
   let header_rows = response_header_rows(self.response, view=self.response_view)
@@ -561,14 +661,7 @@ pub fn AppState::toggle_fold_at_cursor(self : AppState) -> Unit {
     return
   }
   match lines[index].fold_path {
-    Some(path) => {
-      if self.folds.contains(path) {
-        self.folds.remove(path)
-      } else {
-        self.folds.set(path, ())
-      }
-      self.folds_version = self.folds_version + 1
-    }
+    Some(path) => self.toggle_fold_at_path(path)
     None => ()
   }
 }
@@ -619,6 +712,8 @@ pub fn AppState::toggle_pane_fold_at_screen_row(
   }
   if pane == PaneId::Response {
     self.toggle_fold_at_cursor()
+  } else if pane == PaneId::Request {
+    ignore(self.toggle_request_fold_at_cursor())
   }
   true
 }
@@ -1619,16 +1714,22 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         state.single_view = Tree
       }
     } else if pane_id == PaneId::Request {
-      ignore(
-        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-      )
+      if state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr) {
+        ignore(state.toggle_request_fold_at_cursor())
+        state.request_scroll.set_content(
+          max(state.pane_content_length(PaneId::Request) - req_hdr, 0),
+        )
+      }
     } else if pane_id == PaneId::Response {
-      ignore(
-        state.select_pane_at_screen_row(
+      if state.select_pane_at_screen_row(
           PaneId::Response,
           row_in_pane - resp_hdr,
-        ),
-      )
+        ) {
+        state.toggle_fold_at_cursor()
+        state.response_scroll.set_content(
+          state.pane_content_length(PaneId::Response),
+        )
+      }
     }
     return false
   }
@@ -1809,7 +1910,7 @@ pub fn AppState::select_response_tab_at_col(
     let label = tab_label(shown, view.label(), count)
     if col_in_pane >= offset && col_in_pane < offset + display_width(label) {
       self.response_view = if shown { None } else { Some(view) }
-      self.folds.clear()
+      self.clear_response_folds()
       self.response_cursor = 0
       self.response_scroll.to_top()
       return true

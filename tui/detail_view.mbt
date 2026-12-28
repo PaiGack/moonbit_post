@@ -169,6 +169,7 @@ pub fn request_lines_for(
   max_rows~ : Int32 = 6,
   workspace~ : String = "",
   max_width~ : Int32 = 57,
+  folds~ : Map[String, Unit] = Map([]),
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -240,9 +241,7 @@ pub fn request_lines_for(
           lines.push(separator_line(1))
           match request.body {
             Some(body) if body != "" =>
-              for body_line in body.split("\n") {
-                lines.push(DetailLine::plain(trim_cr(body_line), style_default))
-              }
+              emit_structured_body_lines(lines, body, "req:$", folds)
             _ => lines.push(DetailLine::plain("- body (empty)", style_dim))
           }
         }
@@ -663,6 +662,31 @@ fn should_skip_json_parse(text : String) -> Bool {
 }
 
 ///|
+fn emit_structured_body_lines(
+  lines : Array[DetailLine],
+  text : String,
+  base_path : String,
+  folds : Map[String, Unit],
+) -> Unit {
+  let json_parsed : Json? = if should_skip_json_parse(text) {
+    Option::None
+  } else {
+    try_json_parse(text)
+  }
+  match json_parsed {
+    Some(json) => emit_json_node(lines, base_path, None, json, 0, false, folds)
+    None =>
+      match try_xml_parse(text) {
+        Some(xml_doc) => emit_xml_document(lines, base_path, xml_doc, folds)
+        None =>
+          for line in text.split("\n") {
+            lines.push(DetailLine::plain(trim_cr(line), style_default))
+          }
+      }
+  }
+}
+
+///|
 fn response_body_lines(
   outcome : SendOutcome,
   folds : Map[String, Unit],
@@ -670,23 +694,8 @@ fn response_body_lines(
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let text = body_preview_text(outcome, preview_bytes~)
-  let parsed : Json? = if should_skip_json_parse(text) {
-    Option::None
-  } else {
-    try_json_parse(text)
-  }
-  match parsed {
-    Some(json) => {
-      emit_json_node(lines, "$", None, json, 0, false, folds)
-      push_truncation_notice(lines, outcome, preview_bytes~)
-    }
-    None => {
-      for line in text.split("\n") {
-        lines.push(DetailLine::plain(trim_cr(line), style_default))
-      }
-      push_truncation_notice(lines, outcome, preview_bytes~)
-    }
-  }
+  emit_structured_body_lines(lines, text, "$", folds)
+  push_truncation_notice(lines, outcome, preview_bytes~)
   lines
 }
 

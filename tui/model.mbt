@@ -570,7 +570,28 @@ fn extract_host_header(url : String) -> String? {
 }
 
 ///|
-/// 实际发送时的完整请求头：主动设置的 headers + auth 自动生成的头 + 内置默认头
+/// 若请求体是良构 JSON 或 XML，自动推断对应的 `Content-Type` 请求头。
+pub fn detect_body_content_type(body : String?) -> String? {
+  match body {
+    Some(text) => {
+      if text.trim().is_empty() {
+        return None
+      }
+      if !should_skip_json_parse(text) && try_json_parse(text) is Some(_) {
+        Some("application/json")
+      } else if !should_skip_xml_parse(text) && try_xml_parse(text) is Some(_) {
+        Some("application/xml")
+      } else {
+        None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+/// 实际发送时的完整请求头：主动设置的 headers + auth 自动生成的头 +
+/// json/xml 自动推断的 `Content-Type` + 内置默认头
 ///（`Host`、`Connection`、`Accept`、`Accept-Encoding`、`User-Agent: mpost`、`Content-Length`）。
 /// 同名头（大小写不敏感）以主动设置的为准，不重复追加。
 pub fn PreparedRequest::effective_headers(
@@ -579,6 +600,13 @@ pub fn PreparedRequest::effective_headers(
   let out : Array[(String, String)] = self.headers.copy()
   match self.auth.header() {
     Some((key, value)) => if !has_header_ci(out, key) { out.push((key, value)) }
+    None => ()
+  }
+  match detect_body_content_type(self.body) {
+    Some(ct) =>
+      if !has_header_ci(out, "Content-Type") {
+        out.push(("Content-Type", ct))
+      }
     None => ()
   }
   match extract_host_header(self.url) {
@@ -621,6 +649,13 @@ pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
     Some((key, value)) =>
       if !has_header_ci(headers, key) {
         headers.push((key, value))
+      }
+    None => ()
+  }
+  match detect_body_content_type(self.body) {
+    Some(ct) =>
+      if !has_header_ci(headers, "Content-Type") {
+        headers.push(("Content-Type", ct))
       }
     None => ()
   }

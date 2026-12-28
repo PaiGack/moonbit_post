@@ -342,6 +342,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             max_rows=height,
             workspace=frame.title,
             max_width=width,
+            folds=frame.folds,
           )
         None => [DetailLine::plain("(no selection)", style_default)]
       }
@@ -769,6 +770,7 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
                 details,
                 tab=self.request_tab,
                 max_rows=self.layout.request_rows,
+                folds=self.folds,
               ).length()
             None => 1
           }

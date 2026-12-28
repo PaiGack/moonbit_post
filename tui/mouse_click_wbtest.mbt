@@ -164,27 +164,14 @@ async test "click response timeline tab switches to Timeline" {
 }
 
 ///|
-/// 左键点响应内容区：落响应光标 + 切焦点到响应区。
+/// 左键点响应内容区：落响应光标 + 切焦点到响应区（点可折叠节点同时切换折叠态）。
 async test "left click on the response pane moves the response cursor" {
   let state = click_state()
   assert_eq(state.focus, Focus::List)
   assert_eq(state.response_cursor, 0)
   let layout = state.last_layout.unwrap()
-  let row = layout.response_inner_origin().1 + 4 + 1
-  let col = layout.response_inner_origin().0 + 2
-  ignore(
-    handle_mouse(
-      mouse_event(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
-        row,
-        col,
-      ),
-      state,
-    ),
-  )
-  assert_eq(state.focus, Focus::Response)
-  assert_eq(state.response_cursor, 0)
   let row_second = layout.response_inner_origin().1 + 4 + 1 + 1
+  let col = layout.response_inner_origin().0 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -195,7 +182,34 @@ async test "left click on the response pane moves the response cursor" {
       state,
     ),
   )
+  assert_eq(state.focus, Focus::Response)
   assert_eq(state.response_cursor, 1)
+  assert_true(state.folds.is_empty())
+  let row_first = layout.response_inner_origin().1 + 4 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row_first,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response_cursor, 0)
+  assert_false(state.folds.is_empty())
+  // 再点一次展开回来
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row_first,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.folds.is_empty())
   let body_len = state.pane_content_length(PaneId::Response)
   let row_past_end = layout.response_inner_origin().1 + 4 + body_len + 2 + 1
   ignore(
@@ -208,7 +222,7 @@ async test "left click on the response pane moves the response cursor" {
       state,
     ),
   )
-  assert_eq(state.response_cursor, 1)
+  assert_eq(state.response_cursor, 0)
 }
 
 ///|
@@ -439,6 +453,41 @@ async test "click closes the help overlay instead of selecting a row" {
   assert_false(state.help_visible)
   assert_eq(state.view.cursor, 1)
   assert_eq(state.focus, Focus::List)
+}
+
+///|
+/// 左键点请求区 JSON 根节点 → 折起来；再点一次展开。
+async test "left click on a request JSON node folds and unfolds it" {
+  let state = click_state()
+  let layout = state.last_layout.unwrap()
+  let origin_col = layout.request_inner_origin().0
+  let origin_top = layout.request_inner_origin().1
+  // request_header_rows(Some(Body)) == 4，第 0 行内容 `- {` 在 1-based 第 origin_top + 4 + 1 行
+  let row = origin_top + 4 + 1
+  let col = origin_col + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.focus, Focus::Request)
+  assert_true(state.folds.contains("req:$"))
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.folds.contains("req:$"))
 }
 
 ///|

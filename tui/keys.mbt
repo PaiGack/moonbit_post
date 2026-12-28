@@ -339,8 +339,12 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       Action::Home => state.set_pane_cursor(pane, 0)
       Action::End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
-      Action::FoldAll => state.fold_json_all()
-      Action::UnfoldAll => state.unfold_json_all()
+      Action::Collapse | Action::Expand | Action::Toggle =>
+        if state.request_cursor_has_fold() {
+          ignore(state.toggle_request_fold_at_cursor())
+        }
+      Action::FoldAll => state.fold_request_all()
+      Action::UnfoldAll => state.unfold_request_all()
       _ => ()
     }
     state.ensure_pane_cursor_visible(pane)

@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/json",
   "moonbitlang/core/async",
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",
@@ -13,6 +14,7 @@ import {
   "moonbitlang/core/compress/flate",
   "moonbitlang/core/compress/zlib",
   "PaiGack/post/collection",
+  "moonbit-community/XMLParser" @xml,
 }
 
 import {

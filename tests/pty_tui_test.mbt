@@ -353,23 +353,18 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
         if !drawn.contains("\"alpha\"") {
           fail("JSON response was not drawn: \{drawn}")
         }
-        // 左键点响应第 17 行（`"alpha": {` 那行）→ 响应光标落过去。
-        // 不用 SGR 字节（`\e[1m> `）认光标：Windows 的 ConPTY 是整屏重渲染，
-        // 只回吐它认为画面变了的文本，样式那几字节根本不出现。改用语义副作用：
-        // 光标真落到 `"alpha"` 这行后，按 `Space` 折叠的就是它（`{ ... }`）。
+        // 左键点响应第 13 行（`"alpha": {` 那行）→ 落光标并直接折叠 `"alpha"`，
+        // 再按 `l`（Expand）展开回来，验证鼠标点击折叠与键盘展开都能正常工作。
         let _ = pty_drain(pty)
         pty_write(pty, "\u{1b}[<0;63;13M")
-        let _ = pty_drain(pty)
-        pty_write(pty, " ")
         let clicked = pty_read_until(pty, "...")
         if !clicked.contains("...") {
-          fail("left click did not move the detail cursor: \{clicked}")
+          fail("left click did not fold the JSON node: \{clicked}")
         }
-        // 再按一次空格把 `"alpha"` 展开回来，接着走右键折叠
-        pty_write(pty, " ")
+        pty_write(pty, "l")
         let reopened = pty_read_until(pty, "\"beta\"")
         if !reopened.contains("\"beta\"") {
-          fail("space did not unfold the JSON node: \{reopened}")
+          fail("l did not unfold the JSON node: \{reopened}")
         }
 
         // 右键点第 12 行的 JSON 根节点 → 折叠成 `+ { ... }`

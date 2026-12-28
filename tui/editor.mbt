@@ -825,12 +825,20 @@ pub fn EditorState::header_pairs(self : EditorState) -> Array[(String, String)] 
 /// 编辑器内容 → 待发请求。
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_text = self.body.text()
+  let body : String? = if body_text == "" { None } else { Some(body_text) }
   let headers = self.header_pairs()
   let auth = self.auth_config()
   match auth.header() {
     Some((key, value)) =>
       if !has_header_ci(headers, key) {
         headers.push((key, value))
+      }
+    None => ()
+  }
+  match detect_body_content_type(body) {
+    Some(ct) =>
+      if !has_header_ci(headers, "Content-Type") {
+        headers.push(("Content-Type", ct))
       }
     None => ()
   }
@@ -842,16 +850,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     }
     None => base_url
   }
-  {
-    http_method: self.verb,
-    url,
-    headers,
-    body: if body_text == "" {
-      None
-    } else {
-      Some(body_text)
-    },
-  }
+  { http_method: self.verb, url, headers, body, }
 }
 
 ///|

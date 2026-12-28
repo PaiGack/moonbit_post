@@ -401,7 +401,7 @@ fn body_bytes(
         Some("xml") => Some("application/xml")
         Some("html") => Some("text/html")
         Some("text") => Some("text/plain")
-        _ => None
+        _ => infer_raw_content_type(text)
       }
       (Some(@utf8.encode(text)), ct, false)
     }
@@ -448,6 +448,33 @@ fn body_bytes(
     "graphql" => raise UnsupportedBody("graphql")
     other => raise UnsupportedBody(other)
   }
+}
+
+///|
+fn infer_raw_content_type(text : String) -> String? {
+  let trimmed = text.trim()
+  if trimmed.is_empty() {
+    return None
+  }
+  if trimmed.has_prefix("{") || trimmed.has_prefix("[") {
+    let ok = try @json.parse(trimmed) catch {
+      _ => false
+    } noraise {
+      _ => true
+    }
+    if ok {
+      return Some("application/json")
+    }
+  }
+  if trimmed.has_prefix("<") {
+    let lower = trimmed.to_lower()
+    if !lower.has_prefix("<!doctype html") && !lower.has_prefix("<html") {
+      if @xml.xml_from_string(trimmed.to_owned()) is Some(_) {
+        return Some("application/xml")
+      }
+    }
+  }
+  None
 }
 
 ///|
