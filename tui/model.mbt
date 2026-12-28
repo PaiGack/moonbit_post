@@ -1022,17 +1022,6 @@ pub fn HeaderSource::label(self : HeaderSource) -> String {
 }
 
 ///|
-/// 内置请求头分组小标题。
-pub fn HeaderSource::group_title(self : HeaderSource) -> String {
-  match self {
-    Explicit => "custom"
-    Auth => "[auth]"
-    Body => "[body content-type]"
-    Mpost => "[mpost default]"
-  }
-}
-
-///|
 /// 带来源标记的请求头条目（含启用状态与是否被自定义头覆盖）。
 #derive(Eq, Debug)
 pub(all) struct HeaderEntry {
