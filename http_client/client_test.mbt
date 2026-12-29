@@ -1005,3 +1005,48 @@ async test "client: 响应头含非法头行报 BadResponse 并带出具体原�
     assert_true(outcome.contains("bad response header line"))
   }
 }
+
+///|
+async test "client: 跨源重定向剥掉 Proxy-Authorization，请求头名非法被拦截" {
+  let (server_a, port_a) = start_server()
+  let (server_b, port_b) = start_server()
+  defer server_a.close()
+  defer server_b.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server_a.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" +
+          port_b.to_string() +
+          "/landing\r\nContent-Length: 0\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      conn.close()
+    }
+    group.spawn_bg() <| async fn() { serve_echo(server_b) }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port_a.to_string() + "/cross-proxy",
+    )
+    let req = @http_client.HttpRequest::new("GET", url)
+    req.set_header("Proxy-Authorization", "Basic abc")
+    let resp = @http_client.send(req)
+    assert_false(resp.text().contains("Proxy-Authorization"))
+  }
+  let bad_req = @http_client.HttpRequest::new(
+    "GET",
+    @http_client.HttpUrl::parse("http://127.0.0.1:1/x"),
+  )
+  bad_req.set_header("Bad Name", "v")
+  let outcome = try {
+    ignore(@http_client.send(bad_req))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("invalid request header name"))
+}

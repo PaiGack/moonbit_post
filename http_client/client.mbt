@@ -196,7 +196,12 @@ fn redirect_request(
       lower == "transfer-encoding" {
       continue
     }
-    if cross_origin && (lower == "authorization" || lower == "cookie") {
+    if cross_origin &&
+      (
+        lower == "authorization" ||
+        lower == "proxy-authorization" ||
+        lower == "cookie"
+      ) {
       continue
     }
     next_req.headers.push(h)
@@ -451,8 +456,14 @@ fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
   if !is_valid_method_token(req.verb) {
     raise Io("invalid request method")
   }
+  if !is_valid_host(req.url.host) {
+    raise InvalidUrl("invalid host: " + req.url.host)
+  }
   for h in req.headers {
-    if has_crlf_or_nul(h.name) || has_crlf_or_nul(h.value) {
+    if !is_valid_header_name(h.name) {
+      raise Io("invalid request header name: " + h.name)
+    }
+    if has_crlf_or_nul(h.value) {
       raise Io("invalid control character in request header: " + h.name)
     }
   }

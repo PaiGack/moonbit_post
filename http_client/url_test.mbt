@@ -213,3 +213,11 @@ async test "url: ws 地址不能走普通 send / open_stream（报 UnsupportedSc
   }
   assert_eq(opened, "ws")
 }
+
+///|
+test "url: host 含空格或控制字符、URL 含换行、端口带正号报 InvalidUrl" {
+  assert_eq(url_err_of("http://example.com\r\nEvil: 1/x"), "invalid-url")
+  assert_eq(url_err_of("http://bad host.com/x"), "invalid-url")
+  assert_eq(url_err_of("http://example.com/x\nEvil: 1"), "invalid-url")
+  assert_eq(url_err_of("http://example.com:+80/x"), "invalid-url")
+}

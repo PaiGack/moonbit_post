@@ -139,10 +139,42 @@ fn split_host_port(
 }
 
 ///|
+fn is_valid_host(host : String) -> Bool {
+  if host.is_empty() {
+    return false
+  }
+  for ch in host {
+    let code = ch.to_int()
+    if code <= 32 || code >= 127 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn is_ascii_digits(text : StringView) -> Bool {
+  if text.is_empty() {
+    return false
+  }
+  for ch in text {
+    if ch < '0' || ch > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
 pub fn HttpUrl::parse(raw : StringView) -> HttpUrl raise HttpError {
   let text = raw.trim()
   if text.is_empty() {
     raise InvalidUrl("empty url")
+  }
+  for ch in text {
+    if ch == '\r' || ch == '\n' || ch == '\u{0}' {
+      raise InvalidUrl("control character in url")
+    }
   }
   // 去掉 fragment
   let (body, fragment) = match text.find("#") {
@@ -175,6 +207,9 @@ pub fn HttpUrl::parse(raw : StringView) -> HttpUrl raise HttpError {
   if host.is_empty() {
     raise InvalidUrl("missing host")
   }
+  if !is_valid_host(host) {
+    raise InvalidUrl("invalid host: " + host)
+  }
   let default_port : UInt16 = if scheme == "https" || scheme == "wss" {
     443
   } else {
@@ -183,7 +218,11 @@ pub fn HttpUrl::parse(raw : StringView) -> HttpUrl raise HttpError {
   let (port, port_explicit) = match port_text {
     None => (default_port, false)
     Some(pt) => {
-      let n = @string.parse_int(pt.trim(), radix=10) catch {
+      let pt_trimmed = pt.trim()
+      if !is_ascii_digits(pt_trimmed) {
+        raise InvalidUrl("bad port: " + pt.to_owned())
+      }
+      let n = @string.parse_int(pt_trimmed, radix=10) catch {
         _ => raise InvalidUrl("bad port: " + pt.to_owned())
       }
       if n <= 0 || n > 65535 {

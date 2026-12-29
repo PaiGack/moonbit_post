@@ -292,3 +292,40 @@ async test "stream: 定长 Content-Length SSE 中途断流报 Io" {
     }
   }
 }
+
+///|
+async test "stream: Content-Length: 0 的 SSE 响应立即返回 None（不等超时）" {
+  let (server, port) = sse_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        sse_bytes(
+          "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 0\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      // 保持连接不关闭 500ms，验证 Content-Length: 0 不会阻塞等待
+      @async.sleep(500)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/empty-sse",
+    )
+    let opts = @http_client.RequestOptions::default().with_timeout(150)
+    match
+      @http_client.open_stream(
+        @http_client.HttpRequest::new("GET", url),
+        options=opts,
+      ) {
+      @http_client.StreamOpen::Sse(stream) => {
+        defer stream.close()
+        assert_true(stream.next_event() is None)
+      }
+      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+    }
+  }
+}

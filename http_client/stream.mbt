@@ -148,6 +148,10 @@ pub async fn open_stream(
             UntilEof => (false, None)
             Empty => (false, Some(0))
           }
+          let initial_eof = match remaining {
+            Some(rem) => rem <= 0
+            None => false
+          }
           let stream : SseStream = {
             conn,
             chunked,
@@ -156,7 +160,7 @@ pub async fn open_stream(
             parser: SseParser::new(),
             queue: [],
             qidx: 0,
-            eof: false,
+            eof: initial_eof,
             flushed: false,
             head,
             opts,

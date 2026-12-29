@@ -133,6 +133,9 @@ pub fn interpolate_strict(
 }
 
 ///|
+let max_expand_depth : Int32 = 32
+
+///|
 /// 逐字符扫描 `text`，把 `{{name}}` 换成解析后的值。
 fn expand(
   text : StringView,
@@ -141,6 +144,9 @@ fn expand(
   out : StringBuilder,
   undefined : Array[String],
 ) -> Unit raise VarError {
+  if stack.length() > max_expand_depth {
+    raise Circular(stack)
+  }
   let mut rest = text
   while true {
     guard rest.find("{{") is Some(start) else {

@@ -111,3 +111,21 @@ test "interpolate: variable used twice in one string" {
   let r = @collection.interpolate("{{host}}/x/{{host}}", s)
   assert_eq(r.text, "h/x/h")
 }
+
+///|
+test "interpolate: 超过最大展开深度报 Circular 防栈溢出" {
+  let pairs : Array[(String, String)] = []
+  for i = 0; i < 40; i = i + 1 {
+    pairs.push(("v" + i.to_string(), "{{v" + (i + 1).to_string() + "}}"))
+  }
+  pairs.push(("v40", "end"))
+  let s = scope_of(pairs)
+  let outcome = try {
+    ignore(@collection.interpolate("{{v0}}", s))
+    "no-error"
+  } catch {
+    @collection.Circular(_) => "circular"
+    _ => "other"
+  }
+  assert_eq(outcome, "circular")
+}
