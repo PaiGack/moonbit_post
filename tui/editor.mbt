@@ -44,6 +44,10 @@ pub(all) enum EditField {
   AuthField1
   AuthField2
   AuthIn
+  /// WebSocket 发送输入行（多行文本，`Enter` 换行）
+  WsMessage
+  /// WebSocket 预设消息行（`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息）
+  WsPreset
 }
 
 ///|
@@ -79,7 +83,9 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | GraphQLQuery
     | GraphQLVariables
     | AuthField1
-    | AuthField2 => false
+    | AuthField2
+    | WsMessage
+    | WsPreset => false
   }
 }
 
@@ -110,6 +116,8 @@ pub fn EditField::label(self : EditField) -> String {
     AuthField1 => "field1"
     AuthField2 => "field2"
     AuthIn => "in"
+    WsMessage => "ws_message"
+    WsPreset => "ws_preset"
   }
 }
 
@@ -436,6 +444,12 @@ pub(all) struct EditorState {
   auth_key : TextBuffer
   auth_value : TextBuffer
   mut auth_in : String
+  /// WebSocket 发送输入行（`ws://` 请求用，`{{var}}` 原样保留）
+  ws_message : TextBuffer
+  /// WebSocket 预设消息（编辑态里存下来的）
+  ws_presets : Array[String]
+  /// 当前选中的预设行下标；`== ws_presets.length()` 表示末行的 `[+ save as preset]`
+  mut ws_preset_index : Int32
   mut active : EditField
   /// 请求方法下拉菜单是否展开
   mut method_menu_open : Bool
@@ -553,6 +567,9 @@ pub fn EditorState::from_prepared(
     auth_key: TextBuffer::from_string(auth.key),
     auth_value: TextBuffer::from_string(auth.value),
     auth_in: auth.in_location,
+    ws_message: TextBuffer::from_string(request.ws_message),
+    ws_presets: request.ws_presets.copy(),
+    ws_preset_index: 0,
     active,
     method_menu_open: false,
     method_menu_index: 0,
@@ -603,6 +620,9 @@ pub fn EditorState::blank() -> EditorState {
     auth_key: TextBuffer::from_string(""),
     auth_value: TextBuffer::from_string(""),
     auth_in: "header",
+    ws_message: TextBuffer::from_string(""),
+    ws_presets: [],
+    ws_preset_index: 0,
     active: EditField::Url,
     method_menu_open: false,
     method_menu_index: 0,
@@ -706,7 +726,12 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
   let auth = self.auth_config()
   let auth_part = "\{auth.auth_type.label()}\t\{auth.token}\t\{auth.username}\t\{auth.password}\t\{auth.key}\t\{auth.value}\t\{auth.in_location}"
   let raw_lang = self.body_raw_language.unwrap_or("")
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}"
+  let ws_part = StringBuilder()
+  for preset in self.ws_presets {
+    ws_part.write_string(preset)
+    ws_part.write_char('\u{1}')
+  }
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}"
 }
 
 ///|
@@ -1146,6 +1171,8 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
         ApiKey => self.auth_value
         NoAuth | Bearer => TextBuffer::from_string("")
       }
+    WsMessage => self.ws_message
+    WsPreset => TextBuffer::from_string("")
   }
 }
 
@@ -1343,6 +1370,59 @@ pub fn EditorState::sync_url_from_params(self : EditorState) -> Unit {
 }
 
 ///|
+/// 当前 WS 发送输入行的内容（`ws://` 请求才有意义）。
+pub fn EditorState::ws_message_text(self : EditorState) -> String {
+  self.ws_message.text()
+}
+
+///|
+/// 把当前发送输入行的内容存成一条预设消息（已存在相同内容就不重复加）。
+/// 存完把选中行落到新加的那条上。
+pub fn EditorState::save_ws_preset(self : EditorState) -> Unit {
+  let text = self.ws_message.text()
+  for i, preset in self.ws_presets {
+    if preset == text {
+      self.ws_preset_index = i
+      return
+    }
+  }
+  self.ws_presets.push(text)
+  self.ws_preset_index = self.ws_presets.length() - 1
+}
+
+///|
+/// 删除当前选中的预设消息（末行 `[+ save as preset]` 不是预设，删不了）。
+pub fn EditorState::remove_current_ws_preset(self : EditorState) -> Unit {
+  guard self.ws_preset_index >= 0 &&
+    self.ws_preset_index < self.ws_presets.length() else {
+    return
+  }
+  ignore(self.ws_presets.remove(self.ws_preset_index))
+  self.ws_preset_index = clamp(
+    self.ws_preset_index,
+    0,
+    self.ws_presets.length(),
+  )
+}
+
+///|
+/// 把选中的预设消息载入发送输入行（光标落到末尾）。
+pub fn EditorState::load_current_ws_preset(self : EditorState) -> Bool {
+  guard self.ws_preset_index >= 0 &&
+    self.ws_preset_index < self.ws_presets.length() else {
+    return false
+  }
+  self.ws_message.set_text(self.ws_presets[self.ws_preset_index])
+  true
+}
+
+///|
+/// 预设消息列表的选中行数（含末行 `[+ save as preset]`）。
+pub fn EditorState::ws_preset_row_count(self : EditorState) -> Int32 {
+  self.ws_presets.length() + 1
+}
+
+///|
 /// 新增一条空 query 参数行并聚焦其 key 格。
 pub fn EditorState::add_param(self : EditorState) -> Unit {
   self.params.push(HeaderRow::from_pair("", ""))
@@ -1436,6 +1516,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
           }
         Some(RequestTab::Body) => self.active = EditField::BodyMode
         Some(RequestTab::Auth) => self.active = EditField::AuthType
+        Some(RequestTab::Ws) => self.active = EditField::WsMessage
         Some(RequestTab::Curl) | None => self.active = EditField::Tab
       }
     HeaderCheck => self.active = EditField::HeaderKey
@@ -1502,7 +1583,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         ApiKey => self.active = EditField::AuthIn
         NoAuth | Bearer | Basic => self.active = EditField::Tab
       }
-    AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue =>
+    WsMessage => self.active = EditField::WsPreset
+    AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue | WsPreset =>
       self.active = EditField::Tab
   }
 }
@@ -1551,6 +1633,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
             Basic => self.active = EditField::AuthField2
             ApiKey => self.active = EditField::AuthIn
           }
+        Some(RequestTab::Ws) => self.active = EditField::WsPreset
         Some(RequestTab::Curl) | None => self.active = EditField::Url
       }
     Method => self.active = EditField::Name
@@ -1587,6 +1670,8 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
     AuthField1 => self.active = EditField::AuthType
     AuthField2 => self.active = EditField::AuthField1
     AuthIn => self.active = EditField::AuthField2
+    WsMessage => self.active = EditField::Url
+    WsPreset => self.active = EditField::WsMessage
   }
 }
 
@@ -1711,6 +1796,8 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     body_config: body_cfg,
     auth: self.auth_config(),
     description: None,
+    ws_message: self.ws_message.text(),
+    ws_presets: self.ws_presets.copy(),
   }
   prepared.to_send_request()
 }
@@ -1742,6 +1829,8 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     body: body_cfg.summary_text(),
     body_config: body_cfg,
     auth: self.auth_config(),
+    ws_message: self.ws_message.text(),
+    ws_presets: self.ws_presets.copy(),
   }
 }
 
@@ -1761,6 +1850,8 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
     body: body_cfg.summary_text(),
     body_config: body_cfg,
     auth: self.auth_config(),
+    ws_message: self.ws_message.text(),
+    ws_presets: self.ws_presets.copy(),
   }
 }
 
@@ -1780,6 +1871,10 @@ pub(all) struct Draft {
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
+  /// WebSocket 发送输入行的内容
+  ws_message : String
+  /// WebSocket 预设消息
+  ws_presets : Array[String]
 }
 
 ///|
@@ -1843,6 +1938,12 @@ pub fn EditorState::apply_draft(self : EditorState, draft : Draft) -> Unit {
   self.auth_key.set_text(auth.key)
   self.auth_value.set_text(auth.value)
   self.auth_in = auth.in_location
+  self.ws_message.set_text(draft.ws_message)
+  self.ws_presets.clear()
+  for preset in draft.ws_presets {
+    self.ws_presets.push(preset)
+  }
+  self.ws_preset_index = 0
   self.original = self.snapshot()
 }
 
@@ -1893,6 +1994,11 @@ pub fn apply_draft(
         }
         let body_config = draft.body_config.interpolate(vars, undefined)
         let auth = draft.auth.interpolate(vars, undefined)
+        let ws_message = interpolate_into(draft.ws_message, vars, undefined)
+        let ws_presets : Array[String] = []
+        for preset in draft.ws_presets {
+          ws_presets.push(interpolate_into(preset, vars, undefined))
+        }
         Some({
           ..details,
           name: if draft.name != "" {
@@ -1911,6 +2017,8 @@ pub fn apply_draft(
             body_config,
             auth,
             description: None,
+            ws_message,
+            ws_presets,
           }),
           undefined_vars: undefined,
           message: None,

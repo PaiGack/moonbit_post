@@ -116,7 +116,7 @@ fn build_request(
         _ => None
       }
   }
-  match base {
+  let request = match base {
     Some(prev) =>
       prev.with_editor_fields(
         http_method=draft.http_method,
@@ -141,6 +141,8 @@ fn build_request(
       }
     }
   }
+  // WebSocket 的发送输入行与预设消息存在 `x-mpost-ws` 里（两样都空就不写）
+  request.with_ws_message(draft.ws_message).with_ws_presets(draft.ws_presets)
 }
 
 ///|

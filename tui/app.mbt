@@ -61,6 +61,9 @@ pub(all) struct AppState {
   mut stream_path : String?
   /// 响应区是否跟随流的最新一条（手动上滚就解除）
   mut stream_follow : Bool
+  /// WebSocket 发送队列：主循环 `Enter` 时把输入行内容塞进来，发送 task 取走。
+  /// 每次发起新连接都换一个，免得上一条连接残留的消息串到新连接里。
+  mut ws_outbox : WsOutbox
   /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
   /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
   mut send_after_commit : Bool
@@ -185,6 +188,7 @@ pub fn AppState::new(
     stream_task: None,
     stream_path: None,
     stream_follow: true,
+    ws_outbox: WsOutbox::new(),
     send_after_commit: false,
     response_view: Some(ResponseView::Body),
     request_tab: Some(RequestTab::Body),
@@ -1129,6 +1133,19 @@ pub fn AppState::open_editor_on_body(
 }
 
 ///|
+/// 打开编辑态并直接聚焦到 `ws` 标签的发送输入行（浏览态双击用）。
+pub fn AppState::open_editor_on_ws(self : AppState) -> Unit {
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Ws)
+      editor.active = EditField::WsMessage
+    }
+    None => ()
+  }
+}
+
+///|
 /// 打开编辑态并直接聚焦到第 `index` 条自定义请求头（双击进入编辑用）。
 pub fn AppState::open_editor_on_header(
   self : AppState,
@@ -1628,6 +1645,8 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       EditField::Body => editor.body.insert_text(text)
       EditField::GraphQLQuery => editor.graphql_query.insert_text(text)
       EditField::GraphQLVariables => editor.graphql_variables.insert_text(text)
+      EditField::WsMessage => editor.ws_message.insert_text(text)
+      EditField::WsPreset => ()
       EditField::BodyTree =>
         match editor.tree_editing_buffer() {
           Some(buf) => {
@@ -1783,11 +1802,17 @@ pub fn AppState::request_send(self : AppState) -> Unit {
               None => ()
             }
           }
-          // 流还在跑就先把这条流停掉，不挂第二条长连接
+          // 连接还在跑时：WS 连接把输入行内容发一帧（`x` 才是停连），
+          // SSE 流仍旧把这一下当「停流」，不挂第二条长连接
           if self.stream_is_running() {
-            self.stop_stream()
+            if self.response is Ws(_) {
+              self.ws_send_message(request.ws_message)
+            } else {
+              self.stop_stream()
+            }
             return
           }
+          self.ws_outbox = WsOutbox::new()
           self.response = ResponseState::Sending
           self.response_version = self.response_version + 1
           self.response_preview_bytes = max_body_preview_bytes
@@ -1798,6 +1823,26 @@ pub fn AppState::request_send(self : AppState) -> Unit {
       }
     None => ()
   }
+}
+
+///|
+/// WS 连接还在时，把输入行内容发一帧（塞进 `ws_outbox`，发送 task 取走）。
+/// 内容为空只提示一句，不发空帧。
+pub fn AppState::ws_send_message(self : AppState, message : String) -> Unit {
+  if message == "" {
+    self.set_status("ws message is empty (edit it in the editor)", error=true)
+    return
+  }
+  self.ws_outbox.push(message)
+  self.set_status_now(
+    "sent " + @utf8.encode(message).length().to_string() + " B",
+  )
+}
+
+///|
+/// 当前选中的请求有没有正在跑的 WS 连接。
+pub fn AppState::ws_is_connected(self : AppState) -> Bool {
+  self.response is Ws(outcome) && outcome.running
 }
 
 ///|
@@ -1830,7 +1875,11 @@ pub fn AppState::on_send_done(
 ///|
 /// 当前响应是不是一条还在跑的流。
 pub fn AppState::stream_is_running(self : AppState) -> Bool {
-  self.response is Streaming(outcome) && outcome.running
+  match self.response {
+    Streaming(outcome) => outcome.running
+    Ws(outcome) => outcome.running
+    _ => false
+  }
 }
 
 ///|
@@ -1866,6 +1915,11 @@ pub fn AppState::stop_stream(self : AppState) -> Unit {
           running: false,
           ending: Some("stopped by user"),
         }),
+      )
+    Some(Ws(outcome)) =>
+      self.responses.set(
+        path,
+        Ws({ ..outcome, running: false, ending: Some("stopped by user"), }),
       )
     _ => ()
   }
@@ -1929,6 +1983,53 @@ pub fn AppState::on_stream_update(
           }
         _ => ()
       }
+    WsOpened(status, reason, headers, timeline) => {
+      let next : ResponseState = Ws({
+        status,
+        reason,
+        headers,
+        frames: [],
+        bytes: 0,
+        dropped: 0,
+        elapsed_ms: 0,
+        timeline,
+        running: true,
+        ending: None,
+      })
+      self.responses.set(path, next)
+      self.stream_follow = true
+      self.sync_if_current(path)
+    }
+    WsFrame(frame) =>
+      match self.responses.get(path) {
+        Some(Ws(outcome)) =>
+          if outcome.running {
+            let frames = outcome.frames.copy()
+            frames.push(frame)
+            let mut dropped = outcome.dropped
+            while frames.length() > max_stream_events {
+              ignore(frames.remove(0))
+              dropped = dropped + 1
+            }
+            self.responses.set(
+              path,
+              Ws({
+                ..outcome,
+                frames,
+                bytes: outcome.bytes + frame.size,
+                dropped,
+                elapsed_ms: max(outcome.elapsed_ms, frame.at_ms),
+              }),
+            )
+            self.sync_if_current(path)
+            if self.stream_follow && self.stream_path == Some(path) {
+              let length = self.pane_content_length(PaneId::Response)
+              self.response_cursor = max(length - 1, 0)
+              self.ensure_pane_cursor_visible(PaneId::Response)
+            }
+          }
+        _ => ()
+      }
     Completed(outcome) => {
       self.responses.set(path, Received(outcome))
       self.sync_if_current(path)
@@ -1948,6 +2049,19 @@ pub fn AppState::on_stream_end(
     self.stream_path = None
   }
   match self.responses.get(path) {
+    Some(Ws(outcome)) => {
+      let (ending, message) : (String?, String?) = match end {
+        Closed => (Some("closed"), None)
+        Stopped => (Some("stopped by user"), None)
+        Failed(text) => (Some("failed: " + text), Some(text))
+      }
+      self.responses.set(path, Ws({ ..outcome, running: false, ending, }))
+      self.sync_if_current(path)
+      match message {
+        Some(message) => self.set_status(message, error=true)
+        None => ()
+      }
+    }
     Some(Streaming(outcome)) => {
       let (ending, message) : (String?, String?) = match end {
         Closed => (Some("closed"), None)
@@ -2091,7 +2205,15 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           state.stream_path = Some(path)
           state.stream_follow = true
           state.stream_task = Some(
-            spawn_send(group, sender, request, state.limits, events, path),
+            spawn_send(
+              group,
+              sender,
+              request,
+              state.limits,
+              events,
+              path,
+              state.ws_outbox,
+            ),
           )
         }
         None => ()
@@ -2133,6 +2255,7 @@ fn spawn_send(
   limits : RequestLimits,
   events : @aqueue.Queue[AppEvent],
   path : String,
+  outbox : WsOutbox,
 ) -> @async.Task[Unit] {
   group.spawn(no_wait=true, allow_failure=true, () => {
     let update : (StreamUpdate) -> Unit = fn(update) {
@@ -2142,7 +2265,7 @@ fn spawn_send(
         },
       )
     }
-    let end = sender(request, limits, update) catch {
+    let end = sender(request, limits, update, outbox) catch {
       error => StreamEnd::Failed(error.to_string())
     }
     ignore(
@@ -2435,6 +2558,34 @@ fn handle_browse_form_body_click(
   }
   state.last_body_click_index = None
   false
+}
+
+///|
+/// 浏览态 `ws` 标签下的左键点击：总是直接进编辑态并聚焦发送输入行
+/// （发送消息是常驻可编辑字段，点它就是要改）。
+fn handle_browse_ws_click(
+  state : AppState,
+  row_in_pane : Int32,
+  req_hdr : Int32,
+) -> Bool {
+  guard state.details is Some(details) && details.request is Some(request) else {
+    return false
+  }
+  if !request.is_websocket() {
+    return false
+  }
+  let content_row = match state.request_content_index_at(row_in_pane) {
+    Some(index) => index
+    None => -1
+  }
+  if content_row < 0 {
+    return false
+  }
+  ignore(
+    state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+  )
+  state.open_editor_on_ws()
+  true
 }
 
 ///|
@@ -2799,7 +2950,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   0 => RequestTab::Params
                   1 => RequestTab::Body
                   2 => RequestTab::Auth
-                  _ => RequestTab::Headers
+                  3 => RequestTab::Headers
+                  _ => RequestTab::Ws
                 },
               )
             TabStripHit::LeftArrow => state.request_tab_hscroll = strip.step(-1)
@@ -2809,6 +2961,23 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         } else if row_in_pane >= 4 {
           match editor.tab {
             Some(RequestTab::Curl) => ()
+            Some(RequestTab::Ws) => {
+              let idx = state
+                .request_content_index_at(row_in_pane)
+                .unwrap_or(-1)
+              if idx == 0 {
+                editor.active = EditField::WsMessage
+              } else {
+                let row = clamp(idx - 1, 0, editor.ws_preset_row_count() - 1)
+                editor.ws_preset_index = row
+                editor.active = EditField::WsPreset
+                if row == editor.ws_presets.length() {
+                  editor.save_ws_preset()
+                } else {
+                  ignore(editor.load_current_ws_preset())
+                }
+              }
+            }
             Some(RequestTab::Body) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
@@ -3033,7 +3202,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   let resp_hdr = response_header_rows(state.response, view=state.response_view)
   let resp_tab_row : Int32 = match state.response {
     Idle => 1
-    Sending | Failed(_) | Received(_) | Streaming(_) => 2
+    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 2
   }
   if action == MouseAction::Select {
     if pane_id == PaneId::Request &&
@@ -3152,6 +3321,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             row_in_pane,
             req_hdr,
           ) {
+          return false
+        }
+      } else if state.request_tab == Some(RequestTab::Ws) &&
+        row_in_pane >= req_hdr {
+        state.last_header_click_index = None
+        state.last_param_click_index = None
+        state.last_body_click_index = None
+        if handle_browse_ws_click(state, row_in_pane, req_hdr) {
           return false
         }
       } else if state.request_tab == Some(RequestTab::Body) &&
@@ -3299,6 +3476,14 @@ pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
       labels.push(
         editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
       )
+      if is_websocket_url(editor.url_text()) {
+        labels.push(
+          ws_tab_label(
+            editor.tab == Some(RequestTab::Ws),
+            @utf8.encode(editor.ws_message.text()).length(),
+          ),
+        )
+      }
     }
     None =>
       match self.details {
@@ -3395,19 +3580,32 @@ pub fn AppState::response_tab_row_width(self : AppState) -> Int32 {
 ///|
 /// 当前展开的请求标签在标签条里的下标（编辑态只有 4 个标签，`curl` 在浏览态才有）。
 fn AppState::request_tab_selected_index(self : AppState) -> Int32 {
+  // 标签条里到底有没有 `ws` 这一格：有就往后挪一位（`curl` 的下标跟着变）
+  let has_ws_tab = match self.editor {
+    Some(editor) => is_websocket_url(editor.url_text())
+    None =>
+      match self.details {
+        Some(details) =>
+          match details.request {
+            Some(request) => request.is_websocket()
+            None => false
+          }
+        None => false
+      }
+  }
   match self.editor {
     Some(editor) =>
       match editor.tab {
         Some(tab) =>
           match tab {
             Curl => -1
-            _ => request_tab_index(tab)
+            _ => request_tab_index(tab, has_ws_tab)
           }
         None => -1
       }
     None =>
       match self.request_tab {
-        Some(tab) => request_tab_index(tab)
+        Some(tab) => request_tab_index(tab, has_ws_tab)
         None => -1
       }
   }
@@ -3454,13 +3652,14 @@ fn AppState::sync_tab_hscroll(self : AppState) -> Unit {
 }
 
 ///|
-fn request_tab_index(tab : RequestTab) -> Int32 {
+fn request_tab_index(tab : RequestTab, has_ws_tab : Bool) -> Int32 {
   match tab {
     Params => 0
     Body => 1
     Auth => 2
     Headers => 3
-    Curl => 4
+    Ws => if has_ws_tab { 4 } else { -1 }
+    Curl => if has_ws_tab { 5 } else { 4 }
   }
 }
 
@@ -3492,6 +3691,15 @@ fn editor_tab_strip(
     auth_tab_label(editor.tab == Some(RequestTab::Auth), editor.auth_config()),
     editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
   ]
+  // ws 请求才多出 `ws` 标签（与 `editor_lines` 同一口径）
+  if is_websocket_url(editor.url_text()) {
+    labels.push(
+      ws_tab_label(
+        editor.tab == Some(RequestTab::Ws),
+        @utf8.encode(editor.ws_message.text()).length(),
+      ),
+    )
+  }
   tab_strip(labels, tab_row_width(pane_width, prefix), hscroll)
 }
 

@@ -761,3 +761,101 @@ async test "pty: sse streams events incrementally and x stops it" {
     fail("server did not see the stream connection closed after x")
   }
 }
+
+///|
+/// 写一份指向本地环回 WS 端口的临时 collection（一条 ws 请求）。
+async fn write_temp_ws_collection(port : Int32) -> String {
+  let cwd = @env.current_dir().unwrap_or(".")
+  let path = "\{cwd}/_build/pty_ws_collection_\{port}.json"
+  let text = "{\n" +
+    "  \"info\": { \"name\": \"ws demo\" },\n" +
+    "  \"item\": [\n" +
+    "    { \"name\": \"socket\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"ws://127.0.0.1:" +
+    port.to_string() +
+    "/ws\" }, \"x-mpost-ws\": { \"message\": \"ping\" } } }\n" +
+    "  ]\n" +
+    "}\n"
+  @fs.write_file(path, text)
+  path
+}
+
+///|
+/// WS 端到端：pty 里跑 —— `Enter` 建连 → 服务端发一帧 → 消息日志画出来 →
+/// `Enter` 把发送输入行的内容发出去（服务端收到）→ `x` 断开。
+async test "pty: ws connects, logs messages and sends the input line" {
+  let server = @core_http.Server(@core_socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let port = server.local_addr().port.to_int()
+  let received : Ref[String] = Ref("")
+  @async.with_timeout(25000, () => {
+    let app = build_app()
+    let collection = write_temp_ws_collection(port)
+    @pty.with_pty(
+      app,
+      [collection],
+      rows=40,
+      cols=120,
+      extra_env=ws_env(port),
+      pty => {
+        let first = pty_read_until(pty, "socket")
+        if !first.contains("socket") {
+          fail("first frame not drawn: \{first}")
+        }
+        @async.with_task_group(group => {
+          group.spawn_bg(no_wait=true) <| async fn() {
+            let conn = server.accept() catch { _ => return }
+            defer conn.close()
+            let request = conn.read_request()
+            let ws = @core_websocket.from_http_server(request, conn) catch {
+              _ => return
+            }
+            ws.send_text("hello from server")
+            // 一直收，直到客户端按 `x` 把连接关掉（`recv` 报错退出）
+            for ;; {
+              let msg = ws.recv() catch { _ => break }
+              let text = @utf8.decode_lossy(msg.read_all() catch { _ => b"" })
+              if received.val == "" {
+                received.val = text
+              }
+            }
+          }
+          // 回车建连
+          pty_write(pty, "\r")
+          // 增量重绘按格子下发，正文会被光标序列拆开：用连续的那一行标题钉
+          let drawn = pty_read_until(pty, "↓ #1")
+          if !drawn.contains("↓ #1  text") {
+            fail("ws message log was not drawn: \{drawn}")
+          }
+          if !drawn.contains("◍ ws") {
+            fail("ws status line was not drawn: \{drawn}")
+          }
+          let full = drawn + pty_drain(pty)
+          if !full.contains("hello") {
+            fail("ws message body was not drawn: \{full}")
+          }
+          // 再回车：把发送输入行（`ping`）发出去
+          pty_write(pty, "\r")
+          let _ = pty_read_until(pty, "sent")
+          // 等服务端把收到的内容记下来
+          for _ in 0..<20 {
+            if received.val != "" {
+              break
+            }
+            @async.sleep(50)
+          }
+          // `x` 断开
+          pty_write(pty, "x")
+          let stopped = pty_read_until(pty, "stopped")
+          if !stopped.contains("stopped") {
+            fail("x did not stop the ws connection: \{stopped}")
+          }
+          pty_write(pty, "q")
+          let _ = pty_drain(pty)
+        })
+      },
+    )
+  })
+  if received.val != "ping" {
+    fail("server did not receive the ws message: \{received.val}")
+  }
+}

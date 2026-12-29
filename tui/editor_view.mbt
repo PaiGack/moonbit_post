@@ -155,6 +155,26 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         2
       }
+    EditField::WsMessage =>
+      if editor.tab == Some(RequestTab::Ws) {
+        // 第 4 行是 `> send message` 头，第 5 行起是消息正文
+        5 + caret_line_offset(editor.ws_message)
+      } else {
+        2
+      }
+    EditField::WsPreset =>
+      if editor.tab == Some(RequestTab::Ws) {
+        5 +
+        editor.ws_message.text().split("\n").count() +
+        1 +
+        clamp(
+          editor.ws_preset_index,
+          0,
+          max(editor.ws_preset_row_count() - 1, 0),
+        )
+      } else {
+        2
+      }
   }
 }
 
@@ -401,22 +421,28 @@ pub fn editor_lines(
   let body_open = editor.tab == Some(RequestTab::Body)
   let auth_open = editor.tab == Some(RequestTab::Auth)
   let headers_open = editor.tab == Some(RequestTab::Headers)
+  let ws_open = editor.tab == Some(RequestTab::Ws)
   let params_label = params_tab_label(params_open, editor.params.length())
   let body_label = body_tab_label(body_open, editor.body_config())
   let auth_label = auth_tab_label(auth_open, editor.auth_config())
   let headers_label = editor.headers_tab_label(headers_open)
+  let ws_label = ws_tab_label(
+    ws_open,
+    @utf8.encode(editor.ws_message.text()).length(),
+  )
+  let show_ws = is_websocket_url(editor.url_text())
   // 标签行恒由 `> ` 前缀（聚焦标签行时是光标，否则占位）承载，滚动只发生在标签条内部
   let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
-  let tabs = tab_row_line(
-    [
-      (params_label, params_open),
-      (body_label, body_open),
-      (auth_label, auth_open),
-      (headers_label, headers_open),
-    ],
-    max(max_width - prefix, 1),
-    tab_hscroll,
-  )
+  let tab_entries : Array[(String, Bool)] = [
+    (params_label, params_open),
+    (body_label, body_open),
+    (auth_label, auth_open),
+    (headers_label, headers_open),
+  ]
+  if show_ws {
+    tab_entries.push((ws_label, ws_open))
+  }
+  let tabs = tab_row_line(tab_entries, max(max_width - prefix, 1), tab_hscroll)
   if editor.active == EditField::Tab {
     lines.push(
       DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),
@@ -604,9 +630,128 @@ pub fn editor_lines(
         None => ()
       }
     }
+    Some(RequestTab::Ws) => {
+      lines.push(separator_line(1))
+      emit_editor_ws_lines(lines, editor)
+    }
     Some(RequestTab::Curl) | None => ()
   }
   lines
+}
+
+///|
+/// 编辑态 `ws` 标签内容：常驻的发送输入行（多行文本）+ 预设消息列表
+/// （选中一条 `Enter` 载入输入行，末行 `[+ save as preset]` 把当前消息存成预设）。
+fn emit_editor_ws_lines(
+  lines : Array[DetailLine],
+  editor : EditorState,
+) -> Unit {
+  let msg_active = editor.active == EditField::WsMessage
+  let mark = if msg_active { "> " } else { "  " }
+  lines.push(
+    DetailLine::new(
+      [
+        Span::new(mark, style_title),
+        Span::new(
+          "send message",
+          if msg_active {
+            style_active
+          } else {
+            style_dim
+          },
+        ),
+      ],
+      None,
+    ),
+  )
+  let text = editor.ws_message.text()
+  if text == "" && !msg_active {
+    lines.push(DetailLine::plain("  (empty)", style_dim))
+  } else {
+    let (caret_line, caret_col) = caret_line_and_col(editor.ws_message)
+    let text_lines = text
+      .split("\n")
+      .map(fn(line) { line.to_owned() })
+      .collect()
+    for index, text_line in text_lines {
+      let spans : Array[Span] = [Span::new("  ", style_default)]
+      if msg_active && index == caret_line {
+        let chars : Array[Char] = text_line.to_array()
+        let caret = clamp(caret_col, 0, chars.length())
+        let before = slice_chars(chars, 0, caret)
+        let at = slice_chars(chars, caret, caret + 1)
+        let after = slice_chars(chars, caret + 1, chars.length())
+        if before != "" {
+          spans.push(Span::new(before, style_default))
+        }
+        spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+        if after != "" {
+          spans.push(Span::new(after, style_default))
+        }
+      } else {
+        spans.push(Span::new(text_line, style_default))
+      }
+      lines.push(DetailLine::new(spans, None))
+    }
+  }
+  // 预设消息列表：一行一条，末行是 `[+ save as preset]`
+  let preset_active = editor.active == EditField::WsPreset
+  lines.push(
+    DetailLine::new(
+      [
+        Span::new(if preset_active { "> " } else { "  " }, style_title),
+        Span::new(
+          "presets (\{editor.ws_presets.length()})",
+          if preset_active {
+            style_active
+          } else {
+            style_dim
+          },
+        ),
+      ],
+      None,
+    ),
+  )
+  for index, preset in editor.ws_presets {
+    let selected = preset_active && index == editor.ws_preset_index
+    let first = match preset.split("\n").next() {
+      Some(line) => line
+      None => ""
+    }
+    lines.push(
+      DetailLine::new(
+        [
+          Span::new(if selected { "> " } else { "  " }, style_title),
+          Span::new("· ", style_key),
+          Span::new(
+            truncate_to_width(first, 48),
+            if selected {
+              style_active
+            } else {
+              style_default
+            },
+          ),
+        ],
+        None,
+      ),
+    )
+  }
+  let add_index = editor.ws_presets.length()
+  let add_selected = preset_active && editor.ws_preset_index == add_index
+  lines.push(
+    DetailLine::plain(
+      if add_selected {
+        "> [+ save as preset]"
+      } else {
+        "  [+ save as preset]"
+      },
+      if add_selected {
+        style_active
+      } else {
+        style_dim
+      },
+    ),
+  )
 }
 
 ///|

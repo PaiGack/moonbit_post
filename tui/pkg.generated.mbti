@@ -125,6 +125,8 @@ pub fn is_valid_json_var(String) -> Bool
 
 pub fn is_valid_xml_name(String) -> Bool
 
+pub fn is_websocket_url(String) -> Bool
+
 pub fn json_add_child_at(JsonNode, String, String?, JsonNode) -> JsonNode
 
 pub fn json_convert_node(JsonNode, JsonKind) -> JsonNode
@@ -237,7 +239,7 @@ pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview
 
 pub fn response_view_tabs() -> Array[ResponseView]
 
-pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd) -> Unit
+pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits, (StreamUpdate) -> Unit, WsOutbox) -> StreamEnd) -> Unit
 
 pub fn scroll_step() -> Int32
 
@@ -335,6 +337,8 @@ pub fn write_spans(Screen, Int32, Int32, Int32, Array[Span]) -> Unit
 
 pub fn write_spans_offset(Screen, Int32, Int32, Int32, Int32, Array[Span]) -> Unit
 
+pub fn ws_tab_label(Bool, Int32) -> String
+
 pub fn xml_add_attr_at(XmlTreeDoc, String, String, String) -> XmlTreeDoc
 
 pub fn xml_add_child_at(XmlTreeDoc, String, XmlNode) -> XmlTreeDoc
@@ -396,6 +400,7 @@ pub(all) enum Action {
   RequestTabAuth
   RequestTabParams
   RequestTabCurl
+  RequestTabWs
   CopyCurl
   StopStream
   ToggleBuiltinHeaders
@@ -433,6 +438,7 @@ pub(all) struct AppState {
   mut stream_task : @async.Task[Unit]?
   mut stream_path : String?
   mut stream_follow : Bool
+  mut ws_outbox : WsOutbox
   mut send_after_commit : Bool
   mut response_view : ResponseView?
   mut request_tab : RequestTab?
@@ -505,6 +511,7 @@ pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_editor_on_param(Self, Int32, EditField) -> Unit
+pub fn AppState::open_editor_on_ws(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
@@ -556,6 +563,8 @@ pub fn AppState::toggle_request_fold_at_cursor(Self) -> Bool
 pub fn AppState::toggle_response_wrap(Self) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
 pub fn AppState::unfold_request_all(Self) -> Unit
+pub fn AppState::ws_is_connected(Self) -> Bool
+pub fn AppState::ws_send_message(Self, String) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AuthConfig {
@@ -744,6 +753,8 @@ pub(all) struct Draft {
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
+  ws_message : String
+  ws_presets : Array[String]
 }
 
 #derive(Eq, @debug.Debug)
@@ -772,6 +783,8 @@ pub(all) enum EditField {
   AuthField1
   AuthField2
   AuthIn
+  WsMessage
+  WsPreset
 }
 pub fn EditField::is_select(Self) -> Bool
 pub fn EditField::label(Self) -> String
@@ -819,6 +832,9 @@ pub(all) struct EditorState {
   auth_key : TextBuffer
   auth_value : TextBuffer
   mut auth_in : String
+  ws_message : TextBuffer
+  ws_presets : Array[String]
+  mut ws_preset_index : Int32
   mut active : EditField
   mut method_menu_open : Bool
   mut method_menu_index : Int32
@@ -857,6 +873,7 @@ pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::headers_tab_label(Self, Bool) -> String
 pub fn EditorState::init_body_tree_for_mode(Self) -> Unit
 pub fn EditorState::is_dirty(Self) -> Bool
+pub fn EditorState::load_current_ws_preset(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_body_menu(Self, Int32) -> Unit
 pub fn EditorState::move_method_menu(Self, Int32) -> Unit
@@ -870,6 +887,8 @@ pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::remove_current_form_row(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
 pub fn EditorState::remove_current_param(Self) -> Unit
+pub fn EditorState::remove_current_ws_preset(Self) -> Unit
+pub fn EditorState::save_ws_preset(Self) -> Unit
 pub fn EditorState::select_auth_index(Self, Int32) -> Unit
 pub fn EditorState::select_body_index(Self, Int32) -> Unit
 pub fn EditorState::select_method_index(Self, Int32) -> Unit
@@ -910,6 +929,8 @@ pub fn EditorState::tree_select_kind_index(Self, Int32) -> Bool
 pub fn EditorState::tree_set_selected(Self, TreeRowTarget) -> Unit
 pub fn EditorState::tree_toggle_fold(Self) -> Unit
 pub fn EditorState::url_text(Self) -> String
+pub fn EditorState::ws_message_text(Self) -> String
+pub fn EditorState::ws_preset_row_count(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Effect {
@@ -1274,11 +1295,14 @@ pub(all) struct PreparedRequest {
   body_config : BodyConfig
   auth : AuthConfig
   description : String?
+  ws_message : String
+  ws_presets : Array[String]
 }
 pub fn PreparedRequest::custom_header_items(Self) -> Array[HeaderItem]
 pub fn PreparedRequest::effective_header_entries(Self) -> Array[HeaderEntry]
 pub fn PreparedRequest::effective_headers(Self) -> Array[(String, String)]
 pub fn PreparedRequest::equal(Self, Self) -> Bool
+pub fn PreparedRequest::is_websocket(Self) -> Bool
 pub fn PreparedRequest::not_equal(Self, Self) -> Bool
 pub fn PreparedRequest::to_repr(Self) -> @debug.Repr
 pub fn PreparedRequest::to_send_request(Self) -> SendRequest
@@ -1308,6 +1332,8 @@ pub(all) struct RequestDraft {
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
+  ws_message : String
+  ws_presets : Array[String]
 }
 
 #derive(Eq, @debug.Debug)
@@ -1331,6 +1357,7 @@ pub(all) enum RequestTab {
   Body
   Auth
   Headers
+  Ws
   Curl
 }
 pub fn RequestTab::label(Self) -> String
@@ -1356,6 +1383,7 @@ pub(all) enum ResponseState {
   Sending
   Received(SendOutcome)
   Streaming(StreamOutcome)
+  Ws(WsOutcome)
   Failed(String)
 }
 pub fn ResponseState::equal(Self, Self) -> Bool
@@ -1526,6 +1554,8 @@ pub fn StreamOutcome::not_equal(Self, Self) -> Bool
 pub(all) enum StreamUpdate {
   Opened(Int32, String, Array[(String, String)], Array[TimelineEntry])
   Event(StreamEvent)
+  WsOpened(Int32, String, Array[(String, String)], Array[TimelineEntry])
+  WsFrame(WsFrame)
   Completed(SendOutcome)
 }
 pub fn StreamUpdate::equal(Self, Self) -> Bool
@@ -1646,6 +1676,50 @@ pub fn WindowSize::not_equal(Self, Self) -> Bool
 pub fn WindowSize::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) struct WsFrame {
+  kind : WsFrameKind
+  data : String
+  size : Int32
+  at_ms : Int32
+}
+pub fn WsFrame::equal(Self, Self) -> Bool
+pub fn WsFrame::not_equal(Self, Self) -> Bool
+pub fn WsFrame::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WsFrameKind {
+  InText
+  InBinary
+  OutText
+  Info
+}
+
+pub struct WsOutbox {
+  // private fields
+}
+pub fn WsOutbox::new() -> Self
+pub fn WsOutbox::push(Self, String) -> Unit
+pub async fn WsOutbox::take(Self) -> String
+pub fn WsOutbox::take_ready(Self) -> String?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WsOutcome {
+  status : Int32
+  reason : String
+  headers : Array[(String, String)]
+  frames : Array[WsFrame]
+  bytes : Int32
+  dropped : Int32
+  elapsed_ms : Int32
+  timeline : Array[TimelineEntry]
+  running : Bool
+  ending : String?
+}
+pub fn WsOutcome::equal(Self, Self) -> Bool
+pub fn WsOutcome::not_equal(Self, Self) -> Bool
+pub fn WsOutcome::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
 pub(all) enum XmlNode {
   ElementNode(String, Array[(String, String)], Array[XmlNode])
   TextNode(String)
@@ -1665,6 +1739,6 @@ pub(all) struct XmlTreeDoc {
 // Type aliases
 pub type Backend = async (Effect) -> EffectOutcome
 
-pub type Sender = async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd
+pub type Sender = async (SendRequest, RequestLimits, (StreamUpdate) -> Unit, WsOutbox) -> StreamEnd
 
 // Traits

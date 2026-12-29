@@ -67,6 +67,8 @@ pub(all) enum Action {
   RequestTabParams
   /// 展开 / 收起 `curl` 标签（浏览态 `c`）
   RequestTabCurl
+  /// 展开 / 收起 `ws` 标签（浏览态 `W`，只有 ws 请求才有这个标签）
+  RequestTabWs
   /// 复制当前请求的 curl 命令到剪贴板（浏览态 `y`）
   CopyCurl
   /// 停掉当前这条流（浏览态 `x`）
@@ -141,6 +143,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('A') => Action::RequestTabAuth
     @input.KeyCode::Char('p') => Action::RequestTabParams
     @input.KeyCode::Char('c') => Action::RequestTabCurl
+    @input.KeyCode::Char('W') => Action::RequestTabWs
     @input.KeyCode::Char('y') => Action::CopyCurl
     @input.KeyCode::Char('x') => Action::StopStream
     @input.KeyCode::Char('B') => Action::ToggleBuiltinHeaders
@@ -268,6 +271,29 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         None
       } else {
         Some(RequestTab::Curl)
+      }
+      state.request_cursor = 0
+      state.request_scroll.to_top()
+      return false
+    }
+    Action::RequestTabWs => {
+      // 只有 ws 请求才有 `ws` 标签
+      let is_ws = match state.details {
+        Some(details) =>
+          match details.request {
+            Some(request) => request.is_websocket()
+            None => false
+          }
+        None => false
+      }
+      if !is_ws {
+        state.set_status("no ws request selected", error=true)
+        return false
+      }
+      state.request_tab = if state.request_tab == Some(RequestTab::Ws) {
+        None
+      } else {
+        Some(RequestTab::Ws)
       }
       state.request_cursor = 0
       state.request_scroll.to_top()
@@ -693,6 +719,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 editor.remove_current_param()
               EditField::FormKey | EditField::FormKind | EditField::FormValue =>
                 editor.remove_current_form_row()
+              EditField::WsPreset => editor.remove_current_ws_preset()
               EditField::BodyTree =>
                 if editor.tree_editing_active() {
                   match editor.tree_editing_buffer() {
@@ -919,6 +946,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             EditField::BodyFile => state.open_file_picker()
             EditField::AuthField1 | EditField::AuthField2 =>
               editor_move_down(editor)
+            EditField::WsMessage => editor.ws_message.insert('\n')
+            EditField::WsPreset =>
+              if editor.ws_preset_index >= editor.ws_presets.length() {
+                editor.save_ws_preset()
+              } else {
+                ignore(editor.load_current_ws_preset())
+              }
           }
         @input.KeyCode::Left =>
           if editor.active.is_select() {
@@ -928,6 +962,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               Some(RequestTab::Params) => Some(RequestTab::Headers)
               Some(RequestTab::Body) => Some(RequestTab::Params)
               Some(RequestTab::Auth) => Some(RequestTab::Body)
+              Some(RequestTab::Ws) => Some(RequestTab::Auth)
               Some(RequestTab::Headers) | Some(RequestTab::Curl) | None =>
                 Some(RequestTab::Auth)
             }
@@ -940,8 +975,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Body)
-              Some(RequestTab::Body) | Some(RequestTab::Curl) | None =>
-                Some(RequestTab::Auth)
+              Some(RequestTab::Body)
+              | Some(RequestTab::Curl)
+              | Some(RequestTab::Ws)
+              | None => Some(RequestTab::Auth)
               Some(RequestTab::Auth) => Some(RequestTab::Headers)
               Some(RequestTab::Headers) => Some(RequestTab::Params)
             }
@@ -981,7 +1018,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             let is_single_line = match editor.active {
               EditField::Body
               | EditField::GraphQLQuery
-              | EditField::GraphQLVariables => false
+              | EditField::GraphQLVariables
+              | EditField::WsMessage => false
               _ => true
             }
             if !is_single_line || (ch != '\n' && ch != '\r' && ch != '\t') {
@@ -1086,6 +1124,13 @@ fn editor_move_multiline_down(
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
     EditField::Name => ()
+    EditField::WsMessage => editor.active = EditField::Tab
+    EditField::WsPreset =>
+      if editor.ws_preset_index > 0 {
+        editor.ws_preset_index = editor.ws_preset_index - 1
+      } else {
+        editor.active = EditField::WsMessage
+      }
     // 请求行（method / url 同行）↑ 回到标题行的 name
     EditField::Method | EditField::Url => editor.active = EditField::Name
     EditField::Tab => editor.active = EditField::Url
@@ -1150,6 +1195,14 @@ fn editor_move_up(editor : EditorState) -> Unit {
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
     EditField::Name => editor.active = EditField::Method
+    EditField::WsMessage => {
+      editor.ws_preset_index = 0
+      editor.active = EditField::WsPreset
+    }
+    EditField::WsPreset =>
+      if editor.ws_preset_index < editor.ws_presets.length() {
+        editor.ws_preset_index = editor.ws_preset_index + 1
+      }
     EditField::Method => editor.open_method_menu()
     EditField::Url => editor.active = EditField::Tab
     EditField::Tab =>
@@ -1170,6 +1223,7 @@ fn editor_move_down(editor : EditorState) -> Unit {
           }
         Some(RequestTab::Body) => editor.active = EditField::BodyMode
         Some(RequestTab::Auth) => editor.active = EditField::AuthType
+        Some(RequestTab::Ws) => editor.active = EditField::WsMessage
         Some(RequestTab::Curl) | None => ()
       }
     EditField::BodyMode =>

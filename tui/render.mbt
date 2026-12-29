@@ -734,6 +734,12 @@ pub fn response_style(response : ResponseState) -> Style {
       } else {
         style_removed
       }
+    Ws(outcome) =>
+      if outcome.status == 101 {
+        style_added
+      } else {
+        style_removed
+      }
     Failed(_) => style_removed
     Idle | Sending => style_default
   }
@@ -964,6 +970,30 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
             ("ctrl+q/b/t/h", "tab"),
           ]
       }
+    Some(RequestTab::Ws) =>
+      match editor.active {
+        EditField::WsMessage =>
+          [
+            ("type", "message/{{var}}"),
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+          ]
+        EditField::WsPreset =>
+          [
+            ("enter", "load/save"),
+            ("ctrl+d", "del"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+          ]
+        _ =>
+          [
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+            ("ctrl+q/b/t/h", "tab"),
+          ]
+      }
     Some(RequestTab::Params) =>
       match editor.active {
         EditField::ParamKey | EditField::ParamValue =>
@@ -1081,6 +1111,13 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                     ("↵/space", "send"),
                     ("1", "tree"),
                   ]
+                Some(RequestTab::Ws) =>
+                  [
+                    ("click/i", "edit"),
+                    ("↵/space", "send msg"),
+                    ("x", "disconnect"),
+                    ("W", "tab"),
+                  ]
                 _ =>
                   [
                     ("↑↓", "move"),
@@ -1097,6 +1134,13 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                   ("↑↓", "move"),
                   ("r", "view"),
                   ("↵/space", "send"),
+                ]
+              } else if frame.response is Ws(outcome) && outcome.running {
+                [
+                  ("x", "disconnect"),
+                  ("↵/space", "send msg"),
+                  ("↑↓", "move"),
+                  ("r", "view"),
                 ]
               } else {
                 [
@@ -1207,6 +1251,7 @@ fn status_code_badge(frame : Frame) -> String {
   match frame.response {
     Received(outcome) => "[\{outcome.status}]"
     Streaming(outcome) => "[\{outcome.status}…]"
+    Ws(outcome) => if outcome.running { "[ws]" } else { "[ws·]" }
     Failed(_) => "[!]"
     Idle | Sending => ""
   }
@@ -1223,8 +1268,8 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  p/b/A/H tab  c curl  y copy curl  B builtin  ↵/space send",
-    "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view  x stop stream",
+    "request  2 focus  i edit  p/b/A/H tab  c curl  W ws  y copy curl  B builtin  ↵/space send",
+    "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view  x stop stream/ws",
     "work     a new  d delete  o import  v env  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]

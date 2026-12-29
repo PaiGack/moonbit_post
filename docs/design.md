@@ -177,9 +177,13 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
 - **GraphQL 只做请求体**：`body.mode = "graphql"`（`query` + `variables`，发出去是
   `POST` + `application/json` 的 `{"query":…,"variables":{…}}`），variables 必须是
   合法 JSON 对象/数组否则拦下不发；不做订阅 / WebSocket 传输 / introspection / 语法校验。
-  **不做 gRPC / WebSocket**。HTTP/1.1 明文 + TLS 够。
+  **不做 gRPC**。HTTP/1.1 明文 + TLS 够。
 - **SSE（`text/event-stream`）支持**：靠响应头里的 `Content-Type` 自动识别，逐条事件
   增量读，不当成一次性响应读干（见 `http_client/sse.mbt` / `http_client/stream.mbt`）。
+- **WebSocket（`ws://` / `wss://`）支持**：按 URL 的 scheme 判定（不加声明字段），
+  握手 / 收发 / close 由 `http_client/ws.mbt` 薄封装 `moonbitlang/async` 的 websocket
+  实现；TUI 里连接活着的期间复用同一个请求（`Enter` 发一帧、`x` 断连），
+  发送输入行与预设消息存在请求的 `x-mpost-ws` 里（见 §5 的 ws 小节）。
 - **不做多用户 / 云同步**。本地 `.mpost/` 工作区一把梭（工作区本身已落地，见 §4.7）。
 - **鼠标支持保留**：`mouse.mbt` 原样沿用，滚轮/点击可用；键盘仍是主线。
 

@@ -89,6 +89,9 @@ pub async fn open_stream(
   options? : RequestOptions,
 ) -> StreamOpen raise HttpError {
   let opts = options.unwrap_or(RequestOptions::default())
+  if req.url.is_ws() {
+    raise UnsupportedScheme(req.url.scheme)
+  }
   let started = @async.now()
   let timeline = options_timeline(opts)
   let result = @async.with_timeout_opt(opts.timeout_ms, () => {

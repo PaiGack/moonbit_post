@@ -79,6 +79,10 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
     （`Content-Length`、chunked、读到 EOF）/ gzip、deflate 解压 / 大小与截断
   - `client.mbt`：`@socket.Tcp` + `@tls.Tls` 连接、发送、读响应，
     整条流程套 `with_timeout_opt` 做超时，`RequestOptions` 控超时 / 截断 / 证书校验
+  - `stream.mbt` / `sse.mbt`：SSE（`text/event-stream`）按响应头自动识别，增量解析
+  - `ws.mbt`：WebSocket 客户端（`ws://` / `wss://`）薄封装 `moonbitlang/async` 的 websocket：
+    握手（复用请求头，协议保留头由库设）、`recv` / `send_text` / `send_binary` / `close`，
+    超时语义与 SSE 一致（握手 + 每次读的空闲超时）
   - 单测：chunked / gzip / deflate 的手工字节流 fixture、本地环回 TCP 服务端、
     以及连 httpbin 的真实 GET/POST/gzip 端到端测试
 - `tui/` 包（P2）：沿用自有的 `PaiGack/moonbit_dive` 的 `tui` 包，`tty` 底座用同款
@@ -130,7 +134,11 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
   - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`o` 导入文件、`v` 编辑环境变量、`s` 设置浮层
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
-  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`1` / `2`、`Tab / Shift+Tab`、`Enter`、`i`、`a`、`d`、`o`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
+  - WS 支持（[docs/ws.md](docs/ws.md)）：`ws://` / `wss://` 按 URL scheme 判定；响应区是消息日志
+    （`↓` 收 / `↑` 发 / `*` 系统行），`x` 断连、连接活着时 `Enter` 发一帧；发送输入行是跟
+    `body` 一样**常驻的可编辑字段**（浏览态 `[+ ws]` 标签、编辑态 `ws` 标签），编辑态能存预设消息，
+    两者落盘在请求的 `x-mpost-ws`
+  - 键位全表落齐：`↑↓ j k`、`←→ h l`、`1` / `2`、`Tab / Shift+Tab`、`Enter`、`i`、`a`、`d`、`o`、`v`、`r`、`x`、`W`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
   - 鼠标点击：左键点请求树行落光标（文件夹行顺带折叠）、左键点详情行落详情光标、
     右键点详情 JSON 节点折叠 / 展开、滚轮移光标、帮助浮层 / 编辑器 / 过滤输入态不穿透；
@@ -148,7 +156,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
 ## 目录
 
 ```
-collection/      公共对象模型 + v2.1 JSON 解析 + 构造器 + 变量插值 + 断言脚本
+collection/      公共对象模型 + v2.1 JSON 解析 + 构造器 + 变量插值 + 断言脚本 + ws 配置
 openapi/         OpenAPI / Swagger（2.0 / 3.0 / 3.1）导入：YAML 载入 + $ref + schema 示例
 runner/          批量执行 + 断言求值 + text/JSON 报告
 http_client/     自研 HTTP 客户端（url / request / response / client）
@@ -316,9 +324,12 @@ response_time < 500
 - 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
 - 不生成 OpenAPI 的断言：响应定义只作 description 备注（语义对不上，硬凑会误报）
 - OpenAPI 的外部文件引用（`./other.yaml#/...`）不跟进，当缺省；`oneOf`/`anyOf` 取第一支
-- 不做 GraphQL 的订阅 / introspection / 语法校验，也不做 gRPC / WebSocket；
+- 不做 GraphQL 的订阅 / introspection / 语法校验，也不做 gRPC；
   `graphql` 只当「带固定 JSON 外壳的请求体」（`mode: "graphql"`），传输仍是 HTTP/1.1 明文 + TLS
 - SSE（`text/event-stream`）按响应头自动识别，事件逐条增量读；不做自动重连 / `Last-Event-ID` 续传
+- WebSocket（`ws://` / `wss://`）按 URL scheme 判定：握手收发 + 消息日志 + 常驻可编辑的发送输入行
+  （预设消息在编辑态里存进请求的 `x-mpost-ws`），见 [docs/ws.md](docs/ws.md)；
+  不做自动重连 / 压缩扩展 / 二进制发送
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步；本地 `.mpost/` 工作区一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来

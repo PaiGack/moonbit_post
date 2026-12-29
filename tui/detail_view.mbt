@@ -44,6 +44,7 @@ pub(all) enum RequestTab {
   Body
   Auth
   Headers
+  Ws
   Curl
 }
 
@@ -54,7 +55,19 @@ pub fn RequestTab::label(self : RequestTab) -> String {
     Body => "body"
     Auth => "auth"
     Headers => "headers"
+    Ws => "ws"
     Curl => "curl"
+  }
+}
+
+///|
+/// ws 标签文本：`[+ ws]` / `[- ws]`（有发送内容时带字节数 `[- ws (13)]`）。
+pub fn ws_tab_label(shown : Bool, message_bytes : Int32) -> String {
+  let mark = if shown { "-" } else { "+" }
+  if message_bytes > 0 {
+    "[\{mark} ws (\{message_bytes})]"
+  } else {
+    "[\{mark} ws]"
   }
 }
 
@@ -146,7 +159,7 @@ pub fn builtin_headers_toggle_label(
 }
 
 ///|
-/// 请求区内容标签文本（浏览态）：`params` / `body` / `auth` / `headers` / `curl`。
+/// 请求区内容标签文本（浏览态）：`params` / `body` / `auth` / `headers` / (`ws`) / `curl`。
 ///
 /// 渲染（`request_lines_for`）与鼠标命中（`AppState::select_request_tab_at_col`）
 /// 共用这一份，避免两处各拼一遍标签文字导致列宽错位。
@@ -157,7 +170,7 @@ pub fn request_tab_labels(
   let entries = request.effective_header_entries()
   let (active_custom, active_builtin, builtin_total) = header_counts(entries)
   let body_cfg = request_body_config(request)
-  [
+  let out : Array[(RequestTab, String)] = [
     (
       RequestTab::Params,
       params_tab_label(
@@ -179,8 +192,21 @@ pub fn request_tab_labels(
         has_builtin=builtin_total > 0,
       ),
     ),
-    (RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))),
   ]
+  // 只有 ws 请求才有 `ws` 标签，排在 `curl` 前面
+  if request.is_websocket() {
+    out.push(
+      (
+        RequestTab::Ws,
+        ws_tab_label(
+          tab == Some(RequestTab::Ws),
+          @utf8.encode(request.ws_message).length(),
+        ),
+      ),
+    )
+  }
+  out.push((RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))))
+  out
 }
 
 ///|
@@ -204,11 +230,13 @@ pub fn response_tab_labels(
   let header_count = match response {
     Received(outcome) => Some(outcome.headers.length())
     Streaming(outcome) => Some(outcome.headers.length())
+    Ws(outcome) => Some(outcome.headers.length())
     _ => None
   }
   let body_count = match response {
     Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
     Streaming(outcome) => if outcome.events.is_empty() { Some(0) } else { None }
+    Ws(outcome) => if outcome.frames.is_empty() { Some(0) } else { None }
     _ => None
   }
   let out : Array[(ResponseView, String)] = []
@@ -298,7 +326,7 @@ pub fn response_header_rows(
 ) -> Int32 {
   let base = match response {
     Idle => 3
-    Sending | Failed(_) | Received(_) | Streaming(_) => 4
+    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 4
   }
   if view is None {
     base - 1
@@ -801,6 +829,45 @@ pub fn request_lines_for(
             }
           }
         }
+        Some(RequestTab::Ws) => {
+          lines.push(separator_line(1))
+          lines.push(
+            DetailLine::new(
+              [
+                Span::new("> ", style_title),
+                Span::new("send message", style_dim),
+              ],
+              None,
+            ),
+          )
+          if request.ws_message == "" {
+            lines.push(DetailLine::plain("  (empty)", style_dim))
+          } else {
+            for line in request.ws_message.split("\n") {
+              lines.push(DetailLine::plain("  " + trim_cr(line), style_default))
+            }
+          }
+          if !request.ws_presets.is_empty() {
+            lines.push(
+              DetailLine::plain(
+                "  presets (\{request.ws_presets.length()})",
+                style_dim,
+              ),
+            )
+            for preset in request.ws_presets {
+              let first = match preset.split("\n").next() {
+                Some(line) => trim_cr(line)
+                None => ""
+              }
+              lines.push(
+                DetailLine::plain(
+                  "  · " + truncate_to_width(first, 40),
+                  style_default,
+                ),
+              )
+            }
+          }
+        }
         Some(RequestTab::Curl) => {
           lines.push(separator_line(1))
           match details.curl_text {
@@ -952,6 +1019,29 @@ pub fn response_lines_for(
         ),
       )
     }
+    Ws(outcome) => {
+      lines.push(response_divider_line(leading_space))
+      let live = if outcome.running { "◍ ws" } else { "● ws" }
+      let status = "\{outcome.status} \{outcome.reason}"
+      let metrics = "\{outcome.frames.length()} msg  " +
+        human_size(outcome.bytes) +
+        "  " +
+        pad_to_width("\{outcome.elapsed_ms}ms", 8)
+      let tail = match outcome.ending {
+        Some(text) => "  " + text
+        None => ""
+      }
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(prefix + live + " ", status_style),
+            Span::new(pad_to_width(status, 14) + "  ", status_style),
+            Span::new(metrics + tail, style_dim),
+          ],
+          None,
+        ),
+      )
+    }
     Streaming(outcome) => {
       lines.push(response_divider_line(leading_space))
       let live = if outcome.running { "◍ streaming" } else { "● stream" }
@@ -988,6 +1078,7 @@ pub fn response_lines_for(
         Received(outcome) =>
           response_view_lines(outcome, view, opts.folds, preview_bytes~)
         Streaming(outcome) => stream_view_lines(outcome, view, preview_bytes~)
+        Ws(outcome) => ws_view_lines(outcome, view, preview_bytes~)
         _ => []
       }
       for line in body_lines {
@@ -1271,6 +1362,182 @@ fn stream_raw_lines(outcome : StreamOutcome) -> Array[DetailLine] {
       lines.push(DetailLine::plain("data: " + trim_cr(data_line), style_dim))
     }
     lines.push(DetailLine::empty())
+  }
+  lines
+}
+
+///|
+/// WS 连接按当前视图出的一串行（不含状态行）。
+fn ws_view_lines(
+  outcome : WsOutcome,
+  view : ResponseView,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> Array[DetailLine] {
+  match view {
+    Body => ws_message_lines(outcome, preview_bytes~)
+    Headers => ws_header_lines(outcome)
+    Raw => ws_raw_lines(outcome)
+    Timeline => ws_timeline_lines(outcome)
+  }
+}
+
+///|
+fn ws_header_lines(outcome : WsOutcome) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  for (key, value) in outcome.headers {
+    lines.push(DetailLine::plain("\{key}: \{value}", style_default))
+  }
+  if lines.is_empty() {
+    lines.push(DetailLine::plain("(no headers)", style_dim))
+  }
+  lines
+}
+
+///|
+fn ws_timeline_lines(outcome : WsOutcome) -> Array[DetailLine] {
+  if outcome.timeline.is_empty() {
+    return [DetailLine::plain("(no timeline)", style_dim)]
+  }
+  let lines : Array[DetailLine] = []
+  for entry in outcome.timeline {
+    let (prefix, style) = match entry.kind {
+      TimelineKind::Info => ("* ", style_dim)
+      TimelineKind::Request => ("> ", style_added)
+      TimelineKind::Response => ("< ", style_modified)
+    }
+    lines.push(DetailLine::plain(prefix + entry.text, style))
+  }
+  lines
+}
+
+///|
+/// 消息日志视图：每条一行 `↓ #2  12:31:02  hello`，文本是 JSON 就树形展开
+/// （缩进 4 格挂在标题下）；二进制帧只给字节数与十六进制预览。
+fn ws_message_lines(
+  outcome : WsOutcome,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  if outcome.dropped > 0 {
+    lines.push(
+      DetailLine::plain(
+        "… 前面 \{outcome.dropped} 条已丢弃（只保留最近 \{max_stream_events} 条）",
+        style_dim,
+      ),
+    )
+  }
+  if outcome.frames.is_empty() {
+    lines.push(
+      DetailLine::plain(
+        if outcome.running {
+          "(connected, waiting for messages)"
+        } else {
+          "(no messages)"
+        },
+        style_dim,
+      ),
+    )
+    return lines
+  }
+  let mut budget = preview_bytes
+  let mut index = outcome.dropped
+  for frame in outcome.frames {
+    if budget <= 0 {
+      lines.push(
+        DetailLine::plain("… 预览到上限，按 m 加载更多", style_dim),
+      )
+      break
+    }
+    index = index + 1
+    let arrow = match frame.kind {
+      InText | InBinary => "↓ "
+      OutText => "↑ "
+      Info => "* "
+    }
+    let head = match frame.kind {
+      Info => "\{arrow}\{frame.data}"
+      InBinary =>
+        "\{arrow}#\{index}  binary  \{human_size(frame.size)}  +\{format_event_time(frame.at_ms)}"
+      _ =>
+        "\{arrow}#\{index}  text  \{human_size(frame.size)}  +\{format_event_time(frame.at_ms)}"
+    }
+    lines.push(
+      DetailLine::new(
+        [
+          Span::new(
+            head,
+            if frame.kind == Info {
+              style_dim
+            } else {
+              style_key
+            },
+          ),
+        ],
+        None,
+      ),
+    )
+    if frame.kind == Info {
+      continue
+    }
+    let frame_bytes = frame.size
+    let text = truncate_bytes(frame.data, budget~)
+    budget = budget - min(budget, frame_bytes)
+    match frame.kind {
+      InBinary =>
+        for line in text.split("\n") {
+          lines.push(DetailLine::plain("    " + trim_cr(line), style_dim))
+        }
+      _ => {
+        let body : Array[DetailLine] = []
+        emit_structured_body_lines(body, text, "$", Map([]))
+        for line in body {
+          lines.push(indent_detail_line(line, 4))
+        }
+      }
+    }
+  }
+  lines
+}
+
+///|
+/// WS 原始报文：握手响应头 + 每条消息一行（`<<` 收到 / `>>` 发出）。
+fn ws_raw_lines(outcome : WsOutcome) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  lines.push(
+    DetailLine::plain("HTTP/1.1 \{outcome.status} \{outcome.reason}", style_dim),
+  )
+  for (key, value) in outcome.headers {
+    lines.push(DetailLine::plain("\{key}: \{value}", style_dim))
+  }
+  lines.push(DetailLine::empty())
+  for frame in outcome.frames {
+    match frame.kind {
+      Info => lines.push(DetailLine::plain("* " + frame.data, style_dim))
+      InText => {
+        lines.push(
+          DetailLine::plain("<< text \{human_size(frame.size)}", style_dim),
+        )
+        for line in frame.data.split("\n") {
+          lines.push(DetailLine::plain(trim_cr(line), style_default))
+        }
+      }
+      OutText => {
+        lines.push(
+          DetailLine::plain(">> text \{human_size(frame.size)}", style_dim),
+        )
+        for line in frame.data.split("\n") {
+          lines.push(DetailLine::plain(trim_cr(line), style_default))
+        }
+      }
+      InBinary => {
+        lines.push(
+          DetailLine::plain("<< binary \{human_size(frame.size)}", style_dim),
+        )
+        for line in frame.data.split("\n") {
+          lines.push(DetailLine::plain(trim_cr(line), style_dim))
+        }
+      }
+    }
   }
   lines
 }

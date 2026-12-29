@@ -31,6 +31,8 @@ pub fn test_script_lines(Map[String, @json.Json]) -> Array[String]
 
 pub fn variable_from_json(@json.Json) -> Variable?
 
+pub let ws_extra_key : String
+
 // Errors
 pub suberror ParseError {
   InvalidJson(String)
@@ -167,6 +169,10 @@ pub fn Request::with_body(Self, Body) -> Self
 pub fn Request::with_description(Self, String) -> Self
 pub fn Request::with_editor_fields(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], query~ : Array[Param], body~ : Body?, auth~ : Auth?) -> Self
 pub fn Request::with_headers(Self, Array[Header]) -> Self
+pub fn Request::with_ws_message(Self, String) -> Self
+pub fn Request::with_ws_presets(Self, Array[String]) -> Self
+pub fn Request::ws_message(Self) -> String
+pub fn Request::ws_presets(Self) -> Array[String]
 
 pub struct Resolution {
   text : String

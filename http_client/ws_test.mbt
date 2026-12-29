@@ -1,0 +1,149 @@
+///|
+/// WebSocket 客户端：本地环回真连接（`@websocket.from_http_server` 当服务端，
+/// 不用自己撸 RFC 6455）。测握手、收发、二进制、对端 close、没升级成功。
+
+///|
+/// 收一条连接并把它升级成 WS，跑完 `handler` 就收摊（与 `stream_test.mbt`
+/// 里的一次性 SSE 服务端同款：task group 要等所有子任务结束）。
+async fn serve_ws_once(
+  server : @http.Server,
+  handler : async (@websocket.Conn) -> Unit,
+) -> Unit {
+  let conn = server.accept() catch { _ => return }
+  defer conn.close()
+  let request = conn.read_request()
+  let ws = @websocket.from_http_server(request, conn) catch { _ => return }
+  defer ws.close()
+  handler(ws) catch {
+    _ => ()
+  }
+}
+
+///|
+fn ws_url_of(port : Int32) -> @http_client.HttpUrl raise @http_client.HttpError {
+  @http_client.HttpUrl::parse("ws://127.0.0.1:\{port}/ws")
+}
+
+///|
+async fn ws_server() -> (@http.Server, Int32) {
+  let server = @http.Server(@socket.Addr::parse("127.0.0.1:0"))
+  (server, server.local_addr().port.to_int())
+}
+
+///|
+async test "ws: 握手 + 发文本 + 收文本" {
+  let (server, port) = ws_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_ws_once(server, async fn(ws) {
+        let msg = ws.recv() catch { _ => return }
+        let text = @utf8.decode_lossy(msg.read_all() catch { _ => b"" })
+        ws.send_text("echo:" + text)
+      })
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let conn = @http_client.ws_connect(req)
+    defer conn.close()
+    conn.send_text("hello")
+    match conn.recv() {
+      @http_client.WsMessage::Text(text) => assert_eq(text, "echo:hello")
+      _ => fail("expected text message")
+    }
+  }
+}
+
+///|
+async test "ws: 二进制帧原样收下来" {
+  let (server, port) = ws_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_ws_once(server, async fn(ws) {
+        let msg = ws.recv() catch { _ => return }
+        let data = msg.read_all() catch { _ => b"" }
+        ws.send_binary(data)
+      })
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let conn = @http_client.ws_connect(req)
+    defer conn.close()
+    let payload : Bytes = b"\x00\x01\xfe\xff"
+    conn.send_binary(payload)
+    match conn.recv() {
+      @http_client.WsMessage::Binary(data) => assert_eq(data, payload)
+      _ => fail("expected binary message")
+    }
+  }
+}
+
+///|
+async test "ws: 对端 close 后 recv 返回 Closed（带 close code）" {
+  let (server, port) = ws_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_ws_once(server, async fn(ws) {
+        ws.send_text("bye")
+        ws.send_close()
+      })
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let conn = @http_client.ws_connect(req)
+    defer conn.close()
+    match conn.recv() {
+      @http_client.WsMessage::Text(text) => assert_eq(text, "bye")
+      _ => fail("expected text message")
+    }
+    match conn.recv() {
+      @http_client.WsMessage::Closed(code) => assert_eq(code, Some(1000))
+      _ => fail("expected closed")
+    }
+  }
+}
+
+///|
+async test "ws: 非 ws scheme 报 InvalidUrl" {
+  let req = @http_client.HttpRequest::new(
+    "GET",
+    @http_client.HttpUrl::parse("http://127.0.0.1:1/x"),
+  )
+  let outcome = try {
+    ignore(@http_client.ws_connect(req))
+    "no-error"
+  } catch {
+    @http_client.InvalidUrl(_) => "invalid-url"
+    _ => "other"
+  }
+  assert_eq(outcome, "invalid-url")
+}
+
+///|
+async test "ws: 服务端没升级（返回 200）报 BadResponse" {
+  let server = @socket.TcpServer(
+    @socket.Addr::parse("127.0.0.1:0"),
+    reuse_addr=true,
+  )
+  let port = server.local_addr().port.to_int()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      defer conn.close()
+      let buf = FixedArray::make(1024, b'\x00')
+      ignore(conn.read_into(buf.mut_view()))
+      conn.write(@utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi")) catch {
+        _ => ()
+      }
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let outcome = try {
+      ignore(@http_client.ws_connect(req))
+      "no-error"
+    } catch {
+      @http_client.BadResponse(_) => "bad-response"
+      _ => "other"
+    }
+    assert_eq(outcome, "bad-response")
+  }
+}

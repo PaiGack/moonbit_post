@@ -162,7 +162,7 @@ async fn launch_tui(
   )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
-  let sender : @tui.Sender = async fn(request, current, on_update) {
+  let sender : @tui.Sender = async fn(request, current, on_update, outbox) {
     send_request(
       request,
       limits={
@@ -171,6 +171,7 @@ async fn launch_tui(
         max_body_bytes: current.max_body_bytes,
       },
       on_update,
+      outbox,
     )
   }
   let code : Int32 = try {
@@ -197,6 +198,7 @@ async fn send_request(
   request : @tui.SendRequest,
   limits~ : RequestLimits,
   on_update : (@tui.StreamUpdate) -> Unit,
+  outbox : @tui.WsOutbox,
 ) -> @tui.StreamEnd {
   async fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
@@ -220,6 +222,14 @@ async fn send_request(
     .with_timeout(limits.timeout_ms)
     .with_connect_timeout(limits.connect_timeout_ms)
     .with_max_body_bytes(limits.max_body_bytes)
+  // `ws://` / `wss://` 走 WebSocket 通道（握手成功后收发消息）
+  let is_ws = {
+    let lower = request.url.trim().to_lower()
+    lower.has_prefix("ws://") || lower.has_prefix("wss://")
+  }
+  if is_ws {
+    return send_ws_request(request, limits~, on_update, outbox)
+  }
   let opened : Result[@http_client.StreamOpen, @http_client.HttpError] = Ok(
     @http_client.open_stream(build(), options~),
   ) catch {
@@ -276,6 +286,133 @@ async fn send_request(
       @tui.StreamEnd::Closed
     }
   }
+}
+
+///|
+/// WebSocket 发送器分支：`ws://` / `wss://` 走这条。
+///
+/// 握手成功后回传 `WsOpened`，然后两个方向并行：
+/// - 主 task 循环 `recv()`，收到的每一帧回传 `WsFrame`
+/// - 背景 task 循环从 `outbox` 取主循环塞进来的文本发出去，也回传 `WsFrame`
+///
+/// `recv()` 返回 `Closed` / 报错 / 任务被取消时整个 task group 收摊
+/// （背景发送 task 一起被取消）。
+async fn send_ws_request(
+  request : @tui.SendRequest,
+  limits~ : RequestLimits,
+  on_update : (@tui.StreamUpdate) -> Unit,
+  outbox : @tui.WsOutbox,
+) -> @tui.StreamEnd {
+  let options = @http_client.RequestOptions::default()
+    .with_timeout(limits.timeout_ms)
+    .with_connect_timeout(limits.connect_timeout_ms)
+    .with_max_body_bytes(limits.max_body_bytes)
+  fn build_ws() -> @http_client.HttpRequest raise @http_client.HttpError {
+    let url = @http_client.HttpUrl::parse(request.url[:])
+    let http_request = @http_client.HttpRequest::new("GET", url)
+    for (key, value) in request.headers {
+      http_request.set_header(key, value)
+    }
+    for name in request.disabled_builtins {
+      http_request.suppress_header(name)
+    }
+    http_request
+  }
+  let conn : @http_client.WsConn = try
+    @http_client.ws_connect(build_ws(), options~)
+  catch {
+    err => return @tui.StreamEnd::Failed(@http_client.error_text(err))
+  } noraise {
+    conn => conn
+  }
+  defer conn.close()
+  on_update(
+    @tui.StreamUpdate::WsOpened(
+      101,
+      "Switching Protocols",
+      [],
+      timeline_of(conn.timeline()),
+    ),
+  )
+  let started = @async.now()
+  let mut end : @tui.StreamEnd = @tui.StreamEnd::Closed
+  @async.with_task_group() <| group => {
+    // 发送方向：主循环 `Enter` 塞进 outbox 的文本，在这里发出去
+    group.spawn_bg(no_wait=true) <| async fn() {
+      for ;; {
+        let text = outbox.take()
+        let size = @utf8.encode(text).length()
+        let outcome : Result[Unit, @http_client.HttpError] = Ok(
+          conn.send_text(text),
+        ) catch {
+          err => Err(err)
+        }
+        match outcome {
+          Ok(_) =>
+            on_update(
+              @tui.StreamUpdate::WsFrame({
+                kind: @tui.WsFrameKind::OutText,
+                data: text,
+                size,
+                at_ms: (@async.now() - started).to_int(),
+              }),
+            )
+          Err(err) => {
+            end = @tui.StreamEnd::Failed(@http_client.error_text(err))
+            break
+          }
+        }
+      }
+    }
+    // 接收方向：主 task
+    for ;; {
+      let next : Result[@http_client.WsMessage, @http_client.HttpError] = Ok(
+        conn.recv(),
+      ) catch {
+        err => Err(err)
+      }
+      match next {
+        Ok(@http_client.WsMessage::Text(text)) =>
+          on_update(
+            @tui.StreamUpdate::WsFrame({
+              kind: @tui.WsFrameKind::InText,
+              data: text,
+              size: @utf8.encode(text).length(),
+              at_ms: (@async.now() - started).to_int(),
+            }),
+          )
+        Ok(@http_client.WsMessage::Binary(data)) =>
+          on_update(
+            @tui.StreamUpdate::WsFrame({
+              kind: @tui.WsFrameKind::InBinary,
+              data: @http_client.hex_dump(data, 512),
+              size: data.length(),
+              at_ms: (@async.now() - started).to_int(),
+            }),
+          )
+        Ok(@http_client.WsMessage::Closed(code)) => {
+          let code_text = match code {
+            Some(n) => n.to_string()
+            None => "no status"
+          }
+          on_update(
+            @tui.StreamUpdate::WsFrame({
+              kind: @tui.WsFrameKind::Info,
+              data: "peer closed the connection (\{code_text})",
+              size: 0,
+              at_ms: (@async.now() - started).to_int(),
+            }),
+          )
+          break
+        }
+        Err(err) => {
+          end = @tui.StreamEnd::Failed(@http_client.error_text(err))
+          break
+        }
+      }
+    }
+  }
+  end
 }
 
 ///|
