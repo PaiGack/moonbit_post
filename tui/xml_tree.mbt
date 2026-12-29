@@ -95,6 +95,9 @@ fn is_single_inline_text(children : Array[@xml.XMLChildren]) -> String? {
 }
 
 ///|
+let max_xml_render_depth : Int32 = 64
+
+///|
 fn emit_xml_element(
   out : Array[DetailLine],
   path : String,
@@ -106,6 +109,14 @@ fn emit_xml_element(
   let spans : Array[Span] = []
   if indent != "" {
     spans.push(Span::new(indent, style_default))
+  }
+  if depth >= max_xml_render_depth {
+    spans.push(Span::new("  ", style_default))
+    push_xml_open_tag_spans(spans, elem.name, elem.attributes, false)
+    spans.push(Span::new("...", style_dim))
+    push_xml_close_tag_spans(spans, elem.name)
+    out.push(DetailLine::new(spans, None))
+    return
   }
   let children = significant_children(elem.children)
   if elem.empty_element {

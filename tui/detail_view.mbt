@@ -1896,6 +1896,9 @@ fn hex_dump(data : Bytes, limit : Int32) -> String {
 /// 可折叠节点（非空 object / array）起始行记 `fold_path = path`，
 /// 折叠时压成一行 `+ "k": { ... }`，展开时 `- "k": {` 后跟子行。
 /// 节点路径按「子下标」编号（`$/0/1`），与键名无关，重名键也不会撞。
+let max_json_render_depth : Int32 = 64
+
+///|
 fn emit_json_node(
   out : Array[DetailLine],
   path : String,
@@ -1909,6 +1912,20 @@ fn emit_json_node(
   let indent = spaces(depth * 2)
   if indent != "" {
     spans.push(Span::new(indent, style_default))
+  }
+  if depth >= max_json_render_depth {
+    spans.push(Span::new("  ", style_default))
+    match key {
+      Some(k) => {
+        spans.push(Span::new(@json.Json::string(k).stringify(), style_key))
+        spans.push(Span::new(": ", style_default))
+      }
+      None => ()
+    }
+    let tail = if comma { "," } else { "" }
+    spans.push(Span::new(value.stringify() + tail, style_dim))
+    out.push(DetailLine::new(spans, None))
+    return
   }
   // 折叠标记放在行首（缩进之后、key 之前）：`- "a": {` / `+ "a": { ... }`
   let foldable = match value {

@@ -269,9 +269,13 @@ pub fn json_escape_string(text : String) -> String {
 }
 
 ///|
+let max_json_tree_depth : Int32 = 128
+
+///|
 priv struct JsonParser {
   chars : Array[Char]
   mut pos : Int32
+  mut depth : Int32
 }
 
 ///|
@@ -493,6 +497,15 @@ fn JsonParser::parse_number(self : JsonParser) -> String raise BodyTreeError {
 
 ///|
 fn JsonParser::parse_object(self : JsonParser) -> JsonNode raise BodyTreeError {
+  if self.depth >= max_json_tree_depth {
+    raise BodyTreeParseFailed(
+      "JSON nesting too deep (> \{max_json_tree_depth})",
+    )
+  }
+  self.depth = self.depth + 1
+  defer {
+    self.depth = self.depth - 1
+  }
   self.pos = self.pos + 1
   let entries : Array[(String, JsonNode)] = []
   self.skip_ws()
@@ -530,6 +543,15 @@ fn JsonParser::parse_object(self : JsonParser) -> JsonNode raise BodyTreeError {
 
 ///|
 fn JsonParser::parse_array(self : JsonParser) -> JsonNode raise BodyTreeError {
+  if self.depth >= max_json_tree_depth {
+    raise BodyTreeParseFailed(
+      "JSON nesting too deep (> \{max_json_tree_depth})",
+    )
+  }
+  self.depth = self.depth + 1
+  defer {
+    self.depth = self.depth - 1
+  }
   self.pos = self.pos + 1
   let items : Array[JsonNode] = []
   self.skip_ws()
@@ -564,7 +586,7 @@ pub fn parse_json_tree(text : String) -> Result[JsonNode, String] {
   if text.trim().is_empty() {
     return Err("empty JSON body")
   }
-  let parser = { chars: text.to_array(), pos: 0, }
+  let parser = { chars: text.to_array(), pos: 0, depth: 0, }
   let node = parser.parse_value() catch {
     BodyTreeParseFailed(message) => return Err(message)
   }

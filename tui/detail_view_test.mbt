@@ -725,3 +725,23 @@ async test "graphql body: variables 合法时不报错，插值后与发送内�
     .any(fn(e) { e.key == "Content-Type" && e.value == "application/json" }),
   )
 }
+
+///|
+test "response_lines_for caps render recursion on deeply nested JSON and XML" {
+  let deep_json = "[".repeat(90) + "1" + "]".repeat(90)
+  let outcome_json = outcome_with(deep_json)
+  let lines_json = response_lines_for(
+    None,
+    ResponseState::Received(outcome_json),
+    { view: Some(ResponseView::Body), folds: Map([]), },
+  )
+  assert_true(lines_json.length() > 0)
+  let deep_xml = "<a>".repeat(90) + "x" + "</a>".repeat(90)
+  let outcome_xml = outcome_with(deep_xml)
+  let lines_xml = response_lines_for(
+    None,
+    ResponseState::Received(outcome_xml),
+    { view: Some(ResponseView::Body), folds: Map([]), },
+  )
+  assert_true(lines_xml.length() > 0)
+}

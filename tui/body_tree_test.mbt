@@ -435,3 +435,12 @@ async test "browse json value click edits value and type badge opens kind menu" 
   assert_false(editor.body_tree.unwrap().kind_menu_open)
   assert_true(editor.body.text().contains("\"name\": 0"))
 }
+
+///|
+test "parse_json_tree rejects excessive nesting depth without stack overflow" {
+  let deep = "[".repeat(150) + "]".repeat(150)
+  match parse_json_tree(deep) {
+    Err(msg) => assert_true(msg.contains("nesting too deep"))
+    Ok(_) => fail("expected nesting depth error")
+  }
+}
