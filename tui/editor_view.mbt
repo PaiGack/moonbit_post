@@ -458,7 +458,7 @@ pub fn editor_lines(
             lines.push(DetailLine::new(spans, None))
           }
         }
-        BodyMode::File => {
+        BodyMode::File =>
           lines.push(
             auth_input_line(
               "file",
@@ -466,12 +466,6 @@ pub fn editor_lines(
               editor.active == EditField::BodyFile,
             ),
           )
-          lines.push(
-            DetailLine::plain(
-              "  tip: enter pick file, or type relative path / {{var}}", style_dim,
-            ),
-          )
-        }
         BodyMode::UrlEncoded =>
           emit_form_table_lines(
             lines,

@@ -774,3 +774,114 @@ async test "headers group label sticks to the top while scrolling" {
   assert_true(screen2.row_string(origin + 5).contains("> "))
   assert_false(screen2.row_string(origin + 4).contains("> "))
 }
+
+///|
+/// 全局 `tip:` 行在 `Keyboard:` 上方（行 22），随编辑字段、body 模式与浏览焦点动态切换。
+async test "global tip bar above Keyboard switches by mode and field" {
+  let request = @collection.Request::new(
+    "POST",
+    @collection.Url::make("https://example.com"),
+  )
+  let collection = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("Upload", Some(request))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let editor = EditorState::blank()
+  let layout = Layout::compute(80, 24)
+  let make_frame = fn(
+    ed : EditorState?,
+    focus : Focus,
+    tab : RequestTab?,
+  ) -> Frame {
+    {
+      layout,
+      view: state.view,
+      title: state.title,
+      details: state.details,
+      response: ResponseState::Idle,
+      focus,
+      request_scroll: state.request_scroll,
+      response_scroll: state.response_scroll,
+      detail_scroll: state.detail_scroll,
+      help_visible: false,
+      response_view: Some(ResponseView::Body),
+      request_tab: tab,
+      show_builtin_headers: false,
+      folds: Map([]),
+      request_cursor: 0,
+      response_cursor: 0,
+      detail_cursor: 0,
+      response_hscroll: 0,
+      request_tab_hscroll: 0,
+      response_tab_hscroll: 0,
+      response_lines: None,
+      editor: ed,
+      filter_input: false,
+      status: None,
+      status_error: false,
+      confirm_delete: None,
+      confirm_quit: false,
+      confirm_quit_yes: false,
+      importer: None,
+      file_picker: None,
+      env_editor: None,
+      settings_editor: None,
+    }
+  }
+  // 1. 编辑态 Body -> File：提示在 tip_row (22)，不再内联在 request 区里
+  editor.tab = Some(RequestTab::Body)
+  editor.body_mode = BodyMode::File
+  editor.active = EditField::BodyFile
+  let screen_file = Screen::new(80, 24)
+  draw(screen_file, make_frame(Some(editor), Focus::Request, None))
+  assert_true(
+    screen_file.row_string(22).contains("tip: enter/ctrl+o pick file"),
+  )
+  assert_true(screen_file.row_string(23).contains("Keyboard: enter pick file"))
+  for r = layout.request_pane.top; r <= layout.request_pane.bottom; r = r + 1 {
+    assert_false(screen_file.row_string(r).contains("tip:"))
+  }
+  // 2. 编辑态 Body -> FormData [file]：无论在 key 还是 value 格都给出选文件提示
+  editor.body_mode = BodyMode::FormData
+  editor.formdata.clear()
+  editor.formdata.push(
+    FormRow::from_pair("avatar", "/tmp/a.png", kind=FormFieldKind::File),
+  )
+  editor.form_index = 0
+  editor.active = EditField::FormValue
+  let screen_fd_val = Screen::new(80, 24)
+  draw(screen_fd_val, make_frame(Some(editor), Focus::Request, None))
+  assert_true(
+    screen_fd_val.row_string(22).contains("tip: enter/ctrl+o pick file"),
+  )
+  editor.active = EditField::FormKey
+  let screen_fd_key = Screen::new(80, 24)
+  draw(screen_fd_key, make_frame(Some(editor), Focus::Request, None))
+  assert_true(
+    screen_fd_key
+    .row_string(22)
+    .contains("tab to value & enter/ctrl+o pick file"),
+  )
+  // 3. 编辑态 Headers：显示编辑与勾选提示
+  editor.tab = Some(RequestTab::Headers)
+  editor.active = EditField::HeaderKey
+  let screen_hdr = Screen::new(80, 24)
+  draw(screen_hdr, make_frame(Some(editor), Focus::Request, None))
+  assert_true(screen_hdr.row_string(22).contains("tip: click row to edit"))
+  // 4. 浏览态 Request Headers：提示点击或按 i 编辑
+  let screen_browse = Screen::new(80, 24)
+  draw(
+    screen_browse,
+    make_frame(None, Focus::Request, Some(RequestTab::Headers)),
+  )
+  assert_true(
+    screen_browse
+    .row_string(22)
+    .contains("tip: click header or press i to edit"),
+  )
+}

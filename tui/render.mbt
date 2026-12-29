@@ -102,6 +102,7 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     draw_request_pane(screen, layout, frame)
     draw_response_pane(screen, layout, frame)
   }
+  draw_tip_bar(screen, layout, frame)
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
@@ -722,6 +723,156 @@ pub fn response_style(response : ResponseState) -> Style {
     }
     Failed(_) => style_removed
     Idle | Sending => style_default
+  }
+}
+
+///|
+/// 在 `Keyboard:` 状态行上方画一行全局上下文提示（`tip: ...`）。
+fn draw_tip_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  if layout.tip_row < 0 {
+    return
+  }
+  screen.clear_row(layout.tip_row)
+  let tip = tip_hint_text(frame)
+  if tip == "" {
+    return
+  }
+  let spans : Array[Span] = [
+    Span::new("tip: ", style_title),
+    Span::new(tip, style_dim),
+  ]
+  write_spans(screen, 0, layout.tip_row, layout.cols, spans)
+}
+
+///|
+/// 根据当前焦点、编辑字段、请求标签与浮层状态返回对应的单行操作提示。
+fn tip_hint_text(frame : Frame) -> String {
+  if frame.file_picker is Some(_) {
+    return "type path to filter, ↑↓ pick candidate, enter confirm"
+  }
+  if frame.importer is Some(_) {
+    return "pick a collection / curl / openapi file to import"
+  }
+  if frame.env_editor is Some(_) {
+    return "edit environment variables; {{var}} interpolates in url/headers/body"
+  }
+  if frame.settings_editor is Some(_) {
+    return "configure timeout and max body size for requests"
+  }
+  if frame.confirm_quit {
+    return "unsaved changes are already persisted on esc; confirm exit"
+  }
+  if frame.confirm_delete is Some(_) {
+    return "this removes the selected request from the workspace"
+  }
+  if frame.filter_input {
+    return "filter requests by name or url; enter keeps filter"
+  }
+  match frame.editor {
+    Some(editor) => editor_tip_text(editor)
+    None => browse_tip_text(frame)
+  }
+}
+
+///|
+/// 编辑态下的上下文提示，按激活字段与标签页切换。
+fn editor_tip_text(editor : EditorState) -> String {
+  if editor.method_menu_open || editor.auth_menu_open || editor.body_menu_open {
+    return "↑↓ select option, enter apply, esc close menu"
+  }
+  match editor.active {
+    EditField::Name => "edit request name in title bar; tab or enter to move on"
+    EditField::Method =>
+      "←→/space cycle method, enter open menu, tab move to url"
+    EditField::Url => "type url or {{var}}; ctrl+p toggle http/https"
+    EditField::Tab =>
+      "←→ switch section (body/headers/auth/params), ↓ enter section"
+    _ =>
+      match editor.tab {
+        Some(RequestTab::Body) => editor_body_tip_text(editor)
+        Some(RequestTab::Headers) =>
+          match editor.active {
+            EditField::BuiltinHeaders =>
+              "space/enter toggle built-in headers visibility"
+            EditField::BuiltinItem =>
+              "space toggle built-in header; ↓ move to custom headers"
+            EditField::HeaderCheck =>
+              "space toggle header enabled; tab edit key; ctrl+d delete"
+            _ => "click row to edit, space on [x] toggle, ctrl+d delete row"
+          }
+        Some(RequestTab::Params) =>
+          "click row to edit, tab move key/value, syncs with url query"
+        Some(RequestTab::Auth) =>
+          match editor.active {
+            EditField::AuthType =>
+              "←→/space cycle auth (none/bearer/basic/apikey), enter open menu"
+            EditField::AuthIn =>
+              "←→/space choose where to send api key (header/query)"
+            _ => "type credential or {{var}}; tab move between fields"
+          }
+        Some(RequestTab::Curl) =>
+          "read-only curl preview of the current request"
+        None => "←→/ctrl+b/h/t/q expand a request section"
+      }
+  }
+}
+
+///|
+/// 编辑态 `body` 标签下的提示，区分 `file`、`formdata [file]` 与其他模式。
+fn editor_body_tip_text(editor : EditorState) -> String {
+  match editor.body_mode {
+    BodyMode::File => "enter/ctrl+o pick file, or type relative path / {{var}}"
+    BodyMode::FormData =>
+      if editor.can_pick_file() {
+        "enter/ctrl+o pick file, or type relative path / {{var}}; ctrl+d delete"
+      } else if editor.form_index >= 0 &&
+        editor.form_index < editor.formdata.length() &&
+        editor.formdata[editor.form_index].kind == FormFieldKind::File {
+        "tab to value & enter/ctrl+o pick file; space toggle [text]/[file]"
+      } else if editor.active == EditField::FormKind {
+        "space/←→ toggle [text]/[file]; tab move to value; ctrl+d delete"
+      } else if editor.formdata.is_empty() {
+        "enter/tab to add a formdata field; ←→ change body mode"
+      } else {
+        "tab move cell, ctrl+d delete row, or click row to edit"
+      }
+    BodyMode::UrlEncoded =>
+      if editor.urlencoded.is_empty() {
+        "enter/tab to add a urlencoded param; ←→ change body mode"
+      } else {
+        "tab move key/value, ctrl+d delete row, or click row to edit"
+      }
+    BodyMode::Raw =>
+      "type raw body (json/text); use {{var}} for env interpolation"
+    BodyMode::None =>
+      "←→/space change body mode (none/raw/file/urlencoded/formdata)"
+  }
+}
+
+///|
+/// 浏览态下的上下文提示，按当前聚焦面板与标签页切换。
+fn browse_tip_text(frame : Frame) -> String {
+  if frame.details is None {
+    return "press a to create a request, or o to import curl / collection"
+  }
+  match frame.focus.canonical() {
+    Focus::List => "↑↓ select request, enter/space send, i edit, / filter"
+    Focus::Request =>
+      match frame.request_tab {
+        Some(RequestTab::Headers) =>
+          "click header or press i to edit; ←→ switch tab, z fold"
+        Some(RequestTab::Params) =>
+          "click param or press i to edit; ←→ switch tab"
+        Some(RequestTab::Body) =>
+          "click body or press i to edit; ←→ switch tab, z fold"
+        Some(RequestTab::Auth) => "press i to edit auth; ←→ switch tab"
+        Some(RequestTab::Curl) =>
+          "curl preview; press c to copy, ←→ switch tab"
+        None => "←→/enter expand request tab, i edit request"
+      }
+    Focus::Response =>
+      "↑↓ scroll, ←→ fold json node, r cycle view (body/headers/raw)"
+    Focus::Detail => "press i to edit request, enter/space to send"
   }
 }
 
