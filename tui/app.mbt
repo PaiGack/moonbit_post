@@ -1078,6 +1078,12 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
     }
     None => ()
   }
+  // 内存草稿优先于磁盘内容：一次性会话里上次提交的改动只在这里，
+  // 再按 `i` 得接着改，而不是回到初始状态。
+  match self.draft {
+    Some(draft) => editor.apply_saved_draft(draft)
+    None => ()
+  }
   self.editor = Some(editor)
 }
 
