@@ -250,6 +250,8 @@ pub fn tab_strip(Array[String], Int32, Int32) -> TabStrip
 
 pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
+pub fn table_pad_width(Array[(String, String)]) -> Int32
+
 pub fn teardown_commands() -> Array[@tty.Command]
 
 pub fn truncate_keep_tail(String, Int32) -> String
@@ -348,6 +350,8 @@ pub(all) struct AppState {
   mut show_builtin_headers : Bool
   disabled_builtins_by_path : Map[String, Array[String]]
   mut last_header_click_index : Int32?
+  mut last_param_click_index : Int32?
+  mut last_body_click_index : Int32?
   mut single_view : SingleView
   folds : Map[String, Unit]
   mut response_version : Int32
@@ -406,7 +410,9 @@ pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (a
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
+pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
+pub fn AppState::open_editor_on_param(Self, Int32, EditField) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit

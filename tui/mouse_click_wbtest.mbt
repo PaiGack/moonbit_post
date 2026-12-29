@@ -831,3 +831,265 @@ async test "click placeholder [a]/[o] enters new request or importer and hides i
   )
   assert_true(sent_layout.pane(PaneId::Response) is Some(_))
 }
+
+///|
+/// 浏览态 `params` 标签下双击 `(none)` 或已有参数行可直接进入编辑态并聚焦对应字段。
+async test "double click params row enters edit mode on ParamKey or ParamValue" {
+  // 1. 空态 `(none)` 双击进入编辑态并新增一条参数
+  let empty_state = click_state()
+  empty_state.request_tab = Some(RequestTab::Params)
+  let layout = empty_state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let row0 = req_pane.inner_top() + 4 + 1
+  let col_key = req_pane.inner_left() + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row0,
+        col_key,
+      ),
+      empty_state,
+    ),
+  )
+  assert_true(empty_state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row0,
+        col_key,
+      ),
+      empty_state,
+    ),
+  )
+  let empty_editor = empty_state.editor.unwrap()
+  assert_eq(empty_editor.tab, Some(RequestTab::Params))
+  assert_eq(empty_editor.params.length(), 1)
+  assert_eq(empty_editor.active, EditField::ParamKey)
+
+  // 2. 已有参数时：双击 value 列聚焦 ParamValue，双击 key 列聚焦 ParamKey
+  let param_json =
+    #|{
+    #|  "info": { "name": "test" },
+    #|  "item": [
+    #|    {
+    #|      "name": "list",
+    #|      "request": {
+    #|        "method": "GET",
+    #|        "header": [],
+    #|        "url": {
+    #|          "raw": "http://127.0.0.1:8080/users?page=1&limit=20",
+    #|          "query": [
+    #|            { "key": "page", "value": "1" },
+    #|            { "key": "limit", "value": "20" }
+    #|          ]
+    #|        }
+    #|      }
+    #|    }
+    #|  ]
+    #|}
+  let state = AppState::new(
+    @collection.parse_collection_json(param_json),
+    start=StartConfig::new(),
+  )
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  state.last_layout = Some(Layout::compute(80, 24))
+  state.request_tab = Some(RequestTab::Params)
+  // 第 2 条参数行（index 1）的 value 列（pad_w = max(5, 0) + 2 = 7）
+  let row1 = req_pane.inner_top() + 5 + 1
+  let col_val = req_pane.inner_left() + 1 + 10
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row1,
+        col_val,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row1,
+        col_val,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Params))
+  assert_eq(editor.active, EditField::ParamValue)
+
+  // 切回浏览态再双击第 1 行 key 列
+  state.editor = None
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row0,
+        col_key,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row0,
+        col_key,
+      ),
+      state,
+    ),
+  )
+  let editor2 = state.editor.unwrap()
+  assert_eq(editor2.tab, Some(RequestTab::Params))
+  assert_eq(editor2.active, EditField::ParamKey)
+}
+
+///|
+/// 浏览态 `body` 标签下：
+/// - 点击第 0 行（模式徽标）进入编辑态并聚焦 `BodyMode`，再点展开下拉框（与 `auth` 一致）
+/// - 双击非折叠 raw body 行直接进入编辑态并聚焦 `Body`
+/// - 双击 `urlencoded` 表单行直接进入编辑态并聚焦对应 `FormKey` / `FormValue`
+async test "click body mode and double click body content enters edit mode" {
+  // 1. 点击 `[json]` 徽标行进入编辑态 BodyMode，再点展开下拉框
+  let state = click_state()
+  state.request_tab = Some(RequestTab::Body)
+  let layout = state.last_layout.unwrap()
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let mode_row = req_pane.inner_top() + 4 + 1
+  let col = req_pane.inner_left() + 3
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        mode_row,
+        col,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Body))
+  assert_eq(editor.active, EditField::BodyMode)
+  assert_false(editor.body_menu_open)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        mode_row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.body_menu_open)
+
+  // 2. 双击 raw JSON 的非折叠叶子行（第 2 行 `"username": ...`，content_row = 2）直接进入 Body 编辑
+  let raw_state = click_state()
+  raw_state.request_tab = Some(RequestTab::Body)
+  raw_state.last_layout = Some(
+    Layout::compute(
+      80,
+      24,
+      request_rows_hint=Some(raw_state.desired_request_rows()),
+    ),
+  )
+  let raw_req_pane = raw_state.last_layout
+    .unwrap()
+    .pane(PaneId::Request)
+    .unwrap()
+  let leaf_row = raw_req_pane.inner_top() + 6 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        leaf_row,
+        col,
+      ),
+      raw_state,
+    ),
+  )
+  assert_true(raw_state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        leaf_row,
+        col,
+      ),
+      raw_state,
+    ),
+  )
+  let raw_editor = raw_state.editor.unwrap()
+  assert_eq(raw_editor.tab, Some(RequestTab::Body))
+  assert_eq(raw_editor.active, EditField::Body)
+
+  // 3. urlencoded 表单：双击第 1 条的 value 列直接进入编辑态 FormValue
+  let form_json =
+    #|{
+    #|  "info": { "name": "test" },
+    #|  "item": [
+    #|    {
+    #|      "name": "token",
+    #|      "request": {
+    #|        "method": "POST",
+    #|        "header": [],
+    #|        "body": {
+    #|          "mode": "urlencoded",
+    #|          "urlencoded": [
+    #|            { "key": "grant_type", "value": "password" },
+    #|            { "key": "scope", "value": "read" }
+    #|          ]
+    #|        },
+    #|        "url": { "raw": "http://127.0.0.1:8080/oauth/token" }
+    #|      }
+    #|    }
+    #|  ]
+    #|}
+  let form_state = AppState::new(
+    @collection.parse_collection_json(form_json),
+    start=StartConfig::new(),
+  )
+  form_state.view.move_to(0)
+  form_state.refresh_details_after_action()
+  form_state.last_layout = Some(Layout::compute(80, 24))
+  form_state.request_tab = Some(RequestTab::Body)
+  let form_req_pane = form_state.last_layout
+    .unwrap()
+    .pane(PaneId::Request)
+    .unwrap()
+  let form_row0 = form_req_pane.inner_top() + 5 + 1
+  let form_val_col = form_req_pane.inner_left() + 1 + 15
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        form_row0,
+        form_val_col,
+      ),
+      form_state,
+    ),
+  )
+  assert_true(form_state.editor is None)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        form_row0,
+        form_val_col,
+      ),
+      form_state,
+    ),
+  )
+  let form_editor = form_state.editor.unwrap()
+  assert_eq(form_editor.tab, Some(RequestTab::Body))
+  assert_eq(form_editor.active, EditField::FormValue)
+}

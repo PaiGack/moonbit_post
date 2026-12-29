@@ -68,6 +68,10 @@ pub(all) struct AppState {
   disabled_builtins_by_path : Map[String, Array[String]]
   /// 浏览态上一次单击自定义请求头的行号（用于双击直接进入编辑态）
   mut last_header_click_index : Int32?
+  /// 浏览态上一次单击查询参数的行号（用于双击直接进入编辑态）
+  mut last_param_click_index : Int32?
+  /// 浏览态上一次单击请求体内容行的行号（用于双击直接进入编辑态）
+  mut last_body_click_index : Int32?
   /// 单栏下当前激活的视图（`1` 树 / `2` 请求 / `3` 全屏响应）
   mut single_view : SingleView
   /// P3：折叠的 JSON 节点路径
@@ -178,6 +182,8 @@ pub fn AppState::new(
     show_builtin_headers: false,
     disabled_builtins_by_path: Map([]),
     last_header_click_index: None,
+    last_param_click_index: None,
+    last_body_click_index: None,
     single_view: Tree,
     folds: {},
     response_version: 0,
@@ -1057,6 +1063,60 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
 }
 
 ///|
+/// 打开编辑态并直接聚焦到第 `index` 条查询参数（双击进入编辑用）。
+pub fn AppState::open_editor_on_param(
+  self : AppState,
+  index : Int32,
+  field : EditField,
+) -> Unit {
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Params)
+      if editor.params.is_empty() {
+        editor.add_param()
+      } else {
+        editor.param_index = clamp(index, 0, editor.params.length() - 1)
+        editor.active = field
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// 打开编辑态并直接聚焦到 body 的指定字段（与可选表单行下标）。
+pub fn AppState::open_editor_on_body(
+  self : AppState,
+  field : EditField,
+  form_index~ : Int32? = None,
+) -> Unit {
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Body)
+      match form_index {
+        Some(idx) => {
+          let rows = match editor.body_mode {
+            BodyMode::UrlEncoded => editor.urlencoded
+            BodyMode::FormData => editor.formdata
+            _ => []
+          }
+          if rows.is_empty() {
+            editor.add_form_row()
+          } else {
+            editor.form_index = clamp(idx, 0, rows.length() - 1)
+            editor.active = field
+          }
+        }
+        None => editor.active = field
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 /// 打开编辑态并直接聚焦到第 `index` 条自定义请求头（双击进入编辑用）。
 pub fn AppState::open_editor_on_header(
   self : AppState,
@@ -1874,6 +1934,8 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
     self.folds.clear()
     self.show_builtin_headers = false
     self.last_header_click_index = None
+    self.last_param_click_index = None
+    self.last_body_click_index = None
     self.request_cursor = 0
     self.response_cursor = 0
     self.detail_cursor = 0
@@ -1990,6 +2052,213 @@ async fn draw_frame(
     settings_editor: state.settings_editor,
   })
   tty.with_synchronized_update(() => painter.paint(tty, screen))
+}
+
+///|
+/// 浏览态 `params` 标签下的左键点击：
+/// 单击选中参数行，双击（含空态 `(none)`）直接进入编辑态对应字段。
+fn handle_browse_params_click(
+  state : AppState,
+  layout : Layout,
+  col : Int32,
+  row_in_pane : Int32,
+  req_hdr : Int32,
+) -> Bool {
+  let content_row = match state.request_content_index_at(row_in_pane) {
+    Some(index) => index
+    None => -1
+  }
+  guard state.details is Some(details) && details.request is Some(request) else {
+    state.last_param_click_index = None
+    return false
+  }
+  if request.query_params.is_empty() {
+    if content_row == 0 {
+      if state.last_param_click_index == Some(0) {
+        state.last_param_click_index = None
+        state.open_editor_on_param(0, EditField::ParamKey)
+        return true
+      }
+      state.last_param_click_index = Some(0)
+      ignore(
+        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+      )
+      return true
+    }
+    state.last_param_click_index = None
+    return false
+  }
+  if content_row >= 0 && content_row < request.query_params.length() {
+    if state.last_param_click_index == Some(content_row) {
+      state.last_param_click_index = None
+      let col_in_pane = request_pane_inner_col(layout, col)
+      let pad_w = table_pad_width(request.query_params)
+      let field = if col_in_pane >= pad_w {
+        EditField::ParamValue
+      } else {
+        EditField::ParamKey
+      }
+      state.open_editor_on_param(content_row, field)
+      return true
+    }
+    state.last_param_click_index = Some(content_row)
+    ignore(
+      state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+    )
+    return true
+  }
+  state.last_param_click_index = None
+  false
+}
+
+///|
+/// 浏览态 `urlencoded` / `formdata` 表单行左键点击：
+/// 单击选中行，双击（含空态 `(empty)`）直接进入编辑态对应行与 key/value 列。
+fn handle_browse_form_body_click(
+  state : AppState,
+  layout : Layout,
+  col : Int32,
+  row_in_pane : Int32,
+  req_hdr : Int32,
+  content_row : Int32,
+  rows : Array[(String, String)],
+) -> Bool {
+  if rows.is_empty() {
+    if content_row == 1 {
+      if state.last_body_click_index == Some(1) {
+        state.last_body_click_index = None
+        state.open_editor_on_body(EditField::FormKey, form_index=Some(0))
+        return true
+      }
+      state.last_body_click_index = Some(1)
+      ignore(
+        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+      )
+      return true
+    }
+    state.last_body_click_index = None
+    return false
+  }
+  let f_idx = content_row - 1
+  if f_idx >= 0 && f_idx < rows.length() {
+    if state.last_body_click_index == Some(content_row) {
+      state.last_body_click_index = None
+      let col_in_pane = request_pane_inner_col(layout, col)
+      let pad_w = table_pad_width(rows)
+      let field = if col_in_pane >= pad_w {
+        EditField::FormValue
+      } else {
+        EditField::FormKey
+      }
+      state.open_editor_on_body(field, form_index=Some(f_idx))
+      return true
+    }
+    state.last_body_click_index = Some(content_row)
+    ignore(
+      state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
+    )
+    return true
+  }
+  state.last_body_click_index = None
+  false
+}
+
+///|
+/// 浏览态 `body` 标签下的左键点击：
+/// - 第 0 行（模式徽标 / `- body (none)`）单击进入编辑态并聚焦 `BodyMode`（与 `auth` 一致）
+/// - 可折叠 JSON/XML 节点保持单击折叠/展开
+/// - 其余内容行单击选中、双击直接进入编辑态对应字段
+fn handle_browse_body_click(
+  state : AppState,
+  layout : Layout,
+  col : Int32,
+  row_in_pane : Int32,
+  req_hdr : Int32,
+) -> Bool {
+  let content_row = match state.request_content_index_at(row_in_pane) {
+    Some(index) => index
+    None => -1
+  }
+  guard state.details is Some(details) && details.request is Some(request) else {
+    state.last_body_click_index = None
+    return false
+  }
+  if content_row == 0 {
+    state.last_body_click_index = None
+    state.open_editor_on_body(EditField::BodyMode)
+    return true
+  }
+  let body_cfg = request_body_config(request)
+  match body_cfg.mode {
+    BodyMode::None => {
+      state.last_body_click_index = None
+      false
+    }
+    BodyMode::Raw => {
+      if body_cfg.raw == "" {
+        state.last_body_click_index = None
+        return false
+      }
+      let view_lines = state.request_view_lines()
+      let line_idx = req_hdr + content_row
+      if line_idx >= 0 && line_idx < view_lines.length() {
+        if view_lines[line_idx].fold_path is Some(_) {
+          state.last_body_click_index = None
+          return false
+        }
+        if state.last_body_click_index == Some(content_row) {
+          state.last_body_click_index = None
+          state.open_editor_on_body(EditField::Body)
+          return true
+        }
+        state.last_body_click_index = Some(content_row)
+        ignore(
+          state.select_pane_at_screen_row(
+            PaneId::Request,
+            row_in_pane - req_hdr,
+          ),
+        )
+        return true
+      }
+      state.last_body_click_index = None
+      false
+    }
+    BodyMode::File => {
+      if content_row == 1 {
+        if state.last_body_click_index == Some(1) {
+          state.last_body_click_index = None
+          state.open_editor_on_body(EditField::BodyFile)
+          return true
+        }
+        state.last_body_click_index = Some(1)
+        ignore(
+          state.select_pane_at_screen_row(
+            PaneId::Request,
+            row_in_pane - req_hdr,
+          ),
+        )
+        return true
+      }
+      state.last_body_click_index = None
+      false
+    }
+    BodyMode::UrlEncoded =>
+      handle_browse_form_body_click(
+        state,
+        layout,
+        col,
+        row_in_pane,
+        req_hdr,
+        content_row,
+        body_cfg.urlencoded,
+      )
+    BodyMode::FormData => {
+      let rows = body_cfg.formdata.map(fn(f) { (f.key, "") })
+      handle_browse_form_body_click(
+        state, layout, col, row_in_pane, req_hdr, content_row, rows,
+      )
+    }
+  }
 }
 
 ///|
@@ -2370,6 +2639,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     } else if pane_id == PaneId::Request {
       if state.request_tab == Some(RequestTab::Headers) &&
         row_in_pane >= req_hdr {
+        state.last_param_click_index = None
+        state.last_body_click_index = None
         let content_row = match state.request_content_index_at(row_in_pane) {
           Some(index) => index
           None => -1
@@ -2426,8 +2697,36 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             }
           None => state.last_header_click_index = None
         }
+      } else if state.request_tab == Some(RequestTab::Params) &&
+        row_in_pane >= req_hdr {
+        state.last_header_click_index = None
+        state.last_body_click_index = None
+        if handle_browse_params_click(
+            state,
+            layout,
+            event.col,
+            row_in_pane,
+            req_hdr,
+          ) {
+          return false
+        }
+      } else if state.request_tab == Some(RequestTab::Body) &&
+        row_in_pane >= req_hdr {
+        state.last_header_click_index = None
+        state.last_param_click_index = None
+        if handle_browse_body_click(
+            state,
+            layout,
+            event.col,
+            row_in_pane,
+            req_hdr,
+          ) {
+          return false
+        }
       } else {
         state.last_header_click_index = None
+        state.last_param_click_index = None
+        state.last_body_click_index = None
       }
       if state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr) {
         ignore(state.toggle_request_fold_at_cursor())

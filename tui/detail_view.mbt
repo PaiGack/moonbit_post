@@ -976,15 +976,22 @@ pub fn section_line(name : String, count : Int32) -> DetailLine {
 }
 
 ///|
-/// 两列表格：左列 `key` 按最长的键补齐宽度（上限 24 列，太长的截断），
-/// 右列 `value` 紧跟其后。值里还留着 `{{var}}` 的标红。
-pub fn table_lines(rows : Array[(String, String)]) -> Array[DetailLine] {
+/// 计算两列表格左列的对齐宽度（含右侧留白），供渲染与鼠标点击列判定共用。
+pub fn table_pad_width(rows : Array[(String, String)]) -> Int32 {
   let mut key_width = 0
   for (key, _) in rows {
     key_width = max(key_width, display_width(key))
   }
   key_width = min(key_width, max_table_key_width)
-  let pad_width = max(key_width + 2, 2)
+  max(key_width + 2, 2)
+}
+
+///|
+/// 两列表格：左列 `key` 按最长的键补齐宽度（上限 24 列，太长的截断），
+/// 右列 `value` 紧跟其后。值里还留着 `{{var}}` 的标红。
+pub fn table_lines(rows : Array[(String, String)]) -> Array[DetailLine] {
+  let pad_width = table_pad_width(rows)
+  let key_width = max(pad_width - 2, 0)
   let out : Array[DetailLine] = []
   for (key, value) in rows {
     let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
