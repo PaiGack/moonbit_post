@@ -123,6 +123,22 @@ pub fn Body::to_json(self : Body) -> Json {
     }
     None => ()
   }
+  // graphql：`body.graphql.{query,variables}`，两样都空时不写这个键
+  match (self.graphql_query, self.graphql_variables) {
+    (None, None) => ()
+    (query, variables) => {
+      let graphql : Map[String, Json] = Map([])
+      match query {
+        Some(q) => graphql.set("query", Json::string(q))
+        None => ()
+      }
+      match variables {
+        Some(v) => graphql.set("variables", Json::string(v))
+        None => ()
+      }
+      m.set("graphql", Json::object(graphql))
+    }
+  }
   put_extra_json(m, self.extra)
   Json::object(m)
 }

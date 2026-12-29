@@ -541,8 +541,34 @@ fn body_bytes(
       )
     }
     "file" => raise UnsupportedBody("file")
-    "graphql" => raise UnsupportedBody("graphql")
+    "graphql" => {
+      let text = graphql_body_text(body, scope)
+      (Some(@utf8.encode(text)), Some("application/json"), false)
+    }
     other => raise UnsupportedBody(other)
+  }
+}
+
+///|
+/// `graphql` body → `{"query":"...","variables":{...}}` 的 JSON 文本。
+///
+/// query / variables 里的 `{{var}}` 与其它模式同一条插值路径。variables 必须是
+/// JSON（对象或数组）：解不出就报错拦下，不原样当字符串发出去；空则省略该键。
+/// 外壳的拼装与 TUI 预览、curl 导出共用 `@collection.graphql_body_json`，
+/// 保证「预览看到的」就是「发出去的」。
+fn graphql_body_text(
+  body : @collection.Body,
+  scope : @collection.VarScope,
+) -> String raise HttpError {
+  let query = interp(body.graphql_query.unwrap_or(""), scope)
+  let variables = interp(body.graphql_variables.unwrap_or(""), scope)
+  match @collection.graphql_variables_error(variables) {
+    Some(_) => raise InvalidGraphQLVariables(variables.trim().to_owned())
+    None => ()
+  }
+  match @collection.graphql_body_json(query, variables) {
+    Some(json) => json
+    None => "{\"query\":\"\"}"
   }
 }
 

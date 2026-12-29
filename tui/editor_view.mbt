@@ -63,6 +63,20 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         2
       }
+    EditField::GraphQLQuery =>
+      if editor.tab == Some(RequestTab::Body) {
+        6 + caret_line_offset(editor.graphql_query)
+      } else {
+        2
+      }
+    EditField::GraphQLVariables =>
+      if editor.tab == Some(RequestTab::Body) {
+        7 +
+        buffer_line_count(editor.graphql_query) +
+        caret_line_offset(editor.graphql_variables)
+      } else {
+        2
+      }
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
       if editor.tab == Some(RequestTab::Body) {
         5 +
@@ -472,6 +486,7 @@ pub fn editor_lines(
               editor.active == EditField::BodyFile,
             ),
           )
+        BodyMode::GraphQL => emit_editor_graphql_lines(lines, editor)
         BodyMode::UrlEncoded =>
           emit_form_table_lines(
             lines,
@@ -993,18 +1008,99 @@ pub fn editor_header_hit_target(
 }
 
 ///|
+/// 文本缓冲里有几行（空串算 1 行）。
+fn buffer_line_count(buffer : TextBuffer) -> Int32 {
+  let mut count = 1
+  for ch in buffer.chars {
+    if ch == '\n' {
+      count = count + 1
+    }
+  }
+  count
+}
+
+///|
 /// 编辑态 raw / 文本回退正文的多行文本渲染（含光标）。
 fn emit_editor_raw_body_lines(
   lines : Array[DetailLine],
   editor : EditorState,
 ) -> Unit {
-  let (caret_line, caret_col) = caret_line_and_col(editor.body)
-  let text_lines = editor.body
+  emit_editor_multiline_lines(
+    lines,
+    editor.body,
+    editor.active == EditField::Body,
+  )
+}
+
+///|
+/// `graphql` 模式：`query` 与 `variables` 各占一块多行文本框，块前带一行小标签。
+/// 光标行号与 `editor_caret_line` 里的算法一一对应。
+fn emit_editor_graphql_lines(
+  lines : Array[DetailLine],
+  editor : EditorState,
+) -> Unit {
+  emit_multiline_field_label(
+    lines,
+    "query",
+    editor.active == EditField::GraphQLQuery,
+  )
+  emit_editor_multiline_lines(
+    lines,
+    editor.graphql_query,
+    editor.active == EditField::GraphQLQuery,
+  )
+  emit_multiline_field_label(
+    lines,
+    "variables",
+    editor.active == EditField::GraphQLVariables,
+  )
+  emit_editor_multiline_lines(
+    lines,
+    editor.graphql_variables,
+    editor.active == EditField::GraphQLVariables,
+  )
+  match graphql_variables_template_error(editor.graphql_variables.text()) {
+    Some(message) =>
+      lines.push(
+        DetailLine::plain("  ! " + message + " — fix before send", style_warn),
+      )
+    None => ()
+  }
+}
+
+///|
+/// 多行字段的小标签行：聚焦时带 `> ` 光标。
+fn emit_multiline_field_label(
+  lines : Array[DetailLine],
+  label : String,
+  active : Bool,
+) -> Unit {
+  let mark = if active { "> " } else { "  " }
+  lines.push(
+    DetailLine::new(
+      [
+        Span::new(mark, style_title),
+        Span::new(label, if active { style_cursor } else { style_key }),
+        Span::new(":", style_dim),
+      ],
+      None,
+    ),
+  )
+}
+
+///|
+/// 多行文本缓冲的渲染（含光标）。
+fn emit_editor_multiline_lines(
+  lines : Array[DetailLine],
+  buffer : TextBuffer,
+  active : Bool,
+) -> Unit {
+  let (caret_line, caret_col) = caret_line_and_col(buffer)
+  let text_lines = buffer
     .text()
     .split("\n")
     .map(fn(line) { line.to_owned() })
     .collect()
-  let active = editor.active == EditField::Body
   for index, text_line in text_lines {
     let spans : Array[Span] = []
     if active && index == caret_line {

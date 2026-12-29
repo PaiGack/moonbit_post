@@ -28,8 +28,10 @@ pub suberror HttpError {
   Decompress(String)
   /// 变量插值失败（未定义 / 循环引用）
   Variable(String)
-  /// collection 里 body 的 mode 还不支持（file / graphql）
+  /// collection 里 body 的 mode 还不支持
   UnsupportedBody(String)
+  /// `graphql` body 的 variables 不是合法 JSON（对象 / 数组），参数是那段文本
+  InvalidGraphQLVariables(String)
 }
 
 ///|
@@ -47,7 +49,19 @@ pub impl Show for HttpError with fn to_string(self) {
     Decompress(msg) => "decompress failed: " + msg
     Variable(msg) => "variable error: " + msg
     UnsupportedBody(mode) => "unsupported body mode: " + mode
+    InvalidGraphQLVariables(text) =>
+      "graphql variables is not a valid JSON object: " + clip_text(text, 60)
   }
+}
+
+///|
+/// 报错文本里的长片段截断（一整段 JSON 塞进状态行看不出重点）。
+fn clip_text(text : String, limit : Int32) -> String {
+  let one_line = text.split("\n").map(fn(l) { l.trim() }).join(" ")
+  if one_line.length() <= limit {
+    return one_line
+  }
+  one_line[:limit].to_owned() + "…"
 }
 
 ///|

@@ -175,3 +175,76 @@ test "emit: collection 写→读往返，逐字段相等（含 extra）" {
   assert_true(text.contains("\"x_req\""))
   assert_true(text.contains("\"x_v\""))
 }
+
+///|
+test "emit: graphql body 写→读往返，query/variables 原样保留" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "gql",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": {
+            "mode": "graphql",
+            "graphql": {
+              "query": "query { viewer { login } }",
+              "variables": "{\"id\":1}",
+            },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let body = c.request_items()[0].request.unwrap().body.unwrap()
+  assert_eq(body.mode, "graphql")
+  assert_eq(body.graphql_query, Some("query { viewer { login } }"))
+  assert_eq(body.graphql_variables, Some("{\"id\":1}"))
+  // `graphql` 不再重复进 extra
+  assert_false(body.extra.contains("graphql"))
+  let out = c.request_items()[0].request.unwrap().to_json().stringify()
+  assert_true(out.contains("\"graphql\""))
+  let back = @collection.request_from_json(
+    c.request_items()[0].request.unwrap().to_json(),
+  ).unwrap()
+  let back_body = back.body.unwrap()
+  assert_eq(back_body.graphql_query, Some("query { viewer { login } }"))
+  assert_eq(back_body.graphql_variables, Some("{\"id\":1}"))
+  // 二次写出稳定
+  assert_eq(back.to_json().stringify(), out)
+}
+
+///|
+test "emit: graphql variables 为空时不写该键，对象形态的 variables 读成文本" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "gql",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": { "mode": "graphql", "graphql": { "query": "{ a }" } },
+        },
+      },
+      {
+        "name": "gql2",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": {
+            "mode": "graphql",
+            "graphql": { "query": "{ a }", "variables": { "id": 1 } },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let first = c.request_items()[0].request.unwrap()
+  assert_false(first.to_json().stringify().contains("variables"))
+  let second = c.request_items()[1].request.unwrap().body.unwrap()
+  assert_eq(second.graphql_variables, Some("{\"id\":1}"))
+}

@@ -10,7 +10,8 @@
 ///   `apikey` 在 header → `-H 'key: value'`，在 query 已并入 URL
 /// - body：`raw` → `-d '…'`（json 顺带补 `Content-Type`）；`urlencoded` →
 ///   多个 `--data-urlencode 'k=v'`；`formdata` → `-F 'k=v'` / `-F 'k=@path'`；
-///   `file` → `--data-binary '@path'`
+///   `file` → `--data-binary '@path'`；`graphql` → `-d '{"query":…}'` 并补
+///   `Content-Type: application/json`（`{{var}}` 原样留在 query / variables 里）
 /// - 文本一律单引号包裹，内部 `'` 转成 `'\''`
 ///
 /// 传进来的 `Request` 最好是**未插值**的那份：`{{var}}` 原样留在命令里，
@@ -205,6 +206,18 @@ pub fn curl_of(request : @collection.Request) -> String {
             lines.push("--data-binary " + shell_quote("@" + src))
           }
         }
+        "graphql" =>
+          match body.graphql_body_json() {
+            Some(json) => {
+              if !has_content_type {
+                lines.push(
+                  "-H " + shell_quote("Content-Type: application/json"),
+                )
+              }
+              lines.push("-d " + shell_quote(json))
+            }
+            None => ()
+          }
         _ => ()
       }
     None => ()

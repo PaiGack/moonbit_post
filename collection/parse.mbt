@@ -258,6 +258,10 @@ fn parse_body(m : Map[String, Json]) -> Body {
     Some(String(s)) => (Some(s), raw_language_of(m))
     _ => (None, raw_language_of(m))
   }
+  let (graphql_query, graphql_variables) = match m.get("graphql") {
+    Some(Object(g)) => (string_opt(g, "query"), graphql_variables_of(g))
+    _ => (None, None)
+  }
   {
     mode,
     raw,
@@ -268,9 +272,22 @@ fn parse_body(m : Map[String, Json]) -> Body {
       Some(Object(f)) => string_opt(f, "src")
       _ => None
     },
+    graphql_query,
+    graphql_variables,
     extra: unknown_fields(m, [
-      "mode", "raw", "raw_language", "urlencoded", "formdata", "file",
+      "mode", "raw", "raw_language", "urlencoded", "formdata", "file", "graphql",
     ]),
+  }
+}
+
+///|
+/// `graphql.variables` 在 Postman 里是 JSON 文本，也有导出把对象直接内联进来：
+/// 前者原样取字符串，后者序列化回文本。
+fn graphql_variables_of(g : Map[String, Json]) -> String? {
+  match g.get("variables") {
+    Some(String(s)) => if s.trim() == "" { None } else { Some(s) }
+    Some(Null) | None => None
+    Some(other) => Some(other.stringify())
   }
 }
 

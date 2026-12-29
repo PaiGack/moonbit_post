@@ -647,3 +647,81 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
   assert_false(shown.contains("[body content-type]"))
   assert_false(shown.contains("[mpost default]"))
 }
+
+///|
+async test "graphql body: 浏览态显示 query / variables 与非法 JSON 提示" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("https://api.example.com/graphql"),
+  ).with_body(
+    @collection.Body::make(
+      "graphql",
+      graphql_query="query Q($id: ID!) { user(id: $id) { name } }",
+      graphql_variables="{\"id\": {{userId}}}",
+    ),
+  )
+  let collection = @collection.Collection::new(
+    "gql-demo",
+    [@collection.Item::new("gql", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  // `{{userId}}` 未定义：卡在 JSON 里解不出来，标红提示
+  assert_true(details.undefined_vars.contains("userId"))
+  let text = request_lines_for(
+      details,
+      tab=Some(RequestTab::Body),
+      max_width=100,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(text.contains("[- body (graphql)]"))
+  assert_true(text.contains("[graphql]"))
+  assert_true(text.contains("query"))
+  assert_true(text.contains("variables"))
+  assert_true(text.contains("graphql variables is not valid JSON"))
+}
+
+///|
+async test "graphql body: variables 合法时不报错，插值后与发送内容一致" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("https://api.example.com/graphql"),
+  ).with_body(
+    @collection.Body::make(
+      "graphql",
+      graphql_query="query { user(id: {{userId}}) { name } }",
+      graphql_variables="{\"id\": {{userId}}}",
+    ),
+  )
+  let collection = @collection.Collection::new(
+    "gql-demo",
+    [@collection.Item::new("gql", Some(req))],
+    [@collection.Variable::new("userId", "42")],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  assert_true(details.undefined_vars.is_empty())
+  let request = details.request.unwrap()
+  assert_eq(request.body_config.mode, BodyMode::GraphQL)
+  assert_eq(
+    request.body_config.graphql_query,
+    "query { user(id: 42) { name } }",
+  )
+  assert_eq(
+    request.body,
+    Some(
+      "{\"query\":\"query { user(id: 42) { name } }\",\"variables\":{\"id\":42}}",
+    ),
+  )
+  assert_true(
+    request
+    .effective_header_entries()
+    .any(fn(e) { e.key == "Content-Type" && e.value == "application/json" }),
+  )
+}

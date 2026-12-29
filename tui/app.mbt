@@ -1626,6 +1626,8 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     }
     match editor.active {
       EditField::Body => editor.body.insert_text(text)
+      EditField::GraphQLQuery => editor.graphql_query.insert_text(text)
+      EditField::GraphQLVariables => editor.graphql_variables.insert_text(text)
       EditField::BodyTree =>
         match editor.tree_editing_buffer() {
           Some(buf) => {
@@ -1769,7 +1771,18 @@ pub fn AppState::request_send(self : AppState) -> Unit {
   match self.details {
     Some(details) =>
       match details.request {
-        Some(_) => {
+        Some(request) => {
+          // graphql 的 variables 不是合法 JSON：发送前拦下，给状态行提示
+          if request.body_config.mode == BodyMode::GraphQL {
+            match
+              graphql_variables_error(request.body_config.graphql_variables) {
+              Some(message) => {
+                self.set_status(message, error=true)
+                return
+              }
+              None => ()
+            }
+          }
           // 流还在跑就先把这条流停掉，不挂第二条长连接
           if self.stream_is_running() {
             self.stop_stream()
@@ -2561,6 +2574,28 @@ fn handle_browse_body_click(
       state.last_body_click_index = None
       false
     }
+    BodyMode::GraphQL => {
+      let view_lines = state.request_view_lines()
+      let line_idx = req_hdr + content_row
+      if line_idx >= 0 && line_idx < view_lines.length() {
+        let field = body_cfg.graphql_field_at_row(content_row)
+        if state.last_body_click_index == Some(content_row) {
+          state.last_body_click_index = None
+          state.open_editor_on_body(field)
+          return true
+        }
+        state.last_body_click_index = Some(content_row)
+        ignore(
+          state.select_pane_at_screen_row(
+            PaneId::Request,
+            row_in_pane - req_hdr,
+          ),
+        )
+        return true
+      }
+      state.last_body_click_index = None
+      false
+    }
     BodyMode::UrlEncoded =>
       handle_browse_form_body_click(
         state,
@@ -2842,6 +2877,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                       None => editor.active = EditField::Body
                     }
                   BodyMode::File => editor.active = EditField::BodyFile
+                  BodyMode::GraphQL =>
+                    // 内容行 1 = `query` 标签，接着是 query 各行，再是 `variables` 块
+                    editor.active = editor.graphql_field_for_content_row(idx)
                   BodyMode::UrlEncoded =>
                     if editor.urlencoded.is_empty() {
                       editor.add_form_row()

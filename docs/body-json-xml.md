@@ -75,7 +75,7 @@ pub(all) enum BodyMode {
 ```
 
 - `label`: `json` / `xml`；`from_label`: 识别 `json` / `xml`。
-- 下拉顺序：`none / raw / json / xml / urlencoded / formdata / file`
+- 下拉顺序：`none / raw / json / xml / urlencoded / formdata / file / graphql`
   （`body_mode_options()` 与 `cycle_next` / `cycle_prev` 同一份）。
 - 编辑焦点：`Json` / `Xml` 使用新的 `EditField::BodyTree`（树编辑），
   不再使用 `EditField::Body`（纯文本）；`Raw` 仍用 `EditField::Body`。

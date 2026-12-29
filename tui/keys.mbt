@@ -913,6 +913,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 editor.add_form_row()
               }
             EditField::Body => editor.body.insert('\n')
+            EditField::GraphQLQuery => editor.graphql_query.insert('\n')
+            EditField::GraphQLVariables => editor.graphql_variables.insert('\n')
             EditField::BodyTree => ignore(editor.tree_activate())
             EditField::BodyFile => state.open_file_picker()
             EditField::AuthField1 | EditField::AuthField2 =>
@@ -976,7 +978,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
           if editor.active != EditField::Tab && !editor.active.is_select() {
-            let is_single_line = editor.active != EditField::Body
+            let is_single_line = match editor.active {
+              EditField::Body
+              | EditField::GraphQLQuery
+              | EditField::GraphQLVariables => false
+              _ => true
+            }
             if !is_single_line || (ch != '\n' && ch != '\r' && ch != '\t') {
               editor.active_buffer().insert(ch)
               sync_editor_url_params(editor)
@@ -1022,6 +1029,58 @@ fn sync_editor_url_params(editor : EditorState) -> Unit {
 }
 
 ///|
+/// 多行文本框内 `↑`：不在首行就上移一行的行首，在首行则回到 `up` 指定的字段。
+fn editor_move_multiline_up(
+  buffer : TextBuffer,
+  editor : EditorState,
+  up : EditField,
+) -> Unit {
+  let caret = buffer.caret
+  let mut has_prev_newline = false
+  for i = 0; i < caret; i = i + 1 {
+    if buffer.chars[i] == '\n' {
+      has_prev_newline = true
+      break
+    }
+  }
+  if !has_prev_newline {
+    editor.active = up
+    return
+  }
+  let mut pos = caret - 1
+  while pos > 0 && buffer.chars[pos] != '\n' {
+    pos = pos - 1
+  }
+  if buffer.chars[pos] == '\n' {
+    pos = pos + 1
+  }
+  buffer.caret = pos
+}
+
+///|
+/// 多行文本框内 `↓`：还在中间行就下移一行的行首，到末行则落到 `down` 字段；
+/// `down == self` 表示末行就到头（不动）。
+fn editor_move_multiline_down(
+  buffer : TextBuffer,
+  editor : EditorState,
+  down : EditField,
+) -> Unit {
+  let len = buffer.chars.length()
+  let mut pos = buffer.caret
+  while pos < len && buffer.chars[pos] != '\n' {
+    pos = pos + 1
+  }
+  if pos < len {
+    buffer.caret = pos + 1
+  } else if editor.active == down {
+    // 同一个字段（末行到头）：光标贴到末尾，与 raw 正文的老行为一致
+    buffer.caret = len
+  } else {
+    editor.active = down
+  }
+}
+
+///|
 /// 编辑态 `↑`：标签行 → 请求行；内容区 → 标签行；
 /// headers / params / form 表内上下移动行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
@@ -1033,6 +1092,18 @@ fn editor_move_up(editor : EditorState) -> Unit {
     EditField::BodyMode => editor.active = EditField::Tab
     EditField::BodyTree => editor.tree_move_row(-1)
     EditField::BodyFile => editor.active = EditField::BodyMode
+    EditField::GraphQLQuery =>
+      editor_move_multiline_up(
+        editor.graphql_query,
+        editor,
+        EditField::BodyMode,
+      )
+    EditField::GraphQLVariables =>
+      editor_move_multiline_up(
+        editor.graphql_variables,
+        editor,
+        EditField::GraphQLQuery,
+      )
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
       if editor.form_index > 0 {
         editor.form_index = editor.form_index - 1
@@ -1067,29 +1138,9 @@ fn editor_move_up(editor : EditorState) -> Unit {
       } else {
         editor.active = EditField::Tab
       }
-    EditField::Body => {
+    EditField::Body =>
       // 在首行时往上回到 BodyMode；否则跳到上一行的行首
-      let caret = editor.body.caret
-      let mut has_prev_newline = false
-      for i = 0; i < caret; i = i + 1 {
-        if editor.body.chars[i] == '\n' {
-          has_prev_newline = true
-          break
-        }
-      }
-      if !has_prev_newline {
-        editor.active = EditField::BodyMode
-        return
-      }
-      let mut pos = caret - 1
-      while pos > 0 && editor.body.chars[pos] != '\n' {
-        pos = pos - 1
-      }
-      if editor.body.chars[pos] == '\n' {
-        pos = pos + 1
-      }
-      editor.body.caret = pos
-    }
+      editor_move_multiline_up(editor.body, editor, EditField::BodyMode)
   }
 }
 
@@ -1128,6 +1179,7 @@ fn editor_move_down(editor : EditorState) -> Unit {
         BodyMode::Json | BodyMode::Xml =>
           editor.active = editor.body_content_field()
         BodyMode::File => editor.active = EditField::BodyFile
+        BodyMode::GraphQL => editor.active = EditField::GraphQLQuery
         BodyMode::UrlEncoded | BodyMode::FormData =>
           if editor.active_form_rows().is_empty() {
             editor.add_form_row()
@@ -1140,6 +1192,18 @@ fn editor_move_down(editor : EditorState) -> Unit {
             editor.active = EditField::FormKey
           }
       }
+    EditField::GraphQLQuery =>
+      editor_move_multiline_down(
+        editor.graphql_query,
+        editor,
+        EditField::GraphQLVariables,
+      )
+    EditField::GraphQLVariables =>
+      editor_move_multiline_down(
+        editor.graphql_variables,
+        editor,
+        EditField::GraphQLVariables,
+      )
     EditField::BodyTree => editor.tree_move_row(1)
     EditField::BodyFile => ()
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
@@ -1189,18 +1253,8 @@ fn editor_move_down(editor : EditorState) -> Unit {
         editor.param_index + 1,
         max(editor.params.length() - 1, 0),
       )
-    EditField::Body => {
-      let len = editor.body.chars.length()
-      let mut pos = editor.body.caret
-      while pos < len && editor.body.chars[pos] != '\n' {
-        pos = pos + 1
-      }
-      if pos < len {
-        editor.body.caret = pos + 1
-      } else {
-        editor.body.caret = len
-      }
-    }
+    EditField::Body =>
+      editor_move_multiline_down(editor.body, editor, EditField::Body)
   }
 }
 

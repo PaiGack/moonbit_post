@@ -80,6 +80,7 @@ pub fn EditorState::body_content_field(self : EditorState) -> EditField {
       }
     File => EditField::BodyFile
     UrlEncoded | FormData => EditField::FormKey
+    GraphQL => EditField::GraphQLQuery
     Raw | None => EditField::Body
   }
 }
