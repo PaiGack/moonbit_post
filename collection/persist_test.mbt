@@ -183,3 +183,125 @@ test "persist: 激活环境变量优先于 collection 变量" {
   // 环境变量不进 to_json（不是文档的一部分）
   assert_false(with_env.to_json().stringify().contains("onlyEnv"))
 }
+
+///|
+test "persist: with_editor_fields 保留 urlencoded / formdata 禁用项、元数据与不支持的 auth" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": { "raw": "http://a/b" },
+          "body": {
+            "mode": "urlencoded",
+            "urlencoded": [
+              { "key": "a", "value": "1", "description": "a-desc", "x_p": 1 },
+              { "key": "secret", "value": "s", "disabled": true },
+            ],
+          },
+          "auth": {
+            "type": "oauth2",
+            "oauth2": [{ "key": "accessToken", "value": "tok" }],
+          },
+        },
+      },
+    ],
+  }
+  let c = rt_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let updated = req.with_editor_fields(
+    http_method="POST",
+    url_raw="http://a/b",
+    headers=[],
+    query=[],
+    body=Some(
+      @collection.Body::make("urlencoded", urlencoded=[
+        @collection.Param::make("a", "2"),
+      ]),
+    ),
+    auth=None,
+  )
+  let body = updated.body.unwrap()
+  assert_eq(body.urlencoded.length(), 2)
+  assert_eq(body.urlencoded[0].value, "2")
+  assert_eq(body.urlencoded[0].description, Some("a-desc"))
+  assert_eq(body.urlencoded[0].extra.get("x_p"), Some(Json::number(1.0)))
+  assert_eq(body.urlencoded[1].key, "secret")
+  assert_true(body.urlencoded[1].disabled)
+  assert_eq(updated.auth.unwrap().type_, "oauth2")
+}
+
+///|
+test "persist: Postman 数组格式 auth 解析后可读且未改时保留原结构、改过后写新值" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "GET",
+          "url": { "raw": "http://a/b" },
+          "auth": {
+            "type": "bearer",
+            "bearer": [{ "key": "token", "value": "t1", "type": "string" }],
+          },
+        },
+      },
+    ],
+  }
+  let c = rt_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  assert_eq(req.auth.unwrap().params.get("token"), Some("t1"))
+  // 未改 auth 参数：保留原数组结构
+  let kept = req.with_editor_fields(
+    http_method="GET",
+    url_raw="http://a/c",
+    headers=[],
+    query=[],
+    body=None,
+    auth=Some(@collection.Auth::make("bearer", Map([("token", "t1")]))),
+  )
+  assert_true(kept.auth.unwrap().extra.get("bearer") is Some(_))
+  // 改过 token：新值写入 JSON
+  let changed = req.with_editor_fields(
+    http_method="GET",
+    url_raw="http://a/c",
+    headers=[],
+    query=[],
+    body=None,
+    auth=Some(@collection.Auth::make("bearer", Map([("token", "t2")]))),
+  )
+  let text = changed.to_json().stringify()
+  assert_true(text.contains("\"token\":\"t2\""))
+  assert_false(text.contains("\"t1\""))
+}
+
+///|
+test "persist: with_editor_fields 保留未知 body mode" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": { "raw": "http://a/b" },
+          "body": { "mode": "protobuf2", "protobuf2": { "msg": "hi" } },
+        },
+      },
+    ],
+  }
+  let c = rt_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let updated = req.with_editor_fields(
+    http_method="POST",
+    url_raw="http://a/b",
+    headers=[],
+    query=[],
+    body=None,
+    auth=None,
+  )
+  assert_eq(updated.body.unwrap().mode, "protobuf2")
+}

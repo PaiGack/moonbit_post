@@ -353,3 +353,64 @@ fn err_of(
   }
   "no-error"
 }
+
+///|
+test "response: chunk 数据后缺 CRLF 报 BadChunked" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "5\r\nhelloXX0\r\n\r\n",
+  )
+  assert_true(err_of(raw).contains("missing CRLF after chunk data"))
+}
+
+///|
+test "response: chunk size 带正号或非十六进制字符报 BadChunked" {
+  let plus = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "+5\r\nhello\r\n0\r\n\r\n",
+  )
+  assert_true(err_of(plus).contains("bad chunk size"))
+  let neg = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "-5\r\nhello\r\n0\r\n\r\n",
+  )
+  assert_true(err_of(neg).contains("bad chunk size"))
+}
+
+///|
+test "response: 非三位状态码报 BadResponse" {
+  assert_eq(
+    err_of(fixture("HTTP/1.1 -1 OK\r\n\r\n", "")),
+    "bad response: bad response head",
+  )
+  assert_eq(
+    err_of(fixture("HTTP/1.1 99999 OK\r\n\r\n", "")),
+    "bad response: bad response head",
+  )
+  assert_eq(
+    err_of(fixture("HTTP/1.1 +200 OK\r\n\r\n", "")),
+    "bad response: bad response head",
+  )
+}
+
+///|
+test "response: Transfer-Encoding 非 chunked token 不误判为 Chunked" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: notchunked\r\nContent-Length: 2\r\n\r\n",
+    "hi",
+  )
+  let r = @http_client.parse_response_bytes(raw)
+  assert_eq(r.text(), "hi")
+  assert_true(r.timeline.is_empty())
+}
+
+///|
+test "response: HEAD / 204 带 Content-Encoding: gzip 且无 body 时不报错" {
+  let head = fixture(
+    "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 100\r\n\r\n", "",
+  )
+  let r1 = @http_client.parse_response_bytes(head, request_verb=Some("HEAD"))
+  assert_eq(r1.body, b"")
+  let no_content = fixture(
+    "HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\n\r\n", "",
+  )
+  let r2 = @http_client.parse_response_bytes(no_content)
+  assert_eq(r2.body, b"")
+}

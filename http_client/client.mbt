@@ -225,6 +225,7 @@ async fn Conn::read_body(
   match mode {
     Empty => (b"", false)
     Fixed(len) => {
+      let target = @cmp.minimum(len, limit)
       let initial = @cmp.minimum(self.buf.length() - body_start, len)
       if initial > 0 {
         timeline.push({
@@ -232,7 +233,7 @@ async fn Conn::read_body(
           text: "[\{timeline_human_bytes(initial)} received]",
         })
       }
-      while self.buf.length() - body_start < len && self.buf.length() < cap {
+      while self.buf.length() - body_start < target {
         let n = self.pump(65536)
         if n == 0 {
           break
@@ -266,7 +267,7 @@ async fn Conn::read_body(
           text: "[\{timeline_human_bytes(initial)} received]",
         })
       }
-      while self.buf.length() < cap {
+      while self.buf.length() - body_start <= limit {
         let n = self.pump(65536)
         if n == 0 {
           break
@@ -306,7 +307,7 @@ async fn Conn::read_body(
           truncated = true
           break
         }
-        if self.buf.length() > cap {
+        if self.buf.length() - body_start > cap {
           // 分块注水：原始缓冲涨过头，不再往里加
           raise BadChunked("chunked body too large")
         }
@@ -425,6 +426,28 @@ fn options_timeline(opts : RequestOptions) -> Array[TimelineEntry] {
 }
 
 ///|
+fn has_crlf_or_nul(text : String) -> Bool {
+  for ch in text {
+    if ch == '\r' || ch == '\n' || ch == '\u{0}' {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
+  if has_crlf_or_nul(req.verb) || req.verb.trim().is_empty() {
+    raise Io("invalid request method")
+  }
+  for h in req.headers {
+    if has_crlf_or_nul(h.name) || has_crlf_or_nul(h.value) {
+      raise Io("invalid control character in request header: " + h.name)
+    }
+  }
+}
+
+///|
 /// 连一次、发一次请求、读到响应头为止（不读 body，不跟重定向）。
 /// 返回的连接里 `buf` 还留着 body 起始处的字节。
 async fn open_once(
@@ -432,6 +455,7 @@ async fn open_once(
   opts : RequestOptions,
   timeline : Array[TimelineEntry],
 ) -> (Conn, ResponseHead, Int32) raise HttpError {
+  validate_request_head(req)
   let payload = req.to_bytes()
   timeline.push({
     kind: Request,

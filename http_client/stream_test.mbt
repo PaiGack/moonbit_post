@@ -232,3 +232,33 @@ async test "stream: 跟重定向到 SSE 端点" {
     }
   }
 }
+
+///|
+async test "stream: chunked SSE 中途断流报 Io" {
+  let (server, port) = sse_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+      serve_sse(server, head, ["b\r\ndata: one\n\n\r\n", "5\r\nhe"], 10)
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/events",
+    )
+    match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
+      @http_client.StreamOpen::Sse(stream) => {
+        defer stream.close()
+        assert_eq(stream.next_event().unwrap().data, "one")
+        let outcome = try {
+          ignore(stream.next_event())
+          "no-error"
+        } catch {
+          @http_client.Io(msg) => msg
+          _ => "other"
+        }
+        assert_true(outcome.contains("chunked body ended early"))
+      }
+      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+    }
+  }
+}

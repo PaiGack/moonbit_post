@@ -209,6 +209,19 @@ pub fn find_head_end(data : BytesView, from : Int32) -> Int32? {
 }
 
 ///|
+fn is_three_digit_status(text : String) -> Bool {
+  if text.length() != 3 {
+    return false
+  }
+  for ch in text {
+    if ch < '0' || ch > '9' {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn parse_status_and_headers(
   lines : Array[String],
 ) -> ResponseHead raise HttpError {
@@ -221,9 +234,13 @@ fn parse_status_and_headers(
   guard parts.length() >= 2 else {
     raise BadResponse("bad status line: " + status_line)
   }
+  guard is_three_digit_status(parts[1]) else {
+    raise BadResponse("bad status code: " + parts[1])
+  }
   let status = @string.parse_int(parts[1], radix=10) catch {
     _ => raise BadResponse("bad status code: " + parts[1])
   }
+  guard status >= 100 else { raise BadResponse("bad status code: " + parts[1]) }
   let reason = if parts.length() > 2 { parts[2:].join(" ") } else { "" }
   {
     status,
@@ -255,6 +272,21 @@ fn split_header_lines(lines : ArrayView[String]) -> Array[Header] {
 }
 
 ///|
+fn has_chunked_encoding(headers : Array[Header]) -> Bool {
+  match header_merged(headers, "Transfer-Encoding") {
+    Some(te) => {
+      for token in te.split(",") {
+        if token.trim().to_lower() == "chunked" {
+          return true
+        }
+      }
+      false
+    }
+    None => false
+  }
+}
+
+///|
 /// 按状态码 / 请求方法决定 body 分帧方式。
 pub fn body_mode(
   head : ResponseHead,
@@ -267,9 +299,8 @@ pub fn body_mode(
     (head.status >= 100 && head.status < 200) {
     return Empty
   }
-  match header_merged(head.headers, "Transfer-Encoding") {
-    Some(te) => if te.to_lower().contains("chunked") { return Chunked }
-    None => ()
+  if has_chunked_encoding(head.headers) {
+    return Chunked
   }
   match content_length_of(head.headers) {
     Some(n) => Fixed(n)
@@ -349,10 +380,7 @@ fn parseContentLength(text : String) -> Int64 raise HttpError {
 /// 以 TE 为准，但要在时间线里留一笔，免得用户看着 CL 困惑。
 pub fn framing_warnings(head : ResponseHead) -> Array[String] {
   let out : Array[String] = []
-  let has_te = match header_merged(head.headers, "Transfer-Encoding") {
-    Some(te) => te.to_lower().contains("chunked")
-    None => false
-  }
+  let has_te = has_chunked_encoding(head.headers)
   if has_te && !headers_named(head.headers, "Content-Length").is_empty() {
     out.push(
       "warning: ignoring content-length, transfer-encoding: chunked wins",
@@ -442,6 +470,9 @@ pub fn decode_chunked_step(
     if size_text.is_empty() {
       raise BadChunked("empty chunk size")
     }
+    if !is_hex_digits(size_text) {
+      raise BadChunked("bad chunk size: " + size_text.to_owned())
+    }
     let size = @string.parse_int(size_text, radix=16) catch {
       _ => raise BadChunked("bad chunk size: " + size_text.to_owned())
     }
@@ -461,6 +492,10 @@ pub fn decode_chunked_step(
     if chunk_end > n.to_int64() {
       return (off, NeedMore, truncated)
     }
+    // 块数据后必须紧跟 CRLF（RFC 7230 §4.1），否则说明块长度与实际内容对不上
+    if data[next + size] != b'\r' || data[next + size + 1] != b'\n' {
+      raise BadChunked("missing CRLF after chunk data")
+    }
     // `size` 已确认不超过剩余长度（chunk_end <= n），这里的加法在 Int32 内安全
     let chunk = data[next:next + size]
     let room = max - out.length()
@@ -475,6 +510,19 @@ pub fn decode_chunked_step(
     off = next + size + 2
   }
   (off, NeedMore, truncated)
+}
+
+///|
+fn is_hex_digits(text : StringView) -> Bool {
+  for ch in text {
+    let digit = ch >= '0' && ch <= '9'
+    let lower = ch >= 'a' && ch <= 'f'
+    let upper = ch >= 'A' && ch <= 'F'
+    if !(digit || lower || upper) {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -550,6 +598,9 @@ pub fn decompress_body(
   data : Bytes,
   max : Int32,
 ) -> Bytes raise HttpError {
+  if data.is_empty() {
+    return b""
+  }
   let enc = encoding.trim().to_lower()
   if enc == "" || enc == "identity" {
     return data

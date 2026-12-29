@@ -320,6 +320,25 @@ fn parse_auth(m : Map[String, Json]) -> Auth {
           None => ()
         }
       }
+    Some(Array(items)) =>
+      for item in items {
+        match item {
+          Object(entry) =>
+            match string_opt(entry, "key") {
+              Some(key) if key != "" =>
+                match entry.get("value") {
+                  Some(v) =>
+                    match scalar_or_none(v) {
+                      Some(s) => params.set(key, s)
+                      None => ()
+                    }
+                  None => ()
+                }
+              _ => ()
+            }
+          _ => ()
+        }
+      }
     _ => ()
   }
   { type_, params, extra: unknown_fields(m, ["type"]), }

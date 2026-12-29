@@ -776,3 +776,158 @@ async test "client: 跨源重定向剥掉 Authorization 与 Cookie" {
     assert_false(echo.contains("Cookie"))
   }
 }
+
+///|
+async test "client: 近 64KB 大响应头 + 极小 max_body_bytes 仍正常读 body（Fixed / Chunked / UntilEof）" {
+  let (server, port) = start_server()
+  defer server.close()
+  let pad_head = "X-Big: " + "h".repeat(60000) + "\r\n"
+  let r_fixed = @utf8.encode(
+    "HTTP/1.1 200 OK\r\n" + pad_head + "Content-Length: 10\r\n\r\n0123456789",
+  )
+  let r_chunked = @utf8.encode(
+    "HTTP/1.1 200 OK\r\n" +
+    pad_head +
+    "Transfer-Encoding: chunked\r\n\r\na\r\n0123456789\r\n0\r\n\r\n",
+  )
+  let r_eof = @utf8.encode("HTTP/1.0 200 OK\r\n" + pad_head + "\r\n0123456789")
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(server, r_fixed)
+      serve_once(server, r_chunked)
+      serve_once(server, r_eof)
+    }
+    let opts = @http_client.RequestOptions::default().with_max_body_bytes(4)
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/bighead",
+    )
+    let a = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(a.text(), "0123")
+    assert_true(a.truncated)
+    let b = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(b.text(), "0123")
+    assert_true(b.truncated)
+    let c = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(c.text(), "0123")
+    assert_true(c.truncated)
+  }
+}
+
+///|
+async test "client: Content-Length 超大且发完 max_body_bytes 后暂停，立即返回截断响应" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nabcdefgh",
+        ),
+      ) catch {
+        _ => ()
+      }
+      @async.sleep(1000)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/stall",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_max_body_bytes(8)
+      .with_timeout(200)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.text(), "abcdefgh")
+    assert_true(resp.truncated)
+  }
+}
+
+///|
+async test "client: chunked 数据后缺 CRLF 经网络路径报 BadChunked" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n",
+        ),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/badchunk",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.BadChunked(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("missing CRLF"))
+  }
+}
+
+///|
+async test "client: 请求头含 CRLF 注入被拦截报 Io" {
+  let url = @http_client.HttpUrl::parse("http://127.0.0.1:1/x")
+  let req = @http_client.HttpRequest::new("GET", url)
+  req.set_header("X-Bad", "ok\r\nEvil: 1")
+  let outcome = try {
+    ignore(@http_client.send(req))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("invalid control character"))
+}
+
+///|
+async test "client: TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      // 故意不发 TLS ServerHello，卡在 TLS 握手阶段
+      @async.sleep(600)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "https://127.0.0.1:" + port.to_string() + "/tls-hang",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_connect_timeout(120)
+      .with_timeout(5000)
+      .with_verify_tls(false)
+    let outcome = try {
+      ignore(
+        @http_client.send(
+          @http_client.HttpRequest::new("GET", url),
+          options=opts,
+        ),
+      )
+      "no-error"
+    } catch {
+      @http_client.ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
+      @http_client.Timeout(_) => "timeout"
+      _ => "other"
+    }
+    assert_eq(outcome, "connect-timeout:120")
+  }
+}

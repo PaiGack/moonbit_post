@@ -310,7 +310,16 @@ pub async fn SseStream::next_event(
       }
       return None
     }
+    if self.chunked &&
+      self.conn.buf.length() - self.off > max_sse_decoded_per_step + 65536 {
+      raise BadChunked("chunked body too large")
+    }
     if !self.pump_more() {
+      if self.chunked && !self.eof {
+        raise Io(
+          "chunked body ended early: got " + self.off.to_string() + " bytes",
+        )
+      }
       self.eof = true
     }
   }

@@ -321,12 +321,59 @@ pub fn merge_variables(
 }
 
 ///|
+/// 合并参数列表（query / urlencoded / formdata）：保留匹配项的 `description` 与
+/// `extra`（`next.extra` 中的键优先），并将未出现在新列表中的旧 `disabled` 项补回末尾。
+fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {
+  let merged : Array[Param] = []
+  for q in next {
+    let mut reused = -1
+    for i = 0; i < old.length(); i = i + 1 {
+      let prev = old[i]
+      if !prev.disabled && prev.key == q.key {
+        reused = i
+        break
+      }
+    }
+    if reused >= 0 {
+      let prev = old[reused]
+      let extra = if q.extra.is_empty() {
+        prev.extra
+      } else if prev.extra.is_empty() {
+        q.extra
+      } else {
+        let combined = prev.extra.copy()
+        for k, v in q.extra {
+          combined.set(k, v)
+        }
+        combined
+      }
+      merged.push({
+        ..q,
+        description: match q.description {
+          Some(_) => q.description
+          None => prev.description
+        },
+        extra,
+      })
+    } else {
+      merged.push(q)
+    }
+  }
+  for prev in old {
+    if prev.disabled && !merged.any(fn(q) { q.key == prev.key }) {
+      merged.push(prev)
+    }
+  }
+  merged
+}
+
+///|
 /// 编辑器字段套回已有请求：只覆盖 method / url(raw + query) / headers / body / auth，
-/// `description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query 的
-/// `disabled` 与 `description` 原样带走。
+/// `description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query /
+/// urlencoded / formdata 的 `disabled` 与 `description` 原样带走。
 ///
-/// 编辑器只展示启用的 header / query：老的禁用项如果不在新列表里，补回末尾，
-/// 别因为保存一次就把禁用项弄丢。
+/// 编辑器只展示启用的 header / query / 表单项：老的禁用项如果不在新列表里，
+/// 补回末尾，别因为保存一次就把禁用项弄丢。
 pub fn Request::with_editor_fields(
   self : Request,
   http_method~ : String,
@@ -336,35 +383,17 @@ pub fn Request::with_editor_fields(
   body~ : Body?,
   auth~ : Auth?,
 ) -> Request {
-  let merged_query : Array[Param] = []
-  for q in query {
-    let mut reused = -1
-    for i = 0; i < self.url.query.length(); i = i + 1 {
-      let old = self.url.query[i]
-      if !old.disabled && old.key == q.key {
-        reused = i
-        break
-      }
-    }
-    if reused >= 0 {
-      let old = self.url.query[reused]
-      merged_query.push({ ..q, description: old.description, extra: old.extra, })
-    } else {
-      merged_query.push(q)
-    }
-  }
-  for old in self.url.query {
-    if old.disabled && !merged_query.any(fn(q) { q.key == old.key }) {
-      merged_query.push(old)
-    }
-  }
   {
     ..self,
     http_method,
-    url: { ..self.url, raw: url_raw, query: merged_query, },
+    url: {
+      ..self.url,
+      raw: url_raw,
+      query: merge_params(self.url.query, query),
+    },
     headers: merge_headers(self.headers, headers),
     body: merge_body(self.body, body),
-    auth,
+    auth: merge_auth(self.auth, auth),
   }
 }
 
@@ -407,15 +436,70 @@ fn merge_headers(old : Array[Header], next : Array[Header]) -> Array[Header] {
 }
 
 ///|
-/// 同 mode 的 body 保留老的 `extra`（Postman 的 `options` 等），换 mode 就用新的。
+fn is_editor_supported_body_mode(mode : String) -> Bool {
+  match mode {
+    "none" | "raw" | "urlencoded" | "formdata" | "file" | "graphql" => true
+    _ => false
+  }
+}
+
+///|
+/// 同 mode 的 body 保留老的 `extra`（Postman 的 `options` 等）以及 `urlencoded` /
+/// `formdata` 的禁用项与元数据；编辑器不认识的 body mode 在 `next == None` 时原样保留。
 fn merge_body(old : Body?, next : Body?) -> Body? {
   match next {
-    None => None
+    None =>
+      match old {
+        Some(prev) if !is_editor_supported_body_mode(prev.mode) => Some(prev)
+        _ => None
+      }
     Some(b) =>
       match old {
-        Some(prev) if prev.mode == b.mode && b.extra.is_empty() =>
-          Some({ ..b, extra: prev.extra, })
+        Some(prev) if prev.mode == b.mode =>
+          Some({
+            ..b,
+            urlencoded: merge_params(prev.urlencoded, b.urlencoded),
+            formdata: merge_params(prev.formdata, b.formdata),
+            extra: if b.extra.is_empty() {
+              prev.extra
+            } else {
+              b.extra
+            },
+          })
         _ => Some(b)
+      }
+  }
+}
+
+///|
+fn is_editor_supported_auth_type(type_ : String) -> Bool {
+  match type_.trim().to_lower() {
+    "" | "noauth" | "bearer" | "basic" | "apikey" => true
+    _ => false
+  }
+}
+
+///|
+/// 保留编辑器不认识的 auth 类型（如 `oauth2` / `awsv4`），以及未改动参数时
+/// Postman 数组写法的 `extra`；参数被改过则去掉旧数组块，让新 `params` 生效。
+fn merge_auth(old : Auth?, next : Auth?) -> Auth? {
+  match next {
+    None =>
+      match old {
+        Some(prev) if !is_editor_supported_auth_type(prev.type_) => Some(prev)
+        _ => None
+      }
+    Some(a) =>
+      match old {
+        Some(prev) if prev.type_ == a.type_ && a.extra.is_empty() =>
+          if a.params == prev.params {
+            Some({ ..a, extra: prev.extra, })
+          } else {
+            let kept = prev.extra.copy()
+            kept.remove(prev.type_)
+            Some({ ..a, extra: kept, })
+          }
+        _ => Some(a)
       }
   }
 }
