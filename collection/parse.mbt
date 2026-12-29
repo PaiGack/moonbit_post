@@ -53,6 +53,7 @@ pub fn parse_collection(json : Json) -> Collection raise ParseError {
     info_description: description_of(info.get("description")),
     items,
     variables,
+    env_variables: [],
     extra: unknown_fields(root, ["info", "item", "variable"]),
     info_extra: unknown_fields(info, [
       "name", "_postman_id", "id", "schema", "description",

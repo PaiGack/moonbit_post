@@ -13,6 +13,8 @@ pub fn interpolate_strict(StringView, VarScope) -> String raise VarError
 
 pub fn json_path(@json.Json, String) -> @json.Json?
 
+pub fn merge_variables(Array[Variable], Array[(String, String)]) -> Array[Variable]
+
 pub fn parse_collection(@json.Json) -> Collection raise ParseError
 
 pub fn parse_collection_json(StringView) -> Collection raise ParseError
@@ -90,6 +92,7 @@ pub struct Collection {
   info_description : String?
   items : Array[Item]
   variables : Array[Variable]
+  env_variables : Array[Variable]
   extra : Map[String, @json.Json]
   info_extra : Map[String, @json.Json]
   raw : @json.Json
@@ -97,6 +100,7 @@ pub struct Collection {
 pub fn Collection::new(String, Array[Item], Array[Variable], @json.Json) -> Self
 pub fn Collection::request_items(Self) -> Array[Item]
 pub fn Collection::to_json(Self) -> @json.Json
+pub fn Collection::with_env_variables(Self, Array[Variable]) -> Self
 pub fn Collection::with_info_description(Self, String) -> Self
 
 pub struct Header {
@@ -154,6 +158,7 @@ pub fn Request::updated(Self, http_method~ : String, url_raw~ : String, headers~
 pub fn Request::with_auth(Self, Auth) -> Self
 pub fn Request::with_body(Self, Body) -> Self
 pub fn Request::with_description(Self, String) -> Self
+pub fn Request::with_editor_fields(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], query~ : Array[Param], body~ : Body?, auth~ : Auth?) -> Self
 pub fn Request::with_headers(Self, Array[Header]) -> Self
 
 pub struct Resolution {
@@ -213,6 +218,7 @@ pub struct Variable {
 }
 pub fn Variable::new(String, String) -> Self
 pub fn Variable::to_json(Self) -> @json.Json
+pub fn Variable::with_value(Self, String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Verdict {

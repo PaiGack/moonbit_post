@@ -183,7 +183,38 @@ async fn collection_of_workspace(
   } else {
     @path.Path(root).basename().to_owned()
   }
-  @collection.Collection::new(title, items, ws.variables, ws.to_json())
+  // 变量：workspace.json 的 `variables` 在前，导入源快照里的 collection 变量补后面
+  // （同名认第一个，所以工作区里手改的那份优先）；激活环境另走 `env_variables`。
+  let variables : Array[@collection.Variable] = []
+  for v in ws.variables {
+    if !variables.any(fn(x) { x.key == v.key }) {
+      variables.push(v)
+    }
+  }
+  for source in ws.sources {
+    let imported = @workspace.snapshot_variables(root, source.hash)
+    for v in imported {
+      if !variables.any(fn(x) { x.key == v.key }) {
+        variables.push(v)
+      }
+    }
+  }
+  let collection = @collection.Collection::new(
+    title,
+    items,
+    variables,
+    ws.to_json(),
+  )
+  match ws.active_env {
+    Some(name) =>
+      collection.with_env_variables(
+        match @workspace.load_env_opt(root, name) {
+          Some(env_file) => env_file.values
+          None => []
+        },
+      )
+    None => collection
+  }
 }
 
 ///|

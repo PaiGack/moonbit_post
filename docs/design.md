@@ -326,10 +326,10 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 工作区是**本地的、文件即数据库**的一层：不依赖任何全局路径，`.mpost/` 放在项目根。
 
 ```
-<ws>/.mpost/workspace.json      版本 1 + 名字 + collection 级变量 + 导入源引用
+<ws>/.mpost/workspace.json      版本 1 + 名字 + workspace 变量 + 导入源引用 + active_env
 <ws>/.mpost/requests/<id>.json  一条原生请求一个文件（id 内容无关、随文件存下来）
 <ws>/.mpost/imports/<hash>.json 导入源原文快照（sha256 命名，可读可 diff）
-<ws>/.mpost/env/                目录约定先留着（环境变量文件尚未落地）
+<ws>/.mpost/env/<name>.json     环境变量文件（{ name, values: [Variable] }）
 ```
 
 **向上查找语义**（同 git）：从当前目录逐级向上找 `.mpost/`，命中第一个就用它；
@@ -351,6 +351,17 @@ collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用
 启动时按 `sources` 逐个对账：hash 没变直接信快照（不重解析——YAML / OpenAPI 打起来
 不便宜）；变了重导并换快照；源文件没了只报一条 warning、走快照继续，工作区不瘫；
 源在但解析失败保留旧缓存。`o` 是唯一的导入落盘入口，`mpost <file>` 只读不写工作区。
+
+**环境变量文件**：`env/<name>.json` 存 `{ name, values: [Variable] }`（`type_` / `disabled` /
+`extra` 跟着变量走）。`workspace.json` 只记 `active_env`（缺省=没有激活环境，`version` 仍是 1，
+旧文件照读）；文件名走 `check_id` 同一套字符集，堵路径穿越。作用域优先级：
+激活环境 > workspace 变量 > 导入源快照里的 collection 变量。变量编辑（`v`）按 key 合并：
+已有条目的 `type_` / `disabled` / `extra` 只换 value，编辑器不展示的旧变量原样带回去。
+
+**保存不丢字段**：编辑器只覆盖 method / url / headers / query / body / auth，其余以原请求为基底
+原样带走——`description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query 的
+`disabled` 与 `description`、同 mode body 的 `extra`（v2.1 的 `options`）；老的禁用项不在
+新列表里就补回末尾。
 
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求打头 + 各导入源分组的请求），变量取 `workspace.json` 的

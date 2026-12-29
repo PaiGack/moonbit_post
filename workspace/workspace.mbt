@@ -8,7 +8,8 @@
 ///   "variables": [{ "key": "baseUrl", "value": "http://localhost:8080" }],
 ///   "sources": [
 ///     { "source": "api/postman_collection.json", "hash": "…", "imported_at": 1766…, "ids": ["…"] }
-///   ]
+///   ],
+///   "active_env": "dev"
 /// }
 /// ```
 ///
@@ -72,6 +73,8 @@ pub struct Workspace {
   name : String
   variables : Array[@collection.Variable]
   sources : Array[SourceRef]
+  /// 激活的环境名（`env/<name>.json`）；`None` 表示没有激活环境
+  active_env : String?
   extra : Map[String, Json]
 }
 
@@ -82,6 +85,7 @@ pub fn Workspace::new(name : String) -> Workspace {
     name,
     variables: [],
     sources: [],
+    active_env: None,
     extra: Map([]),
   }
 }
@@ -93,6 +97,10 @@ pub fn Workspace::to_json(self : Workspace) -> Json {
   m.set("name", Json::string(self.name))
   m.set("variables", Json::array(self.variables.map(fn(v) { v.to_json() })))
   m.set("sources", Json::array(self.sources.map(fn(s) { s.to_json() })))
+  match self.active_env {
+    Some(name) => m.set("active_env", Json::string(name))
+    None => ()
+  }
   put_extra(m, self.extra)
   Json::object(m)
 }
@@ -126,12 +134,19 @@ pub fn Workspace::from_json(
   let sources : Array[SourceRef] = array_or(m, "sources").map(fn(s) {
     SourceRef::from_json(s)
   })
+  let active_env = match field_text(m, "active_env") {
+    Some(name) if is_valid_id(name) => Some(name)
+    _ => None
+  }
   {
     version,
     name: text_or(m, "name", ""),
     variables,
     sources,
-    extra: unknown_of(m, ["version", "name", "variables", "sources"]),
+    active_env,
+    extra: unknown_of(m, [
+      "version", "name", "variables", "sources", "active_env",
+    ]),
   }
 }
 

@@ -36,11 +36,17 @@ pub fn VarScope::new() -> VarScope {
 
 ///|
 /// 从 collection 的 `variable` 段建作用域。disabled 的跳过；同名只认第一个。
+/// 挂在这份 collection 上的激活环境变量（`env_variables`）进 `env` 层，优先级更高。
 pub fn VarScope::from_collection(collection : Collection) -> VarScope {
   let scope = VarScope::new()
   for v in collection.variables {
     if !v.disabled && !scope.collection.contains(v.key) {
       scope.collection.set(v.key, v.value)
+    }
+  }
+  for v in collection.env_variables {
+    if !v.disabled && !scope.env.contains(v.key) {
+      scope.env.set(v.key, v.value)
     }
   }
   scope

@@ -254,10 +254,20 @@ pub fn Collection::new(
     info_description: None,
     items,
     variables,
+    env_variables: [],
     extra: Map([]),
     info_extra: Map([]),
     raw,
   }
+}
+
+///|
+/// 挂上激活环境的变量（插值时优先于 collection 变量）。
+pub fn Collection::with_env_variables(
+  self : Collection,
+  env_variables : Array[Variable],
+) -> Collection {
+  { ..self, env_variables, }
 }
 
 ///|
@@ -266,4 +276,142 @@ pub fn Collection::with_info_description(
   description : String,
 ) -> Collection {
   { ..self, info_description: Some(description), }
+}
+
+///|
+/// 给变量换值（`type_` / `disabled` / `extra` 原样保留）。
+pub fn Variable::with_value(self : Variable, value : String) -> Variable {
+  { ..self, value, }
+}
+
+///|
+/// 按 key 合并变量：已有的保留 `type_` / `disabled` / `extra` 只换 value，
+/// 新 key 追加在末尾；`pairs` 里没有的旧变量不删（编辑器只展示启用的）。
+pub fn merge_variables(
+  existing : Array[Variable],
+  pairs : Array[(String, String)],
+) -> Array[Variable] {
+  let out : Array[Variable] = []
+  // 旧变量保持原位置：同 key 只换 value（`type_` / `disabled` / `extra` 留着），
+  // `pairs` 里没提到的旧变量原样带回去
+  for variable in existing {
+    let mut next_value : String? = None
+    for (key, value) in pairs {
+      if key == variable.key {
+        next_value = Some(value)
+        break
+      }
+    }
+    match next_value {
+      Some(value) => out.push(variable.with_value(value))
+      None => out.push(variable)
+    }
+  }
+  // 新 key 追加在末尾
+  for (key, value) in pairs {
+    if !existing.any(fn(v) { v.key == key }) {
+      out.push(Variable::new(key, value))
+    }
+  }
+  out
+}
+
+///|
+/// 编辑器字段套回已有请求：只覆盖 method / url(raw + query) / headers / body / auth，
+/// `description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query 的
+/// `disabled` 与 `description` 原样带走。
+///
+/// 编辑器只展示启用的 header / query：老的禁用项如果不在新列表里，补回末尾，
+/// 别因为保存一次就把禁用项弄丢。
+pub fn Request::with_editor_fields(
+  self : Request,
+  http_method~ : String,
+  url_raw~ : String,
+  headers~ : Array[Header],
+  query~ : Array[Param],
+  body~ : Body?,
+  auth~ : Auth?,
+) -> Request {
+  let merged_query : Array[Param] = []
+  for q in query {
+    let mut reused = -1
+    for i = 0; i < self.url.query.length(); i = i + 1 {
+      let old = self.url.query[i]
+      if !old.disabled && old.key == q.key {
+        reused = i
+        break
+      }
+    }
+    if reused >= 0 {
+      let old = self.url.query[reused]
+      merged_query.push({ ..q, description: old.description, extra: old.extra, })
+    } else {
+      merged_query.push(q)
+    }
+  }
+  for old in self.url.query {
+    if old.disabled && !merged_query.any(fn(q) { q.key == old.key }) {
+      merged_query.push(old)
+    }
+  }
+  {
+    ..self,
+    http_method,
+    url: { ..self.url, raw: url_raw, query: merged_query, },
+    headers: merge_headers(self.headers, headers),
+    body: merge_body(self.body, body),
+    auth,
+  }
+}
+
+///|
+/// 新 header 列表 + 老的元数据（`description` / `extra`）、老的禁用项。
+fn merge_headers(old : Array[Header], next : Array[Header]) -> Array[Header] {
+  let out : Array[Header] = []
+  for h in next {
+    let mut reused = -1
+    for i = 0; i < old.length(); i = i + 1 {
+      if !old[i].disabled && old[i].key == h.key {
+        reused = i
+        break
+      }
+    }
+    if reused >= 0 {
+      let prev = old[reused]
+      out.push({
+        ..h,
+        description: match h.description {
+          Some(_) => h.description
+          None => prev.description
+        },
+        extra: if h.extra.is_empty() {
+          prev.extra
+        } else {
+          h.extra
+        },
+      })
+    } else {
+      out.push(h)
+    }
+  }
+  for prev in old {
+    if prev.disabled && !out.any(fn(h) { h.key == prev.key }) {
+      out.push(prev)
+    }
+  }
+  out
+}
+
+///|
+/// 同 mode 的 body 保留老的 `extra`（Postman 的 `options` 等），换 mode 就用新的。
+fn merge_body(old : Body?, next : Body?) -> Body? {
+  match next {
+    None => None
+    Some(b) =>
+      match old {
+        Some(prev) if prev.mode == b.mode && b.extra.is_empty() =>
+          Some({ ..b, extra: prev.extra, })
+        _ => Some(b)
+      }
+  }
 }

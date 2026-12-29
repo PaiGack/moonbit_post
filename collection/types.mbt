@@ -203,7 +203,11 @@ pub struct Collection {
   schema : String?
   info_description : String?
   items : Array[Item]
+  /// collection 级变量（`variable` 段 + 导入源带来的变量）
   variables : Array[Variable]
+  /// 激活环境里的变量（`<ws>/.mpost/env/<name>.json`）。不属于文档本身，
+  /// 不参与 `to_json`；插值时优先级高于 `variables`。
+  env_variables : Array[Variable]
   extra : Map[String, Json]
   info_extra : Map[String, Json]
   /// 原始 JSON 文档，用于「未知字段不丢」。
