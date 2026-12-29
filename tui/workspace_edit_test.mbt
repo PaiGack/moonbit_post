@@ -44,6 +44,25 @@ async test "ctrl+s without a backend still saves a memory draft" {
 }
 
 ///|
+/// 一次性会话（没后端）里改完一次再按 `i`：编辑器得接着内存草稿改，
+/// 不能回到磁盘/内存里那份原始请求——否则第二次编辑会把第一次的改动抹掉。
+async test "reopening the editor keeps the memory draft" {
+  let state = plain_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.url.move_end()
+  editor.url.insert_text("/first")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.draft is Some(_))
+  ignore(apply_action(Action::Edit, state))
+  let again = state.editor.unwrap()
+  assert_eq(again.url_text(), "{{baseUrl}}/auth/login/first")
+  assert_false(again.is_dirty())
+}
+
+///|
 /// 有后端 + 工作区请求（有 id）时 `Ctrl+S` 挂 `SaveRequest`，并先把改动套在
 /// 内存草稿上（`Esc` 之后马上 `Enter` 发的是改过的内容，不等异步落盘回执）。
 async test "ctrl+s on a workspace request queues SaveRequest" {
