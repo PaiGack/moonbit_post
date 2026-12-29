@@ -387,6 +387,7 @@ async test "empty workspace paints the new/import hint" {
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   // 左栏空态提示 + 右栏请求区占位模板（含 `a` 新建 / `o` 导入）
@@ -494,6 +495,7 @@ fn draw_text_of(state : AppState) -> String {
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   rows_text(screen)
 }

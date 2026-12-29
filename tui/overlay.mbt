@@ -268,3 +268,78 @@ fn draw_quit_confirm(
     screen.write_styled(x + 10, y + 1, " quit ", style_dim)
   }
 }
+
+///|
+/// 设置浮层：三行字段（总超时 / 连接超时 / 响应体上限），`↑↓` 换行、数字输入、
+/// `Ctrl+S` 保存、`Esc` 取消。光标行用 `style_cursor` 标出，非法值在底部一行红字。
+fn draw_settings_editor(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  editor : SettingsEditorState,
+) -> Unit {
+  let pane = match popup_pane(layout, "settings · request limits") {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let last = max(bottom - 1, top)
+  let mut row = top
+  for i, buf in editor.fields {
+    if row > last {
+      break
+    }
+    let label = settings_field_name(i)
+    let selected = i == editor.active
+    let prefix = if selected { "> " } else { "  " }
+    let text = prefix + label + ": " + buf.text()
+    if selected {
+      let chars : Array[Char] = text.to_array()
+      let caret = clamp(
+        display_width(text) - buf.length() + buf.caret,
+        0,
+        chars.length(),
+      )
+      let before = slice_chars(chars, 0, caret)
+      let at = slice_chars(chars, caret, caret + 1)
+      let after = slice_chars(chars, caret + 1, chars.length())
+      let spans : Array[Span] = []
+      if before != "" {
+        spans.push(Span::new(before, style_active))
+      }
+      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+      if after != "" {
+        spans.push(Span::new(after, style_active))
+      }
+      write_spans(screen, left, row, width, spans)
+    } else {
+      screen.write_text(left, row, truncate_to_width(text, width))
+    }
+    row = row + 1
+  }
+  match editor.error {
+    Some(message) =>
+      screen.write_styled(
+        left,
+        bottom,
+        truncate_to_width(message, width),
+        style_removed,
+      )
+    None =>
+      screen.write_styled(
+        left,
+        bottom,
+        truncate_to_width(
+          "↑↓ field  digits only  ctrl+s save  esc cancel  (env MPOST_* wins)",
+          width,
+        ),
+        style_dim,
+      )
+  }
+  let _ = frame
+}

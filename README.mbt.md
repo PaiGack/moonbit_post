@@ -20,6 +20,7 @@
 | 改 method / URL / header / body 再发 | `i` 进编辑模式（就地改，method / protocol 是下拉选择），`Esc` 保存退出，`Enter` 发送 |
 | 新建 / 删除请求、导入文档 | `a` 新建、`d` 删除、`o` 导入 collection / OpenAPI 文件 |
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
+| 改超时 / 响应体上限 | `s` 打开设置浮层，改三项后 `Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
 | 一次性跑完并校验 | `run` 子命令批量执行（不带文件就跑当前工作区）+ 声明式断言，输出 text / JSON 报告 |
@@ -100,10 +101,14 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
   - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI），
     只读打开这份文档（不写工作区；要存进工作区在 TUI 里按 `o` 导入）
-  - `mpost run [file] [--json] [--timeout ms]`：批量跑出报告，断言失败或请求出错退出码 1。
+  - `mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]`：
+    批量跑出报告，断言失败或请求出错退出码 1。
     不带文件就跑当前工作区（原生请求 + 各导入源分组的请求），变量取 `workspace.json`
     里的 collection 级变量，原生请求的 `assertions` 照常参与断言；找不到工作区时报错退 2、
     不就地新建。带文件时跑一份 Postman Collection v2.1 / OpenAPI 文档
+  - `limits.mbt`：请求限制解析，优先级 **CLI flag > 环境变量（`MPOST_TIMEOUT_MS` /
+    `MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings`
+    段 > 默认（30s / 10s / 4MB）**；非法值一行报错退 2，不静默回退
 - `tui/`（P3 体验）：
   - `detail_view.mbt`：详情面板的行构造 —— 请求区一行 `[方法] 协议://uri` + `- headers` 两列表 + `- body` + `- response`（状态码 / 耗时 / 大小）；
     响应视图 `body / headers / raw`（`r` 循环切换）、
@@ -118,7 +123,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
     与三块模态浮层——导入选择器、env 编辑器、删除确认；`tui` 包依旧不碰磁盘
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
-  - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`o` 导入文件、`v` 编辑环境变量
+  - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`o` 导入文件、`v` 编辑环境变量、`s` 设置浮层
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
   - 键位全表落齐：`↑↓ j k`、`←→ h l`、`1` / `2`、`Tab / Shift+Tab`、`Enter`、`i`、`a`、`d`、`o`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
@@ -190,7 +195,7 @@ moon run cmd/mpost --
 
 # 无参 run：跑当前工作区的全部请求，打印报告（断言失败退出码 1）
 moon run cmd/mpost -- run
-moon run cmd/mpost -- run --json --timeout 5000
+moon run cmd/mpost -- run --json --timeout 5000 --connect-timeout 2000 --max-body 1048576
 
 # 全屏 TUI，只读打开一份文档（不写工作区；要存进去按 `o` 导入）
 moon run cmd/mpost -- collection/fixtures/postman_collection.json
@@ -252,13 +257,14 @@ ERROR  GET {{baseUrl}}/users/{{missingUserId}}  -  0ms
 | `o` | 导入文件（collection / OpenAPI / curl 脚本，敲路径或从候选文件里挑；输入框里粘贴 `curl ...` 回车即导入） |
 | `c` / `y` | 展开请求区 `[+ curl]` 标签看当前请求的 curl 命令 / 把 curl 命令复制到剪贴板 |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |
+| `s` | 设置浮层：改 `timeout_ms` / `connect_timeout_ms` / `max_body_bytes`（`Ctrl+S` 写回 `workspace.json` 的 `settings` 段，当次会话立刻生效） |
 | `r` | 切换响应视图（body / headers / raw），`b` / `H` 切请求内容标签 |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层（分组两列） |
 | `q` / `Ctrl+C` / `Esc` | 退出（`Esc` 层级化：只退最内层；编辑模式里 `Esc` 是保存并退出） |
 
 帮助浮层开着时按别的键是先关浮层、再照常执行那一下（不吞键）；终端小于 20 列 × 4 行
-（或窄屏下右栏被藏掉）时表单 / 浮层画不出来，`a` / `i` / `o` / `v` / `d` 只在状态行提示开大窗口。
+（或窄屏下右栏被藏掉）时表单 / 浮层画不出来，`a` / `i` / `o` / `v` / `s` / `d` 只在状态行提示开大窗口。
 
 鼠标（SGR 鼠标跟踪，`?` 帮助里也有一行）：
 

@@ -40,6 +40,8 @@ pub(all) enum Effect {
   ImportCurl(String)
   /// 写工作区变量（env 编辑器）
   SaveVariables(Array[(String, String)])
+  /// 写 `workspace.json` 的 `settings` 段（设置浮层）
+  SaveSettings(SettingsDraft)
   /// 写剪贴板（`y` 复制 curl 命令）：`run_app` 就地消费，不落到后端
   CopyText(String)
 }

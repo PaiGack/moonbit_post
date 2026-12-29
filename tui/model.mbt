@@ -109,7 +109,7 @@ pub(all) enum ResponseState {
 
 ///|
 /// 发送器：由 `cmd/mpost` 注入（读到 `<collection.json>` 的程序知道怎么发请求）。
-pub type Sender = async (SendRequest) -> SendOutcome
+pub type Sender = async (SendRequest, RequestLimits) -> SendOutcome
 
 ///|
 /// 选中项的详情数据源。`request` 为 `None` 表示选中的是文件夹（或空列表），

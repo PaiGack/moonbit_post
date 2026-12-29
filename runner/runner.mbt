@@ -16,10 +16,14 @@
 pub struct RunOptions {
   /// 变量作用域（collection 变量 + 环境变量）
   scope : @collection.VarScope
-  /// 单条请求的超时（毫秒）
+  /// 单条请求的总超时（毫秒）
   timeout_ms : Int32
+  /// 建立连接（TCP + TLS）单独的超时（毫秒）
+  connect_timeout_ms : Int32
   /// 响应体最多读多少字节
   max_body_bytes : Int32
+  /// 响应头最多多少字节
+  max_head_bytes : Int32
   /// 验证 TLS 证书
   verify_tls : Bool
 }
@@ -29,7 +33,9 @@ pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
   {
     scope,
     timeout_ms: 30_000,
+    connect_timeout_ms: 10_000,
     max_body_bytes: 4 * 1024 * 1024,
+    max_head_bytes: 64 * 1024,
     verify_tls: true,
   }
 }
@@ -37,6 +43,22 @@ pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
 ///|
 pub fn RunOptions::with_timeout(self : RunOptions, ms : Int32) -> RunOptions {
   { ..self, timeout_ms: ms, }
+}
+
+///|
+pub fn RunOptions::with_connect_timeout(
+  self : RunOptions,
+  ms : Int32,
+) -> RunOptions {
+  { ..self, connect_timeout_ms: ms, }
+}
+
+///|
+pub fn RunOptions::with_max_body_bytes(
+  self : RunOptions,
+  n : Int32,
+) -> RunOptions {
+  { ..self, max_body_bytes: n, }
 }
 
 ///|
@@ -155,7 +177,9 @@ pub async fn run_collection(
   )
   let http_opts = @http_client.RequestOptions::default()
     .with_timeout(opts.timeout_ms)
+    .with_connect_timeout(opts.connect_timeout_ms)
     .with_max_body_bytes(opts.max_body_bytes)
+    .with_max_head_bytes(opts.max_head_bytes)
     .with_verify_tls(opts.verify_tls)
   let cases : Array[CaseResult] = []
   let warnings : Array[(String, String)] = []

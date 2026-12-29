@@ -122,6 +122,10 @@ pub(all) struct AppState {
   mut importer : ImportState?
   /// env 编辑器（`v` 打开）
   mut env_editor : EnvEditorState?
+  /// 设置浮层（`s` 打开）：三项请求限制
+  mut settings_editor : SettingsEditorState?
+  /// 当前生效的三项限制（后端回执 / 浮层保存都会更新）
+  mut limits : RequestLimits
   /// collection 与插值作用域：选中项变化时重建 `details`
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
@@ -149,6 +153,7 @@ pub fn AppState::new(
   collection : @collection.Collection,
   start~ : StartConfig,
   backend~ : Backend? = None,
+  limits~ : RequestLimits = RequestLimits::default(),
 ) -> AppState {
   let vars = @collection.VarScope::from_collection(collection)
   let view = ListView::from_collection(collection)
@@ -198,6 +203,8 @@ pub fn AppState::new(
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
+    limits,
     collection,
     vars,
   }
@@ -1420,6 +1427,10 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     editor.buf.insert_text(text)
     return
   }
+  if self.settings_editor is Some(editor) {
+    editor.insert_digits(text)
+    return
+  }
   if self.editor is Some(editor) {
     // 编辑态 URL 框里粘一段 curl 命令（`a` 新建后在 url 输入框粘贴）：
     // 直接解析成 method / url / headers / body / auth 填进表单，
@@ -1490,6 +1501,36 @@ pub fn AppState::confirm_env(self : AppState) -> Unit {
     Effect::SaveVariables(parse_env_lines(editor.buf.text())),
   )
   self.set_status_now("saving env...")
+}
+
+///|
+/// `s` 打开设置浮层：把当前生效的三项铺成三个数字输入框。
+pub fn AppState::open_settings_editor(self : AppState) -> Unit {
+  if !self.has_workspace() {
+    self.refuse_no_workspace("settings")
+    return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("settings")
+    return
+  }
+  self.settings_editor = Some(SettingsEditorState::from_limits(self.limits))
+}
+
+///|
+/// 设置浮层保存：校验通过才挂 `SaveSettings`；不合法留在浮层里给一行红字。
+pub fn AppState::confirm_settings(self : AppState) -> Unit {
+  guard self.settings_editor is Some(editor) else { return }
+  match editor.to_draft() {
+    Ok(draft) => {
+      self.settings_editor = None
+      // 当次会话内立刻生效（下一次发送就按新限制走）
+      self.limits = draft.to_limits()
+      self.pending_effect = Some(Effect::SaveSettings(draft))
+      self.set_status_now("saving settings...")
+    }
+    Err(message) => editor.error = Some(message)
+  }
 }
 
 ///|
@@ -1658,7 +1699,7 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       match state.pending_request() {
         Some(request) => {
           state.pending_send = false
-          spawn_send(group, sender, request, events)
+          spawn_send(group, sender, request, state.limits, events)
         }
         None => ()
       }
@@ -1695,10 +1736,11 @@ fn spawn_send(
   group : @async.TaskGroup[Unit],
   sender : Sender,
   request : SendRequest,
+  limits : RequestLimits,
   events : @aqueue.Queue[AppEvent],
 ) -> Unit {
   group.spawn_bg(no_wait=true, allow_failure=true, () => {
-    let result = sender(request) catch {
+    let result = sender(request, limits) catch {
       error => {
         events.put(AppEvent::SendFailed(error.to_string())) catch {
           _ => ()
@@ -1875,6 +1917,7 @@ async fn draw_frame(
     confirm_quit_yes: state.confirm_quit_yes,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: state.settings_editor,
   })
   tty.with_synchronized_update(() => painter.paint(tty, screen))
 }
@@ -1888,6 +1931,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
     state.importer is Some(_) ||
     state.env_editor is Some(_) ||
+    state.settings_editor is Some(_) ||
     state.confirm_delete is Some(_) ||
     state.confirm_quit {
     return false

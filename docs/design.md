@@ -363,6 +363,20 @@ collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用
 `disabled` 与 `description`、同 mode body 的 `extra`（v2.1 的 `options`）；老的禁用项不在
 新列表里就补回末尾。
 
+**请求限制（`cmd/mpost/limits.mbt`）**：总超时 / 连接超时 / 响应体上限三项，优先级
+**CLI flag（`--timeout` / `--connect-timeout` / `--max-body`）> 环境变量（`MPOST_TIMEOUT_MS` /
+`MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings` 段 > 默认
+（30000 / 10000 / 4194304）**。非法值（非整数、<=0、超 Int32）给一行明确报错退 2，不静默回退。
+`RequestOptions` 与 `RunOptions` 都带 `connect_timeout_ms` / `max_head_bytes`，连接段单独套
+超时（超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 首行把三个生效值都打出来。
+
+**TUI 设置浮层（`s`，`tui/settings_editor.mbt`）**：界面里改这三项，省得退出去改文件。
+`↑↓` / `Tab` 换字段、只吃数字；校验不通过就在浮层里给一行红字，**不关浮层、不挂副作用**
+（不静默回退）。`Ctrl+S` 挂 `Effect::SaveSettings`，后端只换 `settings` 段的三项
+（未知字段 / `extra` 原样带走）；`AppState.limits` 同时更新，**当次会话内立刻生效**——
+`Sender` 多带一个 `RequestLimits` 参数，每次发送现取。优先级不变：环境变量仍压过
+`workspace.json.settings`，浮层底部提示行写着这一句。
+
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求打头 + 各导入源分组的请求），变量取 `workspace.json` 的
 collection 级变量，原生请求的 `assertions` 照常参与断言。定位规则与无参启动同一条，
