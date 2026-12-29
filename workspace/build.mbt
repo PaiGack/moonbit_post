@@ -24,6 +24,15 @@ pub fn Workspace::with_sources(
 }
 
 ///|
+/// 切激活环境（`None` = 不激活任何环境）。
+pub fn Workspace::with_active_env(
+  self : Workspace,
+  active_env : String?,
+) -> Workspace {
+  { ..self, active_env, }
+}
+
+///|
 /// 追加一个未知字段（写回时原样带回去）。
 pub fn Workspace::with_field(
   self : Workspace,

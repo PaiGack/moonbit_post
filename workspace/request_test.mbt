@@ -220,3 +220,60 @@ test "id: 非法 id 一律拒绝（禁路径穿越）" {
   assert_true(@workspace.is_valid_id("A_b-9"))
   assert_true(@workspace.is_valid_id("a".repeat(64)))
 }
+
+///|
+async test "request: 读 → 改编辑器字段 → 写 → 读，description / extra / 禁用项都在" {
+  let root = temp_dir("wreqed")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let id = "req-editor1"
+  // 直接落一份带「编辑器看不见的字段」的请求文件
+  @fs.mkdir(@workspace.requests_dir(root), recursive=true, allow_exist=true) catch {
+    err => fail(err.to_string())
+  }
+  @fs.write_file(
+    @workspace.request_path(root, id),
+    "{\n  \"id\": \"req-editor1\",\n  \"name\": \"r\",\n  \"note\": \"top-extra\",\n  \"request\": {\n" +
+    "    \"method\": \"POST\",\n    \"description\": \"keep me\",\n    \"header\": [\n" +
+    "      { \"key\": \"X-On\", \"value\": \"1\", \"description\": \"h-desc\" },\n" +
+    "      { \"key\": \"X-Off\", \"value\": \"2\", \"disabled\": true }\n    ],\n" +
+    "    \"url\": { \"raw\": \"http://a/b?q=1\", \"query\": [\n" +
+    "      { \"key\": \"q\", \"value\": \"1\", \"description\": \"q-desc\" },\n" +
+    "      { \"key\": \"q2\", \"value\": \"2\", \"disabled\": true }\n    ], \"x_url\": 7 },\n" +
+    "    \"body\": { \"mode\": \"raw\", \"raw\": \"old\", \"options\": { \"raw\": { \"language\": \"json\" } } },\n" +
+    "    \"x_req\": [1, 2]\n  }\n}\n",
+  ) catch {
+    err => fail(err.to_string())
+  }
+  let loaded = @workspace.load_request(root, id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let updated_req = loaded.request.with_editor_fields(
+    http_method="PUT",
+    url_raw="http://a/b?q=9",
+    headers=[@collection.Header::make("X-On", "9")],
+    query=[@collection.Param::make("q", "9")],
+    body=Some(@collection.Body::make("raw", raw="new", raw_language="json")),
+    auth=None,
+  )
+  @workspace.save_request(root, loaded.updated("renamed", updated_req)) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let again = @workspace.load_request(root, id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(again.name, "renamed")
+  assert_eq(again.request.http_method, "PUT")
+  assert_eq(again.request.description, Some("keep me"))
+  assert_true(again.extra.get("note") is Some(_))
+  assert_true(again.request.extra.get("x_req") is Some(_))
+  assert_eq(again.request.headers.length(), 2)
+  assert_eq(again.request.headers[0].value, "9")
+  assert_true(again.request.headers[0].description == Some("h-desc"))
+  assert_true(again.request.headers[1].disabled)
+  assert_eq(again.request.url.query.length(), 2)
+  assert_true(again.request.url.query[0].description == Some("q-desc"))
+  assert_true(again.request.url.query[1].disabled)
+  assert_true(again.request.url.extra.get("x_url") is Some(_))
+  assert_true(again.request.body.unwrap().extra.get("options") is Some(_))
+  assert_true(again.request.body.unwrap().raw == Some("new"))
+}

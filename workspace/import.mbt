@@ -129,6 +129,35 @@ async fn snapshot_opt(root : String, hash : String) -> ImportSnapshot? noraise {
 }
 
 ///|
+/// 读一份快照里记下的 collection 变量（快照的 `collection.variable` 段）。
+/// 快照不在 / 坏掉给空数组 —— 变量只是「顺手补进作用域」，读不到不该把工作区打死。
+pub async fn snapshot_variables(
+  root : String,
+  hash : String,
+) -> Array[@collection.Variable] noraise {
+  let snap = match snapshot_opt(root, hash) {
+    Some(snap) => snap
+    None => return []
+  }
+  let out : Array[@collection.Variable] = []
+  match snap.collection {
+    Object(m) =>
+      match m.get("variable") {
+        Some(Array(items)) =>
+          for item in items {
+            match @collection.variable_from_json(item) {
+              Some(variable) => out.push(variable)
+              None => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  out
+}
+
+///|
 /// 导入（或重导）一个源：写快照、按 collection 重建 `requests/<id>.json`、
 /// 把 `workspace.json` 的 `sources` 换成新引用（旧 id 的文件删掉，不留孤儿）。
 ///

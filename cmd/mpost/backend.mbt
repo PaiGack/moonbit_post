@@ -54,14 +54,17 @@ async fn save_draft(
   root : String,
   draft : @tui.RequestDraft,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let request = build_request(draft)
   let (id, name) = match draft.id {
     Some(id) => {
       let existing = @workspace.load_request(root, id)
+      // 以原请求为基底：编辑器只管 method / url / headers / query / body / auth，
+      // `description`、请求级 `extra`、禁用项的原样带走（否则保存一次就丢）
+      let request = build_request(draft, base=Some(existing.request))
       @workspace.save_request(root, existing.updated(draft.name, request))
       (id, draft.name)
     }
     None => {
+      let request = build_request(draft)
       let id = @workspace.new_id()
       let native = @workspace.NativeRequest::new(id, draft.name, request)
       @workspace.save_request(root, native)
@@ -79,7 +82,10 @@ async fn save_draft(
 ///|
 /// 编辑器字段 → `collection.Request`：query 参数与 `url.raw` 同步写入，
 /// body 支持 `none` / `raw` / `urlencoded` / `formdata` / `file`。
-fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
+fn build_request(
+  draft : @tui.RequestDraft,
+  base~ : @collection.Request? = None,
+) -> @collection.Request {
   let headers : Array[@collection.Header] = []
   if !draft.header_items.is_empty() {
     for item in draft.header_items {
@@ -96,22 +102,39 @@ fn build_request(draft : @tui.RequestDraft) -> @collection.Request {
   for (key, value) in draft.query_params {
     query.push(@collection.Param::make(key, value))
   }
-  let request = @collection.Request::new(
-    draft.http_method,
-    @collection.Url::make(draft.url, query~),
-  ).with_headers(headers)
-  let request = match draft.auth.to_collection_auth() {
-    Some(auth) => request.with_auth(auth)
-    None => request
-  }
-  match draft.body_config.to_collection_body() {
-    Some(body) => request.with_body(body)
+  let body : @collection.Body? = match draft.body_config.to_collection_body() {
+    Some(body) => Some(body)
     None =>
       match draft.body {
         Some(body) if body != "" =>
-          request.with_body(@collection.Body::make("raw", raw=body))
-        _ => request
+          Some(@collection.Body::make("raw", raw=body))
+        _ => None
       }
+  }
+  match base {
+    Some(prev) =>
+      prev.with_editor_fields(
+        http_method=draft.http_method,
+        url_raw=draft.url,
+        headers~,
+        query~,
+        body~,
+        auth=draft.auth.to_collection_auth(),
+      )
+    None => {
+      let request = @collection.Request::new(
+        draft.http_method,
+        @collection.Url::make(draft.url, query~),
+      ).with_headers(headers)
+      let request = match draft.auth.to_collection_auth() {
+        Some(auth) => request.with_auth(auth)
+        None => request
+      }
+      match body {
+        Some(body) => request.with_body(body)
+        None => request
+      }
+    }
   }
 }
 
@@ -204,11 +227,10 @@ async fn save_variables(
   root : String,
   pairs : Array[(String, String)],
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let variables : Array[@collection.Variable] = []
-  for (key, value) in pairs {
-    variables.push(@collection.Variable::new(key, value))
-  }
   let ws = @workspace.ensure_workspace(root)
+  // 按 key 合并：已有条目的 `type_` / `disabled` / `extra` 留着，只换 value；
+  // 编辑器不展示的旧变量原样带回去
+  let variables = @collection.merge_variables(ws.variables, pairs)
   @workspace.save_workspace(root, ws.with_variables(variables))
   let collection = reload_collection(root)
   @tui.EffectOutcome::done(
