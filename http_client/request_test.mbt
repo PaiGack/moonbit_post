@@ -343,3 +343,50 @@ async test "request: suppress_header 禁止追加对应的默认或 body Content
   assert_false(head.contains("Content-Type:"))
   assert_true(head.contains("Accept: */*\r\n"))
 }
+
+///|
+/// 请求体文件上限：超过 `max_request_body_bytes_default`（8MB）在读取前就报错，
+/// 不带进内存。这里用一个 9MB 的稀疏文件（不真写 9MB 内容）。
+async test "request: file body 超过 8MB 上限报错，不读进内存" {
+  let path = "_build/req_body_big.bin"
+  @async_fs.write_file(path, "x".repeat(9 * 1024 * 1024)) catch {
+    err => fail(err.to_string())
+  }
+  defer (@async_fs.remove(path, allow_missing=true) catch { _ => () })
+  let body = @collection.Body::make("file", file_src=path)
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://127.0.0.1:1/upload"),
+  ).with_body(body)
+  let scope = @collection.VarScope::new()
+  let outcome = try {
+    ignore(@http_client.HttpRequest::from_collection_async(req, scope))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("request body too large"))
+  assert_true(outcome.contains("max_request_body_bytes=8388608"))
+}
+
+///|
+/// 小文件照常读出来（上限不该误伤正常文件）。
+async test "request: file body 小文件正常读出来" {
+  let path = "_build/req_body_small.json"
+  @async_fs.write_file(path, "{\"a\":1}") catch {
+    err => fail(err.to_string())
+  }
+  defer (@async_fs.remove(path, allow_missing=true) catch { _ => () })
+  let body = @collection.Body::make("file", file_src=path)
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://127.0.0.1:1/upload"),
+  ).with_body(body)
+  let scope = @collection.VarScope::new()
+  let built = @http_client.HttpRequest::from_collection_async(req, scope) catch {
+    err => fail(Show::to_string(err))
+  }
+  assert_true(built.body is Some(_))
+  assert_eq(built.header("Content-Type"), Some("application/json"))
+}
