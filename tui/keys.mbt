@@ -182,8 +182,14 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
   match action {
     Action::Quit => return true
     Action::ConfirmQuit => {
-      state.confirm_quit = true
-      state.confirm_quit_yes = false
+      if state.last_layout is Some(layout) &&
+        layout.single_column &&
+        state.focus != Focus::List {
+        state.focus = Focus::List
+      } else {
+        state.confirm_quit = true
+        state.confirm_quit_yes = false
+      }
       return false
     }
     Action::ToggleHelp => {
@@ -758,7 +764,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('u') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active == EditField::Method {
+              editor.clear_verb()
+            } else if editor.active != EditField::Tab &&
+              !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
               sync_editor_url_params(editor)
             }
@@ -999,14 +1008,18 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               Some(_) => editor.tab = None
               None => editor.set_tab(RequestTab::Body)
             }
-          } else if editor.active != EditField::Url {
+          } else if editor.active != EditField::Url ||
+            editor.url.text().trim_start().has_prefix("curl") {
             editor.active_buffer().insert(' ')
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Backspace => {
-          editor.active_buffer().backspace()
-          sync_editor_url_params(editor)
-        }
+        @input.KeyCode::Backspace =>
+          if editor.active == EditField::Method {
+            editor.backspace_verb()
+          } else {
+            editor.active_buffer().backspace()
+            sync_editor_url_params(editor)
+          }
         @input.KeyCode::Delete => {
           editor.active_buffer().delete()
           sync_editor_url_params(editor)
@@ -1014,7 +1027,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Home => editor.active_buffer().move_home()
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
-          if editor.active != EditField::Tab && !editor.active.is_select() {
+          if editor.active == EditField::Method {
+            editor.append_verb_char(ch)
+          } else if editor.active != EditField::Tab &&
+            !editor.active.is_select() {
             let is_single_line = match editor.active {
               EditField::Body
               | EditField::GraphQLQuery

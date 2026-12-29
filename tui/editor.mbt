@@ -887,6 +887,44 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
 }
 
 ///|
+/// 清空请求方法，方便直接键入自定义方法名。
+pub fn EditorState::clear_verb(self : EditorState) -> Unit {
+  self.verb = ""
+}
+
+///|
+/// 删除请求方法末尾一个字符。
+pub fn EditorState::backspace_verb(self : EditorState) -> Unit {
+  let chars = self.verb.to_array()
+  if !chars.is_empty() {
+    let sb = StringBuilder()
+    for i = 0; i < chars.length() - 1; i = i + 1 {
+      sb.write_char(chars[i])
+    }
+    self.verb = sb.to_string()
+  }
+}
+
+///|
+/// 向请求方法追加一个合法字符（字母/数字/`-`/`_`，自动转大写）。
+pub fn EditorState::append_verb_char(self : EditorState, ch : Char) -> Unit {
+  let ok = (ch >= 'a' && ch <= 'z') ||
+    (ch >= 'A' && ch <= 'Z') ||
+    (ch >= '0' && ch <= '9') ||
+    ch == '-' ||
+    ch == '_'
+  if !ok {
+    return
+  }
+  let upper = if ch >= 'a' && ch <= 'z' {
+    (ch.to_int() - 32).unsafe_to_char()
+  } else {
+    ch
+  }
+  self.verb = "\{self.verb}\{upper}"
+}
+
+///|
 /// 展开请求方法下拉菜单，高亮当前选中的方法。
 pub fn EditorState::open_method_menu(self : EditorState) -> Unit {
   let options = http_method_options()
@@ -1746,7 +1784,11 @@ pub fn EditorState::effective_header_entries(
     body_cfg,
     body_cfg.summary_text(),
     self.url_text(),
-    self.verb,
+    if self.verb.trim() == "" {
+      "GET"
+    } else {
+      self.verb
+    },
     disabled_builtins=self.disabled_builtins,
   )
 }
@@ -1786,7 +1828,11 @@ pub fn EditorState::headers_tab_label(
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_cfg = self.body_config()
   let prepared : PreparedRequest = {
-    http_method: self.verb,
+    http_method: if self.verb.trim() == "" {
+      "GET"
+    } else {
+      self.verb
+    },
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
@@ -1821,7 +1867,11 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     } else {
       "untitled"
     },
-    http_method: self.verb,
+    http_method: if self.verb.trim() == "" {
+      "GET"
+    } else {
+      self.verb
+    },
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
@@ -1841,7 +1891,11 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
   {
     path: self.path,
     name: self.name.text().trim().to_owned(),
-    http_method: self.verb,
+    http_method: if self.verb.trim() == "" {
+      "GET"
+    } else {
+      self.verb
+    },
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),

@@ -20,9 +20,12 @@ async test "single column focus switching with 1/2/3 and esc back to list" {
   ignore(apply_action(Action::FocusList, state))
   assert_eq(state.focus, Focus::List)
 
-  // 单栏下按 Esc 弹退出确认框，再按 Esc 取消确认
+  // 单栏下非树视图按 Esc 先回到树视图，树视图再按 Esc 弹退出确认框，再按 Esc 取消确认
   ignore(apply_action(Action::FocusResponse, state))
   assert_eq(state.focus, Focus::Response)
+  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_eq(state.focus, Focus::List)
+  assert_false(state.confirm_quit)
   assert_false(apply_action(Action::ConfirmQuit, state))
   assert_true(state.confirm_quit)
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))

@@ -850,9 +850,11 @@ pub fn EditorState::active_form_rows(Self) -> Array[FormRow]
 pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::add_param(Self) -> Unit
+pub fn EditorState::append_verb_char(Self, Char) -> Unit
 pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
+pub fn EditorState::backspace_verb(Self) -> Unit
 pub fn EditorState::blank() -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::body_content_field(Self) -> EditField
@@ -860,6 +862,7 @@ pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::builtin_header_count(Self) -> Int32
 pub fn EditorState::builtin_headers(Self) -> Array[HeaderEntry]
 pub fn EditorState::can_pick_file(Self) -> Bool
+pub fn EditorState::clear_verb(Self) -> Unit
 pub fn EditorState::close_auth_menu(Self) -> Unit
 pub fn EditorState::close_body_menu(Self) -> Unit
 pub fn EditorState::close_method_menu(Self) -> Unit
