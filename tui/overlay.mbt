@@ -36,12 +36,14 @@ fn popup_pane(layout : Layout, title : String) -> Pane? {
 }
 
 ///|
-/// 选择器标题：有当前目录时附在标题后面（`pick file · src/`）。
-fn picker_popup_title(base : String, dir : String) -> String {
-  if dir == "" {
-    base
-  } else {
+/// 选择器标题：优先显示后端给出的当前目录绝对路径；没有绝对路径时退回相对目录。
+fn picker_popup_title(base : String, dir : String, abs_dir : String) -> String {
+  if abs_dir != "" {
+    base + " · " + abs_dir
+  } else if dir != "" {
     base + " · " + dir + "/"
+  } else {
+    base
   }
 }
 
@@ -138,7 +140,7 @@ fn draw_importer(
   frame : Frame,
   importer : ImportState,
 ) -> Unit {
-  let title = picker_popup_title("import file", importer.dir)
+  let title = picker_popup_title("import file", importer.dir, importer.abs_dir)
   if !importer.files.is_empty() {
     match popup_pane(layout, title) {
       Some(pane) => importer.ensure_visible(max(pane.inner_height() - 3, 1))
@@ -175,7 +177,7 @@ fn draw_file_picker(
   frame : Frame,
   picker : FilePickerState,
 ) -> Unit {
-  let title = picker_popup_title("pick file", picker.dir)
+  let title = picker_popup_title("pick file", picker.dir, picker.abs_dir)
   if !picker.files.is_empty() {
     match popup_pane(layout, title) {
       Some(pane) => picker.ensure_visible(max(pane.inner_height() - 3, 1))

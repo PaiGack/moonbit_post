@@ -308,6 +308,8 @@ pub fn AuthConfig::query_param(self : AuthConfig) -> (String, String)? {
 pub(all) enum BodyMode {
   None
   Raw
+  Json
+  Xml
   UrlEncoded
   FormData
   File
@@ -318,6 +320,8 @@ pub fn BodyMode::label(self : BodyMode) -> String {
   match self {
     None => "none"
     Raw => "raw"
+    Json => "json"
+    Xml => "xml"
     UrlEncoded => "urlencoded"
     FormData => "formdata"
     File => "file"
@@ -328,6 +332,8 @@ pub fn BodyMode::label(self : BodyMode) -> String {
 pub fn BodyMode::from_label(label : String) -> BodyMode {
   match label.trim().to_lower() {
     "raw" => Raw
+    "json" => Json
+    "xml" => Xml
     "urlencoded" => UrlEncoded
     "formdata" => FormData
     "file" => File
@@ -393,17 +399,48 @@ pub fn BodyConfig::none() -> BodyConfig {
 }
 
 ///|
+/// 规范化 `raw_language`：trim + lower，用来把 `raw + json/xml` 提升成显式格式。
+fn normalize_raw_language(language : String?) -> String? {
+  match language {
+    Some(lang) => {
+      let normalized = lang.trim().to_lower().to_owned()
+      if normalized == "" {
+        None
+      } else {
+        Some(normalized)
+      }
+    }
+    None => None
+  }
+}
+
+///|
 pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
   match body {
     None => BodyConfig::none()
     Some(b) =>
       match b.mode {
         "raw" =>
-          {
-            ..BodyConfig::none(),
-            mode: BodyMode::Raw,
-            raw: b.raw.unwrap_or(""),
-            raw_language: b.raw_language,
+          match normalize_raw_language(b.raw_language) {
+            Some("json") =>
+              {
+                ..BodyConfig::none(),
+                mode: BodyMode::Json,
+                raw: b.raw.unwrap_or(""),
+              }
+            Some("xml") =>
+              {
+                ..BodyConfig::none(),
+                mode: BodyMode::Xml,
+                raw: b.raw.unwrap_or(""),
+              }
+            _ =>
+              {
+                ..BodyConfig::none(),
+                mode: BodyMode::Raw,
+                raw: b.raw.unwrap_or(""),
+                raw_language: b.raw_language,
+              }
           }
         "urlencoded" => {
           let pairs : Array[(String, String)] = []
@@ -454,6 +491,9 @@ pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
 pub fn BodyConfig::to_collection_body(self : BodyConfig) -> @collection.Body? {
   match self.mode {
     None => None
+    Json =>
+      Some(@collection.Body::make("raw", raw=self.raw, raw_language="json"))
+    Xml => Some(@collection.Body::make("raw", raw=self.raw, raw_language="xml"))
     Raw =>
       if self.raw == "" && self.raw_language is None {
         None
@@ -493,7 +533,8 @@ pub fn BodyConfig::interpolate(
 ) -> BodyConfig {
   match self.mode {
     None => self
-    Raw => { ..self, raw: interpolate_into(self.raw, vars, undefined), }
+    Raw | Json | Xml =>
+      { ..self, raw: interpolate_into(self.raw, vars, undefined), }
     UrlEncoded => {
       let pairs : Array[(String, String)] = []
       for (k, v) in self.urlencoded {
@@ -526,7 +567,7 @@ pub fn BodyConfig::interpolate(
 pub fn BodyConfig::is_empty(self : BodyConfig) -> Bool {
   match self.mode {
     None => true
-    Raw => self.raw == ""
+    Raw | Json | Xml => self.raw == ""
     UrlEncoded => self.urlencoded.is_empty()
     FormData => self.formdata.is_empty()
     File => self.file_src.trim().is_empty()
@@ -538,7 +579,7 @@ pub fn BodyConfig::is_empty(self : BodyConfig) -> Bool {
 pub fn BodyConfig::summary_text(self : BodyConfig) -> String? {
   match self.mode {
     None => None
-    Raw => if self.raw == "" { None } else { Some(self.raw) }
+    Raw | Json | Xml => if self.raw == "" { None } else { Some(self.raw) }
     UrlEncoded =>
       if self.urlencoded.is_empty() {
         None
@@ -603,8 +644,10 @@ fn infer_file_mime(path : String) -> String {
 pub fn BodyConfig::content_type(self : BodyConfig) -> String? {
   match self.mode {
     None => None
+    Json => Some("application/json")
+    Xml => Some("application/xml")
     Raw =>
-      match self.raw_language {
+      match normalize_raw_language(self.raw_language) {
         Some("json") => Some("application/json")
         Some("xml") => Some("application/xml")
         Some("html") => Some("text/html")
@@ -1132,7 +1175,7 @@ pub fn resolve_effective_headers(
   push_builtin("Accept-Encoding", "gzip, deflate", HeaderSource::Mpost)
   push_builtin("User-Agent", "mpost", HeaderSource::Mpost)
   match body_config.mode {
-    Raw =>
+    Raw | Json | Xml =>
       if body_config.raw != "" {
         push_builtin(
           "Content-Length",

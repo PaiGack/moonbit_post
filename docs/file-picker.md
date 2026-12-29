@@ -21,9 +21,10 @@
 1. 候选列表同时展示**当前目录下的子目录**与**文件**，并提供**上一级目录**入口。
 2. 目录行可被 `↑↓` 选中，按 `Enter` **进入该目录并刷新候选列表**；文件行按 `Enter` 才作为最终选择。
 3. 目录只是导航入口，**不能作为最终勾选结果**写回 `body_file` / `formdata` 值或触发导入。
-4. 当前所在目录在浮层标题中可见，例如 `pick file · src/`、`import file · docs/`。
-5. 从子目录选择一个文件时，回填的路径带当前目录前缀，例如 `src/payload.json`。
-6. 保持现有能力不变：直接手输路径、`{{var}}` 模板、相对路径、导入选择器粘贴 `curl` 命令。
+4. 当前所在目录在浮层标题中以**绝对路径**可见，例如 `pick file · D:\work\src`、`import file · /work/docs`。
+5. 从子目录选择一个文件时，回填的路径带当前目录前缀，例如 `src/payload.json`（进入绝对目录后则为绝对路径）。
+6. Windows 下到达盘符根（如 `D:\`）时列出可用磁盘（`C:/`、`D:/` …），选中其它盘符可切盘继续浏览。
+7. 保持现有能力不变：直接手输路径、`{{var}}` 模板、相对路径、导入选择器粘贴 `curl` 命令。
 
 ### 非目标
 
@@ -39,12 +40,24 @@
 列表顺序：
 
 ```
-pick file · src/
+pick file · D:\work\src
 path: _
 > ../
   models/
   payload.json
   avatar.png
+```
+
+Windows 盘符根下额外列出磁盘：
+
+```
+pick file · D:\
+path: _
+> ../
+  C:/
+  D:/
+  Users/
+  Windows/
 ```
 
 | 按键 / 操作 | 选中目录行（含 `../`） | 选中文件行 |
@@ -56,7 +69,8 @@ path: _
 
 规则细节：
 
-- 目录行用末尾 `/` 标识，例如 `models/`、`src/`；父目录固定显示为 `../`。
+- 目录行用末尾 `/` 标识，例如 `models/`、`src/`，盘符根显示为 `C:/`、`D:/`；父目录固定显示为 `../`。
+- 盘符根的 `../` 仍是当前盘符根（不会离开本盘），要切盘在盘符根列表里选 `C:/` / `D:/`。
 - 目录行和文件行一视同仁地参与 `↑↓` 高亮；但确认路径时，`../` 与 `*/` 只触发目录切换，**不会**被 `resolved_path()` / `confirm_import()` 接受为最终结果。
 - 列表为空或只有 `../` 时仍可返回上级；没有可确认文件且输入框为空时按 `Enter`，沿用原提示：`type a path or pick a file below`。
 - 进入目录后清空输入框、候选与光标，把 `files` 置空并挂起目录列举 effect；新列表返回后光标回到第 0 行（`../`）。若用户原本手输过内容，进入目录会清掉手输内容，避免旧路径与当前目录混用。
@@ -66,10 +80,11 @@ path: _
 
 ### 2.1 视觉与提示
 
-- 标题加入当前目录：
-  - 根目录（base）保持原样：`pick file` / `import file`。
-  - 子目录：`pick file · src/` / `import file · docs/`。
-  - 进入过 base 的上级：`pick file · ../`。
+- 标题显示当前目录的**绝对路径**（由后端回执的 `directory` 字段给出），例如
+  - `pick file · D:\code\moonbit_post\docs`
+  - `pick file · C:\`
+  - `import file · /work/docs`
+  - 尚未收到首个列表回执时标题保持 `pick file` / `import file`（旧回执没有 `directory` 时退回相对目录）。
 - 候选行继续使用 `> ` 高亮选中行；目录行直接显示带 `/` 的名称，不再额外加图标。
 - 底部提示补充目录语义：
   - 文件选择器：`↑↓ pick  enter open dir/select file  esc cancel  (supports relative path & {{var}})`
@@ -93,20 +108,23 @@ pub(all) enum Effect {
 }
 ```
 
-- 空字符串 `""` 表示选择器初始 base 目录：导入选择器为工作区根（`root`），文件选择器为进程当前目录 `.`。
-- 目录字符串统一使用 `/` 分隔、不带末尾 `/`，允许以 `..` 开头（例如 `".."`、`"../docs"`）。后端用 `@path.Path::join` / `normalize` 转换成本机路径，Windows 下同样成立。
-- `EffectOutcome::listing(files)` 结构不变，`files` 是**当前目录的条目名**（只返回名字，不返回完整前缀）：
+- 空字符串 `""` 表示选择器初始 base 目录：导入选择器为工作区根（`root`），文件选择器为进程当前目录（`@env.current_dir()`，回退 `.`）。
+- 目录字符串统一使用 `/` 分隔、不带末尾 `/`，允许以 `..` 开头（例如 `".."`、`"../docs"`）；也允许绝对盘符路径（例如 `"C:/"`、`"C:/Users"`），后端用 `@path.Path` 判定绝对路径并归一化，不再把它拼到 base 后面。
+- `EffectOutcome` 新增 `directory : String`：本次列表对应的当前目录**绝对路径**（`@path.Path` 归一化后的本机路径，标题直接显示）。
+- `EffectOutcome::listing_in(directory, files)` 返回带绝对目录的回执；旧的 `EffectOutcome::listing(files)` 保留，`directory` 为空，兼容旧测试。
+- `files` 是**当前目录的条目名**（只返回名字，不返回完整前缀）：
   - `"../"`：上一级目录
   - `"<name>/"`：子目录
+  - Windows 文件系统根额外返回 `"C:/", "D:/", ...` 可用盘符
   - `"<name>"`：文件
-- 这样现有 `EffectOutcome::listing(["a.bin", "payload.json"])` 的测试与回执路径保持兼容；目录条目通过末尾 `/` 区分。
 
 ### 3.2 选择器状态
 
 `FilePickerState` 与 `ImportState` 各增加：
 
 ```mbt
-mut dir : String
+mut dir : String       // 当前导航目录（相对路径或 C:/ 这类绝对盘符路径）
+mut abs_dir : String   // 后端回执给出的当前目录绝对路径（标题显示用）
 ```
 
 初始值均为 `""`。
@@ -115,10 +133,10 @@ mut dir : String
 
 | 方法 | 作用 |
 |---|---|
-| `is_dir_entry(entry)` | 判断条目是否为目录：`entry == ".."`、`entry == "../"` 或以 `/` 结尾 |
-| `parent_dir(dir)` | 计算上一级目录：`"" -> ".."`，`".." -> "../.."`，`"src" -> ""`，`"../foo" -> ".."`，`"src/sub" -> "src"` |
-| `navigate_dir(dir, entry)` | 目录行 -> 新 `dir`：`../` 走 `parent_dir(dir)`，其余去掉末尾 `/` 后与 `dir` 拼接 |
-| `join_path(dir, name)` | 把当前目录与文件名/子目录名拼成相对路径（`dir == ""` 时直接用 `name`） |
+| `is_dir_entry(entry)` | 判断条目是否为目录：`entry == ".."`、以 `/` 或 `\` 结尾 |
+| `parent_dir(dir)` | 计算上一级目录：`"" -> ".."`，`".." -> "../.."`，`"src" -> ""`，`"../foo" -> ".."`，`"src/sub" -> "src"`；绝对路径在根停下：`"C:/" -> "C:/"`、`"C:/Users" -> "C:/"`、`"/" -> "/"` |
+| `navigate_dir(dir, entry)` | 目录行 -> 新 `dir`：`../` 走 `parent_dir(dir)`，绝对条目（`C:/`）直接切为该目录，其余去掉末尾 `/` 后与 `dir` 拼接 |
+| `join_path(dir, name)` | 把当前目录与文件名/子目录名拼接（`dir == ""` 时直接用 `name`，`dir` 已以 `/` 结尾时不重复加） |
 | `selected_path()` | 把当前高亮条目解析为最终相对路径；目录条目返回 `""`（不能被确认） |
 | `enter_dir(new_dir)` | 设置 `dir`、清空 `query` / `files` / `cursor` / `offset` / `error`，等待新的 `listing` 回执 |
 
@@ -158,7 +176,7 @@ guard importer 存在
 
 打开选择器的初始 effect 改为 `Effect::ListFiles("")` / `Effect::ListBodyFiles("")`。
 
-`AppState::apply_effect_outcome()` 的候选回填逻辑不变：非空 `outcome.files` 时写入当前打开的 importer / file_picker。目录切换时 `enter_dir` 先清空列表，正常回执（至少含 `../`）会重新填满；若后端返回错误回执，则列表保持为空、状态行显示错误，可继续 `Esc` 退出。
+`AppState::apply_effect_outcome()`：`outcome.directory` 非空时写入当前打开的 importer / file_picker 的 `abs_dir`（标题显示绝对路径）；非空 `outcome.files` 时写入候选列表。目录切换时 `enter_dir` 先清空列表，正常回执（至少含 `../`）会重新填满；若后端返回错误回执，则列表保持为空、状态行显示错误，可继续 `Esc` 退出。
 
 ---
 
@@ -166,19 +184,21 @@ guard importer 存在
 
 ### 4.1 `list_body_candidates(dir)`
 
-- 目标目录：`@path.Path::join(@path.Path("."), @path.Path(dir))`（`dir == ""` 时就是 `.`）。
+- 目标目录：先取 `cwd = @env.current_dir()`（回退 `.`），再用 `resolve_picker_dir(cwd, dir)`：`dir == ""` 用 `cwd`；`dir` 是绝对路径（如 `C:/`）则用绝对路径；否则与 `cwd` 拼接后归一化。
+- 回执 `directory` 为归一化后的目标绝对路径。
 - 输出顺序：
   1. `"../"`
-  2. 子目录：`name + "/"`，按名称排序（沿用 `readdir(..., sort=true)`）
-  3. 普通文件：`name`，按名称排序
+  2. 处于文件系统根时的可用盘符（仅 Windows，`C:/`、`D:/` …）
+  3. 子目录：`name + "/"`，按 `readdir(..., sort=true)` 顺序
+  4. 普通文件：`name`，按 `readdir(..., sort=true)` 顺序
 - 跳过隐藏条目（`name.has_prefix(".")`）与 `_build`；跳过非常规文件（symlink / special 等维持原口径，`Directory` 与 `Regular` 才入列）。
 - 最多 `max_import_candidates`（50）条，含 `../` 与目录项。
 - 目标目录读不了（不存在 / 无权限）时不抛错：返回只含 `../` 的列表，保持选择器可操作。
 
 ### 4.2 `list_import_candidates(root, dir)`
 
-- 目标目录：`@path.Path::join(@path.Path(root), @path.Path(dir))`。
-- 与 `list_body_candidates` 相同的目录条目、隐藏项跳过与排序规则；文件仍按既有后缀过滤（`.json` / `.yaml` / `.yml` / `.curl` / `.sh` / `.txt`，大小写不敏感）。
+- 目标目录：`resolve_picker_dir(root, dir)`（同样支持 `dir` 为绝对盘符路径）；回执 `directory` 为绝对路径。
+- 与 `list_body_candidates` 相同的目录条目、根盘符、隐藏项跳过与排序规则；文件仍按既有后缀过滤（`.json` / `.yaml` / `.yml` / `.curl` / `.sh` / `.txt`，大小写不敏感）。
 - 仅在 `dir == ""` 时按原逻辑追加工作区 `sources` 里尚未出现的源路径（避免在子目录里重复展示根相对路径）。
 - 读目录失败时同样返回只含 `../` 的列表（后续仍执行 `ensure_workspace` + 已导入源追加，与原行为兼容）。
 
@@ -186,7 +206,8 @@ guard importer 存在
 
 - 允许从 base 继续向上：`dir == ""` 的上一级是 `".."`，列表可继续展示 `../`，最终回填路径可能是 `../foo.json`。后端通过 `@path.Path` 归一化，不手工拼分隔符。
 - 到达文件系统根目录后，`../` 仍显示并重新列出根目录（不会死循环或越界 panic）。
-- 选择器里统一使用 `/` 作为显示分隔符；`join_path` 不做磁盘检查，只做字符串拼接。确认后的路径交给后续读取逻辑（`resolve_input_path` / 文件发送读取）按现有规则解析。
+- Windows 到达盘符根（`D:\`）时，列表顶部在 `../` 后列出可用盘符 `C:/`、`D:/` …；选 `C:/` 后 `dir == "C:/"`，后续子目录/文件路径基于 `C:/` 拼接，实现跨盘切换。`C:/` 的 `../` 停在 `C:/`。
+- 选择器里统一使用 `/` 作为显示分隔符（后端回执的绝对路径按本机形式显示）；`join_path` 不做磁盘检查，只做字符串拼接。确认后的路径交给后续读取逻辑（`resolve_input_path` / 文件发送读取）按现有规则解析。
 
 ---
 
@@ -196,8 +217,10 @@ guard importer 存在
 - `draw_file_picker` 与 `draw_importer` 计算标题：
 
 ```mbt
-fn picker_title(base : String, dir : String) -> String {
-  if dir == "" { base } else { base + " · " + dir + "/" }
+fn picker_popup_title(base : String, dir : String, abs_dir : String) -> String {
+  if abs_dir != "" { base + " · " + abs_dir }
+  else if dir != "" { base + " · " + dir + "/" }
+  else { base }
 }
 ```
 
@@ -221,6 +244,8 @@ fn picker_title(base : String, dir : String) -> String {
 | 无 backend 会话（`mpost <file>`） | 文件选择器仍可手输路径；目录切换因没有后端不挂 effect（列表本为空） |
 | 目录列举失败 / 无权限 | 返回仅含 `../` 的列表，不 panic，不退出浮层 |
 | Windows 路径 | 选择器内部 `/` 相对路径，后端 `@path.Path` 负责本机化 |
+| 标题显示 | 每次列表回执带绝对 `directory`，浮层标题显示绝对路径而不是相对目录 |
+| Windows 切盘 | 在盘符根（如 `D:\`）列出 `C:/`、`D:/` …，选中其它盘符回到该盘根继续浏览；`C:/` 的 `../` 不离开本盘 |
 
 ---
 
@@ -228,13 +253,13 @@ fn picker_title(base : String, dir : String) -> String {
 
 | 文件 | 改动 |
 |---|---|
-| `tui/effect.mbt` | `ListFiles(String)` / `ListBodyFiles(String)`；更新注释 |
-| `tui/file_picker.mbt` | `dir` 字段、目录判断/父目录/拼接/`selected_path`/`enter_dir`、`resolved_path` 适配 |
-| `tui/importer.mbt` | `dir` 字段与同样的目录路径方法 |
+| `tui/effect.mbt` | `ListFiles(String)` / `ListBodyFiles(String)`；`EffectOutcome.directory` + `listing_in` |
+| `tui/file_picker.mbt` | `dir` / `abs_dir` 字段、目录判断/父目录/拼接/盘符路径/`selected_path`/`enter_dir`、`resolved_path` 适配 |
+| `tui/importer.mbt` | `dir` / `abs_dir` 字段与同样的目录路径方法 |
 | `tui/app.mbt` | 打开选择器传 `""`；`confirm_file_picker` / `confirm_import` 增加目录分支；回填逻辑沿用 |
-| `tui/overlay.mbt` | 标题显示当前目录；提示文案更新 |
+| `tui/overlay.mbt` | 标题显示当前目录绝对路径；提示文案更新 |
 | `tui/keys.mbt` | `Enter` 仍调用现有确认入口（目录分支在 `AppState` 内统一处理）；无需新增键位 |
-| `cmd/mpost/backend.mbt` | `list_body_candidates(dir)` / `list_import_candidates(root, dir)` 列子目录与 `../`，保留既有过滤与上限 |
+| `cmd/mpost/backend.mbt` | `list_body_candidates(dir)` / `list_import_candidates(root, dir)` 列子目录、`../` 与 Windows 盘符，回执绝对目录；保留既有过滤与上限 |
 | `tui/editor_test.mbt` | 文件选择器目录切换、文件回填、`../` 返回、目录不可确认、手输路径回归 |
 | `tui/workspace_edit_test.mbt` | 导入选择器目录切换、子目录文件导入、curl/手输回归；既有 effect 断言补参数 |
 | `docs/keymap.md` | 模态态说明补充选择器目录导航 |
@@ -252,7 +277,8 @@ fn picker_title(base : String, dir : String) -> String {
    - 导入选择器打开挂 `ListFiles("")`；进入子目录挂 `ListFiles("docs")`；文件回车挂 `ImportFile("docs/api.yaml")`；目录回车不触发 `ImportFile`。
    - 手输路径优先、curl 粘贴识别、空列表提示测试保持通过。
 3. **渲染测试（`tui/render_test.mbt` / `editor_test.mbt`）**
-   - 浮层标题包含当前目录（`pick file · src/`）；列表画出 `../` 与 `docs/`。
+   - 浮层标题包含绝对路径（`pick file · D:/work/docs`）；列表画出 `../` 与 `docs/`。
+   - Windows 盘符根测试：列表选中 `C:/` 切盘，`C:/Users` 的 `../` 回到 `C:/`，`C:/` 的 `../` 留在 `C:/`。
 4. **后端验证**
    - 在临时目录建 `docs/api.yaml`、`payload.json` 等，验证 `list_body_candidates("")` / `list_body_candidates("docs")` 的 entries 含 `../`、`docs/`、文件名且顺序稳定；导入候选在子目录仍按后缀过滤。
 5. **命令验证**

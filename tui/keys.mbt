@@ -673,6 +673,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 editor.remove_current_param()
               EditField::FormKey | EditField::FormKind | EditField::FormValue =>
                 editor.remove_current_form_row()
+              EditField::BodyTree =>
+                if editor.tree_editing_active() {
+                  match editor.tree_editing_buffer() {
+                    Some(buf) => buf.delete()
+                    None => ()
+                  }
+                } else {
+                  ignore(editor.tree_delete())
+                }
               _ => ()
             }
           None => ()
@@ -749,6 +758,23 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      @input.KeyCode::Char('r') => {
+        match state.editor {
+          Some(editor) =>
+            if editor.active == EditField::BodyTree ||
+              (
+                editor.active == EditField::Body &&
+                (
+                  editor.body_mode == BodyMode::Json ||
+                  editor.body_mode == BodyMode::Xml
+                )
+              ) {
+              ignore(editor.tree_reparse())
+            }
+          None => ()
+        }
+        return Some(false)
+      }
       _ => return Some(false)
     }
   }
@@ -799,6 +825,26 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      match editor.body_tree {
+        Some(tree) if tree.kind_menu_open => {
+          match event.code {
+            @input.KeyCode::Escape | @input.KeyCode::Tab =>
+              editor.tree_close_kind_menu()
+            @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+              editor.tree_move_kind_menu(-1)
+            @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+              editor.tree_move_kind_menu(1)
+            @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+              ignore(editor.tree_select_kind_index(tree.kind_menu_index))
+            _ => ()
+          }
+          return Some(false)
+        }
+        _ => ()
+      }
+      if editor.active == EditField::BodyTree {
+        return handle_body_tree_key(event, state, editor)
+      }
       if event.modifiers.alt() {
         match event.code {
           @input.KeyCode::Left => editor.prev_field()
@@ -847,6 +893,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 editor.add_form_row()
               }
             EditField::Body => editor.body.insert('\n')
+            EditField::BodyTree => ignore(editor.tree_activate())
             EditField::BodyFile => state.open_file_picker()
             EditField::AuthField1 | EditField::AuthField2 =>
               editor_move_down(editor)
@@ -964,6 +1011,7 @@ fn editor_move_up(editor : EditorState) -> Unit {
     EditField::Method | EditField::Url => editor.active = EditField::Name
     EditField::Tab => editor.active = EditField::Url
     EditField::BodyMode => editor.active = EditField::Tab
+    EditField::BodyTree => editor.tree_move_row(-1)
     EditField::BodyFile => editor.active = EditField::BodyMode
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
       if editor.form_index > 0 {
@@ -1057,6 +1105,8 @@ fn editor_move_down(editor : EditorState) -> Unit {
       match editor.body_mode {
         BodyMode::None => ()
         BodyMode::Raw => editor.active = EditField::Body
+        BodyMode::Json | BodyMode::Xml =>
+          editor.active = editor.body_content_field()
         BodyMode::File => editor.active = EditField::BodyFile
         BodyMode::UrlEncoded | BodyMode::FormData =>
           if editor.active_form_rows().is_empty() {
@@ -1070,6 +1120,7 @@ fn editor_move_down(editor : EditorState) -> Unit {
             editor.active = EditField::FormKey
           }
       }
+    EditField::BodyTree => editor.tree_move_row(1)
     EditField::BodyFile => ()
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
       editor.form_index = min(
@@ -1144,6 +1195,107 @@ extern "C" fn get_async_key_state(vk : Int32) -> Int32 = "GetAsyncKeyState"
 #cfg(platform="windows")
 fn ctrl_key_held() -> Bool {
   (get_async_key_state(0x11) & 0x8000) != 0
+}
+
+///|
+fn handle_body_tree_key(
+  event : @input.KeyEvent,
+  state : AppState,
+  editor : EditorState,
+) -> Bool? {
+  if editor.tree_editing_active() {
+    match event.code {
+      @input.KeyCode::Escape => editor.tree_cancel_edit()
+      @input.KeyCode::Enter => ignore(editor.tree_commit_edit())
+      @input.KeyCode::Tab =>
+        if editor.tree_commit_edit() {
+          if event.modifiers.shift() {
+            editor.prev_field()
+          } else {
+            editor.next_field()
+          }
+        }
+      @input.KeyCode::Up =>
+        if editor.tree_commit_edit() {
+          editor.tree_move_row(-1)
+        }
+      @input.KeyCode::Down =>
+        if editor.tree_commit_edit() {
+          editor.tree_move_row(1)
+        }
+      @input.KeyCode::Left =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.move_left()
+          None => ()
+        }
+      @input.KeyCode::Right =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.move_right()
+          None => ()
+        }
+      @input.KeyCode::Home =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.move_home()
+          None => ()
+        }
+      @input.KeyCode::End =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.move_end()
+          None => ()
+        }
+      @input.KeyCode::Backspace =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.backspace()
+          None => ()
+        }
+      @input.KeyCode::Delete =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => buf.delete()
+          None => ()
+        }
+      @input.KeyCode::Char(ch) =>
+        if ch != '\n' && ch != '\r' && ch != '\t' {
+          match editor.tree_editing_buffer() {
+            Some(buf) => buf.insert(ch)
+            None => ()
+          }
+        }
+      _ => ()
+    }
+    return Some(false)
+  }
+  match event.code {
+    @input.KeyCode::Escape => state.commit_editor(editor)
+    @input.KeyCode::Tab =>
+      if event.modifiers.shift() {
+        editor.prev_field()
+      } else {
+        editor.next_field()
+      }
+    @input.KeyCode::Up => editor.tree_move_row(-1)
+    @input.KeyCode::Down => editor.tree_move_row(1)
+    @input.KeyCode::Left => editor.tree_cycle_cell(-1)
+    @input.KeyCode::Right => editor.tree_cycle_cell(1)
+    @input.KeyCode::Enter => ignore(editor.tree_activate())
+    @input.KeyCode::Char(' ') => {
+      let foldable = match editor.body_tree {
+        Some(tree) =>
+          match tree.selected_row() {
+            Some(row) => row.foldable
+            None => false
+          }
+        None => false
+      }
+      if foldable {
+        editor.tree_toggle_fold()
+      } else {
+        ignore(editor.tree_activate())
+      }
+    }
+    @input.KeyCode::Char('a') => ignore(editor.tree_add())
+    _ => ()
+  }
+  Some(false)
 }
 
 ///|

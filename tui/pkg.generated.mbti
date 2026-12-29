@@ -64,6 +64,12 @@ pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, I
 
 pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String, tab_hscroll? : Int32) -> Array[DetailLine]
 
+pub fn editor_tree_caret_line(EditorState) -> Int32
+
+pub fn editor_tree_lines(EditorState, Bool) -> Array[DetailLine]
+
+pub fn editor_tree_target_at_content_row(EditorState, Int32) -> TreeRowTarget?
+
 pub fn enter_commands() -> Array[@tty.Command]
 
 pub fn focus_is_visible(Focus, Layout) -> Bool
@@ -100,6 +106,28 @@ pub fn human_size(Int32) -> String
 
 pub fn is_header_disabled_ci(Array[String], String) -> Bool
 
+pub fn is_valid_json_number(String) -> Bool
+
+pub fn is_valid_json_var(String) -> Bool
+
+pub fn is_valid_xml_name(String) -> Bool
+
+pub fn json_add_child_at(JsonNode, String, String?, JsonNode) -> JsonNode
+
+pub fn json_convert_node(JsonNode, JsonKind) -> JsonNode
+
+pub fn json_delete_at(JsonNode, String) -> JsonNode
+
+pub fn json_escape_string(String) -> String
+
+pub fn json_kind_options() -> Array[String]
+
+pub fn json_node_at(JsonNode, String) -> JsonNode?
+
+pub fn json_replace_at(JsonNode, String, JsonNode) -> JsonNode
+
+pub fn json_unique_key(JsonNode, String) -> String
+
 pub fn looks_binary(SendOutcome) -> Bool
 
 pub fn max(Int32, Int32) -> Int32
@@ -130,9 +158,13 @@ pub fn params_tab_label(Bool, Int32) -> String
 
 pub fn parse_env_lines(String) -> Array[(String, String)]
 
+pub fn parse_json_tree(String) -> Result[JsonNode, String]
+
 pub fn parse_setting_value(String) -> Int32?
 
 pub fn parse_url_query_pairs(String) -> Array[(String, String)]
+
+pub fn parse_xml_tree(String) -> Result[XmlTreeDoc, String]
 
 pub async fn probe_terminal() -> String?
 
@@ -196,6 +228,12 @@ pub fn section_line(String, Int32) -> DetailLine
 
 pub fn separator_line(Int32) -> DetailLine
 
+pub fn serialize_body_tree(BodyTreeData) -> String
+
+pub fn serialize_json_tree(JsonNode) -> String
+
+pub fn serialize_xml_tree(XmlTreeDoc) -> String
+
 pub let settings_field_count : Int32
 
 pub fn settings_field_name(Int32) -> String
@@ -254,6 +292,14 @@ pub fn table_pad_width(Array[(String, String)]) -> Int32
 
 pub fn teardown_commands() -> Array[@tty.Command]
 
+pub fn tree_child_path(String, Int32) -> String
+
+pub fn tree_last_index(String) -> Int32?
+
+pub fn tree_parent_path(String) -> String?
+
+pub fn tree_path_segments(String) -> Array[Int32]
+
 pub fn truncate_keep_tail(String, Int32) -> String
 
 pub fn truncate_to_width(StringView, Int32) -> String
@@ -261,6 +307,8 @@ pub fn truncate_to_width(StringView, Int32) -> String
 pub fn url_caret_at_col(EditorState, Int32, Int32) -> Int32
 
 pub fn utf8_safe_prefix_len(Bytes, Int32) -> Int32
+
+pub fn validate_json_cell(JsonKind, String) -> String?
 
 pub fn window_size(@tty.Tty) -> WindowSize
 
@@ -270,9 +318,29 @@ pub fn write_spans(Screen, Int32, Int32, Int32, Array[Span]) -> Unit
 
 pub fn write_spans_offset(Screen, Int32, Int32, Int32, Int32, Array[Span]) -> Unit
 
+pub fn xml_add_attr_at(XmlTreeDoc, String, String, String) -> XmlTreeDoc
+
+pub fn xml_add_child_at(XmlTreeDoc, String, XmlNode) -> XmlTreeDoc
+
+pub fn xml_delete_at(XmlTreeDoc, String) -> XmlTreeDoc
+
+pub fn xml_delete_attr_at(XmlTreeDoc, String, Int32) -> XmlTreeDoc
+
+pub fn xml_has_attr(Array[(String, String)], String, ignore_index? : Int32) -> Bool
+
+pub fn xml_node_at(XmlNode, String) -> XmlNode?
+
+pub fn xml_replace_at(XmlTreeDoc, String, XmlNode) -> XmlTreeDoc
+
+pub fn xml_set_attr_name(XmlTreeDoc, String, Int32, String) -> XmlTreeDoc
+
+pub fn xml_set_attr_value(XmlTreeDoc, String, Int32, String) -> XmlTreeDoc
+
 pub let zero_width_ranges : ReadOnlyArray[(Int32, Int32)]
 
 // Errors
+#derive(@debug.Debug)
+type BodyTreeError
 
 // Types and methods
 #derive(Eq, @debug.Debug)
@@ -511,12 +579,101 @@ pub fn BodyConfig::to_collection_body(Self) -> @collection.Body?
 pub(all) enum BodyMode {
   None
   Raw
+  Json
+  Xml
   UrlEncoded
   FormData
   File
 }
 pub fn BodyMode::from_label(String) -> Self
 pub fn BodyMode::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BodyTreeCell {
+  KeyCell
+  KindCell
+  ValueCell
+  TagCell
+  AttrNameCell
+  AttrValueCell
+  TextCell
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BodyTreeData {
+  JsonTree(JsonNode?)
+  XmlTree(XmlTreeDoc?)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BodyTreeFormat {
+  JsonFormat
+  XmlFormat
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BodyTreeInlineEdit {
+  target : TreeRowTarget
+  cell : BodyTreeCell
+  buffer : TextBuffer
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BodyTreeRowInfo {
+  target : TreeRowTarget
+  depth : Int32
+  foldable : Bool
+  collapsed : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BodyTreeState {
+  mut format : BodyTreeFormat
+  mut data : BodyTreeData
+  mut selected : TreeRowTarget
+  mut cell : BodyTreeCell
+  mut folds : Array[String]
+  mut editing : BodyTreeInlineEdit?
+  mut kind_menu_open : Bool
+  mut kind_menu_index : Int32
+  mut message : String?
+  mut message_error : Bool
+}
+pub fn BodyTreeState::activate_selected(Self) -> Bool
+pub fn BodyTreeState::active_cell_match(Self, TreeRowTarget, BodyTreeCell) -> BodyTreeInlineEdit?
+pub fn BodyTreeState::add_shortcut(Self) -> Bool
+pub fn BodyTreeState::apply_cell_text(Self, TreeRowTarget, BodyTreeCell, String) -> String?
+pub fn BodyTreeState::apply_kind_index(Self, Int32) -> Bool
+pub fn BodyTreeState::begin_edit(Self) -> Bool
+pub fn BodyTreeState::cancel_edit(Self) -> Unit
+pub fn BodyTreeState::cell_text(Self, TreeRowTarget, BodyTreeCell) -> String?
+pub fn BodyTreeState::cells_for(Self, TreeRowTarget) -> Array[BodyTreeCell]
+pub fn BodyTreeState::close_kind_menu(Self) -> Unit
+pub fn BodyTreeState::commit_edit(Self) -> Bool
+pub fn BodyTreeState::cycle_cell(Self, Int32) -> Unit
+pub fn BodyTreeState::default_cell_for(Self, TreeRowTarget) -> BodyTreeCell
+pub fn BodyTreeState::delete_selected(Self) -> Bool
+pub fn BodyTreeState::editing_active(Self) -> Bool
+pub fn BodyTreeState::editing_buffer(Self) -> TextBuffer?
+pub fn BodyTreeState::empty(BodyTreeFormat) -> Self
+pub fn BodyTreeState::from_data(BodyTreeFormat, BodyTreeData) -> Self
+pub fn BodyTreeState::from_text(BodyTreeFormat, String) -> Result[Self, String]
+pub fn BodyTreeState::is_empty_body(Self) -> Bool
+pub fn BodyTreeState::move_kind_menu(Self, Int32) -> Unit
+pub fn BodyTreeState::move_row(Self, Int32) -> Unit
+pub fn BodyTreeState::normalize_selection(Self) -> Unit
+pub fn BodyTreeState::on_json_bool_value(Self) -> Bool
+pub fn BodyTreeState::on_json_kind_cell(Self) -> Bool
+pub fn BodyTreeState::open_kind_menu(Self) -> Unit
+pub fn BodyTreeState::rows(Self) -> Array[BodyTreeRowInfo]
+pub fn BodyTreeState::selected_json_kind(Self) -> JsonKind?
+pub fn BodyTreeState::selected_json_node(Self) -> JsonNode?
+pub fn BodyTreeState::selected_row(Self) -> BodyTreeRowInfo?
+pub fn BodyTreeState::set_cell(Self, BodyTreeCell) -> Unit
+pub fn BodyTreeState::set_selected(Self, TreeRowTarget) -> Unit
+pub fn BodyTreeState::toggle_bool_selected(Self) -> Bool
+pub fn BodyTreeState::toggle_fold_path(Self, String) -> Unit
+pub fn BodyTreeState::toggle_fold_selected(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DetailLine {
@@ -573,6 +730,7 @@ pub(all) enum EditField {
   ParamValue
   BodyMode
   Body
+  BodyTree
   BodyFile
   FormKey
   FormKind
@@ -613,6 +771,8 @@ pub(all) struct EditorState {
   mut body_mode : BodyMode
   mut body_raw_language : String?
   body : TextBuffer
+  mut body_tree : BodyTreeState?
+  mut body_tree_error : String?
   body_file : TextBuffer
   urlencoded : Array[FormRow]
   formdata : Array[FormRow]
@@ -643,6 +803,7 @@ pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
+pub fn EditorState::body_content_field(Self) -> EditField
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::builtin_header_count(Self) -> Int32
 pub fn EditorState::builtin_headers(Self) -> Array[HeaderEntry]
@@ -657,6 +818,7 @@ pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? :
 pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::headers_tab_label(Self, Bool) -> String
+pub fn EditorState::init_body_tree_for_mode(Self) -> Unit
 pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_body_menu(Self, Int32) -> Unit
@@ -666,6 +828,7 @@ pub fn EditorState::open_auth_menu(Self) -> Unit
 pub fn EditorState::open_body_menu(Self) -> Unit
 pub fn EditorState::open_method_menu(Self) -> Unit
 pub fn EditorState::param_pairs(Self) -> Array[(String, String)]
+pub fn EditorState::prepare_tree_commit(Self) -> Bool
 pub fn EditorState::prev_field(Self) -> Unit
 pub fn EditorState::remove_current_form_row(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
@@ -676,6 +839,8 @@ pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
 pub fn EditorState::snapshot(Self) -> String
+pub fn EditorState::switch_body_mode(Self, BodyMode) -> Unit
+pub fn EditorState::sync_body_from_tree(Self) -> Unit
 pub fn EditorState::sync_params_from_url(Self) -> Unit
 pub fn EditorState::sync_url_from_params(Self) -> Unit
 pub fn EditorState::to_draft(Self) -> Draft
@@ -690,6 +855,23 @@ pub fn EditorState::toggle_header_side(Self) -> Unit
 pub fn EditorState::toggle_method_menu(Self) -> Unit
 pub fn EditorState::toggle_tab(Self, RequestTab) -> Unit
 pub fn EditorState::toggle_url_scheme(Self) -> Unit
+pub fn EditorState::tree_activate(Self) -> Bool
+pub fn EditorState::tree_add(Self) -> Bool
+pub fn EditorState::tree_cancel_edit(Self) -> Unit
+pub fn EditorState::tree_close_kind_menu(Self) -> Unit
+pub fn EditorState::tree_commit_edit(Self) -> Bool
+pub fn EditorState::tree_cycle_cell(Self, Int32) -> Unit
+pub fn EditorState::tree_delete(Self) -> Bool
+pub fn EditorState::tree_editing_active(Self) -> Bool
+pub fn EditorState::tree_editing_buffer(Self) -> TextBuffer?
+pub fn EditorState::tree_error_message(Self) -> String?
+pub fn EditorState::tree_format_for_mode(Self) -> BodyTreeFormat?
+pub fn EditorState::tree_move_kind_menu(Self, Int32) -> Unit
+pub fn EditorState::tree_move_row(Self, Int32) -> Unit
+pub fn EditorState::tree_reparse(Self) -> Bool
+pub fn EditorState::tree_select_kind_index(Self, Int32) -> Bool
+pub fn EditorState::tree_set_selected(Self, TreeRowTarget) -> Unit
+pub fn EditorState::tree_toggle_fold(Self) -> Unit
 pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
@@ -885,6 +1067,31 @@ pub fn ImportState::selected(Self) -> String
 pub fn ImportState::selected_path(Self) -> String
 pub fn ImportState::set_error(Self, String) -> Unit
 pub fn ImportState::set_files(Self, Array[String]) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonKind {
+  StringKind
+  NumberKind
+  BoolKind
+  NullKind
+  ObjectKind
+  ArrayKind
+  VarKind
+}
+pub fn JsonKind::from_label(String) -> Self
+pub fn JsonKind::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JsonNode {
+  ObjectNode(Array[(String, JsonNode)])
+  ArrayNode(Array[JsonNode])
+  StringNode(String)
+  NumberNode(String)
+  BoolNode(Bool)
+  NullNode
+  VarNode(String)
+}
+pub fn JsonNode::kind(Self) -> JsonKind
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Layout {
@@ -1313,6 +1520,20 @@ pub(all) enum TimelineKind {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum TreeRowTarget {
+  JsonNodeRow(String)
+  JsonAddMemberRow(String)
+  JsonAddItemRow(String)
+  XmlElementRow(String)
+  XmlAttrRow(String, Int32)
+  XmlTextRow(String)
+  XmlReadOnlyRow(String)
+  XmlAddChildRow(String)
+  XmlAddAttrRow(String)
+  EmptyRootRow
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Viewport {
   mut offset : Int32
   mut content : Int32
@@ -1339,6 +1560,23 @@ pub(all) struct WindowSize {
 pub fn WindowSize::equal(Self, Self) -> Bool
 pub fn WindowSize::not_equal(Self, Self) -> Bool
 pub fn WindowSize::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XmlNode {
+  ElementNode(String, Array[(String, String)], Array[XmlNode])
+  TextNode(String)
+  CommentNode(String)
+  CDataNode(String)
+  PINode(String)
+  RefNode(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XmlTreeDoc {
+  prolog : String?
+  dtd : String?
+  root : XmlNode
+}
 
 // Type aliases
 pub type Backend = async (Effect) -> EffectOutcome

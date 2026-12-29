@@ -56,8 +56,7 @@ fn picker_is_dir_entry(entry : String) -> Bool {
 /// 是不是 `C:` 这类 Windows 盘符前缀。
 fn picker_has_drive_prefix(path : String) -> Bool {
   match path.to_array() {
-    [c, ':', ..] =>
-      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    [c, ':', ..] => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
     _ => false
   }
 }

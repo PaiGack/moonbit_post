@@ -262,14 +262,62 @@ async fn save_settings(
 }
 
 ///|
-/// 列一个目录的选择器候选：`../` 在最前，随后是子目录（`name/`）与满足
-/// `accept_file` 的普通文件，各自按名字排序。跳过隐藏条目与 `_build`，
-/// 最多 50 条（含 `../` 与目录项）。目录读不了时只返回 `../`。
+/// 把选择器的 `dir` 解析成实际路径：空串用 `base`，绝对路径（如 `C:/`）用原样，
+/// 其余相对 `base` 拼。
+fn resolve_picker_dir(base : String, dir : String) -> @path.Path {
+  if dir == "" {
+    return @path.Path::normalize(@path.Path(base))
+  }
+  let raw : @path.Path = @path.Path(dir)
+  if raw.is_absolute() {
+    @path.Path::normalize(raw)
+  } else {
+    @path.Path::normalize(@path.Path::join(@path.Path(base), raw))
+  }
+}
+
+///|
+/// 文件系统根的额外入口：Windows 下列出可用盘符（`C:/`、`D:/` …），
+/// 其它平台没有。
+#cfg(platform="windows")
+async fn platform_root_entries() -> Array[String] noraise {
+  let drives : Array[String] = []
+  for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_array() {
+    let root = ch.to_string() + ":/"
+    let kind = @async_fs.kind(root) catch { _ => @async_fs.FileKind::Unknown }
+    if kind == @async_fs.FileKind::Directory {
+      drives.push(root)
+    }
+  }
+  drives
+}
+
+///|
+#cfg(not(platform="windows"))
+async fn platform_root_entries() -> Array[String] noraise {
+  []
+}
+
+///|
+/// 列一个目录的选择器候选：`../` 在最前，处于文件系统根时再列出可用盘符，
+/// 随后是子目录（`name/`）与满足 `accept_file` 的普通文件，各自按名字排序。
+/// 跳过隐藏条目与 `_build`，最多 50 条（含 `../` 与目录项）。
+/// 目录读不了时只返回 `../`（根上再带盘符）。
 async fn list_entries_in(
   target : String,
   accept_file : (String) -> Bool,
 ) -> Array[String] noraise {
+  let target_path : @path.Path = @path.Path(target)
   let entries : Array[String] = ["../"]
+  if target_path.is_absolute() &&
+    @path.Path::dirname(target_path) == target_path {
+    for root_entry in platform_root_entries() {
+      if entries.length() >= max_import_candidates {
+        break
+      }
+      entries.push(root_entry)
+    }
+  }
   let names = @async_fs.readdir(target, sort=true) catch { _ => [] }
   let dir_names : Array[String] = []
   let file_names : Array[String] = []
@@ -277,7 +325,7 @@ async fn list_entries_in(
     if name.has_prefix(".") || name == "_build" {
       continue
     }
-    let child = @path.Path::join(@path.Path(target), @path.Path(name)).to_string()
+    let child = @path.Path::join(target_path, @path.Path(name)).to_string()
     let kind = @async_fs.kind(child) catch { _ => @async_fs.FileKind::Unknown }
     if kind == @async_fs.FileKind::Directory {
       dir_names.push(name)
@@ -301,15 +349,16 @@ async fn list_entries_in(
 }
 
 ///|
-/// 列导入候选：`dir`（相对工作区根，`""` 为根）下的子目录与可导入文件
-/// （`.json` / `.yaml` / `.yml` / `.curl` / `.sh` / `.txt`），根目录再加
-/// `imports/` 里已有快照的源路径（方便重导）。最多 50 条。
+/// 列导入候选：`dir`（相对工作区根，`""` 为根；也可是 `C:/` 这类绝对目录）下的
+/// 子目录与可导入文件（`.json` / `.yaml` / `.yml` / `.curl` / `.sh` / `.txt`），
+/// 根目录再加 `imports/` 里已有快照的源路径（方便重导）。最多 50 条。
 async fn list_import_candidates(
   root : String,
   dir : String,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let target = @path.Path::join(@path.Path(root), @path.Path(dir))
-  let files = list_entries_in(target.to_string(), fn(name) {
+  let target = resolve_picker_dir(root, dir)
+  let target_text = target.to_string()
+  let files = list_entries_in(target_text, fn(name) {
     let lower = name.to_lower()
     lower.has_suffix(".json") ||
     lower.has_suffix(".yaml") ||
@@ -327,16 +376,20 @@ async fn list_import_candidates(
       }
     }
   }
-  @tui.EffectOutcome::listing(files)
+  @tui.EffectOutcome::listing_in(target_text, files)
 }
 
 ///|
-/// 列 `file` / `formdata` 候选：`dir`（相对当前工作目录，`""` 为 cwd）下的
-/// 普通文件与子目录（跳过隐藏文件与 `_build`），带 `../` 入口，最多 50 条。
+/// 列 `file` / `formdata` 候选：`dir`（相对当前工作目录，`""` 为 cwd；也可是
+/// `C:/` 这类绝对目录）下的普通文件与子目录（跳过隐藏文件与 `_build`），
+/// 带 `../` 入口，最多 50 条。
 async fn list_body_candidates(dir : String) -> @tui.EffectOutcome {
-  let target = @path.Path::join(@path.Path("."), @path.Path(dir))
-  @tui.EffectOutcome::listing(
-    list_entries_in(target.to_string(), fn(_name) { true }),
+  let cwd = @env.current_dir().unwrap_or(".")
+  let target = resolve_picker_dir(cwd, dir)
+  let target_text = target.to_string()
+  @tui.EffectOutcome::listing_in(
+    target_text,
+    list_entries_in(target_text, fn(_name) { true }),
   )
 }
 

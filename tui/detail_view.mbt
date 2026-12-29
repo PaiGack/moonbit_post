@@ -95,6 +95,8 @@ pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
       } else {
         "[\{mark} body (raw)]"
       }
+    BodyMode::Json => "[\{mark} body (json)]"
+    BodyMode::Xml => "[\{mark} body (xml)]"
     BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
     BodyMode::FormData => "[\{mark} body (formdata)]"
     BodyMode::File => "[\{mark} body (file)]"
@@ -619,6 +621,28 @@ pub fn request_lines_for(
               } else {
                 lines.push(DetailLine::plain("- body (empty)", style_dim))
               }
+            BodyMode::Json | BodyMode::Xml => {
+              let label = if body_cfg.mode == BodyMode::Json {
+                "json"
+              } else {
+                "xml"
+              }
+              lines.push(
+                DetailLine::new(
+                  [
+                    Span::new("[", style_title),
+                    Span::new(label, style_active),
+                    Span::new("]", style_title),
+                  ],
+                  None,
+                ),
+              )
+              if body_cfg.raw == "" {
+                lines.push(DetailLine::plain("(empty)", style_dim))
+              } else {
+                emit_structured_body_lines(lines, body_cfg.raw, "req:$", folds)
+              }
+            }
             BodyMode::UrlEncoded => {
               lines.push(
                 DetailLine::new(

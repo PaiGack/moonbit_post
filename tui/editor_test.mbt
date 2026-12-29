@@ -840,14 +840,21 @@ async test "editor supports switching all body modes and editing file/formdata/u
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.body_mode, BodyMode::Raw)
-  // 打开 body 模式下拉框，切到 urlencoded（下标 2）
+  // 打开 body 模式下拉框，切到 urlencoded
   editor.active = EditField::BodyMode
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(editor.body_menu_open)
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  // 从 raw(1) 移到 none(0) 再往下移两步到 urlencoded(2)
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  // 从 raw 移到 none，再按 body_mode_options 实际位置下移到 urlencoded
+  let mut urlencoded_index = 0
+  for i, label in body_mode_options() {
+    if label == BodyMode::UrlEncoded.label() {
+      urlencoded_index = i
+    }
+  }
+  for _ in 0..<urlencoded_index {
+    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  }
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_false(editor.body_menu_open)
   assert_eq(editor.body_mode, BodyMode::UrlEncoded)
@@ -977,7 +984,7 @@ async test "editor file and formdata file fields open interactive file picker ov
   guard state.editor is Some(editor) else { fail("expected editor") }
   // 1. file 模式：Enter 打开选择器，挂上 ListBodyFiles("")
   editor.set_tab(RequestTab::Body)
-  editor.select_body_index(4)
+  select_body_file_mode(editor)
   assert_eq(editor.body_mode, BodyMode::File)
   assert_eq(editor.active, EditField::BodyFile)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
@@ -1011,7 +1018,7 @@ async test "editor file and formdata file fields open interactive file picker ov
   assert_true(state.file_picker is None)
   assert_eq(editor.body_file.text(), "{{dir}}/rel.bin")
   // 2. formdata 模式：file 行按 Enter 打开选择器，text 行按 Enter 仍新增一行
-  editor.select_body_index(3)
+  select_body_formdata_mode(editor)
   assert_eq(editor.body_mode, BodyMode::FormData)
   editor.formdata[0].key.insert_text("avatar")
   editor.formdata[0].kind = FormFieldKind::File
@@ -1038,16 +1045,17 @@ async test "file picker navigates directories and confirms file with dir prefix"
   state.open_editor()
   guard state.editor is Some(editor) else { fail("expected editor") }
   editor.set_tab(RequestTab::Body)
-  editor.select_body_index(4)
+  select_body_file_mode(editor)
   assert_eq(editor.body_mode, BodyMode::File)
   assert_eq(editor.active, EditField::BodyFile)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(state.pending_effect is Some(Effect::ListBodyFiles("")))
   state.apply_effect_outcome(
-    EffectOutcome::listing(["../", "docs/", "payload.json"]),
+    EffectOutcome::listing_in("D:/work", ["../", "docs/", "payload.json"]),
   )
   let picker = state.file_picker.unwrap()
   assert_eq(picker.dir, "")
+  assert_true(draw_text_of(state).contains("pick file · D:/work"))
   // 光标 0 是 `../`，下移到 `docs/` 回车进入目录
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(picker.selected(), "docs/")
@@ -1058,12 +1066,12 @@ async test "file picker navigates directories and confirms file with dir prefix"
   assert_true(state.pending_effect is Some(Effect::ListBodyFiles("docs")))
   assert_eq(picker.files, [])
   assert_eq(editor.body_file.text(), "")
-  // 子目录回执；进入后光标从 `../` 开始
+  // 子目录回执；进入后光标从 `../` 开始，标题显示绝对路径
   state.apply_effect_outcome(
-    EffectOutcome::listing(["../", "nested/", "inner.json"]),
+    EffectOutcome::listing_in("D:/work/docs", ["../", "nested/", "inner.json"]),
   )
   let overlay_text = draw_text_of(state)
-  assert_true(overlay_text.contains("pick file · docs/"))
+  assert_true(overlay_text.contains("pick file · D:/work/docs"))
   assert_true(overlay_text.contains("nested/"))
   assert_eq(picker.selected(), "../")
   // `../` 回上一级（docs -> 初始目录）
@@ -1074,13 +1082,13 @@ async test "file picker navigates directories and confirms file with dir prefix"
   assert_eq(editor.body_file.text(), "")
   // 回到根目录列表，重新进入 docs 再选文件
   state.apply_effect_outcome(
-    EffectOutcome::listing(["../", "docs/", "payload.json"]),
+    EffectOutcome::listing_in("D:/work", ["../", "docs/", "payload.json"]),
   )
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_eq(picker.dir, "docs")
   state.apply_effect_outcome(
-    EffectOutcome::listing(["../", "nested/", "inner.json"]),
+    EffectOutcome::listing_in("D:/work/docs", ["../", "nested/", "inner.json"]),
   )
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(picker.selected(), "nested/")
@@ -1099,7 +1107,7 @@ async test "file picker goes to parent directory and supports nested parent path
   state.open_editor()
   guard state.editor is Some(editor) else { fail("expected editor") }
   editor.set_tab(RequestTab::Body)
-  editor.select_body_index(4)
+  select_body_file_mode(editor)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
   let picker = state.file_picker.unwrap()
@@ -1133,7 +1141,7 @@ async test "file picker keeps typed path priority over directory rows" {
   state.open_editor()
   guard state.editor is Some(editor) else { fail("expected editor") }
   editor.set_tab(RequestTab::Body)
-  editor.select_body_index(4)
+  select_body_file_mode(editor)
   editor.body_file.set_text("typed.bin")
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
@@ -1168,4 +1176,74 @@ async test "ctrl+enter and legacy ctrl+j send from the body field" {
   ignore(handle_text_mode(key(@input.KeyCode::Char('j'), ctrl=true), state2))
   assert_true(state2.editor is None)
   assert_true(state2.pending_request() is Some(_))
+}
+
+///|
+/// Windows 盘符根上列出可用磁盘，选中 `C:/` 可以切盘；盘符根的 `../` 仍是自己。
+async test "file picker switches Windows drives from a drive root" {
+  let state = workspace_state()
+  state.open_editor()
+  guard state.editor is Some(editor) else { fail("expected editor") }
+  editor.set_tab(RequestTab::Body)
+  select_body_file_mode(editor)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("D:\\", ["../", "C:/", "D:/", "Users/"]),
+  )
+  let picker = state.file_picker.unwrap()
+  assert_true(draw_text_of(state).contains("pick file · D:\\"))
+  // 光标 0 是 `../`，下移到 `C:/` 回车切盘
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "C:/")
+  assert_eq(picker.selected_path(), "")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  assert_eq(picker.dir, "C:/")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("C:/")))
+  assert_eq(editor.body_file.text(), "")
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("C:/", ["../", "Users/", "Windows/"]),
+  )
+  assert_true(draw_text_of(state).contains("pick file · C:/"))
+  // 从 C:/ 进入 Users/
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "Users/")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "C:/Users")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("C:/Users")))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("C:/Users", ["../", "notes.txt"]),
+  )
+  // C:/Users 的上一级回到 C:/
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "C:/")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("C:/")))
+  // C:/ 的上一级仍是 C:/
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("C:/", ["../", "Users/"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "C:/")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("C:/")))
+  assert_true(state.file_picker is Some(_))
+}
+
+///|
+/// 按 label 选中 body 模式，避免 BodyMode 新增选项后下标变化。
+fn select_body_mode(editor : EditorState, mode : BodyMode) -> Unit {
+  for i, label in body_mode_options() {
+    if label == mode.label() {
+      editor.select_body_index(i)
+    }
+  }
+}
+
+///|
+fn select_body_file_mode(editor : EditorState) -> Unit {
+  select_body_mode(editor, BodyMode::File)
+}
+
+///|
+fn select_body_formdata_mode(editor : EditorState) -> Unit {
+  select_body_mode(editor, BodyMode::FormData)
 }

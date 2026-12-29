@@ -579,9 +579,12 @@ async test "importer navigates directories and imports file with dir prefix" {
   let state = workspace_state()
   ignore(apply_action(Action::ImportFile, state))
   assert_true(state.pending_effect is Some(Effect::ListFiles("")))
-  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/", "a.json"]))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("/work", ["../", "docs/", "a.json"]),
+  )
   let importer = state.importer.unwrap()
   assert_eq(importer.dir, "")
+  assert_true(draw_text_of(state).contains("import file · /work"))
   // 光标 0 是 `../`，下移到 `docs/` 回车进入目录
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(importer.selected(), "docs/")
@@ -591,9 +594,11 @@ async test "importer navigates directories and imports file with dir prefix" {
   assert_eq(importer.dir, "docs")
   assert_true(state.pending_effect is Some(Effect::ListFiles("docs")))
   assert_eq(importer.files, [])
-  state.apply_effect_outcome(EffectOutcome::listing(["../", "api.yaml"]))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("/work/docs", ["../", "api.yaml"]),
+  )
   let overlay_text = draw_text_of(state)
-  assert_true(overlay_text.contains("import file · docs/"))
+  assert_true(overlay_text.contains("import file · /work/docs"))
   assert_true(overlay_text.contains("../"))
   assert_true(overlay_text.contains("api.yaml"))
   // 光标回到 0 (`../`)，下移到 api.yaml
@@ -655,4 +660,40 @@ async test "importer keeps typed path priority inside a navigated directory" {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "other.json")
+}
+
+///|
+/// 导入选择器在 Windows 盘符根上也能切换到其它磁盘并选文件。
+async test "importer switches Windows drives from a drive root" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("D:\\", ["../", "C:/", "D:/"]),
+  )
+  let importer = state.importer.unwrap()
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected(), "C:/")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is Some(_))
+  assert_eq(importer.dir, "C:/")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("C:/")))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("C:/", ["../", "Users/"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected(), "Users/")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(importer.dir, "C:/Users")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("C:/Users")))
+  state.apply_effect_outcome(
+    EffectOutcome::listing_in("C:/Users", ["../", "api.json"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected_path(), "C:/Users/api.json")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is None)
+  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+    fail("expected ImportFile effect")
+  }
+  assert_eq(path, "C:/Users/api.json")
 }

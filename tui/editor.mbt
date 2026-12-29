@@ -33,6 +33,7 @@ pub(all) enum EditField {
   ParamValue
   BodyMode
   Body
+  BodyTree
   BodyFile
   FormKey
   FormKind
@@ -69,6 +70,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | ParamKey
     | ParamValue
     | Body
+    | BodyTree
     | BodyFile
     | FormKey
     | FormValue
@@ -93,6 +95,7 @@ pub fn EditField::label(self : EditField) -> String {
     ParamValue => "param_value"
     BodyMode => "body_mode"
     Body => "body"
+    BodyTree => "body_tree"
     BodyFile => "file"
     FormKey => "form_key"
     FormKind => "form_kind"
@@ -107,7 +110,7 @@ pub fn EditField::label(self : EditField) -> String {
 ///|
 /// 请求体模式的下拉候选。
 pub fn body_mode_options() -> Array[String] {
-  ["none", "raw", "urlencoded", "formdata", "file"]
+  ["none", "raw", "json", "xml", "urlencoded", "formdata", "file"]
 }
 
 ///|
@@ -402,8 +405,12 @@ pub(all) struct EditorState {
   mut body_mode : BodyMode
   /// 原始 `raw_language`（如 `json` / `xml`）；粘贴 curl 时会被改写
   mut body_raw_language : String?
-  /// `raw` 模式多行文本缓冲
+  /// `raw` 模式多行文本缓冲（json/xml 文本回退时也用它）
   body : TextBuffer
+  /// json/xml 模式的节点编辑器状态；`None` 表示文本回退 / 未初始化
+  mut body_tree : BodyTreeState?
+  /// json/xml 树解析失败 / 超限时的提示文案
+  mut body_tree_error : String?
   /// `file` 模式本地文件路径缓冲
   body_file : TextBuffer
   /// `urlencoded` 模式 k/v 行
@@ -521,6 +528,8 @@ pub fn EditorState::from_prepared(
     body_mode: body_cfg.mode,
     body_raw_language: body_cfg.raw_language,
     body: TextBuffer::from_string(body_cfg.raw),
+    body_tree: None,
+    body_tree_error: None,
     body_file: TextBuffer::from_string(body_cfg.file_src),
     urlencoded,
     formdata,
@@ -541,6 +550,7 @@ pub fn EditorState::from_prepared(
     body_menu_index: 0,
     original: "",
   }
+  editor.init_body_tree_for_mode()
   editor.original = editor.snapshot()
   editor
 }
@@ -566,6 +576,8 @@ pub fn EditorState::blank() -> EditorState {
     body_mode: BodyMode::None,
     body_raw_language: None,
     body: TextBuffer::from_string(""),
+    body_tree: None,
+    body_tree_error: None,
     body_file: TextBuffer::from_string(""),
     urlencoded: [],
     formdata: [],
@@ -607,10 +619,15 @@ pub fn EditorState::body_config(self : EditorState) -> BodyConfig {
       formdata.push({ key: k, value: row.value.text(), kind: row.kind, })
     }
   }
+  let raw_language = match self.body_mode {
+    Json => Some("json")
+    Xml => Some("xml")
+    _ => self.body_raw_language
+  }
   {
     mode: self.body_mode,
     raw: self.body.text(),
-    raw_language: self.body_raw_language,
+    raw_language,
     urlencoded,
     formdata,
     file_src: self.body_file.text().trim().to_owned(),
@@ -656,7 +673,8 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
   }
   let auth = self.auth_config()
   let auth_part = "\{auth.auth_type.label()}\t\{auth.token}\t\{auth.username}\t\{auth.password}\t\{auth.key}\t\{auth.value}\t\{auth.in_location}"
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}"
+  let raw_lang = self.body_raw_language.unwrap_or("")
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}"
 }
 
 ///|
@@ -763,10 +781,12 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
         cycle_option(auth_type_options(), self.auth_type.label(), 1),
       )
     AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, 1)
-    BodyMode =>
-      self.body_mode = BodyMode::from_label(
+    BodyMode => {
+      let next = BodyMode::from_label(
         cycle_option(body_mode_options(), self.body_mode.label(), 1),
       )
+      self.switch_body_mode(next)
+    }
     FormKind =>
       if self.body_mode == BodyMode::FormData &&
         self.form_index >= 0 &&
@@ -790,10 +810,12 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
         cycle_option(auth_type_options(), self.auth_type.label(), -1),
       )
     AuthIn => self.auth_in = cycle_option(auth_in_options(), self.auth_in, -1)
-    BodyMode =>
-      self.body_mode = BodyMode::from_label(
+    BodyMode => {
+      let next = BodyMode::from_label(
         cycle_option(body_mode_options(), self.body_mode.label(), -1),
       )
+      self.switch_body_mode(next)
+    }
     FormKind =>
       if self.body_mode == BodyMode::FormData &&
         self.form_index >= 0 &&
@@ -967,12 +989,14 @@ pub fn EditorState::select_body_index(
 ) -> Unit {
   let options = body_mode_options()
   if index >= 0 && index < options.length() {
-    self.body_mode = BodyMode::from_label(options[index])
+    let next = BodyMode::from_label(options[index])
+    self.switch_body_mode(next)
   }
   self.body_menu_open = false
   match self.body_mode {
     None => ()
     Raw => self.active = EditField::Body
+    Json | Xml => self.active = self.body_content_field()
     File => self.active = EditField::BodyFile
     UrlEncoded | FormData =>
       if self.active_form_rows().is_empty() {
@@ -1052,6 +1076,11 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
         TextBuffer::from_string("")
       }
     Body => self.body
+    BodyTree =>
+      match self.tree_editing_buffer() {
+        Some(buf) => buf
+        None => TextBuffer::from_string("")
+      }
     BodyFile => self.body_file
     FormKey => {
       let rows = self.active_form_rows()
@@ -1141,9 +1170,15 @@ pub fn EditorState::apply_curl(self : EditorState, text : String) -> Bool {
   }
   self.header_index = 0
   let body_cfg = BodyConfig::from_collection(request.body)
+  self.body_tree = None
+  self.body_tree_error = None
   self.body_mode = body_cfg.mode
   self.body_raw_language = body_cfg.raw_language
   self.body.set_text(body_cfg.raw)
+  match body_cfg.mode {
+    Json | Xml => self.init_body_tree_for_mode()
+    _ => ()
+  }
   self.body_file.set_text(body_cfg.file_src)
   self.urlencoded.clear()
   for (k, v) in body_cfg.urlencoded {
@@ -1391,6 +1426,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
       match self.body_mode {
         None => self.active = EditField::Tab
         Raw => self.active = EditField::Body
+        Json | Xml => self.active = self.body_content_field()
         File => self.active = EditField::BodyFile
         UrlEncoded | FormData =>
           if self.active_form_rows().is_empty() {
@@ -1426,7 +1462,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         ApiKey => self.active = EditField::AuthIn
         NoAuth | Bearer | Basic => self.active = EditField::Tab
       }
-    AuthIn | ParamValue | Body | BodyFile | FormValue =>
+    AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue =>
       self.active = EditField::Tab
   }
 }
@@ -1441,6 +1477,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
           match self.body_mode {
             None => self.active = EditField::BodyMode
             Raw => self.active = EditField::Body
+            Json | Xml => self.active = self.body_content_field()
             File => self.active = EditField::BodyFile
             UrlEncoded | FormData =>
               if self.active_form_rows().is_empty() {
@@ -1479,7 +1516,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
     Name => self.active = EditField::Tab
     Url => self.active = EditField::Method
     BodyMode => self.active = EditField::Url
-    Body | BodyFile => self.active = EditField::BodyMode
+    Body | BodyTree | BodyFile => self.active = EditField::BodyMode
     FormKey => self.active = EditField::BodyMode
     FormKind => self.active = EditField::FormKey
     FormValue =>

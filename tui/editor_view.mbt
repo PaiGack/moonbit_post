@@ -43,7 +43,17 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       }
     EditField::Body =>
       if editor.tab == Some(RequestTab::Body) {
-        5 + caret_line_offset(editor.body)
+        let base = match editor.body_mode {
+          Json | Xml if editor.body_tree is None => 6
+          _ => 5
+        }
+        base + caret_line_offset(editor.body)
+      } else {
+        2
+      }
+    EditField::BodyTree =>
+      if editor.tab == Some(RequestTab::Body) {
+        editor_tree_caret_line(editor)
       } else {
         2
       }
@@ -401,7 +411,6 @@ pub fn editor_lines(
     lines.push(tabs)
   }
   // 第 3 行起：仅在有标签展开时画横线与内容
-  let (caret_line, caret_col) = caret_line_and_col(editor.body)
   match editor.tab {
     Some(RequestTab::Body) => {
       lines.push(separator_line(1))
@@ -428,36 +437,33 @@ pub fn editor_lines(
       match editor.body_mode {
         BodyMode::None =>
           lines.push(DetailLine::plain("  (no body)", style_dim))
-        BodyMode::Raw => {
-          let text_lines = editor.body
-            .text()
-            .split("\n")
-            .map(fn(line) { line.to_owned() })
-            .collect()
-          let active = editor.active == EditField::Body
-          for index, text_line in text_lines {
-            let spans : Array[Span] = []
-            if active && index == caret_line {
-              let chars : Array[Char] = text_line.to_array()
-              let caret = clamp(caret_col, 0, chars.length())
-              let before = slice_chars(chars, 0, caret)
-              let at = slice_chars(chars, caret, caret + 1)
-              let after = slice_chars(chars, caret + 1, chars.length())
-              if before != "" {
-                spans.push(Span::new(before, style_default))
+        BodyMode::Raw => emit_editor_raw_body_lines(lines, editor)
+        BodyMode::Json | BodyMode::Xml =>
+          match editor.body_tree {
+            Some(_) =>
+              for
+                line in editor_tree_lines(
+                  editor,
+                  editor.active == EditField::BodyTree,
+                ) {
+                lines.push(line)
               }
-              spans.push(
-                Span::new(if at == "" { " " } else { at }, style_cursor),
-              )
-              if after != "" {
-                spans.push(Span::new(after, style_default))
+            None => {
+              match editor.body_tree_error {
+                Some(message) =>
+                  lines.push(
+                    DetailLine::plain(
+                      "  ! " +
+                      message +
+                      " — editing as text (Ctrl+R reparses)",
+                      style_warn,
+                    ),
+                  )
+                None => ()
               }
-            } else {
-              spans.push(Span::new(text_line, style_default))
+              emit_editor_raw_body_lines(lines, editor)
             }
-            lines.push(DetailLine::new(spans, None))
           }
-        }
         BodyMode::File =>
           lines.push(
             auth_input_line(
@@ -983,6 +989,41 @@ pub fn editor_header_hit_target(
     (targets[content_row], pad_width)
   } else {
     (EditorHeaderRowTarget::None, pad_width)
+  }
+}
+
+///|
+/// 编辑态 raw / 文本回退正文的多行文本渲染（含光标）。
+fn emit_editor_raw_body_lines(
+  lines : Array[DetailLine],
+  editor : EditorState,
+) -> Unit {
+  let (caret_line, caret_col) = caret_line_and_col(editor.body)
+  let text_lines = editor.body
+    .text()
+    .split("\n")
+    .map(fn(line) { line.to_owned() })
+    .collect()
+  let active = editor.active == EditField::Body
+  for index, text_line in text_lines {
+    let spans : Array[Span] = []
+    if active && index == caret_line {
+      let chars : Array[Char] = text_line.to_array()
+      let caret = clamp(caret_col, 0, chars.length())
+      let before = slice_chars(chars, 0, caret)
+      let at = slice_chars(chars, caret, caret + 1)
+      let after = slice_chars(chars, caret + 1, chars.length())
+      if before != "" {
+        spans.push(Span::new(before, style_default))
+      }
+      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+      if after != "" {
+        spans.push(Span::new(after, style_default))
+      }
+    } else {
+      spans.push(Span::new(text_line, style_default))
+    }
+    lines.push(DetailLine::new(spans, None))
   }
 }
 

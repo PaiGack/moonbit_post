@@ -729,8 +729,12 @@ async test "ws: i 导入文件进工作区" {
         if !picker.contains("path: ") {
           fail("o did not open the importer: \{picker}")
         }
-        // 候选文件是后端异步列的：等它画出来
-        let listed = ws_read_plain(pty, "api.json")
+        // 候选文件是后端异步列的：等它画出来（ConPTY 可能把两帧合并到同一块读取里）
+        let listed = if picker.contains("api.json") {
+          picker
+        } else {
+          ws_read_plain(pty, "api.json")
+        }
         if !listed.contains("api.json") {
           fail("candidate files were not listed: \{listed}")
         }

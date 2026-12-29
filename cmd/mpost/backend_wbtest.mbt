@@ -38,12 +38,28 @@ async test "list_import_candidates lists subdirectories and files" {
     err => fail("root listing failed: \{@workspace.error_text(err)}")
   }
   assert_eq(at_root.files, ["../", "docs/", "a.json", "b.yaml"])
+  assert_eq(at_root.directory, resolve_picker_dir(root, "").to_string())
   let in_docs = list_import_candidates(root, "docs") catch {
     err => fail("docs listing failed: \{@workspace.error_text(err)}")
   }
   assert_eq(in_docs.files, ["../", "nested/", "api.yaml"])
+  assert_eq(in_docs.directory, resolve_picker_dir(root, "docs").to_string())
   let missing = list_import_candidates(root, "missing") catch {
     err => fail("missing listing failed: \{@workspace.error_text(err)}")
   }
   assert_eq(missing.files, ["../"])
+}
+
+///|
+#cfg(platform="windows")
+async test "list_entries_in exposes Windows drive roots" {
+  let roots = platform_root_entries()
+  assert_true(roots.contains("C:/"))
+  let entries = list_entries_in("C:\\", fn(_name) { false })
+  assert_true(entries.contains("C:/"))
+  assert_eq(resolve_picker_dir("D:\\proj", "C:/").to_string(), "C:\\")
+  assert_eq(
+    resolve_picker_dir("D:\\proj", "docs").to_string(),
+    "D:\\proj\\docs",
+  )
 }

@@ -794,7 +794,14 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
 ///|
 /// 编辑态状态行提示，按激活字段与标签页切换（80 列内完整可读）。
 fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
-  if editor.method_menu_open || editor.auth_menu_open || editor.body_menu_open {
+  let kind_menu_open = match editor.body_tree {
+    Some(tree) => tree.kind_menu_open
+    None => false
+  }
+  if editor.method_menu_open ||
+    editor.auth_menu_open ||
+    editor.body_menu_open ||
+    kind_menu_open {
     return [("↑↓", "pick"), ("enter", "apply"), ("esc", "close")]
   }
   if editor.can_pick_file() {
@@ -864,6 +871,28 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
               ("esc", "save"),
               ("ctrl+enter", "send"),
             ]
+          } else {
+            [
+              ("←→/space", "pick"),
+              ("tab", "move"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          }
+        BodyMode::Json | BodyMode::Xml =>
+          if editor.active == EditField::BodyTree {
+            let editing = editor.tree_editing_active()
+            if editing {
+              [("type", "value"), ("enter", "apply"), ("esc", "cancel")]
+            } else {
+              [
+                ("↑↓", "node"),
+                ("←→", "cell"),
+                ("enter", "edit"),
+                ("a", "add"),
+                ("esc", "save"),
+              ]
+            }
           } else {
             [
               ("←→/space", "pick"),

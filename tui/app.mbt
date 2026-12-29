@@ -1109,7 +1109,12 @@ pub fn AppState::open_editor_on_body(
             editor.active = field
           }
         }
-        None => editor.active = field
+        None =>
+          editor.active = if field == EditField::BodyTree {
+            editor.body_content_field()
+          } else {
+            field
+          }
       }
     }
     None => ()
@@ -1153,6 +1158,14 @@ pub fn AppState::commit_editor(
   editor : EditorState,
   then_send~ : Bool = false,
 ) -> Unit {
+  if !editor.prepare_tree_commit() {
+    let message = match editor.tree_error_message() {
+      Some(m) => m
+      None => "invalid body value"
+    }
+    self.set_status(message, error=true)
+    return
+  }
   self.editor = None
   ignore(editor.absorb_curl_in_url())
   self.show_builtin_headers = editor.show_builtin_headers
@@ -1606,6 +1619,17 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     }
     match editor.active {
       EditField::Body => editor.body.insert_text(text)
+      EditField::BodyTree =>
+        match editor.tree_editing_buffer() {
+          Some(buf) => {
+            let flat = text
+              .split("\n")
+              .map(fn(line) { trim_cr(line) })
+              .join(" ")
+            buf.insert_text(flat)
+          }
+          None => ()
+        }
       EditField::Tab
       | EditField::BodyMode
       | EditField::AuthType
@@ -2242,8 +2266,8 @@ fn handle_browse_body_click(
       state.last_body_click_index = None
       false
     }
-    BodyMode::Raw => {
-      if body_cfg.raw == "" {
+    BodyMode::Raw | BodyMode::Json | BodyMode::Xml => {
+      if body_cfg.raw == "" && body_cfg.mode == BodyMode::Raw {
         state.last_body_click_index = None
         return false
       }
@@ -2256,7 +2280,12 @@ fn handle_browse_body_click(
         }
         if state.last_body_click_index == Some(content_row) {
           state.last_body_click_index = None
-          state.open_editor_on_body(EditField::Body)
+          let field = if body_cfg.mode == BodyMode::Raw {
+            EditField::Body
+          } else {
+            EditField::BodyTree
+          }
+          state.open_editor_on_body(field)
           return true
         }
         state.last_body_click_index = Some(content_row)
@@ -2483,6 +2512,36 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 match editor.body_mode {
                   BodyMode::None => ()
                   BodyMode::Raw => editor.active = EditField::Body
+                  BodyMode::Json | BodyMode::Xml =>
+                    match editor.body_tree {
+                      Some(_) => {
+                        editor.active = EditField::BodyTree
+                        match editor_tree_target_at_content_row(editor, idx) {
+                          Some(target) => {
+                            editor.tree_set_selected(target)
+                            match target {
+                              JsonAddMemberRow(_)
+                              | JsonAddItemRow(_)
+                              | XmlAddChildRow(_)
+                              | XmlAddAttrRow(_)
+                              | EmptyRootRow => {
+                                ignore(editor.tree_activate())
+                                state.last_body_click_index = None
+                              }
+                              _ =>
+                                if state.last_body_click_index == Some(idx) {
+                                  state.last_body_click_index = None
+                                  ignore(editor.tree_activate())
+                                } else {
+                                  state.last_body_click_index = Some(idx)
+                                }
+                            }
+                          }
+                          None => ()
+                        }
+                      }
+                      None => editor.active = EditField::Body
+                    }
                   BodyMode::File => editor.active = EditField::BodyFile
                   BodyMode::UrlEncoded =>
                     if editor.urlencoded.is_empty() {

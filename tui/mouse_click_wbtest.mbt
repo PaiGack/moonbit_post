@@ -541,12 +541,17 @@ async test "click params tab and body mode dropdown" {
   )
   assert_true(editor.body_menu_open)
   let rect = body_dropdown_rect(layout).unwrap()
-  // 第 5 项是 `file`（下标 4）
+  let mut file_index = 0
+  for i, label in body_mode_options() {
+    if label == BodyMode::File.label() {
+      file_index = i
+    }
+  }
   ignore(
     handle_mouse(
       mouse_event(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        rect.top + 1 + 4 + 1,
+        rect.top + 1 + file_index + 1,
         rect.left + 3,
       ),
       state,
