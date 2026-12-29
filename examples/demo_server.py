@@ -19,10 +19,14 @@
 - `GET  /deflate`               -> `Content-Encoding: deflate` 压缩 JSON
 - `GET  /chunked`               -> `Transfer-Encoding: chunked` 分块响应
 - `ANY  /delay/<ms>`            -> 延迟指定毫秒（上限 30000ms）后返回 /echo
+- `GET  /sse`                   -> `text/event-stream` SSE 事件流（支持 `count`、`delay_ms` 查询参数）
+- `GET  /ws`                    -> RFC 6455 WebSocket 回显（文本返回 `echo:<text>`，二进制原样回显，支持 Ping/Close）
 """
 
+import base64
 import hashlib
 import json
+import struct
 import sys
 import time
 import zlib
@@ -33,6 +37,69 @@ from urllib.parse import parse_qs, urlparse
 
 ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, PROPFIND, MKCOL, REPORT"
 MAX_DELAY_MS = 30_000
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def _read_exact(rfile, n: int) -> bytes:
+    """从流中精确读取 n 字节，遇到 EOF 返回空字节串。"""
+    if n <= 0:
+        return b""
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = rfile.read(n - len(buf))
+        if not chunk:
+            return b""
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _ws_recv_frame(rfile):
+    """读取一个 RFC 6455 WebSocket 帧，返回 (fin, opcode, payload) 或 None（EOF）。"""
+    header = _read_exact(rfile, 2)
+    if len(header) < 2:
+        return None
+    b1, b2 = header[0], header[1]
+    fin = (b1 & 0x80) != 0
+    opcode = b1 & 0x0F
+    masked = (b2 & 0x80) != 0
+    length = b2 & 0x7F
+
+    if length == 126:
+        ext = _read_exact(rfile, 2)
+        if len(ext) < 2:
+            return None
+        length = struct.unpack("!H", ext)[0]
+    elif length == 127:
+        ext = _read_exact(rfile, 8)
+        if len(ext) < 8:
+            return None
+        length = struct.unpack("!Q", ext)[0]
+
+    mask_key = _read_exact(rfile, 4) if masked else b""
+    if masked and len(mask_key) < 4:
+        return None
+
+    payload = _read_exact(rfile, length)
+    if len(payload) < length:
+        return None
+
+    if masked:
+        payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+
+    return fin, opcode, payload
+
+
+def _ws_build_frame(opcode: int, payload: bytes = b"", fin: bool = True) -> bytes:
+    """构造服务端发出的非掩码 RFC 6455 WebSocket 帧。"""
+    first = (0x80 if fin else 0) | (opcode & 0x0F)
+    n = len(payload)
+    if n < 126:
+        header = bytes([first, n])
+    elif n <= 0xFFFF:
+        header = struct.pack("!BBH", first, 126, n)
+    else:
+        header = struct.pack("!BBQ", first, 127, n)
+    return header + payload
 
 
 def _read_body(handler: BaseHTTPRequestHandler) -> bytes:
@@ -183,6 +250,111 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"\r\n")
         self.wfile.write(b"0\r\n\r\n")
 
+    def _handle_sse(self, parsed):
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        try:
+            count = max(0, min(100, int(qs.get("count", ["3"])[0])))
+        except ValueError:
+            self._send_json(400, {"error": "invalid sse count"})
+            return
+        try:
+            delay_ms = max(0, min(5000, int(qs.get("delay_ms", ["0"])[0])))
+        except ValueError:
+            self._send_json(400, {"error": "invalid sse delay_ms"})
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.flush()
+        if self.command == "HEAD":
+            return
+
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            for i in range(1, count + 1):
+                if delay_ms > 0:
+                    time.sleep(delay_ms / 1000.0)
+                event = f"id: {i}\nevent: message\ndata: event-{i}\n\n".encode("utf-8")
+                self.wfile.write(event)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.close_connection = True
+
+    def _handle_ws(self):
+        upgrade = self.headers.get("Upgrade", "").lower()
+        connection = self.headers.get("Connection", "").lower()
+        ws_key = self.headers.get("Sec-WebSocket-Key", "").strip()
+        if upgrade != "websocket" or "upgrade" not in connection or not ws_key:
+            self._send_json(400, {"error": "missing websocket upgrade headers"})
+            return
+
+        accept = base64.b64encode(
+            hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        ).encode("ascii")
+        self.wfile.write(resp)
+        self.wfile.flush()
+        self.close_connection = True
+
+        frag_opcode = None
+        frag_buf = bytearray()
+        try:
+            while True:
+                frame = _ws_recv_frame(self.rfile)
+                if frame is None:
+                    break
+                fin, opcode, payload = frame
+
+                if opcode == 0x8:  # Close
+                    code = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else 1000
+                    self.wfile.write(_ws_build_frame(0x8, struct.pack("!H", code)))
+                    self.wfile.flush()
+                    break
+                if opcode == 0x9:  # Ping
+                    self.wfile.write(_ws_build_frame(0xA, payload))
+                    self.wfile.flush()
+                    continue
+                if opcode == 0xA:  # Pong
+                    continue
+
+                if opcode in (0x1, 0x2):
+                    if fin:
+                        msg_opcode, msg_data = opcode, payload
+                    else:
+                        frag_opcode = opcode
+                        frag_buf = bytearray(payload)
+                        continue
+                elif opcode == 0x0 and frag_opcode is not None:
+                    frag_buf.extend(payload)
+                    if not fin:
+                        continue
+                    msg_opcode, msg_data = frag_opcode, bytes(frag_buf)
+                    frag_opcode = None
+                    frag_buf = bytearray()
+                else:
+                    continue
+
+                if msg_opcode == 0x1:
+                    text = msg_data.decode("utf-8", errors="replace")
+                    reply = f"echo:{text}".encode("utf-8")
+                    self.wfile.write(_ws_build_frame(0x1, reply))
+                elif msg_opcode == 0x2:
+                    self.wfile.write(_ws_build_frame(0x2, msg_data))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def _dispatch(self):
         raw = _read_body(self)
         parsed = urlparse(self.path)
@@ -280,6 +452,14 @@ class Handler(BaseHTTPRequestHandler):
             echo = _build_echo_payload(self, parsed, raw)
             echo["delayed_ms"] = ms
             self._send_json(200, echo)
+            return
+
+        # 7.5. SSE 与 WebSocket 路由
+        if path == "/sse" and self.command in ("GET", "HEAD"):
+            self._handle_sse(parsed)
+            return
+        if path == "/ws" and self.command == "GET":
+            self._handle_ws()
             return
 
         # 8. 未匹配路径返回 404

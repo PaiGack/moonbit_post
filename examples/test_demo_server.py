@@ -4,18 +4,59 @@
 覆盖：
 - 全部标准 HTTP 方法（GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS）及自定义方法（PROPFIND/MKCOL/REPORT）
 - 全部数据类型提交（none / raw(json/xml/html/text) / urlencoded / formdata(文本+文件) / 二进制 file / graphql）
-- 边界与特殊路由（非法 JSON、chunked 请求体、204 无体、404/500、重定向链、重定向循环、307 保留方法与体、gzip/deflate/chunked 响应、delay）
+- 边界与特殊路由（非法 JSON、chunked 请求体、204 无体、404/500、重定向链、重定向循环、307 保留方法与体、gzip/deflate/chunked 响应、delay、SSE、WebSocket）
 """
 
+import base64
 import hashlib
 import http.client
 import json
+import os
+import socket
+import struct
 import threading
 import unittest
 import zlib
 from urllib.parse import urlencode
 
-from examples.demo_server import create_server
+from examples.demo_server import WS_GUID, create_server
+
+
+def _ws_pack_client_frame(opcode: int, payload: bytes = b"") -> bytes:
+    """构造客户端发出的掩码 RFC 6455 WebSocket 帧。"""
+    first = 0x80 | (opcode & 0x0F)
+    mask_key = os.urandom(4)
+    n = len(payload)
+    if n < 126:
+        header = bytes([first, 0x80 | n])
+    elif n <= 0xFFFF:
+        header = struct.pack("!BBH", first, 0x80 | 126, n)
+    else:
+        header = struct.pack("!BBQ", first, 0x80 | 127, n)
+    masked = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+    return header + mask_key + masked
+
+
+def _ws_read_server_frame(sock: socket.socket):
+    """从 socket 读取服务端发出的非掩码 RFC 6455 帧。"""
+    def read_exact(n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = sock.recv(n - len(buf))
+            if not chunk:
+                raise EOFError("unexpected EOF reading ws frame")
+            buf.extend(chunk)
+        return bytes(buf)
+
+    b1, b2 = read_exact(2)
+    opcode = b1 & 0x0F
+    length = b2 & 0x7F
+    if length == 126:
+        length = struct.unpack("!H", read_exact(2))[0]
+    elif length == 127:
+        length = struct.unpack("!Q", read_exact(8))[0]
+    payload = read_exact(length)
+    return opcode, payload
 
 
 class DemoServerTestCase(unittest.TestCase):
@@ -255,6 +296,77 @@ class DemoServerTestCase(unittest.TestCase):
         status, _, raw = self._request("GET", "/delay/50")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["delayed_ms"], 50)
+
+    # ── 5. SSE 与 WebSocket ───────────────────────────────────────────
+    def test_sse_stream_and_head(self):
+        status, headers, raw = self._request("GET", "/sse?count=3")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "text/event-stream")
+        text = raw.decode("utf-8")
+        self.assertIn(": connected\n\n", text)
+        for i in (1, 2, 3):
+            self.assertIn(f"id: {i}\nevent: message\ndata: event-{i}\n\n", text)
+
+        status, headers, raw = self._request("HEAD", "/sse?count=3")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "text/event-stream")
+        self.assertEqual(raw, b"")
+
+    def test_ws_requires_upgrade_headers(self):
+        status, _, raw = self._request("GET", "/ws")
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(raw))
+
+    def test_ws_handshake_text_binary_ping_close(self):
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = base64.b64encode(
+            hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            req = (
+                "GET /ws HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(req)
+
+            head = bytearray()
+            while b"\r\n\r\n" not in head:
+                chunk = sock.recv(1024)
+                self.assertTrue(chunk)
+                head.extend(chunk)
+            header_text = bytes(head).decode("ascii")
+            self.assertIn("101 Switching Protocols", header_text)
+            self.assertIn(f"Sec-WebSocket-Accept: {expected_accept}", header_text)
+
+            # 1) 文本帧回显
+            sock.sendall(_ws_pack_client_frame(0x1, b"hello ws"))
+            opcode, payload = _ws_read_server_frame(sock)
+            self.assertEqual(opcode, 0x1)
+            self.assertEqual(payload, b"echo:hello ws")
+
+            # 2) 二进制帧回显
+            binary_payload = b"\x00\x01\xfe\xff"
+            sock.sendall(_ws_pack_client_frame(0x2, binary_payload))
+            opcode, payload = _ws_read_server_frame(sock)
+            self.assertEqual(opcode, 0x2)
+            self.assertEqual(payload, binary_payload)
+
+            # 3) Ping -> Pong
+            sock.sendall(_ws_pack_client_frame(0x9, b"hb"))
+            opcode, payload = _ws_read_server_frame(sock)
+            self.assertEqual(opcode, 0xA)
+            self.assertEqual(payload, b"hb")
+
+            # 4) Close -> Close(1000)
+            sock.sendall(_ws_pack_client_frame(0x8, struct.pack("!H", 1000)))
+            opcode, payload = _ws_read_server_frame(sock)
+            self.assertEqual(opcode, 0x8)
+            self.assertEqual(struct.unpack("!H", payload[:2])[0], 1000)
 
 
 if __name__ == "__main__":

@@ -214,3 +214,89 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
     })
   })
 }
+
+///|
+async test "e2e demo_server: SSE 流式接收事件" {
+  let cwd = @env.current_dir().unwrap_or(".")
+  @async.with_timeout(15000, () => {
+    @async.with_task_group(group => {
+      let (reader, writer) = @process.read_from_process()
+      let proc = @process.spawn(
+        group,
+        "python3",
+        ["examples/demo_server.py", "0"],
+        stdout=writer,
+        cwd~,
+        no_wait=true,
+      )
+      defer {
+        reader.close()
+        proc.cancel()
+      }
+      let port = read_server_port(reader)
+      let url = @http_client.HttpUrl::parse(
+        "http://127.0.0.1:" + port.to_string() + "/sse?count=3",
+      )
+      let req = @http_client.HttpRequest::new("GET", url)
+      match @http_client.open_stream(req) {
+        @http_client.StreamOpen::Sse(stream) => {
+          defer stream.close()
+          assert_eq(stream.status(), 200)
+          assert_eq(stream.header("Content-Type"), Some("text/event-stream"))
+          for i in 1..<=3 {
+            match stream.next_event() {
+              Some(ev) => {
+                assert_eq(ev.id, Some(i.to_string()))
+                assert_eq(ev.event_name(), "message")
+                assert_eq(ev.data, "event-" + i.to_string())
+              }
+              None => fail("expected sse event #\{i}")
+            }
+          }
+          assert_true(stream.next_event() is None)
+        }
+        @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      }
+    })
+  })
+}
+
+///|
+async test "e2e demo_server: WebSocket 握手与文本/二进制收发" {
+  let cwd = @env.current_dir().unwrap_or(".")
+  @async.with_timeout(15000, () => {
+    @async.with_task_group(group => {
+      let (reader, writer) = @process.read_from_process()
+      let proc = @process.spawn(
+        group,
+        "python3",
+        ["examples/demo_server.py", "0"],
+        stdout=writer,
+        cwd~,
+        no_wait=true,
+      )
+      defer {
+        reader.close()
+        proc.cancel()
+      }
+      let port = read_server_port(reader)
+      let url = @http_client.HttpUrl::parse(
+        "ws://127.0.0.1:" + port.to_string() + "/ws",
+      )
+      let req = @http_client.HttpRequest::new("GET", url)
+      let conn = @http_client.ws_connect(req)
+      defer conn.close()
+      conn.send_text("hello")
+      match conn.recv() {
+        @http_client.WsMessage::Text(text) => assert_eq(text, "echo:hello")
+        _ => fail("expected text echo")
+      }
+      let payload : Bytes = b"\x00\x01\xfe\xff"
+      conn.send_binary(payload)
+      match conn.recv() {
+        @http_client.WsMessage::Binary(data) => assert_eq(data, payload)
+        _ => fail("expected binary echo")
+      }
+    })
+  })
+}

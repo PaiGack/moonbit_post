@@ -1,5 +1,6 @@
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/http_client",
   "moonbit-community/pty",
   "moonbitlang/async",
   "moonbitlang/async/fs",
