@@ -44,6 +44,7 @@ fn frame_fixture(
       confirm_quit_yes: false,
       importer: None,
       env_editor: None,
+      settings_editor: None,
     },
   )
 }
@@ -177,6 +178,7 @@ async test "empty workspace keeps the request pane template with new/import hint
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(screen.row_string(1).contains("── request · empty ws"))
@@ -242,6 +244,7 @@ async test "narrow terminal drops the detail pane" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   assert_true(rows_text(screen).contains("auth"))
 }
@@ -298,6 +301,7 @@ async test "undefined variables are highlighted" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("undefined vars: missing"))
@@ -398,6 +402,7 @@ async test "editor paints request row and tabs in place" {
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(screen.row_string(0).contains("[edit] [SEND]"))
@@ -481,6 +486,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   assert_true(screen.row_string(1).contains("── request"))
   assert_true(screen.row_string(2).contains("[POST]"))
@@ -555,6 +561,7 @@ async test "single column renders request and response views by focus" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   }
   let screen_req = Screen::new(layout.cols, layout.rows)
   draw(screen_req, { ..base, focus: Focus::Request, })
@@ -615,6 +622,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
   assert_true(screen.row_string(pane.rect.bottom).contains("└────"))
@@ -699,6 +707,7 @@ async test "headers group label sticks to the top while scrolling" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   let request_pane = layout.pane(PaneId::Request).unwrap()
   let origin = request_pane.inner_top()
@@ -740,6 +749,7 @@ async test "headers group label sticks to the top while scrolling" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   assert_true(screen2.row_string(origin + 4).contains("[custom]"))
   assert_false(screen2.row_string(origin + 4).contains("X-H"))

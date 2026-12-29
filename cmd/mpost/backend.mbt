@@ -42,6 +42,10 @@ async fn handle_effect(
       save_variables(root, pairs) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    @tui.Effect::SaveSettings(draft) =>
+      save_settings(root, draft) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
     // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
     @tui.Effect::CopyText(_) => @tui.EffectOutcome::done()
   }
@@ -236,6 +240,23 @@ async fn save_variables(
   @tui.EffectOutcome::done(
     collection=Some(collection),
     message="saved \{variables.length()} variables",
+  )
+}
+
+///|
+/// 写请求限制（设置浮层）：只换 `settings` 段的三项，未知字段原样带走。
+async fn save_settings(
+  root : String,
+  draft : @tui.SettingsDraft,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let settings = ws.settings
+    .with_timeout(draft.timeout_ms)
+    .with_connect_timeout(draft.connect_timeout_ms)
+    .with_max_body_bytes(draft.max_body_bytes)
+  @workspace.save_workspace(root, ws.with_settings(settings))
+  @tui.EffectOutcome::done(
+    message="saved settings: timeout=\{draft.timeout_ms}ms connect_timeout=\{draft.connect_timeout_ms}ms max_body=\{draft.max_body_bytes}",
   )
 }
 

@@ -321,6 +321,7 @@ async test "editor is painted in place in the right pane" {
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("[edit] [SEND]"))
@@ -513,6 +514,7 @@ async test "method dropdown renders and handles mouse click selection" {
     confirm_quit_yes: false,
     importer: None,
     env_editor: None,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("> POST"))
@@ -623,6 +625,7 @@ async test "in-place editor keeps the fixed response divider" {
     confirm_quit_yes: false,
     importer: state.importer,
     env_editor: state.env_editor,
+    settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("esc save"))

@@ -139,11 +139,6 @@ async fn launch_tui(
     Some(root) => Some(workspace_backend(root))
     None => None
   }
-  let state = @tui.AppState::new(
-    collection,
-    start=@tui.StartConfig::new(),
-    backend~,
-  )
   // 请求限制与 `run` 同一套优先级：环境变量 > workspace.json 的 settings > 默认
   // （TUI 没有 CLI flag，所以少最前面那一层）。
   let limits = match tui_limits(workspace_root) {
@@ -154,10 +149,25 @@ async fn launch_tui(
       return exit_config_error
     }
   }
+  // 浮层里改的三项也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
+  let state = @tui.AppState::new(
+    collection,
+    start=@tui.StartConfig::new(),
+    backend~,
+    limits={
+      timeout_ms: limits.timeout_ms,
+      connect_timeout_ms: limits.connect_timeout_ms,
+      max_body_bytes: limits.max_body_bytes,
+    },
+  )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
-  let sender : @tui.Sender = async fn(request) {
-    send_request(request, limits~)
+  let sender : @tui.Sender = async fn(request, current) {
+    send_request(request, limits={
+      timeout_ms: current.timeout_ms,
+      connect_timeout_ms: current.connect_timeout_ms,
+      max_body_bytes: current.max_body_bytes,
+    })
   }
   let code : Int32 = try {
     tty.with_raw_mode(() => @tui.run_app(tty, state, sender))

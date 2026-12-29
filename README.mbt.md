@@ -20,6 +20,7 @@
 | 改 method / URL / header / body 再发 | `i` 进编辑模式（就地改，method / protocol 是下拉选择），`Esc` 保存退出，`Enter` 发送 |
 | 新建 / 删除请求、导入文档 | `a` 新建、`d` 删除、`o` 导入 collection / OpenAPI 文件 |
 | 改环境变量 | `v` 打开变量编辑器（`KEY=VALUE`），`Ctrl+S` 写回工作区 |
+| 改超时 / 响应体上限 | `s` 打开设置浮层，改三项后 `Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | 看响应 | 状态码 / header / body / 耗时 / 大小；`r` 切 body / headers / raw，JSON 格式化 + 折叠 |
 | 用变量拼不同目标 | `{{var}}` 插值（环境 > collection > 内置动态变量），未定义变量标红 |
 | 一次性跑完并校验 | `run` 子命令批量执行（不带文件就跑当前工作区）+ 声明式断言，输出 text / JSON 报告 |
@@ -122,7 +123,7 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `effect.mbt` + `overlay.mbt`：工作区副作用（`Effect` / `Backend` 注入，与 `Sender` 一个路子）
     与三块模态浮层——导入选择器、env 编辑器、删除确认；`tui` 包依旧不碰磁盘
   - `importer.mbt` / `env_editor.mbt`：导入候选文件选择、`KEY=VALUE` 变量文本解析
-  - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`o` 导入文件、`v` 编辑环境变量
+  - 工作区键位：`a` 新建请求、`d` 删除（二次确认 `y`）、`o` 导入文件、`v` 编辑环境变量、`s` 设置浮层
   - `filter_test.mbt` / `editor_test.mbt` / `detail_view_test.mbt`：P3 单测
   - 键位全表落齐：`↑↓ j k`、`←→ h l`、`1` / `2`、`Tab / Shift+Tab`、`Enter`、`i`、`a`、`d`、`o`、`v`、`r`、`/`、`?`、`q / Ctrl+C / Esc`
   - 帮助浮层（`?`）换成正表；窄屏退化成单栏（沿用 `Layout::compute` 的规则）
@@ -256,13 +257,14 @@ ERROR  GET {{baseUrl}}/users/{{missingUserId}}  -  0ms
 | `o` | 导入文件（collection / OpenAPI / curl 脚本，敲路径或从候选文件里挑；输入框里粘贴 `curl ...` 回车即导入） |
 | `c` / `y` | 展开请求区 `[+ curl]` 标签看当前请求的 curl 命令 / 把 curl 命令复制到剪贴板 |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |
+| `s` | 设置浮层：改 `timeout_ms` / `connect_timeout_ms` / `max_body_bytes`（`Ctrl+S` 写回 `workspace.json` 的 `settings` 段，当次会话立刻生效） |
 | `r` | 切换响应视图（body / headers / raw），`b` / `H` 切请求内容标签 |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
 | `?` | 帮助浮层（分组两列） |
 | `q` / `Ctrl+C` / `Esc` | 退出（`Esc` 层级化：只退最内层；编辑模式里 `Esc` 是保存并退出） |
 
 帮助浮层开着时按别的键是先关浮层、再照常执行那一下（不吞键）；终端小于 20 列 × 4 行
-（或窄屏下右栏被藏掉）时表单 / 浮层画不出来，`a` / `i` / `o` / `v` / `d` 只在状态行提示开大窗口。
+（或窄屏下右栏被藏掉）时表单 / 浮层画不出来，`a` / `i` / `o` / `v` / `s` / `d` 只在状态行提示开大窗口。
 
 鼠标（SGR 鼠标跟踪，`?` 帮助里也有一行）：
 

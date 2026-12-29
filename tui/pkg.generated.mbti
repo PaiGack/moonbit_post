@@ -130,6 +130,8 @@ pub fn params_tab_label(Bool, Int32) -> String
 
 pub fn parse_env_lines(String) -> Array[(String, String)]
 
+pub fn parse_setting_value(String) -> Int32?
+
 pub fn parse_url_query_pairs(String) -> Array[(String, String)]
 
 pub async fn probe_terminal() -> String?
@@ -186,13 +188,17 @@ pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview
 
 pub fn response_view_tabs() -> Array[ResponseView]
 
-pub async fn run_app(@tty.Tty, AppState, async (SendRequest) -> SendOutcome) -> Unit
+pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits) -> SendOutcome) -> Unit
 
 pub fn scroll_step() -> Int32
 
 pub fn section_line(String, Int32) -> DetailLine
 
 pub fn separator_line(Int32) -> DetailLine
+
+pub let settings_field_count : Int32
+
+pub fn settings_field_name(Int32) -> String
 
 pub fn sgr_reset() -> String
 
@@ -295,6 +301,7 @@ pub(all) enum Action {
   ToggleWrap
   LoadMoreResponse
   EditEnv
+  EditSettings
   SwitchView
   StartFilter
   RequestTabBody
@@ -368,6 +375,8 @@ pub(all) struct AppState {
   mut confirm_quit_yes : Bool
   mut importer : ImportState?
   mut env_editor : EnvEditorState?
+  mut settings_editor : SettingsEditorState?
+  mut limits : RequestLimits
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
@@ -376,6 +385,7 @@ pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[Detai
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
+pub fn AppState::confirm_settings(Self) -> Unit
 pub fn AppState::copy_current_curl(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
@@ -390,7 +400,7 @@ pub fn AppState::handle_paste(Self, String) -> Unit
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
-pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?) -> Self
+pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits) -> Self
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
@@ -398,6 +408,7 @@ pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
+pub fn AppState::open_settings_editor(Self) -> Unit
 pub fn AppState::pane_content_length(Self, PaneId) -> Int32
 pub fn AppState::pane_cursor(Self, PaneId) -> Int32
 pub fn AppState::pane_viewport(Self, PaneId) -> Viewport
@@ -678,6 +689,7 @@ pub(all) enum Effect {
   ImportFile(String)
   ImportCurl(String)
   SaveVariables(Array[(String, String)])
+  SaveSettings(SettingsDraft)
   CopyText(String)
 }
 
@@ -768,6 +780,7 @@ pub(all) struct Frame {
   confirm_quit_yes : Bool
   importer : ImportState?
   env_editor : EnvEditorState?
+  settings_editor : SettingsEditorState?
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr
 
@@ -1009,6 +1022,14 @@ pub(all) enum RequestHeaderRowTarget {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct RequestLimits {
+  timeout_ms : Int32
+  connect_timeout_ms : Int32
+  max_body_bytes : Int32
+}
+pub fn RequestLimits::default() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum RequestTab {
   Params
   Body
@@ -1117,6 +1138,29 @@ pub(all) struct SendRequest {
 pub fn SendRequest::equal(Self, Self) -> Bool
 pub fn SendRequest::not_equal(Self, Self) -> Bool
 pub fn SendRequest::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SettingsDraft {
+  timeout_ms : Int32
+  connect_timeout_ms : Int32
+  max_body_bytes : Int32
+}
+pub fn SettingsDraft::to_limits(Self) -> RequestLimits
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SettingsEditorState {
+  fields : Array[TextBuffer]
+  mut active : Int32
+  mut error : String?
+}
+pub fn SettingsEditorState::active_buffer(Self) -> TextBuffer
+pub fn SettingsEditorState::equal(Self, Self) -> Bool
+pub fn SettingsEditorState::from_limits(RequestLimits) -> Self
+pub fn SettingsEditorState::insert_digits(Self, String) -> Unit
+pub fn SettingsEditorState::move_field(Self, Int32) -> Unit
+pub fn SettingsEditorState::not_equal(Self, Self) -> Bool
+pub fn SettingsEditorState::to_draft(Self) -> Result[SettingsDraft, String]
+pub fn SettingsEditorState::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SingleView {
@@ -1248,6 +1292,6 @@ pub fn WindowSize::to_repr(Self) -> @debug.Repr
 // Type aliases
 pub type Backend = async (Effect) -> EffectOutcome
 
-pub type Sender = async (SendRequest) -> SendOutcome
+pub type Sender = async (SendRequest, RequestLimits) -> SendOutcome
 
 // Traits

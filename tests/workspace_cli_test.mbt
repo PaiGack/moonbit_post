@@ -1053,3 +1053,97 @@ async test "ws: 启动同步导入源（重导 / 跳过 / 源丢失兜底）" {
     fail("deleting the source changed the requests: " + ids3.join(","))
   }
 }
+
+///|
+/// 设置浮层（#89）：`s` 打开 → 改 `timeout_ms` → `Ctrl+S` → 退出后
+/// `workspace.json` 的 `settings` 段真写进去，未知字段不丢；再启动一次时浮层
+/// 里铺出来的是刚存的值（不是默认值）。
+async test "ws: 设置浮层 s 改 timeout 并落盘 settings 段" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  // 先在 settings 里埋一个未知字段：保存后它得原样留着
+  @fs.write_file(
+    "\{root}/.mpost/workspace.json",
+    Json::object({
+      "version": Json::number(1),
+      "name": Json::string("planted"),
+      "variables": Json::array([]),
+      "sources": Json::array([]),
+      "settings": Json::object({ "note": Json::string("keep me") }),
+    }).stringify(indent=2),
+  )
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "s")
+        let overlay = ws_read_until(pty, "timeout_ms")
+        if !overlay.contains("timeout_ms") {
+          fail("s did not open the settings overlay: \{overlay}")
+        }
+        // 光标在第一行字段上：退格清掉默认值 30000，敲新值
+        for _ in 0..<5 {
+          ws_send(pty, "\u{7f}")
+        }
+        ws_send(pty, "1500")
+        ws_send(pty, "\u{13}")
+        let saved = ws_read_until(pty, "timeout=1500ms")
+        if !saved.contains("timeout=1500ms") {
+          fail("settings were not saved: \{saved}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+  guard @json.parse(text[:]) is Object(m) else {
+    fail("workspace.json is not an object: \{text}")
+  }
+  guard m.get("settings") is Some(Object(settings)) else {
+    fail("settings section missing: \{text}")
+  }
+  if settings.get("timeout_ms") != Some(Json::number(1500.0)) {
+    fail("timeout_ms not written: \{text}")
+  }
+  if settings.get("note") != Some(Json::string("keep me")) {
+    fail("unknown settings field was dropped: \{text}")
+  }
+  // 第二次启动：浮层里铺出的是存下来的 1500，不是默认 30000
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        ignore(ws_read_until(pty, "uptop"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "s")
+        let overlay = ws_read_until(pty, "timeout_ms")
+        if !overlay.contains("timeout_ms: 1500") {
+          fail("saved timeout_ms not prefilled: \{overlay}")
+        }
+        ws_send(pty, "\u{1b}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+}

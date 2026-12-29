@@ -54,6 +54,8 @@ pub(all) enum Action {
   LoadMoreResponse
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
+  /// 打开设置浮层，改请求的三项限制（`s`）
+  EditSettings
   /// 切换响应视图 body / headers / raw（`r`）
   SwitchView
   /// 进入过滤输入（`/`）
@@ -125,6 +127,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('i') => Action::Edit
     @input.KeyCode::Char('o') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
+    @input.KeyCode::Char('s') => Action::EditSettings
     @input.KeyCode::Char('1') => Action::FocusList
     @input.KeyCode::Char('2') => Action::FocusDetail
     @input.KeyCode::Char('3') => Action::FocusResponse
@@ -199,6 +202,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     Action::EditEnv => {
       state.open_env_editor()
+      return false
+    }
+    Action::EditSettings => {
+      state.open_settings_editor()
       return false
     }
     Action::SwitchView => {
@@ -512,6 +519,28 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Home => editor.buf.move_home()
       @input.KeyCode::End => editor.buf.move_end()
       @input.KeyCode::Char(ch) => editor.buf.insert(ch)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 设置浮层：`↑↓` / `Tab` 换字段，数字输入，`Ctrl+S` 保存，`Esc` 取消
+  if state.settings_editor is Some(editor) {
+    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
+      state.confirm_settings()
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Escape => state.settings_editor = None
+      @input.KeyCode::Up | @input.KeyCode::Char('k') | @input.KeyCode::Tab =>
+        editor.move_field(-1)
+      @input.KeyCode::Down | @input.KeyCode::Char('j') => editor.move_field(1)
+      @input.KeyCode::Backspace => editor.active_buffer().backspace()
+      @input.KeyCode::Delete => editor.active_buffer().delete()
+      @input.KeyCode::Left => editor.active_buffer().move_left()
+      @input.KeyCode::Right => editor.active_buffer().move_right()
+      @input.KeyCode::Home => editor.active_buffer().move_home()
+      @input.KeyCode::End => editor.active_buffer().move_end()
+      @input.KeyCode::Char(ch) => editor.insert_digits(ch.to_string())
       _ => ()
     }
     return Some(false)
