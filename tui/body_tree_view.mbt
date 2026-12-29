@@ -382,6 +382,7 @@ pub fn editor_tree_lines(
 }
 
 ///|
+
 ///|
 /// 浏览态 Json/Xml 只读树预览：返回「行 + 每行对应的树目标」，
 /// 折叠状态从 `folds` 的 `req:` 前缀路径同步。

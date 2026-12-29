@@ -18,19 +18,22 @@
 /// 切样式时插入 `\e[0m` 复位即可回默认色——复位是这里必须做对的事，
 /// 漏一次就会把颜色渗到同一行后面的内容上。
 ///
-/// 每帧末尾依赖 `with_synchronized_update` 把这一批字节一次性提交，
-/// 避免终端边收边画导致的撕裂。
+/// 每一帧把「同步更新开始 / 整帧内容 / 光标停放 / 同步更新结束」拼成一个
+/// 命令数组、**一次写入**下发：Windows 上每次 `Tty::write` 都要过线程池/ConPTY，
+/// 拆成多次写会让每一帧都变慢。
 #derive(Debug)
 pub(all) struct Painter {
   /// 上一帧的画布；`None` 表示还没有可对比的基线（下一帧全量重画）
   mut previous : Screen?
+  /// 上一帧终端光标停在哪一格（0 基）；没变时不必为光标单独下发
+  mut cursor : (Int32, Int32)?
   /// 一个格子都没写过时不必下发任何字节
   mut painted : Bool
 }
 
 ///|
 pub fn Painter::new() -> Painter {
-  { previous: None, painted: false, }
+  { previous: None, cursor: None, painted: false, }
 }
 
 ///|
@@ -41,44 +44,76 @@ pub fn Painter::new() -> Painter {
 /// 没有基线（首帧 / resize）或尺寸变了就整屏重画。
 ///
 /// `cursor` 是这一帧结束后终端光标要停的格子（`(row, col)`，0 基；越界会被夹进
-/// 屏幕内）。不传时保持旧行为（整屏重画回左上角，增量重画停在最后一个脏格）。
+/// 屏幕内）。它和整帧内容、同步更新标记一起拼进同一次 `Tty::execute`，既不多写
+/// 一次终端，也避免拆分成多次写带来的延迟。
+/// 画面与光标都没变时直接返回，一次终端写入都不发。
+/// 不传 `cursor` 时保持旧行为（整屏重画回左上角，增量重画停在最后一个脏格）。
 pub async fn Painter::paint(
   self : Painter,
   tty : @tty.Tty,
   screen : Screen,
   cursor~ : (Int32, Int32)? = None,
 ) -> Unit {
+  let target : (Int32, Int32)? = match cursor {
+    Some((row, col)) =>
+      Some(
+        (
+          clamp(row, 0, max(screen.rows - 1, 0)),
+          clamp(col, 0, max(screen.cols - 1, 0)),
+        ),
+      )
+    None => None
+  }
   let full_redraw = match self.previous {
     None => true
     Some(previous) =>
       previous.cols != screen.cols || previous.rows != screen.rows
   }
-  if full_redraw {
-    paint_full(tty, screen)
+  let changed = if full_redraw || target != self.cursor {
+    true
   } else {
-    paint_diff(tty, self.previous.unwrap(), screen)
-  }
-  match cursor {
-    Some((row, col)) => {
-      let row = clamp(row, 0, max(screen.rows - 1, 0))
-      let col = clamp(col, 0, max(screen.cols - 1, 0))
-      tty.execute([@tty.Command::CursorPosition(row + 1, col + 1)])
+    let previous = self.previous.unwrap()
+    let mut dirty = false
+    for row = 0; row < screen.rows && !dirty; row = row + 1 {
+      for col = 0; col < screen.cols; col = col + 1 {
+        if is_dirty(screen, previous, col, row) {
+          dirty = true
+          break
+        }
+      }
     }
-    None => ()
+    dirty
   }
+  if !changed {
+    return
+  }
+  let commands : Array[@tty.Command] = [@tty.Command::BeginSynchronizedUpdate]
+  if full_redraw {
+    push_full_commands(commands, screen)
+  } else {
+    push_diff_commands(commands, self.previous.unwrap(), screen)
+  }
+  match target {
+    Some((row, col)) =>
+      commands.push(@tty.Command::CursorPosition(row + 1, col + 1))
+    None => if full_redraw { commands.push(@tty.Command::CursorPosition(1, 1)) }
+  }
+  commands.push(@tty.Command::EndSynchronizedUpdate)
+  tty.execute(commands)
   self.previous = Some(clone_screen(screen))
+  self.cursor = target
   self.painted = true
 }
 
 ///|
-/// 整屏重画：清屏 → 逐行输出。
+/// 整屏重画的命令：清屏 → 逐行输出。
 ///
 /// 行尾不补空格的逻辑交给终端（写满一行的最后一个字符后终端会自己换行），
 /// 这里对每行都输出 `cols` 个字符后换行，保证光标落在下一行行首。
 /// 样式跟着格子走，因此逐格拼 SGR；一行拼完补一次复位，
 /// 免得最后一段的颜色渗到换行之后。
-async fn paint_full(tty : @tty.Tty, screen : Screen) -> Unit {
-  tty.erase_display()
+fn push_full_commands(commands : Array[@tty.Command], screen : Screen) -> Unit {
+  commands.push(@tty.Command::EraseDisplay)
   let buffer = StringBuilder()
   for row = 0; row < screen.rows; row = row + 1 {
     buffer.write_string(styled_row(screen, row))
@@ -86,8 +121,7 @@ async fn paint_full(tty : @tty.Tty, screen : Screen) -> Unit {
       buffer.write_string("\r\n")
     }
   }
-  tty.write(buffer.to_string())
-  tty.execute([@tty.Command::CursorPosition(1, 1)])
+  commands.push(@tty.Command::Print(buffer.to_string()))
 }
 
 ///|
@@ -128,8 +162,11 @@ fn style_switch(style : Style) -> String {
 ///
 /// `dirty` 是画布自带的位图（`Screen::set` 时置位），基线里已经一致的格子不会被标记，
 /// 所以这里不用再逐格比字符+样式，只按位图找连续段。
-async fn paint_diff(tty : @tty.Tty, previous : Screen, screen : Screen) -> Unit {
-  let commands : Array[@tty.Command] = []
+fn push_diff_commands(
+  commands : Array[@tty.Command],
+  previous : Screen,
+  screen : Screen,
+) -> Unit {
   for row = 0; row < screen.rows; row = row + 1 {
     let mut col = 0
     while col < screen.cols {
@@ -147,9 +184,6 @@ async fn paint_diff(tty : @tty.Tty, previous : Screen, screen : Screen) -> Unit 
       commands.push(@tty.Command::CursorPosition(row + 1, start + 1))
       commands.push(@tty.Command::Print(segment))
     }
-  }
-  if !commands.is_empty() {
-    tty.execute(commands)
   }
 }
 

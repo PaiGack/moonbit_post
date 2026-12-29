@@ -2125,9 +2125,7 @@ async fn draw_frame(
   }
   draw(screen, frame)
   let cursor = cursor_cell_for(layout, frame)
-  tty.with_synchronized_update(() => {
-    painter.paint(tty, screen, cursor=Some(cursor))
-  })
+  painter.paint(tty, screen, cursor=Some(cursor))
 }
 
 ///|
@@ -2315,7 +2313,11 @@ fn handle_browse_body_click(
       } else {
         XmlFormat
       }
-      let (_, targets) = body_tree_preview_lines(format, body_cfg.raw, state.folds)
+      let (_, targets) = body_tree_preview_lines(
+        format,
+        body_cfg.raw,
+        state.folds,
+      )
       let target_index = content_row - 1
       if target_index >= 0 && target_index < targets.length() {
         state.last_body_click_index = None

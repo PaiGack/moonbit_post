@@ -1192,6 +1192,7 @@ pub fn MouseAction::to_repr(Self) -> @debug.Repr
 #derive(@debug.Debug)
 pub(all) struct Painter {
   mut previous : Screen?
+  mut cursor : (Int32, Int32)?
   mut painted : Bool
 }
 pub fn Painter::new() -> Self
