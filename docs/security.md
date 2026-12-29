@@ -69,5 +69,7 @@
 ## 五、不在范围
 
 - 不做 HTTP 代理 / 证书固定 / 客户端证书（见 Issue #67）
-- 不做 websocket（见 Issue #66；SSE 已支持）
+- WebSocket（`ws://` / `wss://`）已支持：RFC 6455 由 `moonbitlang/async` 的 websocket 实现，
+  握手头里的协议保留头由库自己设（用户填的同名头被过滤掉）；`wss` 走同一条 TLS 校验，
+  `verify_tls=false` 才关校验；不做代理 / 压缩扩展 / 自动重连
 - `Content-Encoding: br` 这类未知编码原样返回（不解压，也不报错）

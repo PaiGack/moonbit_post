@@ -13,7 +13,10 @@
 2.4 ...
 
 
-3. ws/sse 支持（SSE 已落地，ws 待做）
+3. [x] ws/sse 支持
+   - SSE（`text/event-stream`）：响应头自动识别，事件逐条增量读。见 [design.md](design.md) §2.2。
+   - WS（`ws://` / `wss://`）：scheme 判定 + 握手收发 + 消息日志 + 常驻可编辑的发送输入行
+     （预设消息在编辑态里存），见 [ws.md](ws.md)。
 4. https 自定义证书 
 5. grpc 支持
 6. [x] graphql 请求体（`mode: "graphql"`：query + variables，发出去是 `application/json` 的

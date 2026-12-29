@@ -166,6 +166,21 @@ test "url: 非 http(s) scheme 报 UnsupportedScheme" {
 }
 
 ///|
+test "url: ws / wss 也算合法 scheme（默认端口 80 / 443，is_ws 判定）" {
+  let ws = @http_client.HttpUrl::parse("ws://example.com/socket")
+  assert_eq(ws.scheme, "ws")
+  assert_eq(ws.port, 80)
+  assert_true(ws.is_ws())
+  assert_false(ws.is_tls())
+  let wss = @http_client.HttpUrl::parse("wss://example.com:8443/socket")
+  assert_eq(wss.scheme, "wss")
+  assert_eq(wss.port, 8443)
+  assert_true(wss.is_ws())
+  assert_true(wss.is_tls())
+  assert_eq(wss.to_string(), "wss://example.com:8443/socket")
+}
+
+///|
 test "url: resolve 非 http scheme 的 Location 报 UnsupportedScheme" {
   let base = @http_client.HttpUrl::parse("http://a.com/x")
   let code = try {
@@ -176,4 +191,25 @@ test "url: resolve 非 http scheme 的 Location 报 UnsupportedScheme" {
     _ => "other"
   }
   assert_eq(code, "scheme")
+}
+
+///|
+async test "url: ws 地址不能走普通 send / open_stream（报 UnsupportedScheme）" {
+  let ws = @http_client.HttpUrl::parse("ws://127.0.0.1:1/x")
+  let sent = try {
+    ignore(@http_client.send(@http_client.HttpRequest::new("GET", ws)))
+    "no-error"
+  } catch {
+    @http_client.UnsupportedScheme(scheme) => scheme
+    _ => "other"
+  }
+  assert_eq(sent, "ws")
+  let opened = try {
+    ignore(@http_client.open_stream(@http_client.HttpRequest::new("GET", ws)))
+    "no-error"
+  } catch {
+    @http_client.UnsupportedScheme(scheme) => scheme
+    _ => "other"
+  }
+  assert_eq(opened, "ws")
 }

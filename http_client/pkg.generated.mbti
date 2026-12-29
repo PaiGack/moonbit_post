@@ -3,12 +3,15 @@ package "PaiGack/post/http_client"
 
 import {
   "PaiGack/post/collection",
+  "moonbitlang/core/async/websocket",
   "moonbitlang/core/buffer",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub fn body_mode(ResponseHead, String?) -> BodyMode raise HttpError
+
+pub fn close_code_number(@websocket.CloseCode) -> Int32
 
 pub fn content_length_of(Array[Header]) -> Int32? raise HttpError
 
@@ -63,6 +66,8 @@ pub fn percent_encode(StringView) -> String
 pub async fn send(HttpRequest, options? : RequestOptions) -> HttpResponse raise HttpError
 
 pub fn var_error_text(@collection.VarError) -> String
+
+pub async fn ws_connect(HttpRequest, options? : RequestOptions) -> WsConn raise HttpError
 
 // Errors
 pub suberror HttpError {
@@ -157,6 +162,7 @@ pub fn HttpUrl::default_port(Self) -> UInt16
 pub fn HttpUrl::from_collection(@collection.Url) -> Self raise HttpError
 pub fn HttpUrl::host_header(Self) -> String
 pub fn HttpUrl::is_tls(Self) -> Bool
+pub fn HttpUrl::is_ws(Self) -> Bool
 pub fn HttpUrl::parse(StringView) -> Self raise HttpError
 pub fn HttpUrl::request_target(Self) -> String
 pub fn HttpUrl::resolve(Self, StringView) -> Self raise HttpError
@@ -237,6 +243,22 @@ pub(all) enum TimelineKind {
   Info
   Request
   Response
+}
+
+pub struct WsConn {
+  // private fields
+}
+pub fn WsConn::close(Self) -> Unit
+pub fn WsConn::elapsed_ms(Self) -> Int64
+pub async fn WsConn::recv(Self) -> WsMessage raise HttpError
+pub async fn WsConn::send_binary(Self, Bytes) -> Unit raise HttpError
+pub async fn WsConn::send_text(Self, String) -> Unit raise HttpError
+pub fn WsConn::timeline(Self) -> Array[TimelineEntry]
+
+pub(all) enum WsMessage {
+  Text(String)
+  Binary(Bytes)
+  Closed(Int32?)
 }
 
 // Type aliases

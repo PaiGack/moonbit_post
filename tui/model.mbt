@@ -137,7 +137,51 @@ pub(all) struct StreamOutcome {
 }
 
 ///|
-/// 响应状态：普通响应给 `Received`，`text/event-stream` 给 `Streaming`。
+/// 一条 WS 消息日志的种类：`↓` 收到文本 / 收到二进制 / `↑` 发出文本 / 系统行。
+#derive(Eq, Debug)
+pub(all) enum WsFrameKind {
+  InText
+  InBinary
+  OutText
+  Info
+}
+
+///|
+/// 一条 WS 消息日志（TUI 侧视图，`http_client` 的 `WsMessage` 由发送器翻译过来）。
+#derive(Eq, Debug)
+pub(all) struct WsFrame {
+  kind : WsFrameKind
+  /// 文本帧内容 / 二进制帧的十六进制预览 / 系统行文本
+  data : String
+  /// 载荷字节数（`Info` 行为 0）
+  size : Int32
+  /// 到达时刻（相对连接建立的毫秒数）
+  at_ms : Int32
+}
+
+///|
+/// WebSocket 连接的快照：握手响应 + 已经收发的全部消息 + 是否还在跑。
+#derive(Eq, Debug)
+pub(all) struct WsOutcome {
+  status : Int32
+  reason : String
+  headers : Array[(String, String)]
+  frames : Array[WsFrame]
+  /// 收发帧累计字节数
+  bytes : Int32
+  /// 超出上限被丢掉的旧日志条数（`frames` 只留最近 `max_stream_events` 条）
+  dropped : Int32
+  elapsed_ms : Int32
+  timeline : Array[TimelineEntry]
+  /// 连接还在（`false` = 已结束：对端关闭 / 用户停止 / 出错）
+  running : Bool
+  /// 结束说明（`None` = 还在）
+  ending : String?
+}
+
+///|
+/// 响应状态：普通响应给 `Received`，`text/event-stream` 给 `Streaming`，
+/// `ws://` / `wss://` 给 `Ws`。
 #derive(Eq, Debug)
 pub(all) enum ResponseState {
   Idle
@@ -145,6 +189,8 @@ pub(all) enum ResponseState {
   Received(SendOutcome)
   /// `text/event-stream`：响应头已到，事件还在往里来（或已流完）
   Streaming(StreamOutcome)
+  /// WebSocket：握手完成，消息在收发
+  Ws(WsOutcome)
   Failed(String)
 }
 
@@ -152,11 +198,15 @@ pub(all) enum ResponseState {
 /// 流式发送过程中回传的更新。
 #derive(Eq, Debug)
 pub(all) enum StreamUpdate {
-  /// 流已建立：响应头 + 时间线到了
+  /// SSE 流已建立：响应头 + 时间线到了
   Opened(Int32, String, Array[(String, String)], Array[TimelineEntry])
   /// 一条 SSE 事件
   Event(StreamEvent)
-  /// 不是 SSE：整条响应读完了（走原来的 `Received` 路径）
+  /// WS 握手完成（101）
+  WsOpened(Int32, String, Array[(String, String)], Array[TimelineEntry])
+  /// 一条 WS 日志（收 / 发 / 系统行）
+  WsFrame(WsFrame)
+  /// 不是 SSE / WS：整条响应读完了（走原来的 `Received` 路径）
   Completed(SendOutcome)
 }
 
@@ -173,11 +223,54 @@ pub(all) enum StreamEnd {
 }
 
 ///|
+/// WebSocket 发送队列：主循环把输入行的内容塞进来（`push`），发送 task 取出来
+/// 发一帧文本再回传 `WsFrame(OutText)`。
+///
+/// `tui` 不碰 IO，所以连接在发送器那边；队列是两边唯一的交接点。
+#warnings("-pub_struct_all_private")
+pub struct WsOutbox {
+  priv queue : @aqueue.Queue[String]
+}
+
+///|
+pub fn WsOutbox::new() -> WsOutbox {
+  { queue: @aqueue.Queue::Queue(kind=@aqueue.Kind::Unbounded), }
+}
+
+///|
+/// 塞一条待发文本（队列不设上限，塞不进去只是主循环已经不在了）。
+pub fn WsOutbox::push(self : WsOutbox, text : String) -> Unit {
+  ignore(self.queue.try_put(text) catch { _ => false })
+}
+
+///|
+/// 取一条待发文本（发送 task 用）。
+pub async fn WsOutbox::take(self : WsOutbox) -> String {
+  self.queue.get()
+}
+
+///|
+/// 队列里已经攒着的下一条（不阻塞；单测断言用）。
+pub fn WsOutbox::take_ready(self : WsOutbox) -> String? {
+  self.queue.try_get() catch {
+    _ => None
+  }
+}
+
+///|
 /// 发送器：由 `cmd/mpost` 注入（读到 `<collection.json>` 的程序知道怎么发请求）。
 ///
 /// 流式响应通过 `on_update` 逐条回传（`Opened` → 若干 `Event`）；普通响应只给
 /// 一条 `Completed`。返回值说明流怎么结束的。
-pub type Sender = async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd
+///
+/// `outbox` 是 WebSocket 的发送入口：非 WS 请求不用它，WS 请求从它取主循环
+/// 塞进来的文本发出去。
+pub type Sender = async (
+  SendRequest,
+  RequestLimits,
+  (StreamUpdate) -> Unit,
+  WsOutbox,
+) -> StreamEnd
 
 ///|
 /// 选中项的详情数据源。`request` 为 `None` 表示选中的是文件夹（或空列表），
@@ -955,6 +1048,10 @@ pub(all) struct PreparedRequest {
   body_config : BodyConfig
   auth : AuthConfig
   description : String?
+  /// WebSocket 发送输入行的内容（`ws://` 请求才有意义；`{{var}}` 已插值）
+  ws_message : String
+  /// 预设消息（编辑态里存下来的）
+  ws_presets : Array[String]
 }
 
 ///|
@@ -1043,6 +1140,8 @@ pub fn raw_request_of(
         body_config,
         auth: AuthConfig::from_collection(request.auth),
         description: request.description,
+        ws_message: request.ws_message(),
+        ws_presets: request.ws_presets(),
       })
     }
   }
@@ -1141,6 +1240,11 @@ fn prepare_request(
   let auth = AuthConfig::from_collection(request.auth).interpolate(
     vars, undefined,
   )
+  let ws_message = interpolate_into(request.ws_message(), vars, undefined)
+  let ws_presets : Array[String] = []
+  for preset in request.ws_presets() {
+    ws_presets.push(interpolate_into(preset, vars, undefined))
+  }
   (
     {
       http_method: request.http_method,
@@ -1153,6 +1257,8 @@ fn prepare_request(
       body_config,
       auth,
       description: request.description,
+      ws_message,
+      ws_presets,
     },
     undefined,
   )
@@ -1474,6 +1580,19 @@ pub fn header_counts(entries : Array[HeaderEntry]) -> (Int32, Int32, Int32) {
 }
 
 ///|
+/// URL 是不是 WebSocket 地址（只看 scheme 前缀，大小写不敏感）。
+pub fn is_websocket_url(url : String) -> Bool {
+  let lower = url.trim().to_lower()
+  lower.has_prefix("ws://") || lower.has_prefix("wss://")
+}
+
+///|
+/// 这条请求是不是 WebSocket（`ws://` / `wss://`）。
+pub fn PreparedRequest::is_websocket(self : PreparedRequest) -> Bool {
+  is_websocket_url(self.url)
+}
+
+///|
 /// 取规范化后的自定义请求头列表（兼容旧 `headers` 构造）。
 pub fn PreparedRequest::custom_header_items(
   self : PreparedRequest,
@@ -1593,6 +1712,18 @@ pub extend StreamUpdate with Eq::{equal, not_equal}
 
 ///|
 pub extend StreamEnd with Eq::{equal, not_equal}
+
+///|
+pub extend WsFrame with Eq::{equal, not_equal}
+
+///|
+pub extend WsFrame with @debug.Debug::{to_repr}
+
+///|
+pub extend WsOutcome with Eq::{equal, not_equal}
+
+///|
+pub extend WsOutcome with @debug.Debug::{to_repr}
 
 ///|
 pub extend ResponseState with Eq::{equal, not_equal}

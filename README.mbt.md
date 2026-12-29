@@ -2,7 +2,7 @@
 
 用 [MoonBit](https://www.moonbitlang.com) 写的**终端 HTTP 客户端**——一个跑在终端里的「类 Postman」调试器：
 在全屏 TUI 里浏览、编辑、发送 HTTP/1.1 请求（明文或 TLS），查看状态码 / header / 响应体 / 耗时，
-逐条接收 SSE 事件，也能批量执行集合并做断言，直接接进 CI。
+逐条接收 SSE 事件，也能收发 WebSocket 消息（带常驻发送输入行与预设），批量执行集合并做断言，直接接进 CI。
 
 它支持三种导入格式：**Postman Collection v2.1**、**OpenAPI / Swagger**（2.0 / 3.0 / 3.1，JSON 与 YAML），
 以及 **`curl` 命令**；再加上本地 `.mpost/` 工作区，用来保存自己编写的请求。
@@ -46,7 +46,7 @@ moon add PaiGack/post
 `mpost` 是终端应用：无参启动进入 alternate screen，左栏是请求树，右栏是请求区与响应区（窄屏退化为单栏三视图）。几个上手前值得知道的点：
 
 - 键盘与鼠标都顺手：SGR 鼠标跟踪支持点树行、点 header / JSON / XML 树节点、点 `[SEND]`、按面板独立滚轮、`Ctrl`+点击切焦点。
-- 响应区展示状态码、耗时、大小，JSON / XML 语法着色与折叠，`body / headers / raw` 标签，以及请求时间线（重定向、压缩、截断、SSE 事件）。
+- 响应区展示状态码、耗时、大小，JSON / XML 语法着色与折叠，`body / headers / raw` 标签，以及请求时间线（重定向、压缩、截断、SSE 事件）；WS 连接时是消息日志（`↓` 收 / `↑` 发 / `*` 系统行）。
 - 拿不到 `/dev/tty`（CI、管道、无终端容器）时不切屏，只打印一行错误并以退出码 2 退出，不会卡住或弄乱终端。
 
 ## 功能矩阵
@@ -58,6 +58,7 @@ moon add PaiGack/post
 | **导入与互通** | 按内容而非后缀判别格式：Postman Collection v2.1（JSON）、OpenAPI / Swagger 2.0 / 3.0 / 3.1（JSON 或 YAML，自研事件流 YAML 载入器，数字键如 `responses: { 200: ... }` 可正常解析）、`curl` 命令（文件 / stdin / TUI 直接粘贴）。OpenAPI 转换解析本地 `$ref`（带环检测）、从 schema 生成示例值、把 `servers` 与路径参数映射为变量、由 `security` 推导认证、按 `tags[0]` 分组。未知字段原样保留进 `extra`；任意请求都能单向导出 curl 命令（`c` / `y`）。 |
 | **变量与插值** | `{{var}}` 展开，优先级 **环境 > collection > 内置动态变量**；内置 `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`；递归展开与循环检测。未定义变量**不静默替换成空串**，保持 `{{name}}` 原样并在 `Resolution.undefined` / Runner 报错里列出。 |
 | **HTTP 传输** | 纯 MoonBit 自研 HTTP/1.1 客户端（`@socket.Tcp` + `@tls.Tls`，不引 `moonfetch`，不调 `curl` 子进程）：URL 组件级百分号编码，`Host` / `Content-Length` / `Transfer-Encoding: chunked` / `Accept-Encoding` 请求头拼装，`Content-Length` / chunked / 读到 EOF 三种响应分帧，gzip + deflate 解压，跟随重定向（最多 10 跳，跨源剥离凭据），TLS 证书校验，超时与响应体上限可配。响应头为 `text/event-stream` 时自动识别 SSE，事件逐条增量送到 TUI。 |
+| **WebSocket** | `ws://` / `wss://` 按 URL scheme 判定（握手收发 + 消息日志 + 常驻可编辑的发送输入行）：`Enter` 建连或发一帧、`x` 断连、`W` 展开 `ws` 标签；发送内容与预设消息存进请求的 `x-mpost-ws`，见 [docs/ws.md](docs/ws.md)。不做自动重连 / 压缩扩展 / 二进制发送。 |
 | **Runner 与断言** | `mpost run` 按集合顺序批量执行集合或当前工作区，汇总 Pass / Fail / Error，输出 `text` 或 `--json` 报告；单条出错不中断后续请求。声明式断言子集：`status`、`header`、`json_path`（`$.a.b` / `$.a[0]` / `$['a b']`）、`response_time`，外加常见 `pm.*` 写法糖（`pm.test`、`pm.response.to.have.status`、`pm.expect(...).to.eql(...)`）。认不出的行记 warning 跳过，不让整次跑挂掉。 |
 | **限制与安全** | 代码内默认值与硬上限：总超时 30 s、连接超时 10 s、响应体 4 MB、响应头 64 KB、请求体文件 8 MB、chunked size 行 1024 B、trailer 8 KB。配置优先级 **CLI flag > 环境变量（`MPOST_TIMEOUT_MS` / `MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings` 段 > 默认值**；非法值一行报错退 2。工作区 id 限制为 `[A-Za-z0-9_-]{1,64}`，堵住路径穿越。详见 [docs/security.md](docs/security.md)。 |
 
@@ -132,7 +133,8 @@ mpost run openapi/fixtures/swagger2.yaml --json --timeout 5000 --connect-timeout
 | `o` / `v` / `s` | 导入文件或粘贴 `curl` / 改环境变量 / 改请求限制 |
 | `1` / `2` / `3`、`Tab` | 焦点直达请求树 / 请求区 / 响应区，轮转面板 |
 | `r` / `c` / `y` | 切响应视图 `body → headers → raw` / 显示 curl / 复制 curl（OSC 52） |
-| `x` / `m` | 停掉当前 SSE 流 / 加载下一段 64 KB 大响应 |
+| `x` / `m` | 停掉当前 SSE 流或断开 WS 连接 / 加载下一段 64 KB 大响应 |
+| `W` | 展开 / 收起 `ws` 标签（只有 `ws://` / `wss://` 请求才有） |
 | `/` / `?` / `q` | 过滤请求 / 帮助浮层 / 退出（`Esc` 只退最内层） |
 
 ### 最小可运行示例（端到端，可复现）
@@ -173,8 +175,8 @@ moon test --target all --release
 moon fmt
 ```
 
-62 个测试文件覆盖解析、变量插值、OpenAPI 转换、curl 导入导出、HTTP 分帧
-（chunked / gzip / deflate / SSE / 重定向）、断言、Runner 报告、工作区持久化以及
+65 个测试文件覆盖解析、变量插值、OpenAPI 转换、curl 导入导出、HTTP 分帧
+（chunked / gzip / deflate / SSE / 重定向）、WebSocket 握手收发、断言、Runner 报告、工作区持久化以及
 pty 驱动的 TUI 交互。CI 在 GitHub Actions（`.github/workflows/stable_check.yml`，
 Ubuntu / macOS / Windows）与 CNB（`.cnb.yml`）上跑类型检查、格式检查、debug 与 release 两套测试。
 
@@ -184,7 +186,8 @@ Ubuntu / macOS / Windows）与 CNB（`.cnb.yml`）上跑类型检查、格式检
 
 - 完整 Postman JS 沙箱（`pm.*` 只支持声明式断言子集，不做变量回写与 `pm.sendRequest`）
 - 由 OpenAPI 响应定义生成断言（语义对不上，只写进 description 备注），以及外部文件 `$ref` 跟进
-- 自定义 CA 证书、WebSocket / gRPC、请求历史与响应回放
+- 自定义 CA 证书、gRPC、请求历史与响应回放
+- WebSocket 的自动重连 / 压缩扩展 / 二进制发送（`ws://` / `wss://` 握手收发与消息日志已支持，见 [docs/ws.md](docs/ws.md)）
 
 计划补齐：环境变量文件的加载与切换、请求历史与响应回放、更多导入来源（Insomnia / HAR）、
 更丰富的认证与断言脚本能力。详见 [docs/design.md](docs/design.md) 与 [docs/todo.md](docs/todo.md)。

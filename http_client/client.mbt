@@ -456,6 +456,10 @@ pub async fn send(
   req : HttpRequest,
   options? : RequestOptions,
 ) -> HttpResponse raise HttpError {
+  // `ws://` / `wss://` 是 WebSocket 地址，不能当普通 HTTP 请求发（走 `ws_connect`）
+  if req.url.is_ws() {
+    raise UnsupportedScheme(req.url.scheme)
+  }
   let opts = options.unwrap_or(RequestOptions::default())
   let started = @async.now()
   let timeline = options_timeline(opts)

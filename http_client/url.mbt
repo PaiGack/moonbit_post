@@ -4,6 +4,7 @@
 /// - `path` 存已编码形式（`/` 保留为分隔符），其它非 unreserved 字节百分号编码
 /// - `query` 存解码后的键值对，拼回请求目标时再编码
 /// - 不写 scheme 时按 `http` 处理（Postman 里常见 `example.com/get`）
+/// - `ws` / `wss` 也算合法 scheme（WebSocket，见 `ws.mbt`）
 
 ///|
 
@@ -152,7 +153,7 @@ pub fn HttpUrl::parse(raw : StringView) -> HttpUrl raise HttpError {
     Some(i) => (body[:i].to_lower().to_owned(), body[i + 3:])
     None => ("http", body)
   }
-  if scheme != "http" && scheme != "https" {
+  if scheme != "http" && scheme != "https" && scheme != "ws" && scheme != "wss" {
     raise UnsupportedScheme(scheme)
   }
   // authority 到第一个 `/` 或 `?` 为止
@@ -174,7 +175,11 @@ pub fn HttpUrl::parse(raw : StringView) -> HttpUrl raise HttpError {
   if host.is_empty() {
     raise InvalidUrl("missing host")
   }
-  let default_port : UInt16 = if scheme == "https" { 443 } else { 80 }
+  let default_port : UInt16 = if scheme == "https" || scheme == "wss" {
+    443
+  } else {
+    80
+  }
   let (port, port_explicit) = match port_text {
     None => (default_port, false)
     Some(pt) => {
@@ -233,7 +238,7 @@ pub fn HttpUrl::from_collection(
 
 ///|
 pub fn HttpUrl::default_port(self : HttpUrl) -> UInt16 {
-  if self.scheme == "https" {
+  if self.scheme == "https" || self.scheme == "wss" {
     443
   } else {
     80
@@ -242,7 +247,13 @@ pub fn HttpUrl::default_port(self : HttpUrl) -> UInt16 {
 
 ///|
 pub fn HttpUrl::is_tls(self : HttpUrl) -> Bool {
-  self.scheme == "https"
+  self.scheme == "https" || self.scheme == "wss"
+}
+
+///|
+/// 是不是 WebSocket 地址（`ws://` / `wss://`）。
+pub fn HttpUrl::is_ws(self : HttpUrl) -> Bool {
+  self.scheme == "ws" || self.scheme == "wss"
 }
 
 ///|

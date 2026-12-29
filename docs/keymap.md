@@ -25,6 +25,8 @@
 - 左栏 `workspace` 22 列（外层，内容 20 列，占 27%），画直角框 `┌ ┬ │ └ ┴ ─`；右侧主体 57 列（71%），用横线分节，省下双层方框的行高
 - 请求区行数由 `Layout` 固定（80×24 下 6 行，浏览态与编辑态一致），`── response ───` 落在固定行，不随任一区的标签选择或 headers 数量漂移
 - 请求区与响应区共用一套 `[- 当前显示] [+ 未显示]` 单选标签语法：`-` = 已显示、`+` = 未显示，点其中一个即显示它、隐藏同组其它项
+- `ws://` / `wss://` 请求在请求标签行多一个 `[+ ws (n)]`（`n` = 发送内容字节数，空为 `[+ ws]`）：展开是只读的发送消息与预设列表，点一下直接进编辑态聚焦发送输入行
+- WS 连接的响应区 `body` 视图是消息日志：`↓ #1  text  17 B  +2ms`（收到）/ `↑ #2  text  4 B  +304ms`（发出）/ `* peer closed the connection (1000)`（系统行）；`raw` 视图铺 `<< text` / `>> text` 原始报文
 
 ## 键盘
 
@@ -34,7 +36,7 @@
 | `←→ h l` | 树上折/展文件夹；响应区折/展 JSON 节点；请求区不动，**不切焦点** |
 | `z` / `Z` | 全折 / 全展（`Ctrl+Space` 保留为备选） |
 | `Space` | **发送当前选中请求**（与 `Enter` 等价，三焦点一致） |
-| `Enter` | **发送当前选中请求**（三焦点一致；编辑态含义见下表） |
+| `Enter` | **发送当前选中请求**（三焦点一致；编辑态含义见下表）。WS 连接还活着时是把发送输入行的内容发一帧，SSE 流还活着时是停流 |
 | `pgup / pgdn`、`g / G` | 翻页、到顶 / 到底 |
 | `1` / `2` / `3` | 焦点直达请求树 / 请求区 / 响应区；单栏下为「树 / 请求 / 全屏响应」三视图 |
 | `Tab / Shift+Tab` | 三面板正向 / 反向轮转（编辑态让给请求表单内部） |
@@ -45,7 +47,8 @@
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `s` | 设置浮层：改请求的三项限制（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
-| `x` | 停掉当前这条 SSE 流（只影响选中的那条；没有流时状态行提示 `no running stream`） |
+| `x` | 停掉当前这条 SSE 流 / 断开 WS 连接（只影响选中的那条；没有在跑时状态行提示 `no running stream`） |
+| `W` | 展开 / 收起 `ws` 标签（只有 `ws://` / `wss://` 请求才有这个标签；非 ws 请求提示 `no ws request selected`） |
 | `b` / `H` | 切请求内容标签 `body` / `headers`（浏览态）；`Ctrl+B` / `Ctrl+H` 编辑态直达 |
 | `c` | 展开 / 收起请求区末尾的 `[+ curl]` 标签：只读显示当前请求对应的 curl 命令（`{{var}}` 原样保留，可整段复制回去跑） |
 | `y` | 把当前请求的 curl 命令写进剪贴板（OSC 52，状态行提示 `copied curl command`） |
@@ -73,6 +76,7 @@
 - 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
+- `ws` 标签（只有 ws 请求有）：常驻的发送输入行（多行文本，`Enter` 换行）+ 预设消息列表；`↑↓` 选预设行、`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息成预设、`Ctrl+D` 删当前预设。发送内容与预设在编辑态保存时写回请求文件（`x-mpost-ws`），浏览态 `Enter` 建连 / 发一帧
 - body 类型下拉：`none / raw / json / xml / urlencoded / formdata / file`；`raw` 是多行文本（`Enter` 换行、`Space` 插空格）；`json` / `xml` 是**节点编辑**（见下表树导航键）
 
 | 键 | 动作 |

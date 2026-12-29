@@ -10,3 +10,4 @@
 | [tui-redesign.md](tui-redesign.md) | TUI 页面重设计方案（取代旧稿 `tui-ergonomics.md`，已落地） |
 | [ctrl-enter-spec.md](ctrl-enter-spec.md) | `Ctrl+Enter` 保存并发送输入链路修复 Spec（[todo.md](todo.md) 6）：协议协商、行为契约、测试验收 |
 | [custom-http-method.md](custom-http-method.md) | 自定义 HTTP 方法方案（Issue [#92](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/92)）：现状链路、TUI 卡点、可输入下拉改造、校验与测试 |
+| [ws.md](ws.md) | WebSocket 支持（Issue [#66](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/66)）：scheme 判定、`http_client/ws.mbt`、常驻可编辑的发送输入行与预设消息、消息日志与键位 |
