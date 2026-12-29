@@ -1034,10 +1034,91 @@ pub fn is_valid_xml_name(name : String) -> Bool {
 }
 
 ///|
+fn xml_decode_entities(text : String) -> String {
+  let chars = text.to_array()
+  let out = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    if chars[i] == '&' {
+      let mut j = i + 1
+      while j < chars.length() && chars[j] != ';' && j - i <= 12 {
+        j = j + 1
+      }
+      if j < chars.length() && chars[j] == ';' && j > i + 1 {
+        let token = xml_slice_chars(chars, i + 1, j)
+        match token {
+          "amp" => out.write_char('&')
+          "lt" => out.write_char('<')
+          "gt" => out.write_char('>')
+          "quot" => out.write_char('"')
+          "apos" => out.write_char('\'')
+          _ =>
+            if token.has_prefix("#") {
+              let digits = token[1:].to_owned()
+              let (value, ok) = if digits.has_prefix("x") ||
+                digits.has_prefix("X") {
+                let mut acc = 0
+                let mut good = true
+                for ch in digits[1:].to_owned() {
+                  match hex_value(ch) {
+                    Some(v) => acc = acc * 16 + v
+                    None => {
+                      good = false
+                      break
+                    }
+                  }
+                }
+                (acc, good)
+              } else {
+                let mut acc = 0
+                let mut good = true
+                for ch in digits {
+                  if is_digit_char(ch) {
+                    acc = acc * 10 + (ch.to_int() - '0'.to_int())
+                  } else {
+                    good = false
+                    break
+                  }
+                }
+                (acc, good)
+              }
+              if ok {
+                out.write_char(int_to_char(value))
+              } else {
+                out.write_char('&')
+                out.write_string(token)
+                out.write_char(';')
+              }
+            } else {
+              out.write_char('&')
+              out.write_string(token)
+              out.write_char(';')
+            }
+        }
+        i = j + 1
+        continue
+      }
+    }
+    out.write_char(chars[i])
+    i = i + 1
+  }
+  out.to_string()
+}
+
+///|
+fn xml_slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
+  let out = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    out.write_char(chars[i])
+  }
+  out.to_string()
+}
+
+///|
 fn xml_element_to_node(elem : @xml.XMLElement) -> XmlNode {
   let attrs : Array[(String, String)] = []
   for key, value in elem.attributes {
-    attrs.push((key, value))
+    attrs.push((key, xml_decode_entities(value)))
   }
   let children : Array[XmlNode] = []
   for child in elem.children {
@@ -1052,7 +1133,18 @@ fn xml_element_to_node(elem : @xml.XMLElement) -> XmlNode {
       @xml.XMLChildren::Comment(comment) => children.push(CommentNode(comment))
       @xml.XMLChildren::CDATA(cdata) => children.push(CDataNode(cdata))
       @xml.XMLChildren::PI(pi) => children.push(PINode(pi))
-      @xml.XMLChildren::Reference(ref_name) => children.push(RefNode(ref_name))
+      @xml.XMLChildren::Reference(ref_name) =>
+        children.push(
+          RefNode(
+            if ref_name.has_prefix("&") {
+              ref_name
+            } else if ref_name.has_prefix("#") {
+              "&" + ref_name
+            } else {
+              "&" + ref_name + ";"
+            },
+          ),
+        )
       @xml.XMLChildren::WhiteSpace(_) => ()
     }
   }
@@ -1134,7 +1226,7 @@ fn xml_emit_node(lines : Array[String], node : XmlNode, depth : Int32) -> Unit {
       lines.push(indent + "<!-- " + comment.trim().to_owned() + " -->")
     CDataNode(cdata) => lines.push(indent + "<![CDATA[" + cdata + "]]>")
     PINode(pi) => lines.push(indent + "<?" + pi.trim().to_owned() + "?>")
-    RefNode(ref_name) => lines.push(indent + "&" + ref_name + ";")
+    RefNode(ref_name) => lines.push(indent + ref_name)
   }
 }
 

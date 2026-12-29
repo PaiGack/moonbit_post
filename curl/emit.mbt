@@ -236,6 +236,13 @@ fn content_type_of(body : @collection.Body) -> String? {
         (text.has_prefix("{") || text.has_prefix("[")) &&
         is_json_text(text.to_owned()) {
         Some("application/json")
+      } else if text != "" && text.has_prefix("<") && text.has_suffix(">") {
+        let lower = text.to_lower()
+        if !lower.has_prefix("<!doctype html") && !lower.has_prefix("<html") {
+          Some("application/xml")
+        } else {
+          None
+        }
       } else {
         None
       }

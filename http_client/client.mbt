@@ -41,7 +41,7 @@ async fn connect_once(
   verify_tls : Bool,
 ) -> Transport raise HttpError {
   let tcp = @socket.Tcp::connect_to_host(url.host, port=url.port) catch {
-    e => raise Connect(error_text(e))
+    e => raise Connect(connect_failure_text(url, e))
   }
   if !url.is_tls() {
     return Plain(tcp)
@@ -54,7 +54,7 @@ async fn connect_once(
   let tls = @tls.Tls::client(tcp, host=url.host, require_shutdown=false, trust~) catch {
     e => {
       tcp.close()
-      raise Tls(error_text(e))
+      raise Tls(tls_failure_text(url, e))
     }
   }
   Secure(tls, tcp)

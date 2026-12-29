@@ -54,9 +54,93 @@ pub impl Show for HttpError with fn to_string(self) {
 pub extend HttpError with Show::{to_string}
 
 ///|
-/// 把任意 `Error` 压成一行文本，用于把底层库的报错塞进 `HttpError::Io` 之类的字符串。
+fn endpoint_text(url : HttpUrl) -> String {
+  let host = if url.host.contains(":") {
+    "[" + url.host + "]"
+  } else {
+    url.host
+  }
+  host + ":" + url.port.to_int().to_string()
+}
+
+///|
+/// `OsError` 的 `Show` 会带上内部调用上下文（如 `@socket.Tcp::connect(): ...`），
+/// 对用户没意义；只保留操作系统那句话。
+fn strip_context_prefix(text : String) -> String {
+  match text.find(": ") {
+    Some(i) if i > 0 && text.has_prefix("@") => text[i + 2:].to_owned()
+    _ => text
+  }
+}
+
+///|
+fn os_error_text(err : Error, kind : @os_error.Kind) -> String {
+  match kind {
+    @os_error.Kind::ConnectionRefused => "connection refused"
+    @os_error.Kind::AccessDenied => "permission denied"
+    @os_error.Kind::NotFound => "not found"
+    @os_error.Kind::OperationNotSupported => "operation not supported"
+    _ => strip_context_prefix(Show::to_string(err))
+  }
+}
+
+///|
+/// 把任意 `Error` 压成一行给人看的话。
+///
+/// `ReaderError` / `WriterError` 没有 `Show`，直接用 `Show::to_string` 会打出内部
+/// 类型名（`moonbitlang/core/async/io.ReaderError.UnexpectedEof`），所以先拆掉
+/// `TransportError` 包装再递归；`HttpError`、`TlsError`、`ResolveHostnameError`
+/// 都有自己的 `Show`，直接使用。
 pub fn error_text(err : Error) -> String {
-  @debug.to_string(err)
+  match err {
+    @io.ReaderError::UnexpectedEof => "unexpected end of stream"
+    @io.ReaderError::LengthLimitExceeded => "data length limit exceeded"
+    @io.ReaderError::MalformedText => "malformed text encoding"
+    @io.ReaderError::TransportError(inner, ..) => error_text(inner)
+    @io.WriterError::TransportError(inner, ..) => error_text(inner)
+    @os_error.OsError(kind, ..) => os_error_text(err, kind)
+    other => Show::to_string(other)
+  }
+}
+
+///|
+/// `ResolveHostnameError` 的构造器没有导出，只能从 `Debug` 表示认出 DNS 失败。
+fn is_dns_failure(err : Error) -> Bool {
+  @debug.to_string(err).has_prefix("ResolveHostnameError(")
+}
+
+///|
+/// 连接失败细节：DNS 失败点明域名，其它失败带上 `host:port`。
+fn connect_failure_text(url : HttpUrl, err : Error) -> String {
+  let detail = error_text(err)
+  if is_dns_failure(err) {
+    "cannot resolve host \"" +
+    url.host +
+    "\" (DNS lookup failed: " +
+    detail +
+    ")"
+  } else {
+    endpoint_text(url) + ": " + detail
+  }
+}
+
+///|
+fn looks_like_certificate_error(detail : String) -> Bool {
+  let lower = detail.to_lower()
+  lower.contains("certificate") ||
+  lower.contains("cert verify") ||
+  detail.contains("证书")
+}
+
+///|
+/// TLS 握手失败细节：证书校验失败单独说明，其它情况带上 `host:port`。
+fn tls_failure_text(url : HttpUrl, err : Error) -> String {
+  let detail = error_text(err)
+  if looks_like_certificate_error(detail) {
+    "certificate verification failed for " + endpoint_text(url) + ": " + detail
+  } else {
+    endpoint_text(url) + ": " + detail
+  }
 }
 
 ///|

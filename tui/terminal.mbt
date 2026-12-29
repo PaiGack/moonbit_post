@@ -39,10 +39,14 @@ pub fn Painter::new() -> Painter {
 /// 有基线时逐格比对：只把变化的格子按「定位光标 → 写字」下发，连续变化的格子
 /// 合并成一段（同一行的脏格子拼成一个字符串，省掉重复的定位序列）。
 /// 没有基线（首帧 / resize）或尺寸变了就整屏重画。
+///
+/// `cursor` 是这一帧结束后终端光标要停的格子（`(row, col)`，0 基；越界会被夹进
+/// 屏幕内）。不传时保持旧行为（整屏重画回左上角，增量重画停在最后一个脏格）。
 pub async fn Painter::paint(
   self : Painter,
   tty : @tty.Tty,
   screen : Screen,
+  cursor~ : (Int32, Int32)? = None,
 ) -> Unit {
   let full_redraw = match self.previous {
     None => true
@@ -53,6 +57,14 @@ pub async fn Painter::paint(
     paint_full(tty, screen)
   } else {
     paint_diff(tty, self.previous.unwrap(), screen)
+  }
+  match cursor {
+    Some((row, col)) => {
+      let row = clamp(row, 0, max(screen.rows - 1, 0))
+      let col = clamp(col, 0, max(screen.cols - 1, 0))
+      tty.execute([@tty.Command::CursorPosition(row + 1, col + 1)])
+    }
+    None => ()
   }
   self.previous = Some(clone_screen(screen))
   self.painted = true

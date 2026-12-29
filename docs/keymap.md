@@ -72,13 +72,19 @@
 - 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
-- `body` 是多行文本字段，`Enter` 换行、`Space` 插入空格
+- body 类型下拉：`none / raw / json / xml / urlencoded / formdata / file`；`raw` 是多行文本（`Enter` 换行、`Space` 插空格）；`json` / `xml` 是**节点编辑**（见下表树导航键）
 
 | 键 | 动作 |
 |---|---|
 | `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、标题行 `name`、请求行 `method → url`、当前 header 的 `key → value` 间移动焦点（顺序 `Tab → Name → Method → Url`） |
 | `←→` | 下拉里轮转 method 候选；文本字段里移动光标 |
 | `Space` | 下拉里轮转下一个候选；文本字段（`headers` / `body`）里插入空格（`url` 字段忽略空格） |
+| 树导航 `↑↓` / `←→` | 选节点 / 属性 / 动作行；同行内切格（JSON：key / type / value，XML：tag / attr name / attr value / text） |
+| 树导航 `Enter` | 动作行新增节点；文本格进入内联编辑；type 格开类型菜单；boolean 值格切换 true/false |
+| 树导航 `Space` | 容器折叠 / 展开；动作行执行；type 格开类型菜单 |
+| 树导航 `t` / `a` / `Ctrl+D` | 开类型菜单切类型（string/number/boolean/null/object/array/var）；新增子节点；删除节点 / 属性（根不可删） |
+| 内联编辑 `Enter` / `Esc` / `Tab` | 提交（非法留在格内红字）/ 取消回退 / 校验提交后离开树 |
+| `Ctrl+R`（json/xml 文本回退时） | 重新解析正文回到树编辑 |
 | `Ctrl+A` / `Ctrl+E` | 文本字段光标跳到行首 / 行尾 |
 | `Ctrl+U` / `Ctrl+K` | 文本字段删除光标前 / 光标及之后的内容 |
 | `Ctrl+W` | 文本字段向前删除一个词 / URL 路径段（按 `/ ? & = : . - _` 分隔） |
@@ -101,6 +107,7 @@
 | 左键点请求内容标签 `[- body]` / `[+ headers (n)]` | 组内单选展开，不抢焦点 |
 | 左键点响应标签行 `[- body]` / `[+ headers (n)]` / `[+ raw]` | 组内单选展开，不抢焦点 |
 | 左键点请求行 / header 的 key 或 value 格 / 下拉 | 落请求区光标 + 焦点到请求区 |
+| 左键点 json/xml 树节点 / type 徽标 / 动作行 | 选中该行并切到对应格；点 JSON 的 type 徽标或 value 直接开类型菜单（同 auth 类型切换）；双击 key/tag/attr/text 格进入编辑，点动作行新增 |
 | 左键点 `add header` | 新增一条空 header 并聚焦其 key 格 |
 | 左键点响应区行 | 落响应区光标 + 焦点到响应区 |
 | 右键点文件夹 / JSON 节点 | 折 / 展 |

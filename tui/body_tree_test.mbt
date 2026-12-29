@@ -29,20 +29,20 @@ fn tree_editor_state_with_body(
     "{\"mode\": \"raw\", \"raw\": \"\{escape_test_json(raw)}\", \"options\": {\"raw\": {\"language\": \"\{lang}\"}}}"
   }
   let doc =
-    #|{
-    #|  "info": { "name": "tree demo" },
-    #|  "item": [
-    #|    {
-    #|      "name": "node request",
-    #|      "request": {
-    #|        "method": "POST",
-    #|        "header": [],
-    #|        "body": \{body_json},
-    #|        "url": { "raw": "http://127.0.0.1:1/node" }
-    #|      }
-    #|    }
-    #|  ]
-    #|}
+    $|{
+    $|  "info": { "name": "tree demo" },
+    $|  "item": [
+    $|    {
+    $|      "name": "node request",
+    $|      "request": {
+    $|        "method": "POST",
+    $|        "header": [],
+    $|        "body": \{body_json},
+    $|        "url": { "raw": "http://127.0.0.1:1/node" }
+    $|      }
+    $|    }
+    $|  ]
+    $|}
   let collection = @collection.parse_collection_json(doc) catch {
     _ => abort("bad collection")
   }
@@ -62,7 +62,9 @@ fn escape_test_json(text : String) -> String {
 ///|
 /// JSON 模型：合法 / 占位符往返、增删、类型转换、校验与错误路径。
 async test "body tree json model parses placeholders and round-trips" {
-  let root = json_tree_doc_of("{\"id\": {{id}}, \"name\": \"alice\", \"n\": 1.5, \"ok\": true}")
+  let root = json_tree_doc_of(
+    "{\"id\": {{id}}, \"name\": \"alice\", \"n\": 1.5, \"ok\": true}",
+  )
   let text = serialize_json_tree(root)
   assert_true(text.contains("\"id\": {{id}}"))
   assert_true(text.contains("\"name\": \"alice\""))
@@ -163,9 +165,7 @@ async test "body tree xml model preserves prolog and escapes attributes" {
 /// 编辑器：json body 打开即树编辑；编辑节点/新增/删除同步正文并保留 raw_language。
 async test "body tree editor edits json nodes and persists raw+json" {
   let state = tree_editor_state_with_body(
-    "{\n  \"id\": {{id}},\n  \"name\": \"alice\"\n}",
-    "json",
-    "",
+    "{\n  \"id\": {{id}},\n  \"name\": \"alice\"\n}", "json", "",
   )
   let editor = state.editor.unwrap()
   assert_eq(editor.body_mode, BodyMode::Json)
@@ -192,12 +192,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
   ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
   assert_true(editor.body.text().contains("\"new_key\": \"\""))
   editor.tree_set_selected(JsonNodeRow("$/2"))
-  ignore(
-    handle_text_mode(
-      key(@input.KeyCode::Char('d'), ctrl=true),
-      state,
-    ),
-  )
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
   assert_false(editor.body.text().contains("\"new_key\""))
   // kind 菜单：把 name 改成 number（默认 0）
   editor.tree_set_selected(JsonNodeRow("$/1"))
@@ -208,6 +203,29 @@ async test "body tree editor edits json nodes and persists raw+json" {
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_false(editor.body_tree.unwrap().kind_menu_open)
   assert_true(editor.body.text().contains("\"name\": 0"))
+  // `t` 快捷键直接打开类型菜单（无需先手动切到 type 格）
+  ignore(handle_text_mode(key(@input.KeyCode::Char('t')), state))
+  assert_true(editor.body_tree.unwrap().kind_menu_open)
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_false(editor.body_tree.unwrap().kind_menu_open)
+  // 鼠标点击类型徽标列 → 落到 KindCell
+  let kind_cell = editor_tree_cell_at_col(editor, JsonNodeRow("$/1"), 17)
+  assert_true(kind_cell == Some(KindCell))
+  // 像 auth 类型一样：点 value 直接开类型菜单
+  state.last_layout = Some(Layout::compute(80, 24))
+  let pane = state.last_layout.unwrap().pane(PaneId::Request).unwrap()
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 7 + 1,
+        1 + pane.inner_left() + 24,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.body_tree.unwrap().kind_menu_open)
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   // 保存 / 发送口径：fixed content-type + raw_language json
   let send = editor.to_send_request()
   assert_true(send.headers.contains(("Content-Type", "application/json")))
@@ -226,9 +244,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
 /// 编辑器：XML 树渲染与标签名编辑；非法 XML 回退文本并可用 Ctrl+R 重解析。
 async test "body tree editor edits xml tag and falls back on invalid xml" {
   let state = tree_editor_state_with_body(
-    "<user><name>alice</name></user>",
-    "xml",
-    "",
+    "<user><name>alice</name></user>", "xml", "",
   )
   let editor = state.editor.unwrap()
   assert_eq(editor.body_mode, BodyMode::Xml)

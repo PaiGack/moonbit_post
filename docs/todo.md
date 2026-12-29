@@ -16,13 +16,16 @@
 
 * 6. ctrl+enter 实际没有触发发送的逻辑
 
-7. req body 应该需要支持 json/xml 两种格式。现在这两种格式只能编辑 raw 发送。
+7. [x] req body 应该需要支持 json/xml 两种格式。现在这两种格式只能编辑 raw 发送。
+   - 已落地：body 类型下拉新增 `json` / `xml`；编辑态为节点编辑（增删改 / 改类型 / 折叠），落盘仍为 Postman 兼容的 `raw + options.raw.language`。见 [body-json-xml.md](body-json-xml.md)。
 
-8. 首次进入 光标再 mpost 上面。光标应该在 send/a 上面才对（首次进入应该是 a 字母上面，后续进入应该是 send 上面）。
+8. [x] 首次进入 光标再 mpost 上面。光标应该在 send/a 上面才对（首次进入应该是 a 字母上面，后续进入应该是 send 上面）。
+   - 已落地：每帧画完后把终端光标停在主操作上——空工作区停在请求占位 `[a] new request` 的 `a` 上，有请求时停在命令带 `[SEND]` 的 `S` 上（编辑态 `[edit] [SEND]` 仍对准 `[SEND]`）。
 
 9. 错误处理
 
-比如现在输入 
+比如现在输入 https://12306.cnnnn 这个会报错 <PaiGack/post/http_client.HttpError.Connect: ...>
+
 
 9. 增加启动动画 ASSI 字符动画？
 

@@ -173,10 +173,7 @@ fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
 pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.header_row)
   let cols = layout.cols
-  let buttons = match frame.editor {
-    Some(_) => "[edit] [SEND]"
-    None => "[SEND]"
-  }
+  let buttons = header_buttons(frame)
   let button_width = display_width(buttons)
   if button_width >= cols {
     screen.write_styled(
@@ -889,6 +886,7 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
                 ("↑↓", "node"),
                 ("←→", "cell"),
                 ("enter", "edit"),
+                ("t", "type"),
                 ("a", "add"),
                 ("esc", "save"),
               ]
@@ -1462,4 +1460,67 @@ fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
     builder.write_char(chars[i])
   }
   builder.to_string()
+}
+
+///|
+/// 命令带右侧的按钮串：编辑态多一个 `[edit]`，`[SEND]` 始终都在。
+fn header_buttons(frame : Frame) -> String {
+  match frame.editor {
+    Some(_) => "[edit] [SEND]"
+    None => "[SEND]"
+  }
+}
+
+///|
+/// 终端光标的停放格（`(row, col)`，0 基）：把闪烁光标落在当前主操作上，
+/// 而不是停在左上角的 `mpost` 标题上。
+///
+/// - 空工作区（还没有任何请求）：停在请求占位提示 `[a] new request` 的 `a` 上；
+/// - 其余情况：停在命令带 `[SEND]` 的 `S` 上（编辑态 `[edit] [SEND]` 里仍对
+///   准 `[SEND]`）。
+///
+/// 占位提示没画在屏幕上（窄屏单栏且不在请求视图、过滤零命中、有浮层）或屏幕
+/// 太小放不下按钮时退回 `[SEND]` 那一列；坐标总会被夹进屏幕内。
+pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
+  let overlay_open = frame.help_visible ||
+    frame.importer is Some(_) ||
+    frame.file_picker is Some(_) ||
+    frame.env_editor is Some(_) ||
+    frame.settings_editor is Some(_) ||
+    frame.confirm_delete is Some(_) ||
+    frame.confirm_quit
+  let empty_hint = !overlay_open &&
+    frame.editor is None &&
+    frame.details is None &&
+    frame.view.all_rows.is_empty()
+  if empty_hint {
+    let request_visible = !layout.single_column ||
+      frame.focus.canonical() == Focus::Request
+    let pane = if layout.single_column {
+      layout.pane(PaneId::List)
+    } else {
+      layout.pane(PaneId::Request)
+    }
+    match pane {
+      Some(pane) if request_visible && pane.inner_height() >= 3 =>
+        // 占位模板：行 0 标题、行 1 `(no request yet)`、行 2 `[a] new request ...`
+        return (
+          clamp(pane.inner_top() + 2, 0, layout.rows - 1),
+          clamp(pane.inner_left() + 1, 0, layout.cols - 1),
+        )
+      _ => ()
+    }
+  }
+  let buttons = header_buttons(frame)
+  let button_width = display_width(buttons)
+  let start = max(layout.cols - button_width, 0)
+  let send_start = if frame.editor is Some(_) && button_width < layout.cols {
+    start + 7
+  } else {
+    start
+  }
+  (
+    clamp(layout.header_row, 0, layout.rows - 1),
+    clamp(send_start + 1, 0, layout.cols - 1),
+  )
 }

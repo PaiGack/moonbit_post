@@ -2089,7 +2089,7 @@ async fn draw_frame(
   }
   let cached_resp_lines = state.cached_response_lines(wrap_width=resp_wrap_w)
   let screen = Screen::new(layout.cols, layout.rows)
-  draw(screen, {
+  let frame : Frame = {
     layout,
     view: state.view,
     title: state.title,
@@ -2122,8 +2122,12 @@ async fn draw_frame(
     file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: state.settings_editor,
+  }
+  draw(screen, frame)
+  let cursor = cursor_cell_for(layout, frame)
+  tty.with_synchronized_update(() => {
+    painter.paint(tty, screen, cursor=Some(cursor))
   })
-  tty.with_synchronized_update(() => painter.paint(tty, screen))
 }
 
 ///|
@@ -2266,8 +2270,8 @@ fn handle_browse_body_click(
       state.last_body_click_index = None
       false
     }
-    BodyMode::Raw | BodyMode::Json | BodyMode::Xml => {
-      if body_cfg.raw == "" && body_cfg.mode == BodyMode::Raw {
+    BodyMode::Raw => {
+      if body_cfg.raw == "" {
         state.last_body_click_index = None
         return false
       }
@@ -2280,12 +2284,7 @@ fn handle_browse_body_click(
         }
         if state.last_body_click_index == Some(content_row) {
           state.last_body_click_index = None
-          let field = if body_cfg.mode == BodyMode::Raw {
-            EditField::Body
-          } else {
-            EditField::BodyTree
-          }
-          state.open_editor_on_body(field)
+          state.open_editor_on_body(EditField::Body)
           return true
         }
         state.last_body_click_index = Some(content_row)
@@ -2295,6 +2294,46 @@ fn handle_browse_body_click(
             row_in_pane - req_hdr,
           ),
         )
+        return true
+      }
+      state.last_body_click_index = None
+      false
+    }
+    BodyMode::Json | BodyMode::Xml => {
+      // 与 auth 类型一致：点 value / type 节点直接进编辑态开类型菜单；
+      // 折叠标记行仍交给通用折叠逻辑
+      let view_lines = state.request_view_lines()
+      let line_idx = req_hdr + content_row
+      if line_idx >= 0 && line_idx < view_lines.length() {
+        if view_lines[line_idx].fold_path is Some(_) {
+          state.last_body_click_index = None
+          return false
+        }
+      }
+      let format = if body_cfg.mode == BodyMode::Json {
+        JsonFormat
+      } else {
+        XmlFormat
+      }
+      let (_, targets) = body_tree_preview_lines(format, body_cfg.raw, state.folds)
+      let target_index = content_row - 1
+      if target_index >= 0 && target_index < targets.length() {
+        state.last_body_click_index = None
+        state.open_editor_on_body(EditField::BodyTree)
+        match state.editor {
+          Some(editor) => {
+            let target = targets[target_index]
+            editor.tree_set_selected(target)
+            match target {
+              JsonNodeRow(_) => {
+                editor.body_tree.unwrap().set_cell(KindCell)
+                ignore(editor.tree_activate())
+              }
+              _ => ()
+            }
+          }
+          None => ()
+        }
         return true
       }
       state.last_body_click_index = None
@@ -2519,22 +2558,40 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                         match editor_tree_target_at_content_row(editor, idx) {
                           Some(target) => {
                             editor.tree_set_selected(target)
-                            match target {
+                            let clicked_cell = editor_tree_cell_at_col(
+                              editor, target, col_in_pane,
+                            )
+                            match clicked_cell {
+                              Some(cell) =>
+                                editor.body_tree.unwrap().set_cell(cell)
+                              None => ()
+                            }
+                            let is_action = match target {
                               JsonAddMemberRow(_)
                               | JsonAddItemRow(_)
                               | XmlAddChildRow(_)
                               | XmlAddAttrRow(_)
-                              | EmptyRootRow => {
-                                ignore(editor.tree_activate())
-                                state.last_body_click_index = None
-                              }
-                              _ =>
-                                if state.last_body_click_index == Some(idx) {
-                                  state.last_body_click_index = None
-                                  ignore(editor.tree_activate())
-                                } else {
-                                  state.last_body_click_index = Some(idx)
-                                }
+                              | EmptyRootRow => true
+                              _ => false
+                            }
+                            // JSON 节点点 value / type 格：像 auth 类型一样直接开类型菜单
+                            let opens_kind_menu = match (target, clicked_cell) {
+                              (JsonNodeRow(_), Some(KindCell))
+                              | (JsonNodeRow(_), Some(ValueCell)) => true
+                              _ => false
+                            }
+                            if is_action {
+                              ignore(editor.tree_activate())
+                              state.last_body_click_index = None
+                            } else if opens_kind_menu {
+                              state.last_body_click_index = None
+                              editor.body_tree.unwrap().set_cell(KindCell)
+                              ignore(editor.tree_activate())
+                            } else if state.last_body_click_index == Some(idx) {
+                              state.last_body_click_index = None
+                              ignore(editor.tree_activate())
+                            } else {
+                              state.last_body_click_index = Some(idx)
                             }
                           }
                           None => ()

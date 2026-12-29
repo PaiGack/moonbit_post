@@ -235,14 +235,16 @@ async test "client: 连不上的端口报 Connect" {
   let url = @http_client.HttpUrl::parse(
     "http://127.0.0.1:" + port.to_string() + "/",
   )
-  let outcome = try {
+  let message = try {
     ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
     "no-error"
   } catch {
-    @http_client.Connect(_) => "connect"
+    @http_client.Connect(msg) => msg
     _ => "other"
   }
-  assert_eq(outcome, "connect")
+  assert_true(message.contains("127.0.0.1:"))
+  assert_true(message.contains("connection refused"))
+  assert_false(message.contains("OsError"))
 }
 
 ///|

@@ -322,12 +322,14 @@ fn render_xml_tree_row(
               let text = "<!-- " + comment.trim().to_owned() + " -->"
               spans.push(Span::new(text, style_dim))
             }
-            Some(CDataNode(cdata)) | Some(PINode(cdata)) => {
-              ignore(cdata)
-              spans.push(Span::new("(read-only)", style_dim))
+            Some(CDataNode(cdata)) =>
+              spans.push(Span::new("<![CDATA[" + cdata + "]]>", style_dim))
+            Some(PINode(pi)) => {
+              let pi_text = pi.trim().to_owned()
+              spans.push(Span::new("<" + pi_text + "?>", style_dim))
             }
             Some(RefNode(ref_name)) =>
-              spans.push(Span::new("&" + ref_name + ";", style_dim))
+              spans.push(Span::new(ref_name, style_dim))
             _ => spans.push(Span::new("(read-only)", style_dim))
           }
         XmlAddChildRow(_) => {
@@ -380,6 +382,55 @@ pub fn editor_tree_lines(
 }
 
 ///|
+///|
+/// 浏览态 Json/Xml 只读树预览：返回「行 + 每行对应的树目标」，
+/// 折叠状态从 `folds` 的 `req:` 前缀路径同步。
+pub fn body_tree_preview_lines(
+  format : BodyTreeFormat,
+  text : String,
+  folds : Map[String, Unit],
+) -> (Array[DetailLine], Array[TreeRowTarget]) {
+  match BodyTreeState::from_text(format, text) {
+    Ok(tree) => {
+      for path, _ in folds {
+        if path.has_prefix("req:") {
+          let stripped = path[4:].to_owned()
+          if !tree.folds.contains(stripped) {
+            tree.folds.push(stripped)
+          }
+        }
+      }
+      let lines : Array[DetailLine] = []
+      let targets : Array[TreeRowTarget] = []
+      let rows = tree.rows()
+      for row in rows {
+        match row.target {
+          JsonAddMemberRow(_)
+          | JsonAddItemRow(_)
+          | XmlAddChildRow(_)
+          | XmlAddAttrRow(_)
+          | EmptyRootRow => continue
+          _ => ()
+        }
+        targets.push(row.target)
+        let line = match tree.data {
+          JsonTree(_) => render_json_tree_row(tree, row, false)
+          XmlTree(_) => render_xml_tree_row(tree, row, false)
+        }
+        let fold_path = match (row.target, row.foldable) {
+          (JsonNodeRow(path), true) => Some("req:" + path)
+          (XmlElementRow(path), true) => Some("req:" + path)
+          _ => None
+        }
+        lines.push(DetailLine::new(line.spans, fold_path))
+      }
+      (lines, targets)
+    }
+    Err(_) => ([], [])
+  }
+}
+
+///|
 /// 编辑态 `BodyTree` 当前选中行在 `editor_lines` 里的行号（从 0 起）。
 pub fn editor_tree_caret_line(editor : EditorState) -> Int32 {
   match editor.body_tree {
@@ -418,5 +469,96 @@ pub fn editor_tree_target_at_content_row(
         None
       }
     }
+  }
+}
+
+///|
+/// 按面板内列偏移反算树行上点中的编辑格（鼠标点击用，与渲染布局同口径）。
+pub fn editor_tree_cell_at_col(
+  editor : EditorState,
+  target : TreeRowTarget,
+  col_in_pane : Int32,
+) -> BodyTreeCell? {
+  let tree = match editor.body_tree {
+    Some(tree) => tree
+    None => return None
+  }
+  let row_depth = match target {
+    JsonNodeRow(path) | XmlElementRow(path) | XmlTextRow(path) =>
+      tree_path_segments(path).length()
+    XmlAttrRow(path, _) => tree_path_segments(path).length()
+    _ => 0
+  }
+  let mark_w = 2
+  let indent_w = row_depth * 2
+  let fold_w = 2
+  let mut x = mark_w + indent_w + fold_w
+  match (target, tree.data) {
+    (JsonNodeRow(path), JsonTree(Some(root))) =>
+      match json_key_and_node(root, path) {
+        Some((key_opt, node)) => {
+          let cells = tree.cells_for(target)
+          match key_opt {
+            Some(key) => {
+              let key_w = display_width(json_escape_string(key)) + 4
+              if col_in_pane < x + key_w && cells.contains(KeyCell) {
+                return Some(KeyCell)
+              }
+              x = x + key_w
+            }
+            None => ()
+          }
+          let kind_w = display_width("[" + node.kind().label() + "]")
+          if col_in_pane >= x && col_in_pane < x + kind_w {
+            return Some(KindCell)
+          }
+          x = x + kind_w
+          if col_in_pane >= x + 1 && cells.contains(ValueCell) {
+            return Some(ValueCell)
+          }
+          None
+        }
+        None => None
+      }
+    (XmlElementRow(path), XmlTree(Some(doc))) =>
+      match xml_node_at(doc.root, path) {
+        Some(ElementNode(name, _, _)) => {
+          let tag_w = display_width(name)
+          if col_in_pane >= x + 1 && col_in_pane < x + 1 + tag_w {
+            Some(TagCell)
+          } else {
+            None
+          }
+        }
+        _ => None
+      }
+    (XmlAttrRow(elem_path, attr_index), XmlTree(Some(doc))) =>
+      match xml_node_at(doc.root, elem_path) {
+        Some(ElementNode(_, attrs, _)) =>
+          if attr_index >= 0 && attr_index < attrs.length() {
+            let (name, value) = attrs[attr_index]
+            let name_start = x + 1
+            let name_w = display_width(name)
+            if col_in_pane >= name_start && col_in_pane < name_start + name_w {
+              return Some(AttrNameCell)
+            }
+            let value_start = name_start + name_w + 4
+            if col_in_pane >= value_start &&
+              col_in_pane < value_start + display_width(value) {
+              return Some(AttrValueCell)
+            }
+            None
+          } else {
+            None
+          }
+        _ => None
+      }
+    (XmlTextRow(_), XmlTree(Some(_))) =>
+      if col_in_pane >= x + 7 {
+        Some(TextCell)
+      } else {
+        None
+      }
+    _ => None
   }
 }

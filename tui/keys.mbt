@@ -1277,6 +1277,17 @@ fn handle_body_tree_key(
     @input.KeyCode::Left => editor.tree_cycle_cell(-1)
     @input.KeyCode::Right => editor.tree_cycle_cell(1)
     @input.KeyCode::Enter => ignore(editor.tree_activate())
+    @input.KeyCode::Char('t') =>
+      match editor.body_tree {
+        Some(tree) => {
+          let cells = tree.cells_for(tree.selected)
+          if cells.contains(KindCell) {
+            tree.set_cell(KindCell)
+            tree.open_kind_menu()
+          }
+        }
+        None => ()
+      }
     @input.KeyCode::Char(' ') => {
       let foldable = match editor.body_tree {
         Some(tree) =>

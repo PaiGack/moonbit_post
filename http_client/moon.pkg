@@ -4,6 +4,8 @@ import {
   "moonbitlang/async/fs" @async_fs,
   "moonbitlang/core/async/socket",
   "moonbitlang/core/async/tls",
+  "moonbitlang/core/async/io",
+  "moonbitlang/core/async/os_error",
   "moonbitlang/core/buffer",
   "moonbitlang/core/cmp",
   "moonbitlang/core/string",

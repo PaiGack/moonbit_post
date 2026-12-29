@@ -876,3 +876,113 @@ async test "unified Tip bar switches by mode and field" {
   )
   assert_true(screen_browse.row_string(23).contains("Tip: click/i edit"))
 }
+
+///|
+/// 空工作区的画布 + 帧（一条请求都没有）：默认 80x24。
+fn empty_frame_fixture(
+  cols~ : Int32 = 80,
+  rows~ : Int32 = 24,
+  focus~ : Focus = Focus::List,
+) -> (Screen, Frame) {
+  let items : Array[@collection.Item] = []
+  let variables : Array[@collection.Variable] = []
+  let collection = @collection.Collection::new(
+    "empty ws",
+    items,
+    variables,
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  let layout = Layout::compute(cols, rows)
+  state.view.page_height = max(layout.body_height() - 1, 1)
+  state.last_layout = Some(layout)
+  let screen = Screen::new(layout.cols, layout.rows)
+  (
+    screen,
+    {
+      layout,
+      view: state.view,
+      title: state.title,
+      details: state.details,
+      response: ResponseState::Idle,
+      focus,
+      request_scroll: state.request_scroll,
+      response_scroll: state.response_scroll,
+      detail_scroll: state.detail_scroll,
+      help_visible: false,
+      response_view: Some(ResponseView::Body),
+      request_tab: state.request_tab,
+      show_builtin_headers: false,
+      folds: Map([]),
+      request_cursor: 0,
+      response_cursor: 0,
+      detail_cursor: 0,
+      response_hscroll: 0,
+      request_tab_hscroll: 0,
+      response_tab_hscroll: 0,
+      response_lines: None,
+      editor: None,
+      filter_input: false,
+      status: None,
+      status_error: false,
+      confirm_delete: None,
+      confirm_quit: false,
+      confirm_quit_yes: false,
+      importer: None,
+      file_picker: None,
+      env_editor: None,
+      settings_editor: None,
+    },
+  )
+}
+
+///|
+/// 光标停放格：空工作区停在占位提示 `[a] new request` 的 `a` 上，
+/// 有请求时停在命令带 `[SEND]` 的 `S` 上（编辑态 `[edit] [SEND]` 也一样）。
+async test "resting cursor sits on new-request a or SEND" {
+  // 有请求：`[SEND]` 的 `S`
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let (row, col) = cursor_cell_for(frame.layout, frame)
+  assert_eq(row, 0)
+  assert_eq(screen.get(col, row), "S")
+  assert_true(screen.row_string(row).contains("[SEND]"))
+  // 编辑态按钮多一个 `[edit]`，仍对准 `[SEND]`
+  let editing = { ..frame, editor: Some(EditorState::blank()), }
+  let (edit_screen, _) = frame_fixture()
+  draw(edit_screen, editing)
+  let (erow, ecol) = cursor_cell_for(editing.layout, editing)
+  assert_eq(erow, 0)
+  assert_eq(edit_screen.get(ecol, erow), "S")
+  // 空工作区：占位提示 `[a] new request` 的 `a`
+  let (empty_screen, empty_frame) = empty_frame_fixture()
+  assert_true(empty_frame.details is None)
+  draw(empty_screen, empty_frame)
+  let (arow, acol) = cursor_cell_for(empty_frame.layout, empty_frame)
+  assert_eq(empty_screen.get(acol, arow), "a")
+  assert_true(empty_screen.row_string(arow).contains("[a] new request"))
+  // 单栏且停在请求视图：占位提示只画在请求视图里，光标跟过去
+  let (single_screen, single_frame) = empty_frame_fixture(
+    cols=50,
+    rows=24,
+    focus=Focus::Request,
+  )
+  draw(single_screen, single_frame)
+  let (srow, scol) = cursor_cell_for(single_frame.layout, single_frame)
+  assert_eq(single_screen.get(scol, srow), "a")
+  // 单栏且停在树视图：占位提示没画，退回 `[SEND]` 的 `S`
+  let (tree_screen, tree_frame) = empty_frame_fixture(cols=50, rows=24)
+  draw(tree_screen, tree_frame)
+  let (trow, tcol) = cursor_cell_for(tree_frame.layout, tree_frame)
+  assert_eq(tree_screen.get(tcol, trow), "S")
+  // 浮层打开时不让光标停在被盖住的 `a` 上，也退回 `[SEND]`
+  let (help_screen, _) = empty_frame_fixture()
+  let help_frame = {
+    ..empty_frame,
+    layout: Layout::compute(80, 24, help_visible=true),
+    help_visible: true,
+  }
+  draw(help_screen, help_frame)
+  let (hrow, hcol) = cursor_cell_for(help_frame.layout, help_frame)
+  assert_eq(help_screen.get(hcol, hrow), "S")
+}

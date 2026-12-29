@@ -640,7 +640,25 @@ pub fn request_lines_for(
               if body_cfg.raw == "" {
                 lines.push(DetailLine::plain("(empty)", style_dim))
               } else {
-                emit_structured_body_lines(lines, body_cfg.raw, "req:$", folds)
+                let format = if body_cfg.mode == BodyMode::Json {
+                  JsonFormat
+                } else {
+                  XmlFormat
+                }
+                let (preview, _) = body_tree_preview_lines(
+                  format,
+                  body_cfg.raw,
+                  folds,
+                )
+                if preview.is_empty() {
+                  for line in body_cfg.raw.split("\n") {
+                    lines.push(DetailLine::plain(trim_cr(line), style_default))
+                  }
+                } else {
+                  for line in preview {
+                    lines.push(line)
+                  }
+                }
               }
             }
             BodyMode::UrlEncoded => {
