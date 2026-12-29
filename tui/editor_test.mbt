@@ -337,6 +337,85 @@ async test "editor is painted in place in the right pane" {
 }
 
 ///|
+/// #74 name 可编辑：`Tab` 顺序里排在最前，`↑↓` 能走到它，改完 name 落进 draft。
+async test "request name is editable from the editor title line" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  assert_eq(editor.name.text(), "login")
+  assert_eq(edit_field_order(), [Name, Tab, Method, Url, Body])
+  // 请求行（method / url 同行）按 ↑ 回到标题行的 Name
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Name)
+  editor.active = EditField::Method
+  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
+  assert_eq(editor.active, EditField::Name)
+  assert_eq(editor_caret_line(editor), 0)
+  // Name ↓ 回 Method；Method 上按 ↓ 是展开方法下拉（原有行为）
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::Method)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_true(editor.method_menu_open)
+  editor.close_method_menu()
+  // Tab 顺序：Tab → Name → Method → Url
+  editor.active = EditField::Tab
+  editor.next_field()
+  assert_eq(editor.active, EditField::Name)
+  editor.next_field()
+  assert_eq(editor.active, EditField::Method)
+  editor.prev_field()
+  assert_eq(editor.active, EditField::Name)
+  editor.prev_field()
+  assert_eq(editor.active, EditField::Tab)
+  // 改名：清空后敲新名字，draft 与写回草稿都带上新名
+  editor.active = EditField::Name
+  clear_name(editor)
+  editor.name.insert_text("sign in")
+  assert_true(editor.is_dirty())
+  assert_eq(editor.to_request_draft().name, "sign in")
+  assert_eq(editor.to_draft().name, "sign in")
+  // 名字清空时回退 URI 末段
+  clear_name(editor)
+  assert_eq(editor.to_request_draft().name, "login")
+}
+
+///|
+/// 编辑态标题行聚焦 `Name` 时就地画光标，不改行数；空名显示 `(unnamed)` 占位。
+async test "title line renders the name caret in place" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Name
+  let lines = editor_lines(editor, max_width=57, workspace="ws")
+  assert_eq(lines.length(), editor_lines(editor).length())
+  assert_true(lines[0].text().contains("── request · ws/auth/login"))
+  // 光标是单独一个 span（黑底白字）：在末尾时是占位的空格
+  let caret_spans = lines[0].spans.filter(fn(sp) { sp.style == style_cursor })
+  assert_eq(caret_spans.map(fn(sp) { sp.text }), [" "])
+  // 左移一格后光标压在 `n` 上
+  editor.name.move_left()
+  let moved = editor_lines(editor, max_width=57, workspace="ws")
+  assert_eq(
+    moved[0].spans
+    .filter(fn(sp) { sp.style == style_cursor })
+    .map(fn(sp) { sp.text }),
+    ["n"],
+  )
+  editor.name.move_end()
+  // 空名：占位 `(unnamed)`，光标落在 `(`
+  clear_name(editor)
+  let blank = editor_lines(editor, max_width=57, workspace="ws")
+  assert_true(blank[0].text().contains("(unnamed)"))
+  let blank_caret = blank[0].spans.filter(fn(sp) { sp.style == style_cursor })
+  assert_eq(blank_caret.map(fn(sp) { sp.text }), ["("])
+  // 没聚焦时退回普通标题行，没有光标 span
+  editor.active = EditField::Url
+  let plain = editor_lines(editor, max_width=57, workspace="ws")
+  assert_eq(
+    plain[0].spans.filter(fn(sp) { sp.style == style_cursor }).length(),
+    0,
+  )
+}
+
+///|
 /// 编辑态里 method / protocol / uri 在同一行，headers 是结构化 k/v 表。
 async test "in-place editor lays out the request row and kv table" {
   let state = open_login_editor()
@@ -552,9 +631,13 @@ async test "editor up/down navigation and tab focus visibility" {
   let editor = state.editor.unwrap()
   assert_eq(editor.active, EditField::Url)
   assert_eq(editor_caret_line(editor), 1)
-  // Url ↑ stays on Url (same row as Method)
+  // Url ↑ 回到标题行的 Name，Name ↓ 回 Method 行
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(editor.active, EditField::Url)
+  assert_eq(editor.active, EditField::Name)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::Method)
+  editor.close_method_menu()
+  editor.active = EditField::Url
   // Url ↓ moves to Tab and shows focus marker
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
@@ -862,4 +945,11 @@ async test "editor toggles builtin headers without marking dirty and reflects au
     send_no_ct.headers.contains(("Content-Type", "application/json")),
   )
   assert_true(send_no_ct.disabled_builtins.contains("content-type"))
+}
+
+///|
+/// 清空编辑器里的 name 缓冲（测试用：`Ctrl+U` 的等价动作）。
+fn clear_name(editor : EditorState) -> Unit {
+  editor.name.move_end()
+  editor.name.kill_to_start()
 }

@@ -130,6 +130,75 @@ async test "response rows are colored by status class" {
 }
 
 ///|
+/// 空工作区：右栏 `request` 面板照样画出模板标题行 + 新建 / 导入提示，
+/// 不是整块空白；`response` 仍在固定位置。
+async test "empty workspace keeps the request pane template with new/import hints" {
+  let collection = @collection.Collection::new(
+    "empty ws",
+    [],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  let layout = Layout::compute(80, 24)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: false,
+    folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
+    detail_cursor: state.detail_cursor,
+    response_hscroll: state.response_hscroll,
+    response_lines: None,
+    editor: state.editor,
+    filter_input: state.filter_input,
+    status: state.status,
+    status_error: state.status_error,
+    confirm_delete: state.confirm_delete,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: state.importer,
+    env_editor: state.env_editor,
+  })
+  let text = rows_text(screen)
+  assert_true(screen.row_string(1).contains("── request · empty ws"))
+  assert_true(text.contains("(no request yet)"))
+  assert_true(text.contains("a new request"))
+  assert_true(text.contains("o import file"))
+  assert_true(text.contains("── response  ● idle"))
+  // 提示里的 `a` / `o` 用键位色
+  let origin_col = layout.request_inner_origin().0
+  let origin_row = layout.request_inner_origin().1
+  assert_eq(screen.style_at(origin_col, origin_row + 2), style_key)
+}
+
+///|
+/// 过滤没命中时请求区给「无匹配 + 清过滤」提示，不再说新建。
+async test "filter with no match shows a clear-filter placeholder" {
+  let (_, frame) = frame_fixture()
+  frame.view.set_query("zzz")
+  frame.view.refresh()
+  let (screen, _) = frame_fixture()
+  draw(screen, { ..frame, details: None, view: frame.view, })
+  let text = rows_text(screen)
+  assert_true(text.contains("(no match)"))
+  assert_true(text.contains("esc clear filter"))
+  assert_false(text.contains("a new request"))
+}
+
+///|
 /// 窄窗口退化成单栏：右侧面板不画，树照常。
 async test "narrow terminal drops the detail pane" {
   let layout = Layout::compute(30, 10)

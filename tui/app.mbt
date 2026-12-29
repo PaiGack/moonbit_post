@@ -438,6 +438,13 @@ pub fn AppState::response_cursor_has_fold(self : AppState) -> Bool {
 }
 
 ///|
+/// 请求区现在是「一条请求都没有」的占位模板（空工作区 / 过滤没命中）：
+/// 这时画的是 `request_placeholder_lines` 的三行提示，不是某条请求的详情。
+fn AppState::request_placeholder(self : AppState) -> Bool {
+  self.editor is None && self.details is None
+}
+
+///|
 fn AppState::desired_request_rows(self : AppState) -> Int32 {
   match self.editor {
     Some(editor) => editor_lines(editor).length()
@@ -450,7 +457,7 @@ fn AppState::desired_request_rows(self : AppState) -> Int32 {
             folds=self.folds,
             show_builtin=self.show_builtin_headers,
           ).length()
-        None => 1
+        None => 3
       }
   }
 }
@@ -469,14 +476,22 @@ pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
             folds=self.folds,
             show_builtin=self.show_builtin_headers,
           )
-        None => [DetailLine::plain("(no selection)", style_default)]
+        None =>
+          request_placeholder_lines(
+            self.title,
+            filtered=!self.view.all_rows.is_empty(),
+          )
       }
   }
 }
 
 ///|
 /// 请求区当前固定头部行数（请求行 / URI 行 / 标签行 / 展开时的横线）。
+/// 占位模板的三行全部固定，不参与滚动与光标。
 pub fn AppState::request_header_row_count(self : AppState) -> Int32 {
+  if self.request_placeholder() {
+    return 3
+  }
   request_header_rows(
     match self.editor {
       Some(editor) => editor.tab
@@ -1854,7 +1869,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           None => return false
         }
         let col_in_pane = event.col - 1 - pane.inner_left()
-        if row_in_pane == 1 {
+        if row_in_pane == 0 {
+          // 标题行点击：就地聚焦 name 输入框（光标落到末尾）
+          editor.active = EditField::Name
+          editor.name.move_end()
+        } else if row_in_pane == 1 {
           let method_end = 1 + display_width(editor.verb) + 1
           if col_in_pane < method_end {
             editor.active = EditField::Method

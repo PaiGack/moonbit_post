@@ -32,6 +32,7 @@ fn find_editor_header_line(
 /// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
+    EditField::Name => 0
     EditField::Method | EditField::Url => 1
     EditField::Tab => 2
     EditField::BodyMode =>
@@ -217,6 +218,90 @@ pub fn url_caret_at_col(
 }
 
 ///|
+/// 编辑态标题行 `── request · <workspace>/<name> ──`。
+///
+/// 聚焦 `Name` 时不占新行：沿用「`<workspace>/<path 父目录>/` + 名字」的结构，
+/// 只把名字段按光标拆成 spans 画光标（空名显示 `(unnamed)` 占位）；未聚焦时
+/// 与浏览态同一份 `request_title_line`。
+fn editor_title_line(
+  workspace : String,
+  path : String,
+  name_buf : TextBuffer,
+  name_sel : Bool,
+  max_width~ : Int32 = 57,
+) -> DetailLine {
+  if !name_sel {
+    return request_title_line(
+      workspace,
+      path,
+      name_buf.text().trim().to_owned(),
+      max_width~,
+    )
+  }
+  let ws = workspace.trim().to_owned()
+  let parent = parent_dir_of(path.trim().to_owned())
+  let dir = if ws != "" && parent != "" {
+    "\{ws}/\{parent}/"
+  } else if ws != "" {
+    "\{ws}/"
+  } else if parent != "" {
+    "\{parent}/"
+  } else {
+    ""
+  }
+  let raw = name_buf.text()
+  let chars = raw.to_array()
+  let caret = clamp(name_buf.caret, 0, chars.length())
+  let spans : Array[Span] = [Span::new("── request · ", style_title)]
+  let tail = " ──"
+  let budget = max(max_width - 17, 4)
+  let inner_budget = max(budget - display_width(tail), 4)
+  if display_width(dir) + 1 > inner_budget {
+    // 目录前缀太长就整体让位给名字，别把标题预算吃光
+    spans.push(Span::new("›", style_dim))
+  } else {
+    if dir != "" {
+      spans.push(Span::new(dir, style_title))
+    }
+    let name_budget = max(inner_budget - display_width(dir), 2)
+    if chars.is_empty() {
+      let placeholder = "(unnamed)"
+      spans.push(Span::new(placeholder[0:1].to_owned(), style_cursor))
+      spans.push(Span::new(placeholder[1:].to_owned(), style_dim))
+    } else {
+      let (win_start, win_end) = uri_window(chars, caret, name_budget)
+      if win_start > 0 {
+        spans.push(Span::new("‹", style_dim))
+      }
+      let before = slice_chars(chars, win_start, caret)
+      if before != "" {
+        spans.push(Span::new(before, style_default))
+      }
+      let at = slice_chars(chars, caret, caret + 1)
+      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+      let after = slice_chars(chars, caret + 1, win_end)
+      if after != "" {
+        spans.push(Span::new(after, style_default))
+      }
+      if win_end < chars.length() {
+        spans.push(Span::new("›", style_dim))
+      }
+    }
+  }
+  spans.push(Span::new(tail, style_title))
+  DetailLine::new(spans, None)
+}
+
+///|
+/// 路径的父目录（`auth/login` → `auth`）；顶层路径与空串给 `""`。
+fn parent_dir_of(path : String) -> String {
+  match path.rev_find("/") {
+    Some(index) => path[0:index].to_owned()
+    None => ""
+  }
+}
+
+///|
 /// 请求编辑态要画的行：
 /// 第 0 行 `── request · <workspace>/<name> ──`；
 /// 第 1 行 `[POST] > <url>`（请求方法与完整 URL 同行，URL 支持水平滚动与 `‹` / `›` 溢出提示）；
@@ -230,9 +315,10 @@ pub fn editor_lines(
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
   let url_sel = editor.active == EditField::Url
-  // 第 0 行：请求标题行（含命名空间）
+  let name_sel = editor.active == EditField::Name
+  // 第 0 行：请求标题行（含命名空间）；聚焦 `Name` 时标题段就地变成输入框
   lines.push(
-    request_title_line(workspace, editor.path, editor.name.text(), max_width~),
+    editor_title_line(workspace, editor.path, editor.name, name_sel, max_width~),
   )
   // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
   let uri_spans : Array[Span] = [

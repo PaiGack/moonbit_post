@@ -158,7 +158,7 @@
 - 行格式保持 `> [fold] <缩进><名称>   <METHOD>`，METHOD 改为**定宽右对齐徽标**（统一 4 列），眼睛扫竖列即可辨方法；放不下长名称时保留尾部（完整名称在命令带/右侧 URL 可见）。
 - 文件夹行加粗、方法徽标 dim；光标行本帧不改文字色，只用 `>`（焦点在树）/ `:`（焦点不在树），避免「颜色既表示文件夹又表示光标」的冲突。
 - 过滤态顶部预留 1 行过滤条（仅当 `query` 非空时出现）：`/ filter: keyword   3 matches`，让过滤不是「状态行里一行小字」而是可见的上下文。
-- 空工作区提示动作动词与键位一致：`a new request · o import`。
+- 空工作区（列表为零行）时左栏给一句 dim 提示 `a new · o import`；有过滤但零命中时给 `(no match)`。右栏 `request` 面板同步画占位模板（见 §3.5）。
 
 ### 3.5 右侧上段 `request`（PaneId::Request）与请求编辑表单
 
@@ -166,7 +166,8 @@
 
 - 顶线（行 0）：`── request · <workspace>/<请求名> ──`（横线铺满右缘，与 `── response ───` 对称）。
 - 浏览态（行 1）：`[POST] http://127.0.0.1:8080/auth/login`，方法徽标加粗，超宽时**保留尾部**（接上已有的 `truncate_keep_tail`），因为路径尾部比 scheme/host 更有辨识度；未定义变量告警用 `style_warn` 标出。
-- 编辑态（行 1）：同一行变成 `[POST] > http://127.0.0.1:8080/auth/login_`，**方法与完整 URL 都在这一行**（取消独立 `protocol` 下拉，改用整行完整 URL 以兼容 `{{var}}` 与后续 cURL 导入）；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单，`←→` 快速轮转），`url` 是文本输入（支持围绕光标水平滚动、`‹` / `›` 溢出提示、鼠标点击定位光标、`Ctrl+A/E/U/K/W` 行编辑及 `Ctrl+P` 切换 `https://` ↔ `http://`），两者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称。
+- **一条请求都没有时不留白**（issue #74）：`request` 面板照样画 3 行模板 —— 行 0 `── request · <workspace> ──`、行 1 dim 的 `(no request yet)`、行 2 `a new request  ·  o import file`（`a` / `o` 用 `style_key` 着色）；过滤零命中时后两行换成 `(no match)` + `esc clear filter`。占位三行全是固定行，不参与滚动与光标，`response` 位置不漂移。
+- 编辑态（行 1）：同一行变成 `[POST] > http://127.0.0.1:8080/auth/login_`，**方法与完整 URL 都在这一行**（取消独立 `protocol` 下拉，改用整行完整 URL 以兼容 `{{var}}` 与后续 cURL 导入）；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单，`←→` 快速轮转），`url` 是文本输入（支持围绕光标水平滚动、`‹` / `›` 溢出提示、鼠标点击定位光标、`Ctrl+A/E/U/K/W` 行编辑及 `Ctrl+P` 切换 `https://` ↔ `http://`），两者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称（#74 部分回退：标题行 `── request · <workspace>/<name> ──` 聚焦时就地变输入框，`Tab` / `↑` / 单击标题行可达，不新增行）。
 
 **`[- body]  [+ headers (2)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
 

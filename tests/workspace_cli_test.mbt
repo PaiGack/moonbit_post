@@ -119,8 +119,8 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
         if !first.contains("mpost") {
           fail("tui was not drawn: \{first}")
         }
-        // 空工作区：列表里显示 default
-        if !first.contains("default") {
+        // 空工作区：右栏请求区仍画出占位模板并提示新建 / 导入
+        if !first.contains("a new") || !first.contains("o import") {
           fail("empty workspace hint missing: \{first}")
         }
         pty.write("q") catch {
@@ -417,8 +417,9 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_until(pty, "default")
-        if !first.contains("default") {
+        // 右栏请求区占位模板：单 span 的 `(no request yet)` 不会被分段着色拆开
+        let first = ws_read_until(pty, "(no request yet)")
+        if !first.contains("(no request yet)") {
           fail("empty workspace hint not drawn: \{first}")
         }
         // `a` 新建：编辑表单就地开在右栏，光标在 name 字段。
@@ -517,6 +518,80 @@ async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
   let text = @fs.read_file("\{root}/.mpost/requests/\{after[0]}").text()
   if !text.contains("/edited") {
     fail("edited url was not written back: \{text}")
+  }
+}
+
+///|
+/// #74：`i` 后按 `↑` 走到标题行的 name，清空改成新名字，`Esc` 提交 → 同一个
+/// 请求文件的 `name` 变了、文件数没变、id 没变。
+async test "ws: i 后改请求名并写回原文件" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostws")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  let before = request_files(root)
+  if before.length() != 1 {
+    fail("planted request missing: \{before.join(",")}")
+  }
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "i")
+        let editor = ws_read_until(pty, "[edit]")
+        if !editor.contains("[edit]") {
+          fail("i did not open the editor: \{editor}")
+        }
+        // 默认焦点在 url 行；`↑` 到 method，再 `↑` 到标题行的 name
+        ws_send(pty, "\u{1b}[A")
+        ws_send(pty, "\u{1b}[A")
+        // Ctrl+U 清空，敲新名字，`Esc` = 保存并退出编辑模式
+        ws_send(pty, "\u{15}")
+        ws_send(pty, "renamed")
+        ws_send(pty, "\u{1b}")
+        let saved = ws_read_until(pty, "enter to send")
+        if !saved.contains("enter to send") {
+          fail("editor did not exit after save: \{saved}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let after = request_files(root)
+  if after.length() != 1 {
+    fail("rename created an extra request file: \{after.join(",")}")
+  }
+  if after[0] != before[0] {
+    fail("rename changed the request file name: \{before[0]} → \{after[0]}")
+  }
+  let text = @fs.read_file("\{root}/.mpost/requests/\{after[0]}").text()
+  guard @json.parse(text[:]) is Object(m) else {
+    fail("request file is not an object: \{text}")
+  }
+  if m.get("name") != Some(Json::string("renamed")) {
+    fail("request name not written back: \{text}")
+  }
+  // url 没被顺手改坏
+  guard m.get("request") is Some(Object(req)) else {
+    fail("request body missing: \{text}")
+  }
+  guard req.get("url") is Some(Object(url)) else {
+    fail("url missing: \{text}")
+  }
+  if url.get("raw") != Some(Json::string("http://127.0.0.1:1/uptop")) {
+    fail("url was clobbered by the rename: \{text}")
   }
 }
 
@@ -742,8 +817,8 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
               conn.close()
             }
           })
-          let first = ws_read_until(pty, "default")
-          if !first.contains("default") {
+          let first = ws_read_until(pty, "(no request yet)")
+          if !first.contains("(no request yet)") {
             fail("empty workspace hint not drawn: \{first}")
           }
           ignore(ws_drain(pty))
