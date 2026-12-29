@@ -424,12 +424,16 @@ fn outcome_of_response(
   for header in response.headers {
     headers.push((header.name, header.value))
   }
-  let total = match response.header("Content-Length") {
-    Some(value) =>
-      @string.parse_int(value.trim(), radix=10) catch {
-        _ => response.body.length()
-      }
-    None => response.body.length()
+  let total = if !response.truncated {
+    response.body.length()
+  } else {
+    match response.header("Content-Length") {
+      Some(value) =>
+        @string.parse_int(value.trim(), radix=10) catch {
+          _ => response.body.length()
+        }
+      None => response.body.length()
+    }
   }
   {
     status: response.status,

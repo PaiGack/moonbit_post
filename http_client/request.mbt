@@ -529,7 +529,7 @@ fn body_bytes(
           buf.write_string_utf8("--" + boundary + "\r\n")
           buf.write_string_utf8(
             "Content-Disposition: form-data; name=\"" +
-            interp(p.key, scope) +
+            sanitize_multipart_token(interp(p.key, scope)) +
             "\"\r\n\r\n",
           )
           buf.write_string_utf8(interp(p.value, scope))
@@ -573,6 +573,19 @@ fn graphql_body_text(
     Some(json) => json
     None => "{\"query\":\"\"}"
   }
+}
+
+///|
+fn sanitize_multipart_token(text : String) -> String {
+  let out = StringBuilder()
+  for ch in text {
+    if ch == '\r' || ch == '\n' || ch == '"' || ch == '\u{0}' {
+      out.write_char('_')
+    } else {
+      out.write_char(ch)
+    }
+  }
+  out.to_string()
 }
 
 ///|
@@ -641,14 +654,16 @@ async fn body_bytes_async(
           if src == "" {
             raise Io("missing file path for formdata field " + key)
           }
-          let data = read_body_file(
-            src, "formdata file", max_request_body_bytes_default,
+          let remaining = @cmp.maximum(
+            max_request_body_bytes_default - buf.length(),
+            0,
           )
-          let filename = file_basename(src)
+          let data = read_body_file(src, "formdata file", remaining)
+          let filename = sanitize_multipart_token(file_basename(src))
           let part_ct = infer_file_content_type(src)
           buf.write_string_utf8(
             "Content-Disposition: form-data; name=\"" +
-            key +
+            sanitize_multipart_token(key) +
             "\"; filename=\"" +
             filename +
             "\"\r\n",
@@ -658,7 +673,9 @@ async fn body_bytes_async(
           buf.write_string_utf8("\r\n")
         } else {
           buf.write_string_utf8(
-            "Content-Disposition: form-data; name=\"" + key + "\"\r\n\r\n",
+            "Content-Disposition: form-data; name=\"" +
+            sanitize_multipart_token(key) +
+            "\"\r\n\r\n",
           )
           buf.write_string_utf8(interp(p.value, scope))
           buf.write_string_utf8("\r\n")

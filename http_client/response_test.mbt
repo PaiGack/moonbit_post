@@ -414,3 +414,12 @@ test "response: HEAD / 204 带 Content-Encoding: gzip 且无 body 时不报错" 
   let r2 = @http_client.parse_response_bytes(no_content)
   assert_eq(r2.body, b"")
 }
+
+///|
+test "response: chunked size 行无 CRLF 且超长立即报 BadChunked" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+    "x".repeat(2048),
+  )
+  assert_true(err_of(raw).contains("chunk size line too long"))
+}

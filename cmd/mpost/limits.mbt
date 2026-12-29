@@ -116,11 +116,16 @@ fn limit_env(name : String) -> Result[Int32?, String] {
 }
 
 ///|
-/// 正整数解析（<=0 / 非数字 / 越界都给 `None`）。
+/// 正整数解析（<=0 / 非纯数字 / 越界都给 `None`）。
 pub fn parse_positive_int(text : String) -> Int32? {
   let t = text.trim()
   if t == "" {
     return None
+  }
+  for ch in t {
+    if ch < '0' || ch > '9' {
+      return None
+    }
   }
   let n = @string.parse_int64(t, radix=10) catch { _ => return None }
   if n <= 0L || n > 2147483647L {

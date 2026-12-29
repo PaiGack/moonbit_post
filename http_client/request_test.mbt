@@ -548,3 +548,51 @@ test "request: x-mpost-disabled-headers 在组装时自动禁用对应内置头"
   assert_false(head.contains("Accept-Encoding:"))
   assert_true(head.contains("Accept: */*\r\n"))
 }
+
+///|
+async test "request: formdata 字段名里的 CR/LF/引号被清洗，多文件累计超 8MB 拦截" {
+  let req_bad_name = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://api.example.com/form"),
+  ).with_body(
+    @collection.Body::make("formdata", formdata=[
+      @collection.Param::make("bad\"\r\nEvil: 1", "ok"),
+    ]),
+  )
+  let built = @http_client.HttpRequest::from_collection_async(
+    req_bad_name,
+    @collection.VarScope::new(),
+  )
+  let body_text = @utf8.decode_lossy(built.body.unwrap())
+  assert_false(body_text.contains("\r\nEvil: 1"))
+  assert_true(body_text.contains("name=\"bad___Evil: 1\""))
+  // 两个 5MB 文件累计超过 8MB 上限
+  let p1 = "_build/form_big_1.bin"
+  let p2 = "_build/form_big_2.bin"
+  @async_fs.write_file(p1, "a".repeat(5 * 1024 * 1024))
+  @async_fs.write_file(p2, "b".repeat(5 * 1024 * 1024))
+  defer (@async_fs.remove(p1, allow_missing=true) catch { _ => () })
+  defer (@async_fs.remove(p2, allow_missing=true) catch { _ => () })
+  let req_big = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://api.example.com/upload"),
+  ).with_body(
+    @collection.Body::make("formdata", formdata=[
+      @collection.Param::make_file("f1", p1),
+      @collection.Param::make_file("f2", p2),
+    ]),
+  )
+  let outcome = try {
+    ignore(
+      @http_client.HttpRequest::from_collection_async(
+        req_big,
+        @collection.VarScope::new(),
+      ),
+    )
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("request body too large"))
+}

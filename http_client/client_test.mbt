@@ -931,3 +931,36 @@ async test "client: TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout
     assert_eq(outcome, "connect-timeout:120")
   }
 }
+
+///|
+async test "client: chunked 服务端注水无 CRLF 时在 1KB 级立即拦截" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+          "x".repeat(4096),
+        ),
+      ) catch {
+        _ => ()
+      }
+      @async.sleep(200)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/chunk-flood",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.BadChunked(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("chunk size line too long"))
+  }
+}

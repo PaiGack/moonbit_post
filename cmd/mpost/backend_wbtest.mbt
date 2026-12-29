@@ -63,3 +63,15 @@ async test "list_entries_in exposes Windows drive roots" {
     "D:\\proj\\docs",
   )
 }
+
+///|
+test "parse_positive_int rejects sign, underscore, zero and overflow" {
+  assert_eq(parse_positive_int("1500"), Some(1500))
+  assert_eq(parse_positive_int("2147483647"), Some(2147483647))
+  assert_eq(parse_positive_int("0"), None)
+  assert_eq(parse_positive_int("-10"), None)
+  assert_eq(parse_positive_int("+10"), None)
+  assert_eq(parse_positive_int("1_000"), None)
+  assert_eq(parse_positive_int("2147483648"), None)
+  assert_eq(parse_positive_int("abc"), None)
+}

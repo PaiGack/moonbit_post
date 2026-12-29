@@ -464,6 +464,15 @@ pub fn decode_chunked_step(
       }
     }
     if line_end < 0 {
+      if n - off > max_chunk_size_line_bytes {
+        raise BadChunked(
+          "chunk size line too long (" +
+          (n - off).to_string() +
+          " > " +
+          max_chunk_size_line_bytes.to_string() +
+          ")",
+        )
+      }
       return (off, NeedMore, truncated)
     }
     let line_len = line_end - off
