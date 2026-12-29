@@ -144,3 +144,92 @@ async test "importer preview folds multi-line curl input" {
   assert_true(preview.contains("⏎"))
   assert_true(preview.contains("2 lines"))
 }
+
+///|
+/// 编辑态 URL 框粘贴 curl 命令：解析成表单字段（method / url / headers / body），
+/// 不把整段命令当 URL 文本塞进去（issue #64）。
+async test "paste curl into editor url fills the form" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.active, EditField::Url)
+  let text =
+    #|curl -X POST 'https://12306.cn?1232344=1232333444' \
+    #|  --header 'User-Agent: yaak' \
+    #|  --header 'Accept: */*' \
+    #|  --header 'Content-Type: multipart/form-data' \
+    #|  --form '122111=232324'
+  state.handle_paste(text)
+  let editor = state.editor.unwrap()
+  assert_eq(editor.verb, "POST")
+  assert_eq(editor.url_text(), "https://12306.cn?1232344=1232333444")
+  assert_eq(editor.params.length(), 1)
+  assert_eq(editor.params[0].key.text(), "1232344")
+  assert_eq(editor.params[0].value.text(), "1232333444")
+  let headers = editor.header_pairs()
+  assert_eq(headers.length(), 3)
+  assert_eq(headers[0].0, "User-Agent")
+  assert_eq(headers[0].1, "yaak")
+  assert_eq(headers[2].0, "Content-Type")
+  assert_eq(editor.body_mode, BodyMode::FormData)
+  assert_eq(editor.formdata.length(), 1)
+  assert_eq(editor.formdata[0].key.text(), "122111")
+  assert_eq(editor.formdata[0].value.text(), "232324")
+  assert_eq(editor.tab, Some(RequestTab::Body))
+}
+
+///|
+/// 编辑态里粘的普通文本（不是 curl 命令）仍走原来的文本粘贴。
+async test "paste plain text into editor url still inserts text" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  state.handle_paste("curl-free.example.com/x")
+  let editor = state.editor.unwrap()
+  assert_eq(editor.url_text(), "https://curl-free.example.com/x")
+  assert_eq(editor.verb, "GET")
+  assert_true(editor.headers.is_empty())
+}
+
+///|
+/// 粘贴解析失败（引号没闭合）时退回普通文本粘贴，不炸、不清空表单。
+async test "broken curl paste falls back to plain text" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  state.handle_paste("curl -X POST 'https://a.example.com/x")
+  let editor = state.editor.unwrap()
+  assert_eq(editor.verb, "GET")
+  assert_true(editor.url_text().contains("https://a.example.com/x"))
+}
+
+///|
+/// 没有 bracketed paste 的终端：粘贴被逐字符打进 URL 框（还叠在 `https://` 后），
+/// 退出编辑时兜底识别成 curl，转成表单字段。
+async test "char-by-char pasted curl in url is absorbed on commit" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  editor.url.insert_text(
+    "curl -X POST 'https://12306.cn?1232344=1232333444' \\\n  -H 'User-Agent: yaak' \\\n  -F '122111=232324'",
+  )
+  state.commit_editor(editor)
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.http_method, "POST")
+  assert_eq(draft.url, "https://12306.cn?1232344=1232333444")
+  assert_eq(draft.query_params, [("1232344", "1232333444")])
+  assert_eq(draft.header_items[0].key, "User-Agent")
+  assert_eq(draft.body_config.mode, BodyMode::FormData)
+  assert_eq(draft.body_config.formdata[0].key, "122111")
+}
+
+///|
+/// 正常 URL 不会被误判成 curl。
+async test "plain url in editor is not treated as curl" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  editor.url.set_text("https://curl.example.com/x")
+  assert_false(editor.absorb_curl_in_url())
+  assert_eq(editor.verb, "GET")
+}

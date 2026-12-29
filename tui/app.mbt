@@ -1072,6 +1072,7 @@ pub fn AppState::commit_editor(
   then_send~ : Bool = false,
 ) -> Unit {
   self.editor = None
+  ignore(editor.absorb_curl_in_url())
   self.show_builtin_headers = editor.show_builtin_headers
   if editor.path != "" {
     self.disabled_builtins_by_path.set(
@@ -1408,6 +1409,15 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     return
   }
   if self.editor is Some(editor) {
+    // 编辑态 URL 框里粘一段 curl 命令（`a` 新建后在 url 输入框粘贴）：
+    // 直接解析成 method / url / headers / body / auth 填进表单，
+    // 不把整段命令当 URL 文本插进去
+    if editor.active == EditField::Url && @curl.looks_like_curl(text[:]) {
+      if editor.apply_curl(text) {
+        self.set_status("curl command parsed into the form")
+        return
+      }
+    }
     match editor.active {
       EditField::Body => editor.body.insert_text(text)
       EditField::Tab

@@ -192,6 +192,16 @@ pub fn TextBuffer::is_empty(self : TextBuffer) -> Bool {
 }
 
 ///|
+/// 整段替换缓冲内容（光标落到末尾）。
+pub fn TextBuffer::set_text(self : TextBuffer, text : String) -> Unit {
+  self.chars.clear()
+  for ch in text {
+    self.chars.push(ch)
+  }
+  self.caret = self.chars.length()
+}
+
+///|
 /// 在光标处插入一个字符。
 pub fn TextBuffer::insert(self : TextBuffer, ch : Char) -> Unit {
   self.chars.insert(self.caret, ch)
@@ -390,8 +400,8 @@ pub(all) struct EditorState {
   mut param_index : Int32
   /// 当前 body 模式
   mut body_mode : BodyMode
-  /// 原始 `raw_language`（如 `json` / `xml`）
-  body_raw_language : String?
+  /// 原始 `raw_language`（如 `json` / `xml`）；粘贴 curl 时会被改写
+  mut body_raw_language : String?
   /// `raw` 模式多行文本缓冲
   body : TextBuffer
   /// `file` 模式本地文件路径缓冲
@@ -1091,6 +1101,89 @@ pub fn EditorState::toggle_url_scheme(self : EditorState) -> Unit {
     self.url.chars.push(ch)
   }
   self.url.caret = clamp(old_caret + delta, 0, self.url.chars.length())
+}
+
+///|
+/// 把编辑态各字段换成一段 curl 命令解析出来的内容（编辑态粘贴 curl 用）。
+///
+/// 只认第一条命令（粘贴进单条请求的编辑器）；解析失败返回 `false`，
+/// 调用方退回普通的文本粘贴。`{{var}}` 原样保留，query 拆进 `params`。
+pub fn EditorState::apply_curl(self : EditorState, text : String) -> Bool {
+  let collection = @curl.import_curl(text[:]) catch { _ => return false }
+  let items = collection.request_items()
+  if items.is_empty() {
+    return false
+  }
+  guard items[0].request is Some(request) else { return false }
+  let (url, _) = merge_url_and_query(request.url.to_string(), request.url.query)
+  self.verb = request.http_method
+  self.url.set_text(url)
+  self.sync_params_from_url()
+  self.headers.clear()
+  for header in request.headers {
+    if !header.disabled {
+      self.headers.push(HeaderRow::from_pair(header.key, header.value))
+    }
+  }
+  self.header_index = 0
+  let body_cfg = BodyConfig::from_collection(request.body)
+  self.body_mode = body_cfg.mode
+  self.body_raw_language = body_cfg.raw_language
+  self.body.set_text(body_cfg.raw)
+  self.body_file.set_text(body_cfg.file_src)
+  self.urlencoded.clear()
+  for (k, v) in body_cfg.urlencoded {
+    self.urlencoded.push(FormRow::from_pair(k, v))
+  }
+  self.formdata.clear()
+  for field in body_cfg.formdata {
+    self.formdata.push(
+      FormRow::from_pair(field.key, field.value, kind=field.kind),
+    )
+  }
+  self.form_index = 0
+  let auth = AuthConfig::from_collection(request.auth)
+  self.auth_type = auth.auth_type
+  self.auth_token.set_text(auth.token)
+  self.auth_username.set_text(auth.username)
+  self.auth_password.set_text(auth.password)
+  self.auth_key.set_text(auth.key)
+  self.auth_value.set_text(auth.value)
+  self.auth_in = auth.in_location
+  // 标签落到有内容的那一格（与 `from_prepared` 同口径）
+  self.tab = Some(
+    if !body_cfg.is_empty() {
+      RequestTab::Body
+    } else if !self.headers.is_empty() {
+      RequestTab::Headers
+    } else if self.auth_type != AuthType::NoAuth {
+      RequestTab::Auth
+    } else if !self.params.is_empty() {
+      RequestTab::Params
+    } else {
+      RequestTab::Body
+    },
+  )
+  true
+}
+
+///|
+/// 兜底：终端没开 bracketed paste 时，粘贴的 curl 会被逐字符打进 URL 框
+/// （还会叠在 `blank()` 预填的 `https://` 后面）。提交前再认一次，
+/// 是 curl 命令就地转成表单字段。返回是否转过。
+pub fn EditorState::absorb_curl_in_url(self : EditorState) -> Bool {
+  let trimmed = self.url.text().trim().to_owned()
+  let candidate = if trimmed.has_prefix("https://") {
+    trimmed[8:].to_owned()
+  } else if trimmed.has_prefix("http://") {
+    trimmed[7:].to_owned()
+  } else {
+    trimmed
+  }
+  if !@curl.looks_like_curl(candidate[:]) {
+    return false
+  }
+  self.apply_curl(candidate)
 }
 
 ///|
