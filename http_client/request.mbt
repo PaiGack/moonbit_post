@@ -28,8 +28,12 @@ pub struct HttpRequest {
 pub struct RequestOptions {
   /// 整个请求（连接 + 发送 + 读完响应）的毫秒上限，超时抛 `Timeout`
   timeout_ms : Int32
+  /// 建立连接（TCP + TLS 握手）单独的毫秒上限，超时抛 `ConnectTimeout`
+  connect_timeout_ms : Int32
   /// 响应体最多读多少字节，超出部分丢弃并标记 `truncated`
   max_body_bytes : Int32
+  /// 响应头最多多少字节，超了抛 `BadResponse("response head too large")`
+  max_head_bytes : Int32
   /// 验证 TLS 证书（测试里连本地自签服务时可关）
   verify_tls : Bool
   /// 是否自动跟随 301/302/303/307/308 重定向
@@ -42,7 +46,9 @@ pub struct RequestOptions {
 pub fn RequestOptions::default() -> RequestOptions {
   {
     timeout_ms: 30_000,
+    connect_timeout_ms: 10_000,
     max_body_bytes: 4 * 1024 * 1024,
+    max_head_bytes: 64 * 1024,
     verify_tls: true,
     follow_redirects: true,
     max_redirects: 10,
@@ -55,6 +61,22 @@ pub fn RequestOptions::with_timeout(
   ms : Int32,
 ) -> RequestOptions {
   { ..self, timeout_ms: ms, }
+}
+
+///|
+pub fn RequestOptions::with_connect_timeout(
+  self : RequestOptions,
+  ms : Int32,
+) -> RequestOptions {
+  { ..self, connect_timeout_ms: ms, }
+}
+
+///|
+pub fn RequestOptions::with_max_head_bytes(
+  self : RequestOptions,
+  n : Int32,
+) -> RequestOptions {
+  { ..self, max_head_bytes: n, }
 }
 
 ///|

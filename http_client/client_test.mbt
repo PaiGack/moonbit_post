@@ -513,3 +513,264 @@ async test "client: 超过 max_redirects 报 BadResponse" {
     assert_true(outcome.contains("too many redirects"))
   }
 }
+
+///|
+async test "client: 服务端只发头不收尾，超 max_head_bytes 报 BadResponse" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(@utf8.encode("HTTP/1.1 200 OK\r\n")) catch {
+        _ => ()
+      }
+      // 一直发头不发空行
+      for i in 0..<200 {
+        conn.write(
+          @utf8.encode(
+            "X-Pad-" + i.to_string() + ": " + "x".repeat(64) + "\r\n",
+          ),
+        ) catch {
+          _ => break
+        }
+      }
+      @async.sleep(200)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/flood",
+    )
+    let opts = @http_client.RequestOptions::default().with_max_head_bytes(2048)
+    let outcome = try {
+      ignore(
+        @http_client.send(
+          @http_client.HttpRequest::new("GET", url),
+          options=opts,
+        ),
+      )
+      "no-error"
+    } catch {
+      @http_client.BadResponse(msg) => msg
+      _ => "other"
+    }
+    assert_eq(outcome, "response head too large")
+  }
+}
+
+///|
+async test "client: Content-Length 撒谎（对端提前关）报 Io 并点明差额" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc"),
+      ) catch {
+        _ => ()
+      }
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/lie",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.Io(msg) => msg
+      _ => "other"
+    }
+    assert_eq(outcome, "body ended early: got 3 of 100")
+  }
+}
+
+///|
+async test "client: 冲突的 Content-Length 报 BadResponse" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd",
+        ),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/dup",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.BadResponse(msg) => msg
+      _ => "other"
+    }
+    assert_eq(outcome, "conflicting content-length: 3 vs 4")
+  }
+}
+
+///|
+async test "client: chunked 流中途断开报 Io" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab",
+        ),
+      ) catch {
+        _ => ()
+      }
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/cut",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.Io(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("chunked body ended early"))
+  }
+}
+
+///|
+async test "client: 重定向到非 http scheme 报 UnsupportedScheme" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\n\r\n",
+        ),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/jump",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.UnsupportedScheme(msg) => msg
+      _ => "other"
+    }
+    assert_eq(outcome, "redirect to unsupported scheme: file")
+  }
+}
+
+///|
+async test "client: 慢 drip 响应命中总超时（Timeout 而非 ConnectTimeout）" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(@utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")) catch {
+        _ => ()
+      }
+      for _ in 0..<20 {
+        conn.write(@utf8.encode("a")) catch {
+          _ => break
+        }
+        @async.sleep(50)
+      }
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/drip",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_timeout(200)
+      .with_connect_timeout(5000)
+    let outcome = try {
+      ignore(
+        @http_client.send(
+          @http_client.HttpRequest::new("GET", url),
+          options=opts,
+        ),
+      )
+      "no-error"
+    } catch {
+      @http_client.Timeout(_) => "timeout"
+      @http_client.ConnectTimeout(_) => "connect-timeout"
+      @http_client.Io(_) => "io"
+      _ => "other"
+    }
+    assert_eq(outcome, "timeout")
+  }
+}
+
+///|
+async test "client: timeline 打出 connect_timeout 与 max_body_bytes 生效值" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() { serve_echo(server) }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/t",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_timeout(1234)
+      .with_connect_timeout(567)
+      .with_max_body_bytes(4321)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    let lines = resp.timeline.map(fn(e) { e.to_string() }).join("\n")
+    assert_true(lines.contains("* Setting timeout=1234ms"))
+    assert_true(lines.contains("* Setting connect_timeout=567ms"))
+    assert_true(lines.contains("* Setting max_body_bytes=4321"))
+  }
+}
+
+///|
+async test "client: 跨源重定向剥掉 Authorization 与 Cookie" {
+  let (server_a, port_a) = start_server()
+  let (server_b, port_b) = start_server()
+  defer server_a.close()
+  defer server_b.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server_a.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" +
+          port_b.to_string() +
+          "/landing\r\nContent-Length: 0\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      conn.close()
+    }
+    group.spawn_bg() <| async fn() { serve_echo(server_b) }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port_a.to_string() + "/cross",
+    )
+    let req = @http_client.HttpRequest::new("GET", url)
+    req.set_header("Authorization", "Bearer secret")
+    req.set_header("Cookie", "sid=1")
+    let resp = @http_client.send(req)
+    let echo = resp.text()
+    assert_true(echo.has_prefix("GET /landing HTTP/1.1\r\n"))
+    assert_false(echo.contains("Authorization"))
+    assert_false(echo.contains("Cookie"))
+  }
+}

@@ -66,6 +66,20 @@ pub struct ResponseHead {
 }
 
 ///|
+/// 响应头（状态行 + 头）最多允许多少字节。对端一直发头不发 `\r\n\r\n` 时，
+/// 到这里就断，不让内存无界涨。
+pub let max_head_bytes_default : Int32 = 64 * 1024
+
+///|
+/// chunked 的 size 行（含扩展）最长允许多少字节。超长的一行多半是注水，
+/// 直接判非法而不是把它读进内存。
+pub let max_chunk_size_line_bytes : Int32 = 1024
+
+///|
+/// 结尾块之后 trailer 段的总字节上限（超了就报 `BadChunked`，不让对端一直注水）。
+pub let max_trailer_bytes : Int32 = 8192
+
+///|
 /// 响应体分帧方式。
 pub enum BodyMode {
   /// `Content-Length: n`
@@ -165,18 +179,31 @@ pub fn hex_dump(data : Bytes, limit : Int32) -> String {
 /// 头部解析：`\\r\\n\\r\\n` 之前是状态行 + 头。
 /// 返回 `(ResponseHead, body 起始偏移)`；找不到分隔符返回 `None`（数据还没收齐）。
 pub fn parse_response_head(data : Bytes) -> (ResponseHead, Int32)? {
+  match find_head_end(data, 0) {
+    None => None
+    Some(head_end) => {
+      let head_text = @utf8.decode_lossy(data[:head_end - 4])
+      let lines = head_text.split("\r\n").map(fn(x) { x.to_owned() }).to_array()
+      let head = parse_status_and_headers(lines) catch { _ => return None }
+      Some((head, head_end))
+    }
+  }
+}
+
+///|
+/// 找 `\r\n\r\n`，从 `from` 起扫；命中返回**分隔符之后**的偏移（= body 起点）。
+/// 找不到返回 `None`。供增量读使用：`from` 传上一轮的扫描位置，避免每次从头全扫（O(n²)）。
+pub fn find_head_end(data : BytesView, from : Int32) -> Int32? {
   let n = data.length()
-  for i in 0..<n {
+  let mut i = if from < 0 { 0 } else { from }
+  while i + 3 < n {
     if data[i] == b'\r' &&
-      i + 3 < n &&
       data[i + 1] == b'\n' &&
       data[i + 2] == b'\r' &&
       data[i + 3] == b'\n' {
-      let head_text = @utf8.decode_lossy(data[:i])
-      let lines = head_text.split("\r\n").map(fn(x) { x.to_owned() }).to_array()
-      let head = parse_status_and_headers(lines) catch { _ => return None }
-      return Some((head, i + 4))
+      return Some(i + 4)
     }
+    i = i + 1
   }
   None
 }
@@ -229,7 +256,10 @@ fn split_header_lines(lines : ArrayView[String]) -> Array[Header] {
 
 ///|
 /// 按状态码 / 请求方法决定 body 分帧方式。
-pub fn body_mode(head : ResponseHead, request_verb : String?) -> BodyMode {
+pub fn body_mode(
+  head : ResponseHead,
+  request_verb : String?,
+) -> BodyMode raise HttpError {
   let verb = request_verb.unwrap_or("GET").to_upper()
   if verb == "HEAD" ||
     head.status == 204 ||
@@ -241,30 +271,94 @@ pub fn body_mode(head : ResponseHead, request_verb : String?) -> BodyMode {
     Some(te) => if te.to_lower().contains("chunked") { return Chunked }
     None => ()
   }
-  match header_merged(head.headers, "Content-Length") {
-    Some(cl) =>
-      match parseIntStrict(cl) {
-        Some(n) => return Fixed(n)
-        None => ()
-      }
-    None => ()
+  match content_length_of(head.headers) {
+    Some(n) => Fixed(n)
+    None => UntilEof
   }
-  UntilEof
 }
 
 ///|
-/// 严格的非负十进制整数解析（不接受前后空格以外的垃圾）。
-fn parseIntStrict(text : String) -> Int32? {
-  let t = text.trim()
-  if t.is_empty() {
+/// 读出并校验 `Content-Length`：无 -> `None`（交给 UntilEof），有则必须**唯一且非负**。
+///
+/// 同名多值（含逗号分隔的合并值）不一致、负数、非数字、超 Int32 一律 `BadResponse` ——
+/// 这类响应是实打实的走私 / 裁切攻击面，不再静默退回 `UntilEof`。
+pub fn content_length_of(headers : Array[Header]) -> Int32? raise HttpError {
+  let values = headers_named(headers, "Content-Length")
+  if values.is_empty() {
     return None
   }
-  let r = @string.parse_int(t, radix=10) catch { _ => -1 }
-  if r < 0 {
-    None
-  } else {
-    Some(r)
+  let tokens : Array[String] = []
+  for value in values {
+    for part in value.split(",") {
+      let t = part.trim()
+      if t != "" {
+        tokens.push(t.to_owned())
+      }
+    }
   }
+  if tokens.is_empty() {
+    raise BadResponse("empty content-length")
+  }
+  let mut parsed : Int64 = -1L
+  let mut first = ""
+  for token in tokens {
+    let n = try parseContentLength(token) catch {
+      BadResponse(msg) => raise BadResponse(msg)
+      _ => raise BadResponse("bad content-length: " + token)
+    } noraise {
+      n => n
+    }
+    if parsed < 0L {
+      parsed = n
+      first = token
+    } else if n != parsed {
+      raise BadResponse("conflicting content-length: " + first + " vs " + token)
+    }
+  }
+  if parsed > 2147483647L {
+    raise BadResponse("content-length out of range: " + first)
+  }
+  Some(parsed.to_int())
+}
+
+///|
+/// 严格的非负十进制整数（Int64 解析，避免极大值在 Int32 上绕回）。
+fn parseContentLength(text : String) -> Int64 raise HttpError {
+  let t = text.trim()
+  if t.is_empty() {
+    raise BadResponse("empty content-length")
+  }
+  let owned = t.to_owned()
+  for i in 0..<t.length() {
+    match t.at(i).to_char() {
+      Some(c) =>
+        if c < '0' || c > '9' {
+          raise BadResponse("bad content-length: " + owned)
+        }
+      None => ()
+    }
+  }
+  @string.parse_int64(t, radix=10) catch {
+    _ => raise BadResponse("content-length out of range: " + owned)
+  }
+}
+
+///|
+/// 分帧方式相关的告警（写进 timeline，不打断请求）。
+/// `Content-Length` 与 `Transfer-Encoding: chunked` 并存时按 RFC 7230 §3.3.3
+/// 以 TE 为准，但要在时间线里留一笔，免得用户看着 CL 困惑。
+pub fn framing_warnings(head : ResponseHead) -> Array[String] {
+  let out : Array[String] = []
+  let has_te = match header_merged(head.headers, "Transfer-Encoding") {
+    Some(te) => te.to_lower().contains("chunked")
+    None => false
+  }
+  if has_te && !headers_named(head.headers, "Content-Length").is_empty() {
+    out.push(
+      "warning: ignoring content-length, transfer-encoding: chunked wins",
+    )
+  }
+  out
 }
 
 ///|
@@ -330,6 +424,16 @@ pub fn decode_chunked_step(
     if line_end < 0 {
       return (off, NeedMore, truncated)
     }
+    let line_len = line_end - off
+    if line_len > max_chunk_size_line_bytes {
+      raise BadChunked(
+        "chunk size line too long (" +
+        line_len.to_string() +
+        " > " +
+        max_chunk_size_line_bytes.to_string() +
+        ")",
+      )
+    }
     let size_line = @utf8.decode_lossy(data[off:line_end]).trim()
     let size_text = match size_line.find(";") {
       Some(i) => size_line[:i].trim()
@@ -352,7 +456,9 @@ pub fn decode_chunked_step(
         Some(end) => return (end, Done, truncated)
       }
     }
-    if next + size + 2 > n {
+    // 用 Int64 比：`size` 可以是 0x7fffffff，`next + size + 2` 会在 Int32 上绕回
+    let chunk_end = next.to_int64() + size.to_int64() + 2L
+    if chunk_end > n.to_int64() {
       return (off, NeedMore, truncated)
     }
     let chunk = data[next:next + size]
@@ -372,7 +478,7 @@ pub fn decode_chunked_step(
 
 ///|
 /// `0\r\n` 之后的 trailer 段：逐行找，直到遇到空行；返回空行之后的位置。
-fn find_trailer_end(data : BytesView, start : Int32) -> Int32? {
+fn find_trailer_end(data : BytesView, start : Int32) -> Int32? raise HttpError {
   let n = data.length()
   let mut pos = start
   while pos + 1 < n {
@@ -384,12 +490,18 @@ fn find_trailer_end(data : BytesView, start : Int32) -> Int32? {
       }
     }
     if line_end < 0 {
+      if n - start > max_trailer_bytes {
+        raise BadChunked("chunked trailer too large")
+      }
       return None
     }
     if line_end == pos {
       return Some(line_end + 2)
     }
     pos = line_end + 2
+    if pos - start > max_trailer_bytes {
+      raise BadChunked("chunked trailer too large")
+    }
   }
   None
 }
@@ -419,6 +531,17 @@ pub fn decode_chunked_bytes(
 }
 
 ///|
+/// 解压失败文案：超上限单独说清楚（gzip bomb 时用户能一眼看出是被限额挡住的）。
+fn decompress_error_text(err : Error, max : Int32) -> String {
+  let text = Show::to_string(err)
+  if text.contains("OutputLimitExceeded") {
+    "decompressed body exceeds max_body_bytes (" + max.to_string() + ")"
+  } else {
+    text
+  }
+}
+
+///|
 /// 按 `Content-Encoding` 解压。支持 `gzip`、`deflate`（先按 zlib 包装解，
 /// 失败再按裸 deflate 试）、`identity` 与未知编码（原样返回）。
 pub fn decompress_body(
@@ -432,7 +555,7 @@ pub fn decompress_body(
   }
   if enc == "gzip" || enc == "x-gzip" {
     return @gzip.decompress(data, max_output_bytes=max) catch {
-      e => raise Decompress(Show::to_string(e))
+      e => raise Decompress(decompress_error_text(e, max))
     }
   }
   if enc == "deflate" {
@@ -444,7 +567,7 @@ pub fn decompress_body(
       Err(_) => ()
     }
     return @flate.inflate_exact(data, max_output_bytes=max) catch {
-      e => raise Decompress(Show::to_string(e))
+      e => raise Decompress(decompress_error_text(e, max))
     }
   }
   // 未知编码：原样返回
@@ -458,15 +581,33 @@ pub fn parse_response_bytes(
   data : Bytes,
   request_verb~ : String? = None,
   max_body_bytes~ : Int32 = 4 * 1024 * 1024,
+  max_head_bytes~ : Int32 = max_head_bytes_default,
 ) -> HttpResponse raise HttpError {
-  guard parse_response_head(data) is Some((head, body_start)) else {
-    raise BadResponse("incomplete head")
+  let head_end = match find_head_end(data, 0) {
+    Some(end) => end
+    None => {
+      if data.length() > max_head_bytes {
+        raise BadResponse("response head too large")
+      }
+      raise BadResponse("incomplete head")
+    }
+  }
+  if head_end - 4 > max_head_bytes {
+    raise BadResponse("response head too large")
+  }
+  let (head, body_start) = match parse_response_head(data) {
+    Some(pair) => pair
+    None => raise BadResponse("bad response head")
   }
   let mode = body_mode(head, request_verb)
   let body_data = data[body_start:]
   let (encoded, truncated) = extract_body(mode, body_data, max_body_bytes)
   let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
   let body = decompress_body(encoding, encoded, max_body_bytes)
+  let timeline : Array[TimelineEntry] = []
+  for line in framing_warnings(head) {
+    timeline.push({ kind: Info, text: line, })
+  }
   {
     status: head.status,
     reason: head.reason,
@@ -476,6 +617,6 @@ pub fn parse_response_bytes(
     elapsed_ms: 0L,
     encoded_size: encoded.length(),
     truncated,
-    timeline: [],
+    timeline,
   }
 }

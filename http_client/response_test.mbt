@@ -205,3 +205,151 @@ test "response: 头不完整时 parse_response_head 返回 None" {
     @http_client.parse_response_head(b"HTTP/1.1 200 OK\r\n\r\n") is Some(_),
   )
 }
+
+///|
+test "response: 重复且不等的 Content-Length 报 BadResponse" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 5\r\n\r\nabc", "",
+  )
+  assert_eq(err_of(raw), "bad response: conflicting content-length: 3 vs 5")
+  let comma = fixture("HTTP/1.1 200 OK\r\nContent-Length: 3, 5\r\n\r\nabc", "")
+  assert_eq(err_of(comma), "bad response: conflicting content-length: 3 vs 5")
+}
+
+///|
+test "response: 相同值的重复 Content-Length 照收" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc", "",
+  )
+  assert_eq(@http_client.parse_response_bytes(raw).text(), "abc")
+}
+
+///|
+test "response: 负 / 非数字 / 越界的 Content-Length 报 BadResponse" {
+  assert_eq(
+    err_of(fixture("HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n", "")),
+    "bad response: bad content-length: -1",
+  )
+  assert_eq(
+    err_of(fixture("HTTP/1.1 200 OK\r\nContent-Length: 12abc\r\n\r\n", "")),
+    "bad response: bad content-length: 12abc",
+  )
+  assert_eq(
+    err_of(
+      fixture("HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n", ""),
+    ),
+    "bad response: content-length out of range: 99999999999",
+  )
+}
+
+///|
+test "response: Content-Length 与 Transfer-Encoding 并存以 TE 为准并留告警" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nContent-Length: 99\r\nTransfer-Encoding: chunked\r\n\r\n",
+    "4\r\nabcd\r\n0\r\n\r\n",
+  )
+  let r = @http_client.parse_response_bytes(raw)
+  assert_eq(r.text(), "abcd")
+  assert_false(r.truncated)
+  assert_true(
+    r.timeline.any(fn(e) { e.text.contains("ignoring content-length") }),
+  )
+}
+
+///|
+test "response: 响应头超 max_head_bytes 报 BadResponse" {
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8("HTTP/1.1 200 OK\r\n")
+  for i in 0..<200 {
+    buf.write_string_utf8(
+      "X-Pad-" + i.to_string() + ": " + "x".repeat(16) + "\r\n",
+    )
+  }
+  buf.write_string_utf8("\r\n")
+  let raw = buf.to_bytes()
+  assert_eq(
+    err_of(raw, max_head_bytes=1024),
+    "bad response: response head too large",
+  )
+  // 上限放宽就正常解析
+  let r = @http_client.parse_response_bytes(raw, max_head_bytes=1024 * 1024)
+  assert_eq(r.status, 200)
+}
+
+///|
+test "response: 找不到头结束且已超上限 → response head too large" {
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8("HTTP/1.1 200 OK\r\n")
+  for i in 0..<200 {
+    buf.write_string_utf8(
+      "X-Pad-" + i.to_string() + ": " + "x".repeat(16) + "\r\n",
+    )
+  }
+  assert_eq(
+    err_of(buf.to_bytes(), max_head_bytes=1024),
+    "bad response: response head too large",
+  )
+}
+
+///|
+test "response: chunked size 行超长报 BadChunked" {
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4;",
+  )
+  buf.write_string_utf8("x".repeat(2048))
+  buf.write_string_utf8("\r\nabcd\r\n0\r\n\r\n")
+  assert_true(err_of(buf.to_bytes()).contains("chunk size line too long"))
+}
+
+///|
+test "response: chunked trailer 注水报 BadChunked" {
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+  buf.write_string_utf8("1\r\na\r\n0\r\n")
+  for i in 0..<400 {
+    buf.write_string_utf8(
+      "X-T" + i.to_string() + ": " + "y".repeat(32) + "\r\n",
+    )
+  }
+  buf.write_string_utf8("\r\n")
+  assert_true(err_of(buf.to_bytes()).contains("chunked trailer too large"))
+}
+
+///|
+test "response: chunked size 很大（Int32 近上限）不绕回" {
+  let raw = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", "7fffffff\r\nab",
+  )
+  // 数据不够，纯字节入口报截断的 chunked
+  assert_true(err_of(raw).contains("bad chunked body"))
+}
+
+///|
+test "response: gzip 解压超 max_body_bytes 报 Decompress 并点明限额" {
+  let payload = "a".repeat(64 * 1024)
+  let gz = @gzip.compress(@utf8.encode(payload))
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8(
+    "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " +
+    gz.length().to_string() +
+    "\r\n\r\n",
+  )
+  buf.write_bytesview(gz)
+  let msg = err_of(buf.to_bytes(), max_body_bytes=1024)
+  assert_true(msg.contains("max_body_bytes"))
+}
+
+///|
+fn err_of(
+  raw : Bytes,
+  max_body_bytes~ : Int32 = 4 * 1024 * 1024,
+  max_head_bytes~ : Int32 = 64 * 1024,
+) -> String {
+  let _ = ignore(
+    @http_client.parse_response_bytes(raw, max_body_bytes~, max_head_bytes~),
+  ) catch {
+    e => return Show::to_string(e)
+  }
+  "no-error"
+}
