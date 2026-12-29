@@ -572,7 +572,7 @@ pub(all) struct EditorState {
   params : Array[HeaderRow]
   mut param_index : Int32
   mut body_mode : BodyMode
-  body_raw_language : String?
+  mut body_raw_language : String?
   body : TextBuffer
   body_file : TextBuffer
   urlencoded : Array[FormRow]
@@ -594,11 +594,13 @@ pub(all) struct EditorState {
   mut body_menu_index : Int32
   mut original : String
 }
+pub fn EditorState::absorb_curl_in_url(Self) -> Bool
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::active_form_rows(Self) -> Array[FormRow]
 pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::add_param(Self) -> Unit
+pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
@@ -1153,6 +1155,7 @@ pub fn TextBuffer::move_end(Self) -> Unit
 pub fn TextBuffer::move_home(Self) -> Unit
 pub fn TextBuffer::move_left(Self) -> Unit
 pub fn TextBuffer::move_right(Self) -> Unit
+pub fn TextBuffer::set_text(Self, String) -> Unit
 pub fn TextBuffer::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
