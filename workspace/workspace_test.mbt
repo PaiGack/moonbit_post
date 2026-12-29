@@ -220,3 +220,16 @@ async test "find_root: 相对路径也能命中上层 .mpost/" {
     None => fail("relative path did not resolve to the real parent")
   }
 }
+
+///|
+test "settings: 小数或超大数值按缺省处理，不静默截断成整数" {
+  let json : Json = {
+    "timeout_ms": Json::number(1.5),
+    "connect_timeout_ms": Json::number(1.0e20),
+    "max_body_bytes": Json::number(2048.0),
+  }
+  let s = @workspace.WorkspaceSettings::from_json(json)
+  assert_eq(s.timeout_ms, None)
+  assert_eq(s.connect_timeout_ms, None)
+  assert_eq(s.max_body_bytes, Some(2048))
+}

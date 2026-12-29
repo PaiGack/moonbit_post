@@ -964,3 +964,44 @@ async test "client: chunked 服务端注水无 CRLF 时在 1KB 级立即拦截" 
     assert_true(outcome.contains("chunk size line too long"))
   }
 }
+
+///|
+async test "client: 请求方法含空格被拦截报 Io" {
+  let url = @http_client.HttpUrl::parse("http://127.0.0.1:1/x")
+  let req = @http_client.HttpRequest::new("GET /evil", url)
+  let outcome = try {
+    ignore(@http_client.send(req))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("invalid request method"))
+}
+
+///|
+async test "client: 响应头含非法头行报 BadResponse 并带出具体原因" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nBadHeaderNoColon\r\nContent-Length: 2\r\n\r\nhi",
+        ),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/badhdr",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "no-error"
+    } catch {
+      @http_client.BadResponse(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("bad response header line"))
+  }
+}

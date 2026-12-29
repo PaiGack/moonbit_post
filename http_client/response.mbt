@@ -182,12 +182,19 @@ pub fn parse_response_head(data : Bytes) -> (ResponseHead, Int32)? {
   match find_head_end(data, 0) {
     None => None
     Some(head_end) => {
-      let head_text = @utf8.decode_lossy(data[:head_end - 4])
-      let lines = head_text.split("\r\n").map(fn(x) { x.to_owned() }).to_array()
-      let head = parse_status_and_headers(lines) catch { _ => return None }
+      let head = parse_head_slice(data[:head_end - 4]) catch {
+        _ => return None
+      }
       Some((head, head_end))
     }
   }
+}
+
+///|
+fn parse_head_slice(slice : BytesView) -> ResponseHead raise HttpError {
+  let head_text = @utf8.decode_lossy(slice)
+  let lines = head_text.split("\r\n").map(fn(x) { x.to_owned() }).to_array()
+  parse_status_and_headers(lines)
 }
 
 ///|
@@ -265,18 +272,51 @@ fn parse_status_and_headers(
 }
 
 ///|
+fn has_header_ctl(text : String) -> Bool {
+  for ch in text {
+    if ch == '\r' || ch == '\n' || ch == '\u{0}' {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn is_valid_header_name(name : String) -> Bool {
+  if name == "" {
+    return false
+  }
+  for ch in name {
+    let code = ch.to_int()
+    if code <= 32 || code >= 127 || ch == ':' {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// 行 → header 数组：保留每一条原始项（同名多值不合入数组），
 /// 需要合并时由 `header_merged` 用 `", "` 连接。
-fn split_header_lines(lines : ArrayView[String]) -> Array[Header] {
+/// 拒绝裸 CR/LF/NUL、无 `:` 的非空行与空/含非法字符的 header 名（拦截响应头走私）。
+fn split_header_lines(
+  lines : ArrayView[String],
+) -> Array[Header] raise HttpError {
   let out : Array[Header] = []
   for line in lines {
+    if has_header_ctl(line) {
+      raise BadResponse("invalid control character in response header")
+    }
+    if line == "" {
+      continue
+    }
     match line.find(":") {
-      None => ()
+      None => raise BadResponse("bad response header line: " + line)
       Some(i) => {
-        let name = line[:i].trim().to_owned()
+        let name = line[:i].to_owned()
         let value = line[i + 1:].trim().to_owned()
-        if name == "" {
-          continue
+        if !is_valid_header_name(name) {
+          raise BadResponse("bad response header name: " + name)
         }
         out.push({ name, value, })
       }

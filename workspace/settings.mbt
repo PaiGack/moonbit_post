@@ -64,14 +64,16 @@ pub fn WorkspaceSettings::from_json(json : Json) -> WorkspaceSettings {
 ///|
 fn positive_or_none(m : Map[String, Json], key : String) -> Int32? {
   match m.get(key) {
-    Some(Number(d, ..)) => {
-      let n = d.to_int64()
-      if n <= 0L || n > 2147483647L {
+    Some(Number(d, ..)) =>
+      if d.is_nan() ||
+        d.is_inf() ||
+        d != d.floor() ||
+        d < 1.0 ||
+        d > 2147483647.0 {
         None
       } else {
-        Some(n.to_int())
+        Some(d.to_int64().to_int())
       }
-    }
     _ => None
   }
 }

@@ -349,10 +349,7 @@ async fn process_head(
 ) -> (ResponseHead, Int32) raise HttpError {
   let body_start = conn.read_head(opts.max_head_bytes)
   let data = conn.buf.to_bytes()
-  let head = match parse_response_head(data) {
-    Some((head, _)) => head
-    None => raise BadResponse("incomplete head")
-  }
+  let head = parse_head_slice(data[:body_start - 4])
   timeline.push({
     kind: Response,
     text: "\{head.http_version} \{head.status} \{head.reason}",
@@ -436,8 +433,22 @@ fn has_crlf_or_nul(text : String) -> Bool {
 }
 
 ///|
+fn is_valid_method_token(verb : String) -> Bool {
+  if verb == "" {
+    return false
+  }
+  for ch in verb {
+    let code = ch.to_int()
+    if code <= 32 || code >= 127 {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
-  if has_crlf_or_nul(req.verb) || req.verb.trim().is_empty() {
+  if !is_valid_method_token(req.verb) {
     raise Io("invalid request method")
   }
   for h in req.headers {

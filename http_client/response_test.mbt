@@ -423,3 +423,19 @@ test "response: chunked size 行无 CRLF 且超长立即报 BadChunked" {
   )
   assert_true(err_of(raw).contains("chunk size line too long"))
 }
+
+///|
+test "response: 响应头含裸 LF 或缺冒号报 BadResponse" {
+  let raw_lf = fixture(
+    "HTTP/1.1 200 OK\r\nX-A: 1\nContent-Length: 2\r\n\r\n", "hi",
+  )
+  assert_eq(err_of(raw_lf), "bad response: bad response head")
+  let raw_nocolon = fixture(
+    "HTTP/1.1 200 OK\r\nBadHeader\r\nContent-Length: 2\r\n\r\n", "hi",
+  )
+  assert_eq(err_of(raw_nocolon), "bad response: bad response head")
+  let raw_badname = fixture(
+    "HTTP/1.1 200 OK\r\nX Bad: 1\r\nContent-Length: 2\r\n\r\n", "hi",
+  )
+  assert_eq(err_of(raw_badname), "bad response: bad response head")
+}

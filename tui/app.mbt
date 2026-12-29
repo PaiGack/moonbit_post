@@ -2307,7 +2307,21 @@ fn spawn_send(
 }
 
 ///|
+fn is_write_effect(effect : Effect) -> Bool {
+  match effect {
+    ListFiles(_) | ListBodyFiles(_) | CopyText(_) => false
+    SaveRequest(_)
+    | DeleteRequest(_)
+    | ImportFile(_)
+    | ImportCurl(_)
+    | SaveVariables(_)
+    | SaveSettings(_) => true
+  }
+}
+
+///|
 /// 工作区副作用任务：在独立 task 里跑后端，回执送回 `EventQueue`。
+/// 写盘动作受取消保护，避免 `Ctrl+S` 后立即 `q` 退出时把写盘掐断。
 fn spawn_effect(
   group : @async.TaskGroup[Unit],
   backend : Backend,
@@ -2315,7 +2329,13 @@ fn spawn_effect(
   events : @aqueue.Queue[AppEvent],
 ) -> Unit {
   group.spawn_bg(no_wait=true, allow_failure=true, () => {
-    let outcome = backend(effect) catch {
+    let outcome = try {
+      if is_write_effect(effect) {
+        @async.protect_from_cancel(() => backend(effect))
+      } else {
+        backend(effect)
+      }
+    } catch {
       error => {
         events.put(
           AppEvent::EffectDone(EffectOutcome::failed(error.to_string())),
