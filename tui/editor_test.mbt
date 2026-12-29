@@ -139,6 +139,31 @@ async test "draft only applies to its own path" {
 }
 
 ///|
+/// 重开编辑态要带上上次提交的内存草稿：`mpost <file>` 一次性入口没有后端，
+/// 改动只存在 `draft` 上。若重开时按 collection 原文建编辑器，第二次编辑看到
+/// 的是旧内容，接着输入就把上一次的改动丢了。
+async test "reopening the editor restores the in-memory draft" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.url.move_end()
+  editor.url.insert_text("/ctrl")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is None)
+  // 再按 `i`：应当看到刚改过的 URL，而不是 collection 原文
+  ignore(apply_action(Action::Edit, state))
+  let again = state.editor.unwrap()
+  assert_eq(again.url.text(), "{{baseUrl}}/auth/login/ctrl")
+  // 刚套上来的草稿算「已提交」：不动就 Esc 不该再挂落盘
+  assert_false(again.is_dirty())
+  again.url.insert_text("/win")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_eq(
+    state.details.unwrap().request.unwrap().url,
+    "http://127.0.0.1:8080/auth/login/ctrl/win",
+  )
+}
+
+///|
 /// #53：`Esc` 是**保存并退出**编辑模式，不是取消。
 async test "escape commits the edit and enter then sends it" {
   let state = open_login_editor()
