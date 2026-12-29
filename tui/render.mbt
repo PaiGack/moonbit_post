@@ -102,7 +102,6 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     draw_request_pane(screen, layout, frame)
     draw_response_pane(screen, layout, frame)
   }
-  draw_tip_bar(screen, layout, frame)
   draw_status_bar(screen, layout, frame)
   if frame.help_visible {
     draw_help(screen, layout, frame)
@@ -727,156 +726,6 @@ pub fn response_style(response : ResponseState) -> Style {
 }
 
 ///|
-/// 在 `Keyboard:` 状态行上方画一行全局上下文提示（`tip: ...`）。
-fn draw_tip_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  if layout.tip_row < 0 {
-    return
-  }
-  screen.clear_row(layout.tip_row)
-  let tip = tip_hint_text(frame)
-  if tip == "" {
-    return
-  }
-  let spans : Array[Span] = [
-    Span::new("tip: ", style_title),
-    Span::new(tip, style_dim),
-  ]
-  write_spans(screen, 0, layout.tip_row, layout.cols, spans)
-}
-
-///|
-/// 根据当前焦点、编辑字段、请求标签与浮层状态返回对应的单行操作提示。
-fn tip_hint_text(frame : Frame) -> String {
-  if frame.file_picker is Some(_) {
-    return "type path to filter, ↑↓ pick candidate, enter confirm"
-  }
-  if frame.importer is Some(_) {
-    return "pick a collection / curl / openapi file to import"
-  }
-  if frame.env_editor is Some(_) {
-    return "edit environment variables; {{var}} interpolates in url/headers/body"
-  }
-  if frame.settings_editor is Some(_) {
-    return "configure timeout and max body size for requests"
-  }
-  if frame.confirm_quit {
-    return "unsaved changes are already persisted on esc; confirm exit"
-  }
-  if frame.confirm_delete is Some(_) {
-    return "this removes the selected request from the workspace"
-  }
-  if frame.filter_input {
-    return "filter requests by name or url; enter keeps filter"
-  }
-  match frame.editor {
-    Some(editor) => editor_tip_text(editor)
-    None => browse_tip_text(frame)
-  }
-}
-
-///|
-/// 编辑态下的上下文提示，按激活字段与标签页切换。
-fn editor_tip_text(editor : EditorState) -> String {
-  if editor.method_menu_open || editor.auth_menu_open || editor.body_menu_open {
-    return "↑↓ select option, enter apply, esc close menu"
-  }
-  match editor.active {
-    EditField::Name => "edit request name in title bar; tab or enter to move on"
-    EditField::Method =>
-      "←→/space cycle method, enter open menu, tab move to url"
-    EditField::Url => "type url or {{var}}; ctrl+p toggle http/https"
-    EditField::Tab =>
-      "←→ switch section (body/headers/auth/params), ↓ enter section"
-    _ =>
-      match editor.tab {
-        Some(RequestTab::Body) => editor_body_tip_text(editor)
-        Some(RequestTab::Headers) =>
-          match editor.active {
-            EditField::BuiltinHeaders =>
-              "space/enter toggle built-in headers visibility"
-            EditField::BuiltinItem =>
-              "space toggle built-in header; ↓ move to custom headers"
-            EditField::HeaderCheck =>
-              "space toggle header enabled; tab edit key; ctrl+d delete"
-            _ => "click row to edit, space on [x] toggle, ctrl+d delete row"
-          }
-        Some(RequestTab::Params) =>
-          "click row to edit, tab move key/value, syncs with url query"
-        Some(RequestTab::Auth) =>
-          match editor.active {
-            EditField::AuthType =>
-              "←→/space cycle auth (none/bearer/basic/apikey), enter open menu"
-            EditField::AuthIn =>
-              "←→/space choose where to send api key (header/query)"
-            _ => "type credential or {{var}}; tab move between fields"
-          }
-        Some(RequestTab::Curl) =>
-          "read-only curl preview of the current request"
-        None => "←→/ctrl+b/h/t/q expand a request section"
-      }
-  }
-}
-
-///|
-/// 编辑态 `body` 标签下的提示，区分 `file`、`formdata [file]` 与其他模式。
-fn editor_body_tip_text(editor : EditorState) -> String {
-  match editor.body_mode {
-    BodyMode::File => "enter/ctrl+o pick file, or type relative path / {{var}}"
-    BodyMode::FormData =>
-      if editor.can_pick_file() {
-        "enter/ctrl+o pick file, or type relative path / {{var}}; ctrl+d delete"
-      } else if editor.form_index >= 0 &&
-        editor.form_index < editor.formdata.length() &&
-        editor.formdata[editor.form_index].kind == FormFieldKind::File {
-        "tab to value & enter/ctrl+o pick file; space toggle [text]/[file]"
-      } else if editor.active == EditField::FormKind {
-        "space/←→ toggle [text]/[file]; tab move to value; ctrl+d delete"
-      } else if editor.formdata.is_empty() {
-        "enter/tab to add a formdata field; ←→ change body mode"
-      } else {
-        "tab move cell, ctrl+d delete row, or click row to edit"
-      }
-    BodyMode::UrlEncoded =>
-      if editor.urlencoded.is_empty() {
-        "enter/tab to add a urlencoded param; ←→ change body mode"
-      } else {
-        "tab move key/value, ctrl+d delete row, or click row to edit"
-      }
-    BodyMode::Raw =>
-      "type raw body (json/text); use {{var}} for env interpolation"
-    BodyMode::None =>
-      "←→/space change body mode (none/raw/file/urlencoded/formdata)"
-  }
-}
-
-///|
-/// 浏览态下的上下文提示，按当前聚焦面板与标签页切换。
-fn browse_tip_text(frame : Frame) -> String {
-  if frame.details is None {
-    return "press a to create a request, or o to import curl / collection"
-  }
-  match frame.focus.canonical() {
-    Focus::List => "↑↓ select request, enter/space send, i edit, / filter"
-    Focus::Request =>
-      match frame.request_tab {
-        Some(RequestTab::Headers) =>
-          "click header or press i to edit; ←→ switch tab, z fold"
-        Some(RequestTab::Params) =>
-          "click param or press i to edit; ←→ switch tab"
-        Some(RequestTab::Body) =>
-          "click body or press i to edit; ←→ switch tab, z fold"
-        Some(RequestTab::Auth) => "press i to edit auth; ←→ switch tab"
-        Some(RequestTab::Curl) =>
-          "curl preview; press c to copy, ←→ switch tab"
-        None => "←→/enter expand request tab, i edit request"
-      }
-    Focus::Response =>
-      "↑↓ scroll, ←→ fold json node, r cycle view (body/headers/raw)"
-    Focus::Detail => "press i to edit request, enter/space to send"
-  }
-}
-
-///|
 /// 状态行（行 23）：5~6 组焦点相关提示 + 消息前缀 + 右侧位置计数。
 /// 80 列内完整可读，消息出现时不抹掉全部键位。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
@@ -921,9 +770,9 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 }
 
 ///|
-/// 把 `(按键, 操作说明)` 列表拼成带颜色的片段：`Keyboard: 按键1 说明1  按键2 说明2 ...`。
+/// 把 `(按键, 操作说明)` 列表拼成带颜色的片段：`Tip: 按键1 说明1  按键2 说明2 ...`。
 fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
-  let spans : Array[Span] = [Span::new("Keyboard: ", style_title)]
+  let spans : Array[Span] = [Span::new("Tip: ", style_title)]
   for i, pair in pairs {
     let (key, desc) = pair
     if i > 0 {
@@ -943,35 +792,179 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
 }
 
 ///|
-/// 状态行左侧的按键提示（按模式与焦点切换，按键着色，80 列内完整可读）。
-fn status_hint_spans(frame : Frame) -> Array[Span] {
-  let pairs : Array[(String, String)] = if frame.file_picker is Some(_) {
-    [("↑↓", "pick"), ("enter", "select"), ("esc", "cancel")]
-  } else {
-    match frame.editor {
-      Some(editor) =>
-        if editor.active.is_select() && editor.active != EditField::Method {
+/// 编辑态状态行提示，按激活字段与标签页切换（80 列内完整可读）。
+fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
+  if editor.method_menu_open || editor.auth_menu_open || editor.body_menu_open {
+    return [("↑↓", "pick"), ("enter", "apply"), ("esc", "close")]
+  }
+  if editor.can_pick_file() {
+    return [
+      ("enter", "pick file/{{var}}"),
+      ("tab", "move"),
+      ("esc", "save"),
+      ("ctrl+enter", "send"),
+    ]
+  }
+  match editor.tab {
+    Some(RequestTab::Body) =>
+      match editor.body_mode {
+        BodyMode::FormData =>
+          if editor.form_index >= 0 &&
+            editor.form_index < editor.formdata.length() &&
+            editor.formdata[editor.form_index].kind == FormFieldKind::File {
+            [
+              ("space", "[text]/[file]"),
+              ("tab→val", "pick file"),
+              ("ctrl+d", "del"),
+              ("esc", "save"),
+            ]
+          } else if editor.formdata.is_empty() {
+            [
+              ("enter/tab", "add row"),
+              ("←→", "mode"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          } else if editor.active == EditField::FormKind {
+            [
+              ("space/←→", "[text]/[file]"),
+              ("tab", "move"),
+              ("ctrl+d", "del"),
+              ("esc", "save"),
+            ]
+          } else {
+            [
+              ("click/tab", "edit"),
+              ("ctrl+d", "del"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          }
+        BodyMode::UrlEncoded =>
+          if editor.urlencoded.is_empty() {
+            [
+              ("enter/tab", "add row"),
+              ("←→", "mode"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          } else {
+            [
+              ("click/tab", "edit"),
+              ("ctrl+d", "del"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          }
+        BodyMode::Raw =>
+          if editor.active == EditField::Body {
+            [
+              ("type", "body/{{var}}"),
+              ("tab", "move"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          } else {
+            [
+              ("←→/space", "pick"),
+              ("tab", "move"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          }
+        BodyMode::File | BodyMode::None =>
           [
             ("←→/space", "pick"),
             ("tab", "move"),
             ("esc", "save"),
             ("ctrl+enter", "send"),
           ]
-        } else if editor.can_pick_file() {
+      }
+    Some(RequestTab::Headers) =>
+      match editor.active {
+        EditField::BuiltinHeaders =>
+          [("space/enter", "built-in"), ("tab", "move"), ("esc", "save")]
+        EditField::BuiltinItem =>
+          [("space", "toggle"), ("↓", "custom"), ("esc", "save")]
+        EditField::HeaderCheck
+        | EditField::HeaderKey
+        | EditField::HeaderValue =>
           [
-            ("enter", "pick file"),
-            ("tab", "move"),
+            ("click/tab", "edit"),
+            ("space", "toggle"),
+            ("ctrl+d", "del"),
             ("esc", "save"),
-            ("ctrl+enter", "send"),
           ]
-        } else {
+        _ =>
           [
             ("tab", "move"),
             ("esc", "save"),
             ("ctrl+enter", "send"),
             ("ctrl+q/b/t/h", "tab"),
           ]
-        }
+      }
+    Some(RequestTab::Params) =>
+      match editor.active {
+        EditField::ParamKey | EditField::ParamValue =>
+          [
+            ("click/tab", "edit"),
+            ("ctrl+d", "del"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+          ]
+        _ =>
+          [
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+            ("ctrl+q/b/t/h", "tab"),
+          ]
+      }
+    _ =>
+      if editor.active.is_select() && editor.active != EditField::Method {
+        [
+          ("←→/space", "pick"),
+          ("tab", "move"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+        ]
+      } else if editor.active == EditField::Url {
+        [
+          ("ctrl+p", "http/s"),
+          ("tab", "move"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+        ]
+      } else {
+        [
+          ("tab", "move"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+          ("ctrl+q/b/t/h", "tab"),
+        ]
+      }
+  }
+}
+
+///|
+/// 状态行左侧的上下文提示（按模式、编辑字段与焦点切换，按键着色，80 列内完整可读）。
+fn status_hint_spans(frame : Frame) -> Array[Span] {
+  let pairs : Array[(String, String)] = if frame.file_picker is Some(_) {
+    [
+      ("type", "filter"),
+      ("↑↓", "pick"),
+      ("enter", "select"),
+      ("esc", "cancel"),
+    ]
+  } else if frame.importer is Some(_) {
+    [("↑↓", "pick"), ("enter", "import"), ("esc", "cancel")]
+  } else if frame.env_editor is Some(_) {
+    [("tab", "move"), ("enter", "edit"), ("ctrl+s", "save"), ("esc", "close")]
+  } else if frame.settings_editor is Some(_) {
+    [("↑↓/tab", "move"), ("ctrl+s", "save"), ("esc", "cancel")]
+  } else {
+    match frame.editor {
+      Some(editor) => editor_hint_pairs(editor)
       None =>
         if frame.confirm_quit {
           [
@@ -1010,13 +1003,32 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                 ("?", "keys"),
               ]
             Focus::Request =>
-              [
-                ("↑↓", "move"),
-                ("i", "edit"),
-                ("↵/space", "send"),
-                ("1", "tree"),
-                ("3", "resp"),
-              ]
+              match frame.request_tab {
+                Some(RequestTab::Headers)
+                | Some(RequestTab::Params)
+                | Some(RequestTab::Body) =>
+                  [
+                    ("click/i", "edit"),
+                    ("←→", "tab"),
+                    ("z", "fold"),
+                    ("↵/space", "send"),
+                  ]
+                Some(RequestTab::Curl) =>
+                  [
+                    ("c", "copy"),
+                    ("←→", "tab"),
+                    ("↵/space", "send"),
+                    ("1", "tree"),
+                  ]
+                _ =>
+                  [
+                    ("↑↓", "move"),
+                    ("i", "edit"),
+                    ("↵/space", "send"),
+                    ("1", "tree"),
+                    ("3", "resp"),
+                  ]
+              }
             Focus::Response =>
               [
                 ("↑↓", "move"),

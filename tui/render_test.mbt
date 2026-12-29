@@ -321,24 +321,24 @@ async test "undefined variables are highlighted" {
 }
 
 ///|
-/// 80 列状态行完整可读、无 `...` 截断；带 `Keyboard: ` 前缀且按键着色；消息出现时不抹掉键位提示。
+/// 80 列状态行完整可读、无 `...` 截断；带 `Tip: ` 前缀且按键着色；消息出现时不抹掉键位提示。
 async test "status bar fits 80 columns and keeps hints with a message" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let row = screen.row_string(23)
   assert_false(row.contains("..."))
-  assert_true(row.contains("Keyboard: ↵/space send"))
+  assert_true(row.contains("Tip: ↵/space send"))
   assert_true(row.contains("/ find"))
   assert_true(row.contains("? keys"))
   assert_true(row.contains("[2/5]"))
   assert_eq(screen.style_at(0, 23), style_title)
-  assert_eq(screen.style_at(10, 23), style_key)
-  assert_eq(screen.style_at(18, 23), style_default)
+  assert_eq(screen.style_at(5, 23), style_key)
+  assert_eq(screen.style_at(13, 23), style_default)
   let (screen2, _) = frame_fixture()
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
   assert_true(with_message.contains("saved"))
-  assert_true(with_message.contains("Keyboard: ↵/space send"))
+  assert_true(with_message.contains("Tip: ↵/space send"))
   assert_true(with_message.contains("? keys"))
 }
 
@@ -348,7 +348,7 @@ async test "status bar hints follow focus" {
   for
     (focus, expected) in [
       (Focus::List, "↵/space send  / find"),
-      (Focus::Request, "↑↓ move  i edit"),
+      (Focus::Request, "click/i edit  ←→ tab"),
       (Focus::Response, "r view  ↵/space send"),
     ] {
     let (screen, frame) = frame_fixture()
@@ -661,7 +661,7 @@ async test "quit confirm dialog omits redundant text and keeps top spacing" {
   assert_true(cancel_row > 2)
   assert_true(screen.row_string(cancel_row - 2).contains("─> quit ─"))
   assert_false(screen.row_string(cancel_row - 1).contains("quit"))
-  assert_true(screen.row_string(23).contains("Keyboard: ←→ select"))
+  assert_true(screen.row_string(23).contains("Tip: ←→ select"))
   assert_true(screen.row_string(23).contains("y/q quit"))
 }
 
@@ -776,8 +776,8 @@ async test "headers group label sticks to the top while scrolling" {
 }
 
 ///|
-/// 全局 `tip:` 行在 `Keyboard:` 上方（行 22），随编辑字段、body 模式与浏览焦点动态切换。
-async test "global tip bar above Keyboard switches by mode and field" {
+/// 底部 `Tip:` 状态行（行 23）随编辑字段、body 模式与浏览焦点动态切换，不占额外行高。
+async test "unified Tip bar switches by mode and field" {
   let request = @collection.Request::new(
     "POST",
     @collection.Url::make("https://example.com"),
@@ -833,20 +833,19 @@ async test "global tip bar above Keyboard switches by mode and field" {
       settings_editor: None,
     }
   }
-  // 1. 编辑态 Body -> File：提示在 tip_row (22)，不再内联在 request 区里
+  // 1. 编辑态 Body -> File：提示在底部 Tip 行，不再内联在 request 区里
   editor.tab = Some(RequestTab::Body)
   editor.body_mode = BodyMode::File
   editor.active = EditField::BodyFile
   let screen_file = Screen::new(80, 24)
   draw(screen_file, make_frame(Some(editor), Focus::Request, None))
   assert_true(
-    screen_file.row_string(22).contains("tip: enter/ctrl+o pick file"),
+    screen_file.row_string(23).contains("Tip: enter pick file/{{var}}"),
   )
-  assert_true(screen_file.row_string(23).contains("Keyboard: enter pick file"))
   for r = layout.request_pane.top; r <= layout.request_pane.bottom; r = r + 1 {
     assert_false(screen_file.row_string(r).contains("tip:"))
   }
-  // 2. 编辑态 Body -> FormData [file]：无论在 key 还是 value 格都给出选文件提示
+  // 2. 编辑态 Body -> FormData [file]：value 格提示选文件，key 格提示 tab 到 value 选文件
   editor.body_mode = BodyMode::FormData
   editor.formdata.clear()
   editor.formdata.push(
@@ -857,31 +856,23 @@ async test "global tip bar above Keyboard switches by mode and field" {
   let screen_fd_val = Screen::new(80, 24)
   draw(screen_fd_val, make_frame(Some(editor), Focus::Request, None))
   assert_true(
-    screen_fd_val.row_string(22).contains("tip: enter/ctrl+o pick file"),
+    screen_fd_val.row_string(23).contains("Tip: enter pick file/{{var}}"),
   )
   editor.active = EditField::FormKey
   let screen_fd_key = Screen::new(80, 24)
   draw(screen_fd_key, make_frame(Some(editor), Focus::Request, None))
-  assert_true(
-    screen_fd_key
-    .row_string(22)
-    .contains("tab to value & enter/ctrl+o pick file"),
-  )
-  // 3. 编辑态 Headers：显示编辑与勾选提示
+  assert_true(screen_fd_key.row_string(23).contains("tab→val pick file"))
+  // 3. 编辑态 Headers：显示点击/tab 编辑与勾选提示
   editor.tab = Some(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let screen_hdr = Screen::new(80, 24)
   draw(screen_hdr, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_hdr.row_string(22).contains("tip: click row to edit"))
+  assert_true(screen_hdr.row_string(23).contains("Tip: click/tab edit"))
   // 4. 浏览态 Request Headers：提示点击或按 i 编辑
   let screen_browse = Screen::new(80, 24)
   draw(
     screen_browse,
     make_frame(None, Focus::Request, Some(RequestTab::Headers)),
   )
-  assert_true(
-    screen_browse
-    .row_string(22)
-    .contains("tip: click header or press i to edit"),
-  )
+  assert_true(screen_browse.row_string(23).contains("Tip: click/i edit"))
 }

@@ -3,14 +3,13 @@
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|
-/// 标准 80x24：行 0 命令带、行 22 提示行、行 23 状态行；左栏 22 列直角框，右侧 57 列横线分节。
+/// 标准 80x24：行 0 命令带、行 23 状态行；左栏 22 列直角框，右侧 57 列横线分节。
 async test "layout splits a standard terminal into header body footer" {
   let layout = Layout::compute(80, 24)
   assert_eq(layout.header_row, 0)
-  assert_eq(layout.tip_row, 22)
   assert_eq(layout.status_row, 23)
   assert_eq(layout.body_top, 1)
-  assert_eq(layout.body_bottom, 21)
+  assert_eq(layout.body_bottom, 22)
   assert_eq(layout.single_column, false)
   // 左栏外层 22 列（内容 20 列），右侧 57 列（占 71%）
   assert_eq(layout.left_start, 0)
@@ -22,10 +21,10 @@ async test "layout splits a standard terminal into header body footer" {
   assert_eq(layout.list_inner_origin(), (1, 2))
   assert_eq(layout.request_inner_origin(), (23, 1))
   assert_eq(layout.response_inner_origin(), (23, 8))
-  // 80×24 主体 21 行：请求区固定 6 行，中间留 1 行空行，响应区 14 行
+  // 80×24 主体 22 行：请求区固定 6 行，中间留 1 行空行，响应区 15 行
   assert_eq(layout.request_rows, 6)
   assert_eq(layout.request_pane, { left: 23, top: 1, right: 79, bottom: 6, })
-  assert_eq(layout.response_pane, { left: 23, top: 8, right: 79, bottom: 21, })
+  assert_eq(layout.response_pane, { left: 23, top: 8, right: 79, bottom: 22, })
 }
 
 ///|
@@ -75,11 +74,11 @@ async test "layout clamps non-positive sizes" {
 async test "panes carry rects, borders and focus flags" {
   let layout = Layout::compute(80, 24)
   let tree = layout.pane(PaneId::List).unwrap()
-  assert_eq(tree.rect, { left: 0, top: 1, right: 21, bottom: 21, })
+  assert_eq(tree.rect, { left: 0, top: 1, right: 21, bottom: 22, })
   assert_true(tree.bordered)
   assert_true(tree.focusable)
   assert_eq(tree.inner_width(), 20)
-  assert_eq(tree.inner_height(), 19)
+  assert_eq(tree.inner_height(), 20)
   assert_eq(tree.title, "")
   let request = layout.pane(PaneId::Request).unwrap()
   assert_false(request.bordered)
@@ -133,7 +132,7 @@ async test "borderless layout gives the whole rect to the content" {
   let layout = Layout::compute(80, 24, with_border=false)
   assert_eq(layout.left_width(), 22)
   assert_eq(layout.right_width(), 57)
-  assert_eq(layout.body_height(), 21)
+  assert_eq(layout.body_height(), 22)
   let tree = layout.pane(PaneId::List).unwrap()
   assert_false(tree.bordered)
   assert_eq(tree.inner_left(), tree.rect.left)

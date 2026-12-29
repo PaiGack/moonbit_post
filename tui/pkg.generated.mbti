@@ -887,7 +887,6 @@ pub(all) struct Layout {
   left_end : Int32
   right_start : Int32
   right_end : Int32
-  tip_row : Int32
   status_row : Int32
   panes : Array[Pane]
   help_visible : Bool

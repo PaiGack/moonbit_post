@@ -147,8 +147,6 @@ pub(all) struct Layout {
   /// 右栏列区间 [right_start, right_end]；右栏宽度不足时为 -1（退化单栏）
   right_start : Int32
   right_end : Int32
-  /// 提示行（位于状态行上方；终端过矮时为 -1 表示隐藏）
-  tip_row : Int32
   /// 状态行
   status_row : Int32
   /// 各面板（含边框与可聚焦标记）
@@ -231,13 +229,8 @@ pub fn Layout::compute(
   let rows = max(rows, 1)
   let header_row = 0
   let status_row = max(rows - 1, 0)
-  let tip_row = if rows >= 6 { status_row - 1 } else { -1 }
   let body_top = min(1, rows - 1)
-  let mut body_bottom = if tip_row >= 0 {
-    max(tip_row - 1, body_top)
-  } else {
-    max(status_row - 1, body_top)
-  }
+  let mut body_bottom = max(status_row - 1, body_top)
   // 帮助浮层从主体里切一块出来（至多一半，至少 3 行）。
   // 主体 < 4 行时不给浮层：切完主体只剩一两行，读树都读不成，
   // 不如把整个主体让给树，帮助内容按状态行提示触达。
@@ -369,7 +362,6 @@ pub fn Layout::compute(
     left_end,
     right_start,
     right_end,
-    tip_row,
     status_row,
     panes,
     // 浮层真的建出来了才算「展开」：放不下时按没展开处理，
