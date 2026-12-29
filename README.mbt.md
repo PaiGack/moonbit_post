@@ -191,4 +191,7 @@ Ubuntu / macOS / Windows）与 CNB（`.cnb.yml`）上跑类型检查、格式检
 
 ## 许可
 
-Apache-2.0，见 [LICENSE](LICENSE)。TUI 底座部分沿用自 [PaiGack/dive](https://github.com/PaiGack/dive)，同为 Apache-2.0。
+本项目以 Apache-2.0 发布，见 [LICENSE](LICENSE)。
+
+TUI 底座部分沿用自 [PaiGack/dive](https://github.com/PaiGack/moonbit_dive)，同为 Apache-2.0；
+原许可见 [LICENSE.dive](LICENSE.dive)（上游 [LICENSE](https://github.com/PaiGack/moonbit_dive/blob/main/LICENSE) 的原样拷贝）。
