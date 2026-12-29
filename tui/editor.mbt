@@ -1740,6 +1740,68 @@ pub(all) struct Draft {
 }
 
 ///|
+/// 把内存草稿套回编辑器（重开编辑态时用）：上次 `Esc` / `Ctrl+S` 存下的改动
+/// 只挂在 `AppState.draft` 上，若重新进入编辑态还按 collection 原文建编辑器，
+/// 用户看到的就不是自己刚改的内容，接着编辑会把改动丢掉。
+///
+/// 套完刷新 `original` 快照：刚套上来的草稿算「已提交」，不动就再按 `Esc`
+/// 不会重复落盘。
+pub fn EditorState::apply_draft(self : EditorState, draft : Draft) -> Unit {
+  if draft.name != "" {
+    self.name.set_text(draft.name)
+  }
+  self.verb = draft.http_method
+  self.url.set_text(draft.url)
+  self.params.clear()
+  for (k, v) in draft.query_params {
+    self.params.push(HeaderRow::from_pair(k, v))
+  }
+  self.headers.clear()
+  let items = if !draft.header_items.is_empty() {
+    draft.header_items
+  } else {
+    draft.headers.map(fn(kv) { { key: kv.0, value: kv.1, enabled: true, } })
+  }
+  for item in items {
+    self.headers.push(
+      HeaderRow::from_pair(item.key, item.value, enabled=item.enabled),
+    )
+  }
+  self.disabled_builtins.clear()
+  for name in draft.disabled_builtins {
+    self.disabled_builtins.push(name)
+  }
+  let body_cfg = draft.body_config
+  self.body_mode = body_cfg.mode
+  self.body_raw_language = body_cfg.raw_language
+  self.body.set_text(body_cfg.raw)
+  self.body_file.set_text(body_cfg.file_src)
+  self.urlencoded.clear()
+  for (k, v) in body_cfg.urlencoded {
+    self.urlencoded.push(FormRow::from_pair(k, v))
+  }
+  self.formdata.clear()
+  for f in body_cfg.formdata {
+    self.formdata.push(FormRow::from_pair(f.key, f.value, kind=f.kind))
+  }
+  self.body_tree = None
+  self.body_tree_error = None
+  match body_cfg.mode {
+    Json | Xml => self.init_body_tree_for_mode()
+    _ => ()
+  }
+  let auth = draft.auth
+  self.auth_type = auth.auth_type
+  self.auth_token.set_text(auth.token)
+  self.auth_username.set_text(auth.username)
+  self.auth_password.set_text(auth.password)
+  self.auth_key.set_text(auth.key)
+  self.auth_value.set_text(auth.value)
+  self.auth_in = auth.in_location
+  self.original = self.snapshot()
+}
+
+///|
 /// 把草稿套到详情数据源上：草稿里的文本（可能含 `{{var}}`）走同一条插值路径，
 /// 未定义变量照样原样保留并标红（与 collection 里来的请求一个口径）。
 ///

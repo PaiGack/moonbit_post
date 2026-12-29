@@ -808,6 +808,7 @@ pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::add_param(Self) -> Unit
 pub fn EditorState::apply_curl(Self, String) -> Bool
+pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::blank() -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
