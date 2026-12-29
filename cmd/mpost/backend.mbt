@@ -294,7 +294,7 @@ async fn platform_root_entries() -> Array[String] noraise {
 
 ///|
 #cfg(not(platform="windows"))
-async fn platform_root_entries() -> Array[String] noraise {
+fn platform_root_entries() -> Array[String] noraise {
   []
 }
 
