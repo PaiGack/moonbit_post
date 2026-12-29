@@ -352,6 +352,13 @@ collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用
 不便宜）；变了重导并换快照；源文件没了只报一条 warning、走快照继续，工作区不瘫；
 源在但解析失败保留旧缓存。`o` 是唯一的导入落盘入口，`mpost <file>` 只读不写工作区。
 
+**请求限制（`cmd/mpost/limits.mbt`）**：总超时 / 连接超时 / 响应体上限三项，优先级
+**CLI flag（`--timeout` / `--connect-timeout` / `--max-body`）> 环境变量（`MPOST_TIMEOUT_MS` /
+`MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings` 段 > 默认
+（30000 / 10000 / 4194304）**。非法值（非整数、<=0、超 Int32）给一行明确报错退 2，不静默回退。
+`RequestOptions` 与 `RunOptions` 都带 `connect_timeout_ms` / `max_head_bytes`，连接段单独套
+超时（超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 首行把三个生效值都打出来。
+
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求打头 + 各导入源分组的请求），变量取 `workspace.json` 的
 collection 级变量，原生请求的 `assertions` 照常参与断言。定位规则与无参启动同一条，

@@ -72,6 +72,8 @@ pub struct Workspace {
   name : String
   variables : Array[@collection.Variable]
   sources : Array[SourceRef]
+  /// 请求默认限制（`settings` 段，全字段可选）
+  settings : WorkspaceSettings
   extra : Map[String, Json]
 }
 
@@ -82,6 +84,7 @@ pub fn Workspace::new(name : String) -> Workspace {
     name,
     variables: [],
     sources: [],
+    settings: WorkspaceSettings::empty(),
     extra: Map([]),
   }
 }
@@ -93,6 +96,11 @@ pub fn Workspace::to_json(self : Workspace) -> Json {
   m.set("name", Json::string(self.name))
   m.set("variables", Json::array(self.variables.map(fn(v) { v.to_json() })))
   m.set("sources", Json::array(self.sources.map(fn(s) { s.to_json() })))
+  let settings_json = self.settings.to_json()
+  match settings_json {
+    Object(sm) if !sm.is_empty() => m.set("settings", settings_json)
+    _ => ()
+  }
   put_extra(m, self.extra)
   Json::object(m)
 }
@@ -126,12 +134,17 @@ pub fn Workspace::from_json(
   let sources : Array[SourceRef] = array_or(m, "sources").map(fn(s) {
     SourceRef::from_json(s)
   })
+  let settings = match m.get("settings") {
+    Some(json) => WorkspaceSettings::from_json(json)
+    None => WorkspaceSettings::empty()
+  }
   {
     version,
     name: text_or(m, "name", ""),
     variables,
     sources,
-    extra: unknown_of(m, ["version", "name", "variables", "sources"]),
+    settings,
+    extra: unknown_of(m, ["version", "name", "variables", "sources", "settings"]),
   }
 }
 

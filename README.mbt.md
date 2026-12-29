@@ -100,10 +100,14 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
   - `mpost`（无参）：当前目录向上找 `.mpost/`，找不到就地建一个空工作区，直接进全屏 TUI
   - `mpost <collection.json>`：全屏 TUI（可吃 JSON / YAML、Postman / OpenAPI），
     只读打开这份文档（不写工作区；要存进工作区在 TUI 里按 `o` 导入）
-  - `mpost run [file] [--json] [--timeout ms]`：批量跑出报告，断言失败或请求出错退出码 1。
+  - `mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]`：
+    批量跑出报告，断言失败或请求出错退出码 1。
     不带文件就跑当前工作区（原生请求 + 各导入源分组的请求），变量取 `workspace.json`
     里的 collection 级变量，原生请求的 `assertions` 照常参与断言；找不到工作区时报错退 2、
     不就地新建。带文件时跑一份 Postman Collection v2.1 / OpenAPI 文档
+  - `limits.mbt`：请求限制解析，优先级 **CLI flag > 环境变量（`MPOST_TIMEOUT_MS` /
+    `MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings`
+    段 > 默认（30s / 10s / 4MB）**；非法值一行报错退 2，不静默回退
 - `tui/`（P3 体验）：
   - `detail_view.mbt`：详情面板的行构造 —— 请求区一行 `[方法] 协议://uri` + `- headers` 两列表 + `- body` + `- response`（状态码 / 耗时 / 大小）；
     响应视图 `body / headers / raw`（`r` 循环切换）、
@@ -190,7 +194,7 @@ moon run cmd/mpost --
 
 # 无参 run：跑当前工作区的全部请求，打印报告（断言失败退出码 1）
 moon run cmd/mpost -- run
-moon run cmd/mpost -- run --json --timeout 5000
+moon run cmd/mpost -- run --json --timeout 5000 --connect-timeout 2000 --max-body 1048576
 
 # 全屏 TUI，只读打开一份文档（不写工作区；要存进去按 `o` 导入）
 moon run cmd/mpost -- collection/fixtures/postman_collection.json

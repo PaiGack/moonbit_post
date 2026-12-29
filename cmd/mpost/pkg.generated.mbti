@@ -3,12 +3,22 @@ package "PaiGack/post/cmd/mpost"
 
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/workspace",
+  "moonbitlang/core/json",
 }
 
 // Values
 pub fn import_error_text(ImportError) -> String
 
 pub fn import_text(StringView) -> @collection.Collection raise ImportError
+
+pub fn limits_from_env() -> Result[LimitsLayer, String]
+
+pub fn limits_from_workspace(@workspace.WorkspaceSettings) -> LimitsLayer
+
+pub fn parse_positive_int(String) -> Int32?
+
+pub fn resolve_limits(Array[LimitsLayer]) -> RequestLimits
 
 // Errors
 pub suberror ImportError {
@@ -18,6 +28,19 @@ pub suberror ImportError {
 }
 
 // Types and methods
+pub struct LimitsLayer {
+  timeout_ms : Int32?
+  connect_timeout_ms : Int32?
+  max_body_bytes : Int32?
+  extra : Map[String, @json.Json]
+}
+pub fn LimitsLayer::empty() -> Self
+
+pub struct RequestLimits {
+  timeout_ms : Int32
+  connect_timeout_ms : Int32
+  max_body_bytes : Int32
+}
 
 // Type aliases
 
