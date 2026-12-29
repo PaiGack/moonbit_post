@@ -1477,8 +1477,7 @@ pub fn kind_dropdown_rect(
         Some((key_opt, _)) => {
           let mut x = 4 + row_depth * 2
           match key_opt {
-            Some(key) =>
-              x = x + display_width(json_escape_string(key)) + 4
+            Some(key) => x = x + display_width(json_escape_string(key)) + 4
             None => ()
           }
           x

@@ -2342,8 +2342,7 @@ fn handle_browse_body_click(
                     editor.body_tree.unwrap().set_cell(ValueCell)
                     ignore(editor.tree_activate())
                   }
-                  Some(KeyCell) =>
-                    editor.body_tree.unwrap().set_cell(KeyCell)
+                  Some(KeyCell) => editor.body_tree.unwrap().set_cell(KeyCell)
                   _ => ()
                 }
               _ => ()

@@ -361,6 +361,7 @@ async test "body config maps json/xml raw languages to explicit modes" {
   assert_true(explicit.content_type() == Some("application/json"))
   assert_true(explicit.to_collection_body() is Some(_))
 }
+
 ///|
 /// 浏览态 JSON 树：点 value 直接进编辑态编辑值，点 type 徽标开类型菜单并可用鼠标切换。
 async test "browse json value click edits value and type badge opens kind menu" {
