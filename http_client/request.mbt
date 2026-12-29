@@ -547,6 +547,41 @@ fn body_bytes(
 }
 
 ///|
+/// 请求体字节上限（默认 8MB）：`file` / `formdata` 整文件读进内存前先查大小，
+/// 超了直接报错，不等 OOM。
+pub let max_request_body_bytes_default : Int32 = 8 * 1024 * 1024
+
+///|
+/// 读一个本地文件当 body。先看大小再读：特大文件在读之前就挡掉。
+async fn read_body_file(
+  path : String,
+  label : String,
+  limit : Int32,
+) -> Bytes raise HttpError {
+  let size = @async_fs.file_size(path) catch {
+    err =>
+      raise Io("cannot read " + label + " " + path + ": " + err.to_string())
+  }
+  if size > limit.to_int64() {
+    raise Io(
+      "request body too large: " +
+      label +
+      " " +
+      path +
+      " is " +
+      size.to_string() +
+      " bytes (max_request_body_bytes=" +
+      limit.to_string() +
+      ")",
+    )
+  }
+  @async_fs.read_file(path).binary() catch {
+    err =>
+      raise Io("cannot read " + label + " " + path + ": " + err.to_string())
+  }
+}
+
+///|
 /// 异步版本：支持 `file` 模式以及 `formdata` 中的文件字段读取。
 async fn body_bytes_async(
   body : @collection.Body,
@@ -558,9 +593,9 @@ async fn body_bytes_async(
       if src == "" {
         raise Io("missing file path for file body")
       }
-      let data = @async_fs.read_file(src).binary() catch {
-        err => raise Io("cannot read body file " + src + ": " + err.to_string())
-      }
+      let data = read_body_file(
+        src, "body file", max_request_body_bytes_default,
+      )
       (Some(data), Some(infer_file_content_type(src)), false)
     }
     "formdata" => {
@@ -577,12 +612,9 @@ async fn body_bytes_async(
           if src == "" {
             raise Io("missing file path for formdata field " + key)
           }
-          let data = @async_fs.read_file(src).binary() catch {
-            err =>
-              raise Io(
-                "cannot read formdata file " + src + ": " + err.to_string(),
-              )
-          }
+          let data = read_body_file(
+            src, "formdata file", max_request_body_bytes_default,
+          )
           let filename = file_basename(src)
           let part_ct = infer_file_content_type(src)
           buf.write_string_utf8(

@@ -461,6 +461,7 @@ pub fn decode_chunked_step(
     if chunk_end > n.to_int64() {
       return (off, NeedMore, truncated)
     }
+    // `size` 已确认不超过剩余长度（chunk_end <= n），这里的加法在 Int32 内安全
     let chunk = data[next:next + size]
     let room = max - out.length()
     if room <= 0 {
