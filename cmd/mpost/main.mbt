@@ -69,9 +69,10 @@ async fn main {
       let text = if path == "-" {
         stdin_text()
       } else {
-        @async_fs.read_file(path).text() catch {
-          err => {
-            eprintln("cannot read " + path + ": " + err.to_string())
+        match read_import_file(path) {
+          Ok(t) => t
+          Err(msg) => {
+            eprintln(msg)
             exit_process(exit_config_error)
             return
           }

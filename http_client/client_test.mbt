@@ -1050,3 +1050,29 @@ async test "client: 跨源重定向剥掉 Proxy-Authorization，请求头名非�
   }
   assert_true(outcome.contains("invalid request header name"))
 }
+
+///|
+async test "client: 小响应头与大 body 同包到达时即使 max_head_bytes 较小也不误报超限" {
+  let (server, port) = start_server()
+  defer server.close()
+  let body = "b".repeat(3000)
+  let respond = @utf8.encode(
+    "HTTP/1.1 200 OK\r\nContent-Length: " +
+    body.length().to_string() +
+    "\r\n\r\n" +
+    body,
+  )
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() { serve_once(server, respond) }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/small-head-big-body",
+    )
+    let opts = @http_client.RequestOptions::default().with_max_head_bytes(256)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.status, 200)
+    assert_eq(resp.text(), body)
+  }
+}

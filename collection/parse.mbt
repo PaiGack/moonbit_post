@@ -41,7 +41,7 @@ pub fn parse_collection(json : Json) -> Collection raise ParseError {
     Some(Object(m)) => m
     _ => raise NotCollection("missing `info` object")
   }
-  let items = parse_items(root.get("item"))
+  let items = parse_items(root.get("item"), 0)
   let variables = parse_variables(root.get("variable"))
   {
     info_name: string_or(info, "name", ""),
@@ -63,15 +63,29 @@ pub fn parse_collection(json : Json) -> Collection raise ParseError {
 }
 
 ///|
-fn parse_items(json : Json?) -> Array[Item] {
+let max_item_depth : Int32 = 64
+
+///|
+fn parse_items(json : Json?, depth : Int32) -> Array[Item] raise ParseError {
+  if depth > max_item_depth {
+    raise NotCollection(
+      "collection items nested too deep (> " + max_item_depth.to_string() + ")",
+    )
+  }
   match json {
-    Some(Array(arr)) => arr.map(fn(x) { parse_item(x) })
+    Some(Array(arr)) => {
+      let out : Array[Item] = []
+      for x in arr {
+        out.push(parse_item(x, depth))
+      }
+      out
+    }
     _ => []
   }
 }
 
 ///|
-fn parse_item(json : Json) -> Item {
+fn parse_item(json : Json, depth : Int32) -> Item raise ParseError {
   match json {
     Object(m) =>
       {
@@ -79,7 +93,7 @@ fn parse_item(json : Json) -> Item {
         name: string_or(m, "name", ""),
         description: description_of(m.get("description")),
         request: parse_request_opt(m.get("request")),
-        items: parse_items(m.get("item")),
+        items: parse_items(m.get("item"), depth + 1),
         extra: unknown_fields(m, [
           "id", "name", "description", "request", "item",
         ]),

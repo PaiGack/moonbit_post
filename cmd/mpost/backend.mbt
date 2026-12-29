@@ -170,11 +170,9 @@ async fn import_into_workspace(
   path : String,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
   let full = resolve_input_path(root, path)
-  let text = @async_fs.read_file(full).text() catch {
-    err =>
-      return @tui.EffectOutcome::failed(
-        "cannot read " + full + ": " + err.to_string(),
-      )
+  let text = match read_import_file(full) {
+    Ok(t) => t
+    Err(msg) => return @tui.EffectOutcome::failed(msg)
   }
   let collection = import_text(text[:]) catch {
     err =>

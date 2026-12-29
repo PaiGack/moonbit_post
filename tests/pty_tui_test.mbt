@@ -445,8 +445,13 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
           for ;; {
             let (conn, _addr) = server.accept() catch { _ => break }
             let request = read_http_request(conn)
-            paths.push(first_line_of(request))
-            let body = "hello"
+            let path = first_line_of(request)
+            paths.push(path)
+            let body = if path.contains("/edited") {
+              "edited-ok"
+            } else {
+              "hello"
+            }
             let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
               body.length().to_string() +
               "\r\nConnection: close\r\n\r\n" +
@@ -494,15 +499,16 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         pty_write(pty, "/edited")
         // `Esc` = 保存并退出编辑模式（#53），退出后 `Enter` 就是发送
         pty_write(pty, "\u{1b}")
-        let saved = pty_read_until(pty, "/edited")
-        if !saved.contains("/edited") {
+        let saved = pty_read_until(pty, "draft saved")
+        if !saved.contains("draft saved") {
           fail("esc did not commit the edit: \{saved}")
         }
-        // `rr` 转一圈回到 body 视图（此时还在 headers 视图上）
-        pty_write(pty, "rr")
+        // `rrr` 转一圈回到 body 视图（Body → Headers → Raw → Timeline → Body，此时在 Headers 上）
+        pty_write(pty, "rrr")
+        let _ = pty_drain(pty)
         pty_write(pty, "\r")
-        let sent = pty_read_until(pty, "hello")
-        if !sent.contains("hello") {
+        let sent = pty_read_until(pty, "edited-ok")
+        if !sent.contains("edited-ok") {
           fail("enter after edit did not send: \{sent}")
         }
         let _ = pty_drain(pty)
@@ -536,9 +542,9 @@ fn first_line_of(request : String) -> String {
 /// 一次性入口（`mpost <file>`）同样走这套焦点键。用**语义副作用**钉住
 /// （增量重绘只吐变了的格子，整句文本会被拆开）：
 ///
-/// - `2` 之后 `↓` 移的是详情光标：连按 10 下落进 JSON 的 `"alpha": {` 那行，
-///   `Space` 折叠出 `...`（焦点还在树上时 `↓` 只会改选中的请求，`...` 不出现）
-/// - `1` 之后 `k` 移的是树上光标：选中项换回 auth 文件夹 → `k`/`↓` 到 login
+/// - `3` 之后 `↓` 移的是响应区光标：按 1 下落进 JSON 的 `"alpha": {` 那行，
+///   `h` 折叠出 `...`（焦点还在树上时 `↓` 只会改选中的请求，`...` 不出现）
+/// - `1` 之后 `k` 移的是树上光标：选中项换回 auth 文件夹 → `k` 到 login
 ///   （POST），`Enter` 发出去的请求行就是 `POST /auth/login`
 async test "pty: 1 and 2 switch panel focus and the key scope follows" {
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
@@ -574,9 +580,9 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
         let _ = pty_drain(pty)
         // `3` 焦点切到响应区：树上光标不动，响应光标从第 1 行起
         pty_write(pty, "3")
-        // 响应光标从第 1 行（JSON 根 `- {`）起，按 1 下 `↓` 落到 `"alpha": {` 那行，Space 折叠它
+        // 响应光标从第 1 行（JSON 根 `- {`）起，按 1 下 `↓` 落到 `"alpha": {` 那行，`h` 折叠它
         pty_write(pty, "\u{1b}[B")
-        pty_write(pty, " ")
+        pty_write(pty, "h")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("...") {
           fail("3 did not focus the response pane: \{folded}")
@@ -590,7 +596,7 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
         let mut posted = false
         for i = 0; i < 200; i = i + 1 {
           ignore(i)
-          if sent.length() >= 3 && sent[2].contains("POST /auth/login") {
+          if sent.length() >= 2 && sent[1].contains("POST /auth/login") {
             posted = true
             break
           }

@@ -57,7 +57,7 @@ async test "find_root: 最近的 .mpost/ 优先" {
   let root = temp_dir("wnear")
   defer @async.protect_from_cancel(() => cleanup(root))
   plant_mpost(root)
-  let inner = root + "/sub"
+  let inner = @path.Path::join(@path.Path(root), @path.Path("sub")).to_string()
   plant_mpost(inner)
   let deep = inner + "/x"
   touch_dir(deep)
@@ -211,11 +211,12 @@ async test "find_root: 相对路径也能命中上层 .mpost/" {
   defer @async.protect_from_cancel(() => cleanup(rel_root))
   touch_dir(rel_root + "/a/b")
   plant_mpost(rel_root)
+  let rel_root_norm = @path.Path::normalize(@path.Path(rel_root)).to_string()
   let hit = @workspace.find_root(rel_root + "/a/b")
   match hit {
     Some(root) => {
-      assert_true(root.has_suffix(rel_root))
-      assert_true(root.has_prefix("/"))
+      assert_true(root.has_suffix(rel_root_norm))
+      assert_true(@path.Path(root).is_absolute())
     }
     None => fail("relative path did not resolve to the real parent")
   }

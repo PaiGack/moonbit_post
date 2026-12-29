@@ -115,8 +115,9 @@ async fn collection_of_document(
   let text = if path == "-" {
     stdin_text()
   } else {
-    @async_fs.read_file(path).text() catch {
-      err => return Err("cannot read " + path + ": " + err.to_string())
+    match read_import_file(path) {
+      Ok(t) => t
+      Err(msg) => return Err(msg)
     }
   }
   let collection : @collection.Collection = try import_text(text[:]) catch {

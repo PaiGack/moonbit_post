@@ -111,3 +111,20 @@ test "url to_string reassembles a parsed url" {
     "https://api.example.com:8443/v1/users?q=1&off=x",
   )
 }
+
+///|
+test "parse: item 嵌套超过最大深度报 NotCollection" {
+  let mut node : Json = { "name": "leaf", "request": { "url": "http://a/b" } }
+  for i = 0; i < 70; i = i + 1 {
+    node = { "name": Json::string("f" + i.to_string()), "item": [node] }
+  }
+  let doc : Json = { "info": { "name": "deep" }, "item": [node] }
+  let outcome = try {
+    ignore(@collection.parse_collection(doc))
+    "no-error"
+  } catch {
+    NotCollection(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("nested too deep"))
+}

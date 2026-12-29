@@ -71,6 +71,32 @@ pub fn import_text(
 }
 
 ///|
+let max_import_file_bytes : Int64 = 32L * 1024L * 1024L
+
+///|
+/// 读一份导入文档文本：读取前先检查文件体积，避免误选超大文件耗尽内存。
+async fn read_import_file(path : String) -> Result[String, String] noraise {
+  let size = @async_fs.file_size(path) catch {
+    err => return Err("cannot read " + path + ": " + err.to_string())
+  }
+  if size > max_import_file_bytes {
+    return Err(
+      "import file too large: " +
+      path +
+      " is " +
+      size.to_string() +
+      " bytes (max " +
+      max_import_file_bytes.to_string() +
+      ")",
+    )
+  }
+  let text = @async_fs.read_file(path).text() catch {
+    err => return Err("cannot read " + path + ": " + err.to_string())
+  }
+  Ok(text)
+}
+
+///|
 fn document_error(err : @openapi.DocumentError) -> ImportError {
   match err {
     InvalidDocument(msg) => Unreadable(msg)

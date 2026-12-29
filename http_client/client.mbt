@@ -119,13 +119,12 @@ async fn Conn::read_head(
   self : Conn,
   max_head_bytes : Int32,
 ) -> Int32 raise HttpError {
+  let max_head_bytes = if max_head_bytes < 0 { 0 } else { max_head_bytes }
   let mut scanned = 0
   while true {
     let data = self.buf.to_bytes()
-    if data.length() > max_head_bytes + 3 {
-      raise BadResponse("response head too large")
-    }
-    // 从上次扫描位置回退 3 个字节，免得把跨批次的 `\r\n\r\n` 漏掉
+    // 从上次扫描位置回退 3 个字节，免得把跨批次的 `\r\n\r\n` 漏掉；
+    // 必须先找 `\r\n\r\n` 再判总量超限，否则小响应头 + 大 body 同包到达时会误判。
     let from = @cmp.maximum(scanned - 3, 0)
     match find_head_end(data, from) {
       Some(body_start) => {
@@ -135,6 +134,9 @@ async fn Conn::read_head(
         return body_start
       }
       None => ()
+    }
+    if data.length() > max_head_bytes + 3 {
+      raise BadResponse("response head too large")
     }
     scanned = data.length()
     let n = self.pump(4096)

@@ -75,3 +75,22 @@ test "parse_positive_int rejects sign, underscore, zero and overflow" {
   assert_eq(parse_positive_int("2147483648"), None)
   assert_eq(parse_positive_int("abc"), None)
 }
+
+///|
+async test "read_import_file reads valid files and reports missing files" {
+  let root = @async_fs.tmpdir(prefix="mpostimpf")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @async_fs.write_file("\{root}/ok.json", "{}")
+  match read_import_file("\{root}/ok.json") {
+    Ok(text) => assert_eq(text, "{}")
+    Err(msg) => fail("unexpected err: \{msg}")
+  }
+  match read_import_file("\{root}/missing.json") {
+    Ok(_) => fail("expected missing file error")
+    Err(msg) => assert_true(msg.contains("cannot read"))
+  }
+}
