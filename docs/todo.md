@@ -1,4 +1,9 @@
 
+需要我现在按这个计划开始执行实际测试吗（例如先跑通现有 tui 测试，再用 Python PTY 驱动真实 mpost + demo_server.py 逐场景验证）？
+
+现在“python server 有“sse 和“ ws 的测试吗？有文件的测试吗？有“ json/xml/graphql 的测试吗？
+
+
 9. 增加启动动画 ASSI 字符动画？
 
 10. resp 增加历史记录，工作区增加历史记录

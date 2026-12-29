@@ -1150,33 +1150,40 @@ pub fn raw_request_of(
 ///|
 /// 按层级路径找回 `Item`（路径口径与 `list_view` 的 `join_path` 一致：
 /// `父/子/...`，同层重名带 `#2` 后缀）。
+///
+/// 不能直接 `path.split("/")`：curl 导入（`/echo`）或 OpenAPI 路径（`GET /pets/{id}`）
+/// 的请求名本身就带 `/`，硬切会把 `/echo` 拆成 `["", "echo"]` 而漏掉。
 fn find_item(
   items : Array[@collection.Item],
   path : String,
 ) -> @collection.Item? {
-  let segments : Array[String] = path
-    .split("/")
-    .map(fn(s) { s.to_owned() })
-    .collect()
-  find_segment(items, segments, 0)
-}
-
-///|
-fn find_segment(
-  items : Array[@collection.Item],
-  segments : Array[String],
-  index : Int32,
-) -> @collection.Item? {
-  if index >= segments.length() {
-    return None
-  }
-  let wanted = strip_suffix_index(segments[index])
+  let clean = strip_suffix_index(path)
   for item in items {
-    if item.name == wanted {
-      if index + 1 >= segments.length() {
-        return Some(item)
+    if item.name == path || item.name == clean {
+      return Some(item)
+    }
+    if !item.items.is_empty() {
+      let prefix = item.name + "/"
+      if path.has_prefix(prefix) {
+        let rest = path[prefix.length():].to_owned()
+        match find_item(item.items, rest) {
+          Some(found) => return Some(found)
+          None => ()
+        }
+      } else if path.has_prefix(item.name + "#") {
+        // 文件夹本身重名带 `#2` 后缀时，跳过 `#<n>/` 再递归
+        let after_hash = item.name.length() + 1
+        match path[after_hash:].find("/") {
+          Some(slash_rel) => {
+            let rest = path[after_hash + slash_rel + 1:].to_owned()
+            match find_item(item.items, rest) {
+              Some(found) => return Some(found)
+              None => ()
+            }
+          }
+          None => ()
+        }
       }
-      return find_segment(item.items, segments, index + 1)
     }
   }
   None

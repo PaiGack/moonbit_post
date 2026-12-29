@@ -241,3 +241,17 @@ async test "plain url in editor is not treated as curl" {
   assert_false(editor.absorb_curl_in_url())
   assert_eq(editor.verb, "GET")
 }
+
+///|
+/// curl 导入的请求名往往带 `/`（如 `/echo`）；按 `i` 打开编辑态不能因路径按 `/` 拆分而找不到。
+async test "open_editor works for request names containing slash" {
+  let collection = @curl.import_curl("curl http://127.0.0.1:9/echo")
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details()
+  ignore(apply_action(Action::Edit, state))
+  guard state.editor is Some(editor) else {
+    fail("expected editor to open for '/echo'")
+  }
+  assert_eq(editor.url_text(), "http://127.0.0.1:9/echo")
+}
