@@ -859,3 +859,96 @@ async test "pty: ws connects, logs messages and sends the input line" {
     fail("server did not receive the ws message: \{received.val}")
   }
 }
+
+///|
+/// 窄屏单栏（45×24）：`1`/`2`/`3` 在树 / 请求 / 全屏响应间切换，发请求后切到 `3` 看全屏响应。
+async test "pty: narrow single column switches views with 1/2/3" {
+  let app = build_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let port = server.addr.port()
+  let collection = write_temp_collection(port)
+  @async.with_timeout(20000, () => {
+    @pty.with_pty(app, [collection], rows=24, cols=45, extra_env=ws_env(port), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          let (conn, _addr) = server.accept() catch { _ => return }
+          defer conn.close()
+          let _ = read_http_request(conn)
+          let body = "{\"ok\":\"narrow\"}"
+          let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+            body.length().to_string() +
+            "\r\nConnection: close\r\n\r\n" +
+            body
+          conn.write(response) catch {
+            _ => ()
+          }
+        })
+        let first = pty_read_until(pty, "health")
+        if !first.contains("health") {
+          fail("narrow first frame not drawn: \{first}")
+        }
+        // 挪到 health 并按 2 切到请求视图
+        pty_write(pty, "\u{1b}[B\u{1b}[B")
+        pty_write(pty, "2")
+        let req_view = pty_read_until(pty, "health")
+        if !req_view.contains("GET") {
+          fail("single-column request view not drawn: \{req_view}")
+        }
+        // Enter 发送，再按 3 切到全屏响应视图
+        pty_write(pty, "\r")
+        @async.sleep(200)
+        pty_write(pty, "3")
+        let resp_view = pty_read_until(pty, "narrow")
+        if !resp_view.contains("narrow") {
+          fail("single-column response view not drawn: \{resp_view}")
+        }
+        // 按 1 回到树视图，q 退出
+        pty_write(pty, "1")
+        let _ = pty_drain(pty)
+        pty_write(pty, "q")
+        let _ = pty_drain(pty)
+      })
+    })
+  })
+}
+
+///|
+/// `c` 展开/收起 curl 预览标签，`y` 复制 curl 命令并在状态栏提示。
+async test "pty: c toggles curl tab and y copies curl command" {
+  let app = build_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let port = server.addr.port()
+  let collection = write_temp_collection(port)
+  @async.with_timeout(20000, () => {
+    @pty.with_pty(
+      app,
+      [collection],
+      rows=30,
+      cols=100,
+      extra_env=ws_env(port),
+      pty => {
+        let first = pty_read_until(pty, "health")
+        if !first.contains("health") {
+          fail("first frame not drawn: \{first}")
+        }
+        // 选中 login（第 2 行）按 c 展开 curl 标签
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "c")
+        let curl_out = pty_read_until(pty, "curl")
+        if !curl_out.contains("curl") {
+          fail("curl tab not drawn: \{curl_out}")
+        }
+        // 按 y 复制 curl 命令，状态栏显示 copied curl command
+        pty_write(pty, "y")
+        let copied = pty_read_until(pty, "copied curl command")
+        if !copied.contains("copied curl command") {
+          fail("copy status not drawn: \{copied}")
+        }
+        pty_write(pty, "q")
+        let _ = pty_drain(pty)
+      },
+    )
+  })
+}
