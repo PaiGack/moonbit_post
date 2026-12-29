@@ -222,16 +222,30 @@ fn is_three_digit_status(text : String) -> Bool {
 }
 
 ///|
+fn is_http_version(text : String) -> Bool {
+  if !text.has_prefix("HTTP/") || text.length() <= 5 {
+    return false
+  }
+  let ver = text[5:]
+  let mut has_digit = false
+  for ch in ver {
+    if ch >= '0' && ch <= '9' {
+      has_digit = true
+    } else if ch != '.' {
+      return false
+    }
+  }
+  has_digit
+}
+
+///|
 fn parse_status_and_headers(
   lines : Array[String],
 ) -> ResponseHead raise HttpError {
   guard lines.length() > 0 else { raise BadResponse("empty response") }
   let status_line = lines[0]
-  guard status_line.has_prefix("HTTP/") else {
-    raise BadResponse("bad status line: " + status_line)
-  }
   let parts = status_line.split(" ").map(fn(x) { x.to_owned() }).to_array()
-  guard parts.length() >= 2 else {
+  guard parts.length() >= 2 && is_http_version(parts[0]) else {
     raise BadResponse("bad status line: " + status_line)
   }
   guard is_three_digit_status(parts[1]) else {

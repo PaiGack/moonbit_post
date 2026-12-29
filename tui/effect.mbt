@@ -19,6 +19,8 @@ pub(all) struct RequestDraft {
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
+  /// 被用户显式禁用的内置默认请求头名称（小写，随请求文件落盘）
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig

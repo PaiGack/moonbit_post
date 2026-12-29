@@ -147,3 +147,52 @@ async test "ws: 服务端没升级（返回 200）报 BadResponse" {
     assert_eq(outcome, "bad-response")
   }
 }
+
+///|
+async test "ws: 握手头含 CRLF 注入被拦截报 Io" {
+  let req = @http_client.HttpRequest::new("GET", ws_url_of(1))
+  req.set_header("X-Bad", "ok\r\nEvil: 1")
+  let outcome = try {
+    ignore(@http_client.ws_connect(req))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("invalid control character"))
+}
+
+///|
+async test "ws: wss TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout" {
+  let server = @socket.TcpServer(
+    @socket.Addr::parse("127.0.0.1:0"),
+    reuse_addr=true,
+  )
+  let port = server.local_addr().port.to_int()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      // 故意不发 TLS ServerHello，卡在建连阶段
+      @async.sleep(600)
+      conn.close()
+    }
+    let req = @http_client.HttpRequest::new(
+      "GET",
+      @http_client.HttpUrl::parse("wss://127.0.0.1:\{port}/ws"),
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_connect_timeout(120)
+      .with_timeout(5000)
+      .with_verify_tls(false)
+    let outcome = try {
+      ignore(@http_client.ws_connect(req, options=opts))
+      "no-error"
+    } catch {
+      @http_client.ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
+      @http_client.Timeout(_) => "timeout"
+      _ => "other"
+    }
+    assert_eq(outcome, "connect-timeout:120")
+  }
+}

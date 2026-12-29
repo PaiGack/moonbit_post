@@ -731,7 +731,10 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
     ws_part.write_string(preset)
     ws_part.write_char('\u{1}')
   }
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}"
+  let disabled_sorted = self.disabled_builtins.copy()
+  disabled_sorted.sort()
+  let disabled_part = disabled_sorted.join("\u{1}")
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}\n\{disabled_part}"
 }
 
 ///|
@@ -1876,6 +1879,7 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
     header_items: self.header_items(),
+    disabled_builtins: self.disabled_builtins.copy(),
     body: body_cfg.summary_text(),
     body_config: body_cfg,
     auth: self.auth_config(),

@@ -833,7 +833,11 @@ pub fn AppState::toggle_builtin_header_by_name(
   guard self.details is Some(details) else { return }
   let current = match self.disabled_builtins_by_path.get(details.path) {
     Some(arr) => arr.copy()
-    None => []
+    None =>
+      match details.request {
+        Some(req) => req.disabled_builtins.copy()
+        None => []
+      }
   }
   let mut found : Int32 = -1
   for i, item in current {
@@ -854,6 +858,31 @@ pub fn AppState::toggle_builtin_header_by_name(
     _ => ()
   }
   self.details = self.apply_disabled_builtins(self.details)
+  if self.backend is Some(_) && details.id is Some(_) {
+    match raw_request_of(self.collection, details.path) {
+      Some(raw) => {
+        let editor = EditorState::from_prepared(
+          details.path,
+          raw,
+          name=details.name,
+          id=details.id,
+          initial_tab=self.request_tab,
+        )
+        match self.draft {
+          Some(draft) if draft.path == details.path => editor.apply_draft(draft)
+          _ => ()
+        }
+        editor.disabled_builtins.clear()
+        for item in current {
+          editor.disabled_builtins.push(item)
+        }
+        self.pending_effect = Some(
+          Effect::SaveRequest(editor.to_request_draft()),
+        )
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -1299,6 +1328,7 @@ pub fn AppState::replace_collection(
   self.response = ResponseState::Idle
   self.responses.clear()
   self.draft = None
+  self.disabled_builtins_by_path.clear()
   self.folds.clear()
   self.folds_version = self.folds_version + 1
   self.response_version = self.response_version + 1

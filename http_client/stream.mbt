@@ -320,6 +320,11 @@ pub async fn SseStream::next_event(
           "chunked body ended early: got " + self.off.to_string() + " bytes",
         )
       }
+      match self.remaining {
+        Some(rem) if rem > 0 =>
+          raise Io("body ended early: " + rem.to_string() + " bytes remaining")
+        _ => ()
+      }
       self.eof = true
     }
   }

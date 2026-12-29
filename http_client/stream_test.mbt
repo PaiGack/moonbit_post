@@ -262,3 +262,33 @@ async test "stream: chunked SSE 中途断流报 Io" {
     }
   }
 }
+
+///|
+async test "stream: 定长 Content-Length SSE 中途断流报 Io" {
+  let (server, port) = sse_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 200\r\n\r\n"
+      serve_sse(server, head, ["data: one\n\n"], 0)
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/events",
+    )
+    match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
+      @http_client.StreamOpen::Sse(stream) => {
+        defer stream.close()
+        assert_eq(stream.next_event().unwrap().data, "one")
+        let outcome = try {
+          ignore(stream.next_event())
+          "no-error"
+        } catch {
+          @http_client.Io(msg) => msg
+          _ => "other"
+        }
+        assert_true(outcome.contains("body ended early"))
+      }
+      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+    }
+  }
+}

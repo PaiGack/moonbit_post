@@ -141,8 +141,12 @@ fn build_request(
       }
     }
   }
-  // WebSocket 的发送输入行与预设消息存在 `x-mpost-ws` 里（两样都空就不写）
-  request.with_ws_message(draft.ws_message).with_ws_presets(draft.ws_presets)
+  // WebSocket 的发送输入行与预设消息存在 `x-mpost-ws` 里（两样都空就不写）；
+  // 禁用的内置请求头存在 `x-mpost-disabled-headers` 里（空列表不写）
+  request
+  .with_ws_message(draft.ws_message)
+  .with_ws_presets(draft.ws_presets)
+  .with_disabled_builtins(draft.disabled_builtins)
 }
 
 ///|

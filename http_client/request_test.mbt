@@ -532,3 +532,19 @@ async test "request: graphql variables 不是对象/数组也拦下" {
   }
   assert_true(text.has_prefix("graphql variables is not a valid JSON object: "))
 }
+
+///|
+test "request: x-mpost-disabled-headers 在组装时自动禁用对应内置头" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://example.com/ping"),
+  ).with_disabled_builtins(["User-Agent", "Accept-Encoding"])
+  let built = @http_client.HttpRequest::from_collection(
+    req,
+    @collection.VarScope::new(),
+  )
+  let head = built.head_text()
+  assert_false(head.contains("User-Agent:"))
+  assert_false(head.contains("Accept-Encoding:"))
+  assert_true(head.contains("Accept: */*\r\n"))
+}

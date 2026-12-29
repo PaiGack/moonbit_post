@@ -56,7 +56,8 @@ fn is_reserved_ws_header(name : String) -> Bool {
 ///|
 /// 建一条 WebSocket 连接（`ws://` / `wss://`）。
 ///
-/// `timeout_ms` 管握手（连接 + 101 响应头），超了报 `Timeout`；
+/// `connect_timeout_ms` 管建连（TCP + TLS 握手），超了报 `ConnectTimeout`；
+/// `timeout_ms` 管整条握手（建连 + 101 响应头），超了报 `Timeout`；
 /// `verify_tls` 照常管 `wss` 的证书校验。
 pub async fn ws_connect(
   req : HttpRequest,
@@ -67,6 +68,7 @@ pub async fn ws_connect(
   if !url.is_ws() {
     raise InvalidUrl("not a websocket url: " + url.to_string())
   }
+  validate_request_head(req)
   let started = @async.now()
   let headers : @http.Headers = Map([])
   for h in req.headers {
@@ -95,7 +97,16 @@ pub async fn ws_connect(
     opts.timeout_ms,
     () => {
       async fn attempt() -> Result[@websocket.Conn, HttpError] {
-        Ok(ws_handshake(origin, path, headers, trust, url)) catch {
+        Ok(
+          ws_handshake(
+            origin,
+            path,
+            headers,
+            trust,
+            url,
+            opts.connect_timeout_ms,
+          ),
+        ) catch {
           e => Err(e)
         }
       }
@@ -118,16 +129,32 @@ pub async fn ws_connect(
 }
 
 ///|
-/// 握手本体：建 HTTP 连接 → 发 101 升级请求 → 校验响应头。
+/// 握手本体：建 HTTP 连接（单独套 `connect_timeout_ms`）→ 发 101 升级请求 → 校验响应头。
 async fn ws_handshake(
   origin : String,
   path : String,
   headers : @http.Headers,
   trust : @tls.TrustedRoot,
   url : HttpUrl,
+  connect_timeout_ms : Int32,
 ) -> @websocket.Conn raise HttpError {
-  let client = @http.ClientConnection(origin, headers~, trust~) catch {
-    e => raise ws_connect_error(url, e)
+  let connect_result : Result[@http.ClientConnection, HttpError]? = @async.with_timeout_opt(
+    connect_timeout_ms,
+    () => {
+      async fn attempt() -> Result[@http.ClientConnection, HttpError] {
+        Ok(@http.ClientConnection(origin, headers~, trust~)) catch {
+          e => Err(ws_connect_error(url, e))
+        }
+      }
+      attempt()
+    },
+  ) catch {
+    e => raise Io(error_text(e))
+  }
+  let client = match connect_result {
+    None => raise ConnectTimeout(connect_timeout_ms)
+    Some(Ok(c)) => c
+    Some(Err(e)) => raise e
   }
   let conn = @websocket.from_http_client(client, path[:]) catch {
     e => {

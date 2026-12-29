@@ -77,3 +77,22 @@ test "ws: 老请求（没有 x-mpost-ws）反序列化后给空配置" {
   assert_eq(request.ws_message(), "")
   assert_eq(request.ws_presets(), [])
 }
+
+///|
+test "disabled_builtins: 规范化去重、空列表摘键与 round-trip" {
+  let req = @collection.Request::new("GET", @collection.Url::make("http://a/b")).with_disabled_builtins([
+      "User-Agent", "user-agent", " Accept ", "",
+    ],
+  )
+  assert_eq(req.disabled_builtins(), ["user-agent", "accept"])
+  let text = req.to_json().stringify()
+  let back = @collection.request_from_json(
+    @json.parse(text) catch {
+      _ => abort("bad json")
+    },
+  ).unwrap()
+  assert_eq(back.disabled_builtins(), ["user-agent", "accept"])
+  let cleared = back.with_disabled_builtins([])
+  assert_true(cleared.extra.get("x-mpost-disabled-headers") is None)
+  assert_eq(cleared.disabled_builtins(), [])
+}

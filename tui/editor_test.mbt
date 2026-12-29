@@ -1389,3 +1389,60 @@ async test "graphql variables 里带 {{var}} 占位时不算非法 JSON" {
   )
   assert_eq(graphql_variables_template_error("{\"id\": {{userId}}}"), None)
 }
+
+///|
+/// 编辑态取消勾选内置头会标记脏状态，并在保存草稿里携带 `disabled_builtins`；
+/// 浏览态在工作区请求上切换内置头也会立刻挂出 `SaveRequest` 落盘，且不丢原请求已有的禁用项。
+async test "disabled_builtins persists through editor and browse toggle" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://127.0.0.1:1/ping"),
+  ).with_disabled_builtins(["User-Agent"])
+  let item = @collection.Item::new("ping", Some(req)).with_id(
+    "req-builtin-0001",
+  )
+  let collection = @collection.Collection::new(
+    "ws",
+    [item],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(
+    collection,
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  // 1. 初始加载就能读到持久化的 user-agent 禁用项
+  assert_eq(state.details.unwrap().request.unwrap().disabled_builtins, [
+    "user-agent",
+  ])
+  // 2. 浏览态再禁用 Accept：保留 user-agent 并挂 SaveRequest，回执落地后不标脏
+  state.toggle_builtin_header_by_name("Accept")
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.disabled_builtins, ["user-agent", "accept"])
+  let persisted = @collection.Collection::new(
+    "ws",
+    [
+      @collection.Item::new(
+        "ping",
+        Some(req.with_disabled_builtins(draft.disabled_builtins)),
+      ).with_id("req-builtin-0001"),
+    ],
+    [],
+    Json::object(Map([])),
+  )
+  state.apply_effect_outcome(EffectOutcome::done(collection=Some(persisted)))
+  // 3. 进编辑态切换 Connection：未改前不脏，切换后 is_dirty 为真，Esc 保存携带 disabled_builtins
+  state.open_editor()
+  let editor = state.editor.unwrap()
+  assert_false(editor.is_dirty())
+  editor.toggle_builtin_by_name("Connection")
+  assert_true(editor.is_dirty())
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(saved)) else {
+    fail("expected SaveRequest effect after editor commit")
+  }
+  assert_eq(saved.disabled_builtins, ["user-agent", "accept", "connection"])
+}

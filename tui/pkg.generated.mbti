@@ -1332,6 +1332,7 @@ pub(all) struct RequestDraft {
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
+  disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
   auth : AuthConfig

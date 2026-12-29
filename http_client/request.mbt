@@ -320,6 +320,9 @@ fn build_base_request(
     HttpUrl::parse(full[:])
   }
   let out = HttpRequest::new(req.http_method, parsed)
+  for name in req.disabled_builtins() {
+    out.suppress_header(name)
+  }
   for h in req.headers {
     if !h.disabled {
       out.headers.push(
