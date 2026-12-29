@@ -8,7 +8,9 @@ import {
 }
 
 // Values
-pub fn body_mode(ResponseHead, String?) -> BodyMode
+pub fn body_mode(ResponseHead, String?) -> BodyMode raise HttpError
+
+pub fn content_length_of(Array[Header]) -> Int32? raise HttpError
 
 pub fn decode_chunked_bytes(BytesView, Int32) -> (Bytes, Bool) raise HttpError
 
@@ -24,6 +26,10 @@ pub fn error_text(Error) -> String
 
 pub fn extract_body(BodyMode, BytesView, Int32) -> (Bytes, Bool) raise HttpError
 
+pub fn find_head_end(BytesView, Int32) -> Int32?
+
+pub fn framing_warnings(ResponseHead) -> Array[String]
+
 pub fn header_merged(Array[Header], String) -> String?
 
 pub fn header_name_eq(String, String) -> Bool
@@ -32,7 +38,13 @@ pub fn headers_named(Array[Header], String) -> Array[String]
 
 pub fn hex_dump(Bytes, Int32) -> String
 
-pub fn parse_response_bytes(Bytes, request_verb? : String?, max_body_bytes? : Int32) -> HttpResponse raise HttpError
+pub let max_chunk_size_line_bytes : Int32
+
+pub let max_head_bytes_default : Int32
+
+pub let max_trailer_bytes : Int32
+
+pub fn parse_response_bytes(Bytes, request_verb? : String?, max_body_bytes? : Int32, max_head_bytes? : Int32) -> HttpResponse raise HttpError
 
 pub fn parse_response_head(Bytes) -> (ResponseHead, Int32)?
 
@@ -52,6 +64,7 @@ pub suberror HttpError {
   Tls(String)
   Io(String)
   Timeout(Int32)
+  ConnectTimeout(Int32)
   BadResponse(String)
   BadChunked(String)
   Decompress(String)
@@ -147,14 +160,18 @@ pub struct QueryParam {
 
 pub struct RequestOptions {
   timeout_ms : Int32
+  connect_timeout_ms : Int32
   max_body_bytes : Int32
+  max_head_bytes : Int32
   verify_tls : Bool
   follow_redirects : Bool
   max_redirects : Int32
 }
 pub fn RequestOptions::default() -> Self
+pub fn RequestOptions::with_connect_timeout(Self, Int32) -> Self
 pub fn RequestOptions::with_follow_redirects(Self, Bool) -> Self
 pub fn RequestOptions::with_max_body_bytes(Self, Int32) -> Self
+pub fn RequestOptions::with_max_head_bytes(Self, Int32) -> Self
 pub fn RequestOptions::with_max_redirects(Self, Int32) -> Self
 pub fn RequestOptions::with_timeout(Self, Int32) -> Self
 pub fn RequestOptions::with_verify_tls(Self, Bool) -> Self

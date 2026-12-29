@@ -18,6 +18,8 @@ pub suberror HttpError {
   Io(String)
   /// 整个请求超过了配置的 deadline
   Timeout(Int32)
+  /// 建立连接（TCP + TLS）超过了 connect_timeout
+  ConnectTimeout(Int32)
   /// 状态行 / header / content-length 解析不了
   BadResponse(String)
   /// chunked 编码的字节流不合法
@@ -39,6 +41,7 @@ pub impl Show for HttpError with fn to_string(self) {
     Tls(msg) => "tls failed: " + msg
     Io(msg) => "io error: " + msg
     Timeout(ms) => "timed out after " + ms.to_string() + "ms"
+    ConnectTimeout(ms) => "connect timed out after " + ms.to_string() + "ms"
     BadResponse(msg) => "bad response: " + msg
     BadChunked(msg) => "bad chunked body: " + msg
     Decompress(msg) => "decompress failed: " + msg

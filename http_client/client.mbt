@@ -35,8 +35,11 @@ async fn Transport::write_all(
 }
 
 ///|
-/// 连到 `url` 的 host:port。https 走 TLS（`host` 用于 SNI 与证书校验）。
-async fn connect(url : HttpUrl, verify_tls : Bool) -> Transport raise HttpError {
+/// 连一次：TCP + （https 时）TLS 握手。超时由外层套 `connect_timeout_ms`。
+async fn connect_once(
+  url : HttpUrl,
+  verify_tls : Bool,
+) -> Transport raise HttpError {
   let tcp = @socket.Tcp::connect_to_host(url.host, port=url.port) catch {
     e => raise Connect(error_text(e))
   }
@@ -55,6 +58,34 @@ async fn connect(url : HttpUrl, verify_tls : Bool) -> Transport raise HttpError 
     }
   }
   Secure(tls, tcp)
+}
+
+///|
+/// 连到 `url` 的 host:port，连接段单独套 `connect_timeout_ms`：黑洞 IP / SYN drop /
+/// 慢 DNS 会把连接阶段拖住，这时报 `ConnectTimeout` 而不是整包的 `Timeout`。
+async fn connect(
+  url : HttpUrl,
+  verify_tls : Bool,
+  connect_timeout_ms : Int32,
+) -> Transport raise HttpError {
+  let result : Result[Transport, HttpError]? = @async.with_timeout_opt(
+    connect_timeout_ms,
+    () => {
+      async fn attempt() -> Result[Transport, HttpError] {
+        Ok(connect_once(url, verify_tls)) catch {
+          e => Err(e)
+        }
+      }
+      attempt()
+    },
+  ) catch {
+    e => raise Io(error_text(e))
+  }
+  match result {
+    None => raise ConnectTimeout(connect_timeout_ms)
+    Some(Ok(transport)) => transport
+    Some(Err(e)) => raise e
+  }
 }
 
 ///|
@@ -81,13 +112,31 @@ async fn Conn::pump(self : Conn, want : Int32) -> Int32 raise HttpError {
 
 ///|
 /// 读到响应头结束（`\r\n\r\n`）为止，返回 body 起始偏移。
-async fn Conn::read_head(self : Conn) -> Int32 raise HttpError {
+///
+/// 扫描位置只往前推（每轮从上次停下的地方接着找），不再每次从 0 重扫；
+/// `max_head_bytes` 一到就断：对端一直发头不发空行时不能让内存无界涨。
+async fn Conn::read_head(
+  self : Conn,
+  max_head_bytes : Int32,
+) -> Int32 raise HttpError {
+  let mut scanned = 0
   while true {
     let data = self.buf.to_bytes()
-    match parse_response_head(data) {
-      Some((_, body_start)) => return body_start
+    if data.length() > max_head_bytes + 3 {
+      raise BadResponse("response head too large")
+    }
+    // 从上次扫描位置回退 3 个字节，免得把跨批次的 `\r\n\r\n` 漏掉
+    let from = @cmp.maximum(scanned - 3, 0)
+    match find_head_end(data, from) {
+      Some(body_start) => {
+        if body_start - 4 > max_head_bytes {
+          raise BadResponse("response head too large")
+        }
+        return body_start
+      }
       None => ()
     }
+    scanned = data.length()
     let n = self.pump(4096)
     if n == 0 {
       if data.length() == 0 {
@@ -172,7 +221,7 @@ async fn Conn::read_body(
   limit : Int32,
   timeline : Array[TimelineEntry],
 ) -> (Bytes, Bool) raise HttpError {
-  let cap = limit + 65536
+  let cap = cap_of(limit)
   match mode {
     Empty => (b"", false)
     Fixed(len) => {
@@ -195,6 +244,16 @@ async fn Conn::read_body(
       }
       let data = self.buf.to_bytes().exact_view(start=body_start)
       let available = data.length()
+      if available < len && available < limit {
+        // 对端提前关：手上的少于 Content-Length 承诺的，且还没到我们自己的上限 ——
+        // 这是被截断的响应（CL 撒谎 / 连接被切），不能当完整响应返回
+        raise Io(
+          "body ended early: got " +
+          available.to_string() +
+          " of " +
+          len.to_string(),
+        )
+      }
       let take = @cmp.minimum(len, available)
       let truncated = take < len || len > limit
       (data[:@cmp.minimum(take, limit)].to_owned(), truncated)
@@ -247,11 +306,16 @@ async fn Conn::read_body(
           truncated = true
           break
         }
+        if self.buf.length() > cap {
+          // 分块注水：原始缓冲涨过头，不再往里加
+          raise BadChunked("chunked body too large")
+        }
         let n = self.pump(4096)
         if n == 0 {
           // 对端提前关了，手上的就是不完整的分块流
-          truncated = true
-          break
+          raise Io(
+            "chunked body ended early: got " + off.to_string() + " bytes",
+          )
         }
         timeline.push({
           kind: Info,
@@ -264,6 +328,18 @@ async fn Conn::read_body(
 }
 
 ///|
+/// 缓冲上限：`limit` 之上再留 64KB 余量（够读完当前那一批），并夹在 Int32 内。
+/// `limit + 65536` 在极大 `limit` 下会绕回，所以用 Int64 算再夹。
+fn cap_of(limit : Int32) -> Int32 {
+  let cap = limit.to_int64() + 65536L
+  if cap > 2147483647L {
+    2147483647
+  } else {
+    cap.to_int()
+  }
+}
+
+///|
 /// 读出一条响应（body 已解压）。`method` 用于决定 HEAD 的响应没有 body。
 async fn read_response(
   conn : Conn,
@@ -272,7 +348,7 @@ async fn read_response(
   opts : RequestOptions,
   timeline : Array[TimelineEntry],
 ) -> HttpResponse raise HttpError {
-  let body_start = conn.read_head()
+  let body_start = conn.read_head(opts.max_head_bytes)
   let data = conn.buf.to_bytes()
   let head = match parse_response_head(data) {
     Some((head, _)) => head
@@ -284,6 +360,9 @@ async fn read_response(
   })
   for h in head.headers {
     timeline.push({ kind: Response, text: "\{h.name}: \{h.value}", })
+  }
+  for line in framing_warnings(head) {
+    timeline.push({ kind: Info, text: line, })
   }
   let will_redirect = is_redirect_status(head.status) &&
     opts.follow_redirects &&
@@ -329,6 +408,11 @@ pub async fn send(
     { kind: Info, text: "Setting validate_certificates=\{opts.verify_tls}", },
     { kind: Info, text: "Setting redirects=\{opts.follow_redirects}", },
     { kind: Info, text: "Setting timeout=\{opts.timeout_ms}ms", },
+    {
+      kind: Info,
+      text: "Setting connect_timeout=\{opts.connect_timeout_ms}ms",
+    },
+    { kind: Info, text: "Setting max_body_bytes=\{opts.max_body_bytes}", },
   ]
   let result = @async.with_timeout_opt(opts.timeout_ms, () => {
     async fn inner() -> HttpResponse raise HttpError {
@@ -343,7 +427,11 @@ pub async fn send(
           timeline.push({ kind: Request, text: "\{h.name}: \{h.value}", })
         }
         timeline.push({ kind: Info, text: "Sending request to server", })
-        let transport = connect(current_req.url, opts.verify_tls)
+        let transport = connect(
+          current_req.url,
+          opts.verify_tls,
+          opts.connect_timeout_ms,
+        )
         defer transport.close()
         transport.write_all(payload)
         let conn : Conn = { transport, buf: @buffer.Buffer(), }
@@ -362,7 +450,13 @@ pub async fn send(
                   "too many redirects (max \{opts.max_redirects})",
                 )
               }
-              let next_url = current_req.url.resolve(loc)
+              let next_url = current_req.url.resolve(loc) catch {
+                UnsupportedScheme(scheme) =>
+                  raise UnsupportedScheme(
+                    "redirect to unsupported scheme: " + scheme,
+                  )
+                err => raise err
+              }
               let (next_req, mode_label) = redirect_request(
                 current_req,
                 resp.status,
