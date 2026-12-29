@@ -272,17 +272,19 @@ fn build_request_header_rows(
   }
   key_width = min(key_width, max_table_key_width)
   let pad_width = max(key_width + 2, 2)
-  // 1. 内置请求头始终在最前面
+  // 1. 内置请求头始终在最前面（组名行滚动时会吸顶，见 `sticky.mbt`）
   if !builtin_headers.is_empty() {
     lines.push(
-      DetailLine::plain(
-        builtin_headers_toggle_label(show_builtin, builtin_headers.length()),
-        if show_builtin {
-          style_active
-        } else {
-          style_dim
-        },
-      ),
+      DetailLine::group_label_line([
+        Span::new(
+          builtin_headers_toggle_label(show_builtin, builtin_headers.length()),
+          if show_builtin {
+            style_active
+          } else {
+            style_dim
+          },
+        ),
+      ]),
     )
     targets.push(Some(RequestHeaderRowTarget::BuiltinToggle))
     if show_builtin {
@@ -317,7 +319,7 @@ fn build_request_header_rows(
   }
   // 2. 自定义请求头在内置请求头之后，分组标签始终显示
   if !custom_headers.is_empty() {
-    lines.push(DetailLine::plain("[custom]", style_dim))
+    lines.push(DetailLine::group_label_line([Span::new("[custom]", style_dim)]))
     targets.push(None)
   }
   for index, entry in custom_headers {

@@ -22,21 +22,29 @@ pub(all) struct DetailLine {
   spans : Array[Span]
   /// 可折叠 JSON 节点的路径；普通行给 `None`
   fold_path : String?
+  /// 分组标签行（`[± builtin (n)]` / `[custom]`）：滚动出视口时吸顶显示（issue #61）
+  group_label : Bool
 }
 
 ///|
 pub fn DetailLine::plain(text : String, style : Style) -> DetailLine {
-  { spans: [Span::new(text, style)], fold_path: None, }
+  { spans: [Span::new(text, style)], fold_path: None, group_label: false, }
 }
 
 ///|
 pub fn DetailLine::new(spans : Array[Span], fold_path : String?) -> DetailLine {
-  { spans, fold_path, }
+  { spans, fold_path, group_label: false, }
+}
+
+///|
+/// 分组标签行：滚动时该行的分组信息会吸顶保留，别让用户看不出当前行的归属。
+pub fn DetailLine::group_label_line(spans : Array[Span]) -> DetailLine {
+  { spans, fold_path: None, group_label: true, }
 }
 
 ///|
 pub fn DetailLine::empty() -> DetailLine {
-  { spans: [], fold_path: None, }
+  { spans: [], fold_path: None, group_label: false, }
 }
 
 ///|

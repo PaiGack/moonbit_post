@@ -358,7 +358,12 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   let header_rows = request_header_rows(active_tab)
   frame.request_scroll.set_content(max(lines.length() - header_rows, 0))
-  frame.request_scroll.window = max(height - header_rows, 1)
+  frame.request_scroll.window = request_scroll_window(
+    lines,
+    header_rows,
+    frame.request_scroll.offset,
+    height,
+  )
   match frame.editor {
     Some(editor) => {
       let caret_line = editor_caret_line(editor)
@@ -376,8 +381,29 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         frame.request_scroll.offset = 0
       }
     }
-    None => ()
+    None =>
+      // 吸顶的分组标签挤掉一行内容，光标若被推出窗口就把它拉回来
+      if sticky_group_label_rows(
+          lines,
+          header_rows,
+          frame.request_scroll.offset,
+        ) ==
+        1 {
+        let cursor = frame.request_cursor
+        if cursor >
+          frame.request_scroll.offset + frame.request_scroll.window - 1 {
+          frame.request_scroll.offset = cursor - frame.request_scroll.window + 1
+        }
+      }
   }
+  frame.request_scroll.clamp()
+  // 偏移刚变过，吸顶行与窗口跟着重算一次
+  frame.request_scroll.window = request_scroll_window(
+    lines,
+    header_rows,
+    frame.request_scroll.offset,
+    height,
+  )
   frame.request_scroll.clamp()
   draw_request_section(
     screen,
@@ -394,7 +420,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_overflow_hint(
     screen,
     pane,
-    frame.request_scroll.offset + max(height - header_rows, 1),
+    frame.request_scroll.offset + frame.request_scroll.window,
     max(lines.length() - header_rows, 0),
   )
 }
@@ -418,16 +444,31 @@ fn draw_request_section(
     if origin_row + row >= screen.rows {
       break
     }
-    let line_index = if row < header_rows { row } else { scroll_offset + row }
-    if line_index < lines.length() {
-      let line = lines[line_index]
-      let selected = focused && line_index == cursor && row >= header_rows
-      if selected {
-        let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
-        write_spans(screen, origin_col, origin_row + row, width, marker)
-      } else {
-        write_spans(screen, origin_col, origin_row + row, width, line.spans)
+    match request_visible_line(lines, header_rows, scroll_offset, row) {
+      Some(line_index) => {
+        let line = lines[line_index]
+        // 吸顶行只是被滚上去的组名副本，光标高亮留在正文那一行
+        let is_sticky = row == header_rows &&
+          line_index ==
+          sticky_group_label_line(lines, header_rows, scroll_offset).unwrap_or(
+            -1,
+          )
+        // `cursor` 是内容行号（`0` 起，不含固定头部），`line_index` 是 `lines` 的绝对下标
+        let selected = focused &&
+          line_index - header_rows == cursor &&
+          row >= header_rows &&
+          !is_sticky
+        if selected {
+          let marker : Array[Span] = [
+            Span::new("> ", style_title),
+            ..line.spans,
+          ]
+          write_spans(screen, origin_col, origin_row + row, width, marker)
+        } else {
+          write_spans(screen, origin_col, origin_row + row, width, line.spans)
+        }
       }
+      None => ()
     }
   }
 
@@ -764,8 +805,14 @@ fn status_position(frame : Frame) -> String {
 ///|
 fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
   match pane {
-    PaneId::Request =>
-      match self.editor {
+    PaneId::Request => {
+      let header_rows = request_header_rows(
+        match self.editor {
+          Some(editor) => editor.tab
+          None => self.request_tab
+        },
+      )
+      let total = match self.editor {
         Some(editor) => editor_lines(editor).length()
         None =>
           match self.details {
@@ -780,6 +827,8 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
             None => 1
           }
       }
+      max(total - header_rows, 0)
+    }
     PaneId::Response => {
       let total = response_lines_for(self.details, self.response, {
         view: self.response_view,

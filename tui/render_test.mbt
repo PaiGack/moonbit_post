@@ -554,3 +554,105 @@ async test "quit confirm dialog omits redundant text and keeps top spacing" {
   assert_true(screen.row_string(23).contains("Keyboard: ←→ select"))
   assert_true(screen.row_string(23).contains("y/q quit"))
 }
+
+///|
+/// 分组标签吸顶：headers 滚过长内容后，组名仍钉在内容区首行，用户能看出当前行的归属（issue #61）。
+async test "headers group label sticks to the top while scrolling" {
+  let headers : Array[@collection.Header] = []
+  for i = 0; i < 12; i = i + 1 {
+    headers.push(@collection.Header::make("X-H\{i}", "v\{i}"))
+  }
+  let request = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://127.0.0.1:8080/long"),
+  ).with_headers(headers)
+  let collection = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("long-headers", Some(request))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let layout = Layout::compute(100, 24)
+  state.request_scroll.window = 3
+  state.request_scroll.set_content(13)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: ResponseState::Idle,
+    focus: Focus::Request,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: Some(ResponseView::Body),
+    request_tab: Some(RequestTab::Headers),
+    show_builtin_headers: false,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    env_editor: None,
+  })
+  let request_pane = layout.pane(PaneId::Request).unwrap()
+  let origin = request_pane.inner_top()
+  // 未滚动：`[+ builtin]` 在第 4 行（固定头部之后的第一行），`[custom]` 紧随其后
+  assert_true(screen.row_string(origin + 4).contains("[+ builtin"))
+  assert_true(screen.row_string(origin + 5).contains("[custom]"))
+  // 滚动到底：组名 `[custom]` 仍吸在内容区首行，下面才是被滚到的正文行
+  state.request_scroll.offset = 9
+  state.request_cursor = 9
+  let screen2 = Screen::new(layout.cols, layout.rows)
+  draw(screen2, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: ResponseState::Idle,
+    focus: Focus::Request,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: Some(ResponseView::Body),
+    request_tab: Some(RequestTab::Headers),
+    show_builtin_headers: false,
+    folds: Map([]),
+    request_cursor: 9,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    env_editor: None,
+  })
+  assert_true(screen2.row_string(origin + 4).contains("[custom]"))
+  assert_false(screen2.row_string(origin + 4).contains("X-H"))
+  // 正文第一行仍然是最后几条自定义头（`[custom]` 占了一行窗口）
+  assert_true(screen2.row_string(origin + 5).contains("X-H"))
+  // 光标高亮标在正文首行，不标在吸顶的组名上
+  assert_true(screen2.row_string(origin + 5).contains("> "))
+  assert_false(screen2.row_string(origin + 4).contains("> "))
+}

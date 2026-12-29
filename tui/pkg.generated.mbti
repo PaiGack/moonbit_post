@@ -138,6 +138,8 @@ pub fn replace_url_query_pairs(String, Array[(String, String)]) -> String
 
 pub fn request_banner_line(String, String, style? : Style) -> DetailLine
 
+pub fn request_content_row(Array[DetailLine], Int32, Int32, Int32) -> Int32?
+
 pub fn request_header_pad_width(DetailSource, Bool) -> Int32
 
 pub fn request_header_row_target(DetailSource, Bool, Int32) -> RequestHeaderRowTarget?
@@ -148,7 +150,11 @@ pub fn request_line(String, String, Style) -> DetailLine
 
 pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool) -> Array[DetailLine]
 
+pub fn request_scroll_window(Array[DetailLine], Int32, Int32, Int32) -> Int32
+
 pub fn request_title_line(String, String, String, max_width? : Int32, style? : Style) -> DetailLine
+
+pub fn request_visible_line(Array[DetailLine], Int32, Int32, Int32) -> Int32?
 
 pub fn resolve_effective_headers(Array[HeaderItem], AuthConfig, BodyConfig, String?, String, String, disabled_builtins? : Array[String]) -> Array[HeaderEntry]
 
@@ -185,6 +191,10 @@ pub fn single_view_pane_id(SingleView) -> PaneId
 pub fn spaces(Int32) -> String
 
 pub fn split_header_entries(Array[HeaderEntry]) -> (Array[HeaderEntry], Array[HeaderEntry])
+
+pub fn sticky_group_label_line(Array[DetailLine], Int32, Int32) -> Int32?
+
+pub fn sticky_group_label_rows(Array[DetailLine], Int32, Int32) -> Int32
 
 pub let style_active : Style
 
@@ -372,11 +382,15 @@ pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
 pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : String?) -> Unit
 pub fn AppState::request_builtin_toggle_row(Self) -> Int32?
+pub fn AppState::request_content_index_at(Self, Int32) -> Int32?
 pub fn AppState::request_cursor_has_fold(Self) -> Bool
 pub fn AppState::request_cursor_is_builtin_toggle(Self) -> Bool
 pub fn AppState::request_delete(Self) -> Unit
+pub fn AppState::request_header_row_count(Self) -> Int32
 pub fn AppState::request_header_target_at_cursor(Self) -> RequestHeaderRowTarget?
+pub fn AppState::request_scroll_window(Self, Int32) -> Int32
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::request_view_lines(Self) -> Array[DetailLine]
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
 pub fn AppState::response_wrap_width(Self) -> Int32
@@ -459,9 +473,11 @@ pub fn BodyMode::label(Self) -> String
 pub(all) struct DetailLine {
   spans : Array[Span]
   fold_path : String?
+  group_label : Bool
 }
 pub fn DetailLine::append(Self, String, Style) -> Unit
 pub fn DetailLine::empty() -> Self
+pub fn DetailLine::group_label_line(Array[Span]) -> Self
 pub fn DetailLine::new(Array[Span], String?) -> Self
 pub fn DetailLine::plain(String, Style) -> Self
 pub fn DetailLine::text(Self) -> String
