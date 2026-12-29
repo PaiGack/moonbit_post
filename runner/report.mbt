@@ -17,11 +17,29 @@
 ///|
 
 ///|
+/// 清洗将直接打印到终端的外部文本（响应头/响应体失败信息、URL、错误文案）：
+/// 把 ESC/CSI/OSC 等 C0/C1 控制符替换成可见 `?`，换行/制表收成空格，防止终端转义注入。
+fn sanitize_report_text(text : String) -> String {
+  let out = StringBuilder()
+  for ch in text {
+    let code = ch.to_int()
+    if code == 0x09 || code == 0x0a || code == 0x0d {
+      out.write_char(' ')
+    } else if code < 0x20 || (code >= 0x7f && code <= 0x9f) {
+      out.write_char('?')
+    } else {
+      out.write_char(ch)
+    }
+  }
+  out.to_string()
+}
+
+///|
 /// text 形态的报告。
 pub fn RunReport::to_text(self : RunReport) -> String {
   let buf = StringBuilder()
   buf.write_string(
-    self.collection_name +
+    sanitize_report_text(self.collection_name) +
     " — " +
     self.passed_count().to_string() +
     " passed, " +
@@ -47,9 +65,9 @@ pub fn RunReport::to_text(self : RunReport) -> String {
     buf.write_string(
       head +
       "  " +
-      c.http_method +
+      sanitize_report_text(c.http_method) +
       " " +
-      c.url +
+      sanitize_report_text(c.url) +
       "  " +
       status +
       "  " +
@@ -61,14 +79,14 @@ pub fn RunReport::to_text(self : RunReport) -> String {
         @collection.Pass => ()
         @collection.Fail(msg) => {
           buf.write_char('\n')
-          buf.write_string("       " + msg)
+          buf.write_string("       " + sanitize_report_text(msg))
         }
       }
     }
     match c.error {
       Some(err) => {
         buf.write_char('\n')
-        buf.write_string("       " + err)
+        buf.write_string("       " + sanitize_report_text(err))
       }
       None => ()
     }
@@ -76,7 +94,9 @@ pub fn RunReport::to_text(self : RunReport) -> String {
   if !self.warnings.is_empty() {
     buf.write_string("\n\nwarnings:")
     for w in self.warnings {
-      buf.write_string("\n  " + w.0 + ": " + w.1)
+      buf.write_string(
+        "\n  " + sanitize_report_text(w.0) + ": " + sanitize_report_text(w.1),
+      )
     }
   }
   buf.write_char('\n')

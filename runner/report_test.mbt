@@ -116,3 +116,33 @@ test "report: 全过时 passed 为 true，没有断言也算过" {
   assert_eq(report.passed_count(), 0)
   assert_true(report.to_text().has_prefix("empty — 0 passed"))
 }
+
+///|
+test "report: text 形态清洗服务端返回的 ANSI 转义与控制字符" {
+  let cases : Array[@runner.CaseResult] = [
+    @runner.CaseResult::new(
+      "evil",
+      "GET",
+      "http://127.0.0.1:1/x",
+      @runner.AssertFailed(1),
+      Some(200),
+      1L,
+      @runner.CaseAssert::new(
+        [
+          @runner.CaseAssertion::new(
+            "header X == ok",
+            @collection.Fail(
+              "header X: expected ok, got \u{1b}[2J\u{1b}]0;pwn\u{07}",
+            ),
+          ),
+        ],
+        [],
+      ),
+      None,
+    ),
+  ]
+  let text = @runner.RunReport::new("c\u{1b}[31m", cases, []).to_text()
+  assert_false(text.contains("\u{1b}"))
+  assert_false(text.contains("\u{07}"))
+  assert_true(text.contains("?[2J?]0;pwn?"))
+}

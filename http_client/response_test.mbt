@@ -439,3 +439,11 @@ test "response: 响应头含裸 LF 或缺冒号报 BadResponse" {
   )
   assert_eq(err_of(raw_badname), "bad response: bad response head")
 }
+
+///|
+test "response: 负 max_body_bytes 安全截断为 0 不 panic" {
+  let raw = fixture("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", "hello")
+  let r = @http_client.parse_response_bytes(raw, max_body_bytes=-1)
+  assert_eq(r.body, b"")
+  assert_true(r.truncated)
+}

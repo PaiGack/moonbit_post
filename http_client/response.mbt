@@ -453,6 +453,7 @@ pub fn extract_body(
   data : BytesView,
   max : Int32,
 ) -> (Bytes, Bool) raise HttpError {
+  let max = if max < 0 { 0 } else { max }
   match mode {
     Empty => (b"", false)
     Fixed(len) => {

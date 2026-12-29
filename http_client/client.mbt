@@ -226,6 +226,7 @@ async fn Conn::read_body(
   limit : Int32,
   timeline : Array[TimelineEntry],
 ) -> (Bytes, Bool) raise HttpError {
+  let limit = if limit < 0 { 0 } else { limit }
   let cap = cap_of(limit)
   match mode {
     Empty => (b"", false)

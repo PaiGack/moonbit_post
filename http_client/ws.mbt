@@ -263,6 +263,7 @@ async fn ws_recv_once(
   conn : @websocket.Conn,
   max_body_bytes : Int32,
 ) -> WsMessage raise HttpError {
+  let limit = if max_body_bytes < 0 { 0 } else { max_body_bytes }
   let msg = conn.recv() catch {
     @websocket.WebSocketError::ConnectionClosed(code, _) =>
       return WsMessage::Closed(Some(close_code_number(code)))
@@ -282,12 +283,10 @@ async fn ws_recv_once(
     if n == 0 {
       break
     }
-    if buf.length() + n > max_body_bytes {
+    if buf.length() + n > limit {
       conn.close()
       raise Io(
-        "websocket message exceeds max_body_bytes (" +
-        max_body_bytes.to_string() +
-        ")",
+        "websocket message exceeds max_body_bytes (" + limit.to_string() + ")",
       )
     }
     buf.write_bytesview(tmp.unsafe_reinterpret_as_bytes()[:n])
