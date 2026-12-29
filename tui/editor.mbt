@@ -19,6 +19,8 @@
 /// headers / params / body(mode, text, file, form) / auth 字段。
 #derive(Eq, Debug)
 pub(all) enum EditField {
+  /// 请求名称（标题行就地编辑，不占新行）
+  Name
   Method
   Url
   Tab
@@ -44,7 +46,7 @@ pub(all) enum EditField {
 ///|
 /// 标签行 / 请求行 / k/v 字段的顺序（`Tab` / `Alt+←→` 用）。
 pub fn edit_field_order() -> Array[EditField] {
-  [Tab, Method, Url, Body]
+  [Name, Tab, Method, Url, Body]
 }
 
 ///|
@@ -60,6 +62,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | BuiltinItem
     | HeaderCheck => true
     Tab
+    | Name
     | Url
     | HeaderKey
     | HeaderValue
@@ -77,6 +80,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
 ///|
 pub fn EditField::label(self : EditField) -> String {
   match self {
+    Name => "name"
     Method => "method"
     Url => "url"
     Tab => "tab"
@@ -997,6 +1001,7 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
     | BuiltinHeaders
     | BuiltinItem
     | HeaderCheck => TextBuffer::from_string("")
+    Name => self.name
     Url => self.url
     HeaderKey =>
       if self.header_index >= 0 && self.header_index < self.headers.length() {
@@ -1227,11 +1232,12 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
 }
 
 ///|
-/// 下一个字段（Tab / Alt+→）：标签行与请求行顺序为
-/// `Tab → Method → Url`，Url 之后按当前标签进入内容区。
+/// 下一个字段（Tab / Alt+→）：顺序为
+/// `Tab → Name → Method → Url`，Url 之后按当前标签进入内容区。
 pub fn EditorState::next_field(self : EditorState) -> Unit {
   match self.active {
-    Tab => self.active = EditField::Method
+    Tab => self.active = EditField::Name
+    Name => self.active = EditField::Method
     Method => self.active = EditField::Url
     Url =>
       match self.tab {
@@ -1362,7 +1368,8 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
           }
         None => self.active = EditField::Url
       }
-    Method => self.active = EditField::Tab
+    Method => self.active = EditField::Name
+    Name => self.active = EditField::Tab
     Url => self.active = EditField::Method
     BodyMode => self.active = EditField::Url
     Body | BodyFile => self.active = EditField::BodyMode
@@ -1557,6 +1564,7 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
   let body_cfg = self.body_config()
   {
     path: self.path,
+    name: self.name.text().trim().to_owned(),
     http_method: self.verb,
     url: self.url_text(),
     query_params: self.param_pairs(),
@@ -1574,6 +1582,8 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
 #derive(Eq, Debug)
 pub(all) struct Draft {
   path : String
+  /// 改名后的显示名（空串表示不改名，沿用树上的名称）
+  name : String
   http_method : String
   url : String
   query_params : Array[(String, String)]
@@ -1634,6 +1644,11 @@ pub fn apply_draft(
         let auth = draft.auth.interpolate(vars, undefined)
         Some({
           ..details,
+          name: if draft.name != "" {
+            draft.name
+          } else {
+            details.name
+          },
           request: Some({
             http_method: draft.http_method,
             url,

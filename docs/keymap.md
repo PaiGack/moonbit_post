@@ -60,18 +60,20 @@
 
 `mpost <file>` 一次性入口没有工作区：`a` / `d` / `o` / `v` 都不落盘，只在状态行说一句。
 
+空工作区（一条请求都没有）时，右侧 `request` 面板仍画出 `── request · <workspace> ──` 模板，下面两行是 `(no request yet)` 与 `a new request  ·  o import file`；左栏给一行 `a new · o import`。过滤零命中时提示换成 `(no match)` + `esc clear filter`。
+
 终端太小时（小于 20 列 × 4 行，或窄屏下右栏被藏掉）浮层/编辑表单画不出来，相应键不进模态态，只在状态行提示把窗口开大。
 
 ## 编辑模式（`i` / `a`）
 
-- 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；`name` 移出主表单（沿用树上的名称，新建请求的名称从 URL 末段派生）
+- 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
 - `body` 是多行文本字段，`Enter` 换行、`Space` 插入空格
 
 | 键 | 动作 |
 |---|---|
-| `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、请求行 `method → url`、当前 header 的 `key → value` 间移动焦点 |
+| `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、标题行 `name`、请求行 `method → url`、当前 header 的 `key → value` 间移动焦点（顺序 `Tab → Name → Method → Url`） |
 | `←→` | 下拉里轮转 method 候选；文本字段里移动光标 |
 | `Space` | 下拉里轮转下一个候选；文本字段（`headers` / `body`）里插入空格（`url` 字段忽略空格） |
 | `Ctrl+A` / `Ctrl+E` | 文本字段光标跳到行首 / 行尾 |

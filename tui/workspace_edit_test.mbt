@@ -74,6 +74,45 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
 }
 
 ///|
+/// #74：只改名字也算改过 → `Esc` 会挂 `SaveRequest`（id 不变、只换 name），
+/// 且落盘回执回来之前界面就通过 draft 用上新名字。
+async test "renaming a workspace request queues SaveRequest and shows it at once" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  assert_eq(state.details.unwrap().name, "one")
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Name
+  editor.name.move_end()
+  editor.name.kill_to_start()
+  editor.name.insert_text("renamed one")
+  assert_true(editor.is_dirty())
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.id, Some("req-1"))
+  assert_eq(draft.name, "renamed one")
+  // 落盘还没回来：草稿已经把名字顶上去，不用等 replace_collection
+  guard state.draft is Some(memory) else { fail("expected a memory draft") }
+  assert_eq(memory.name, "renamed one")
+  assert_eq(state.details.unwrap().name, "renamed one")
+  // 名字清空 → 回退 URI 末段，不会写出空名字
+  ignore(apply_action(Action::Edit, state))
+  let again = state.editor.unwrap()
+  again.active = EditField::Name
+  again.name.move_end()
+  again.name.kill_to_start()
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(second)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(second.name, "one")
+}
+
+///|
 /// `a` 新建 + `Ctrl+S`：`SaveRequest` 的 `id` 为空（后端新建一条）。
 async test "new request save queues SaveRequest with no id" {
   let state = workspace_state()
@@ -348,7 +387,12 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("default"))
+  // 左栏空态提示 + 右栏请求区占位模板（含 `a` 新建 / `o` 导入）
+  assert_true(text.contains("a new · o import"))
+  assert_true(text.contains("── request · empty ws"))
+  assert_true(text.contains("(no request yet)"))
+  assert_true(text.contains("a new request"))
+  assert_true(text.contains("o import file"))
 }
 
 ///|

@@ -254,10 +254,12 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     )
   }
   if view.visible.length() == 0 {
-    screen.write_text(
+    let hint = if view.has_query() { "(no match)" } else { "a new · o import" }
+    screen.write_styled(
       origin_col,
       origin_row + (if view.has_query() { 1 } else { 0 }),
-      truncate_to_width("default", width),
+      truncate_to_width(hint, width),
+      style_dim,
     )
   }
   paint_overflow_hint(
@@ -349,14 +351,25 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             folds=frame.folds,
             show_builtin=frame.show_builtin_headers,
           )
-        None => [DetailLine::plain("(no selection)", style_default)]
+        // 一条请求都没有：仍画出 `── request ──` 模板与 `a` / `o` 提示
+        None =>
+          request_placeholder_lines(
+            frame.title,
+            filtered=!frame.view.all_rows.is_empty(),
+            max_width=width,
+          )
       }
   }
   let active_tab = match frame.editor {
     Some(editor) => editor.tab
     None => frame.request_tab
   }
-  let header_rows = request_header_rows(active_tab)
+  // 占位模板三行全固定，不参与滚动与光标
+  let header_rows = if frame.editor is None && frame.details is None {
+    3
+  } else {
+    request_header_rows(active_tab)
+  }
   frame.request_scroll.set_content(max(lines.length() - header_rows, 0))
   frame.request_scroll.window = request_scroll_window(
     lines,
@@ -824,7 +837,8 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
                 folds=self.folds,
                 show_builtin=self.show_builtin_headers,
               ).length()
-            None => 1
+            // 占位模板（空工作区 / 过滤没命中）：全是固定行，没有可滚内容
+            None => header_rows
           }
       }
       max(total - header_rows, 0)

@@ -726,6 +726,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             | EditField::BuiltinHeaders
             | EditField::BuiltinItem
             | EditField::HeaderCheck => editor.cycle_next()
+            EditField::Name => editor.active = EditField::Method
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::ParamKey | EditField::ParamValue => editor.add_param()
@@ -841,7 +842,9 @@ fn sync_editor_url_params(editor : EditorState) -> Unit {
 /// headers / params / form 表内上下移动行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Method | EditField::Url => ()
+    EditField::Name => ()
+    // 请求行（method / url 同行）↑ 回到标题行的 name
+    EditField::Method | EditField::Url => editor.active = EditField::Name
     EditField::Tab => editor.active = EditField::Url
     EditField::BodyMode => editor.active = EditField::Tab
     EditField::BodyFile => editor.active = EditField::BodyMode
@@ -910,6 +913,7 @@ fn editor_move_up(editor : EditorState) -> Unit {
 /// headers / params / form 表内下移行；body 内下移光标行。
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
+    EditField::Name => editor.active = EditField::Method
     EditField::Method => editor.open_method_menu()
     EditField::Url => editor.active = EditField::Tab
     EditField::Tab =>

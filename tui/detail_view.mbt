@@ -389,6 +389,44 @@ pub fn request_header_pad_width(
 }
 
 ///|
+/// 请求区骨架行：一条请求都没有（空工作区）或过滤没命中时也画出
+/// `── request · <workspace> ──` 模板，并提示 `a` 新建 / `o` 导入，
+/// 不让右栏「req」那块看起来缺了一截。固定三行：标题行 + 两行提示。
+pub fn request_placeholder_lines(
+  workspace : String,
+  filtered~ : Bool = false,
+  max_width~ : Int32 = 57,
+) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = [
+    request_title_line(workspace, "", "", max_width~),
+  ]
+  if filtered {
+    lines.push(DetailLine::plain("(no match)", style_dim))
+    lines.push(
+      DetailLine::new(
+        [Span::new("esc", style_key), Span::new(" clear filter", style_default)],
+        None,
+      ),
+    )
+  } else {
+    lines.push(DetailLine::plain("(no request yet)", style_dim))
+    lines.push(
+      DetailLine::new(
+        [
+          Span::new("a", style_key),
+          Span::new(" new request", style_default),
+          Span::new("  ·  ", style_dim),
+          Span::new("o", style_key),
+          Span::new(" import file", style_default),
+        ],
+        None,
+      ),
+    )
+  }
+  lines
+}
+
+///|
 /// 请求区文本行（`request` 面板）：`── request · <workspace>/<name> ──` 标题行 +
 /// `[METHOD] <url>` 请求行 + 标签行 + （展开时）横线 + 当前标签内容。
 ///
