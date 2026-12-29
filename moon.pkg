@@ -1,1 +1,6 @@
+import {
+  "PaiGack/post/collection",
+  "moonbitlang/core/json",
+}
 
+warnings = "-unused_package"
