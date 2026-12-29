@@ -6,3 +6,5 @@ target
 .moonagent/
 .mpost/
 local*
+
+**/__pycache__/**
