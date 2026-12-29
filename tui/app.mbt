@@ -870,25 +870,7 @@ pub fn AppState::toggle_custom_header_enabled(
     initial_tab=self.request_tab,
   )
   match self.draft {
-    Some(draft) if draft.path == details.path => {
-      editor.verb = draft.http_method
-      editor.url.chars.clear()
-      for ch in draft.url {
-        editor.url.chars.push(ch)
-      }
-      editor.url.caret = editor.url.chars.length()
-      editor.headers.clear()
-      let items = if !draft.header_items.is_empty() {
-        draft.header_items
-      } else {
-        draft.headers.map(fn(kv) { { key: kv.0, value: kv.1, enabled: true, } })
-      }
-      for item in items {
-        editor.headers.push(
-          HeaderRow::from_pair(item.key, item.value, enabled=item.enabled),
-        )
-      }
-    }
+    Some(draft) if draft.path == details.path => editor.apply_draft(draft)
     _ => ()
   }
   if index < 0 || index >= editor.headers.length() {
@@ -1078,11 +1060,11 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
     }
     None => ()
   }
-  // 内存草稿优先于磁盘内容：一次性会话里上次提交的改动只在这里，
-  // 再按 `i` 得接着改，而不是回到初始状态。
+  // 上次提交留下的内存草稿（`Esc` / `Ctrl+S` 存下的）要套回来，否则重开编辑态
+  // 看到的是 collection 原文，接着改就把刚才的改动丢了。
   match self.draft {
-    Some(draft) => editor.apply_saved_draft(draft)
-    None => ()
+    Some(draft) if draft.path == details.path => editor.apply_draft(draft)
+    _ => ()
   }
   self.editor = Some(editor)
 }
