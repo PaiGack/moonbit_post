@@ -202,10 +202,12 @@ pub fn response_tab_labels(
 ) -> Array[(ResponseView, String)] {
   let header_count = match response {
     Received(outcome) => Some(outcome.headers.length())
+    Streaming(outcome) => Some(outcome.headers.length())
     _ => None
   }
   let body_count = match response {
     Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
+    Streaming(outcome) => if outcome.events.is_empty() { Some(0) } else { None }
     _ => None
   }
   let out : Array[(ResponseView, String)] = []
@@ -295,7 +297,7 @@ pub fn response_header_rows(
 ) -> Int32 {
   let base = match response {
     Idle => 3
-    Sending | Failed(_) | Received(_) => 4
+    Sending | Failed(_) | Received(_) | Streaming(_) => 4
   }
   if view is None {
     base - 1
@@ -925,6 +927,29 @@ pub fn response_lines_for(
         ),
       )
     }
+    Streaming(outcome) => {
+      lines.push(response_divider_line(leading_space))
+      let live = if outcome.running { "◍ streaming" } else { "● stream" }
+      let status = "\{outcome.status} \{outcome.reason}"
+      let metrics = "\{outcome.events.length()} ev  " +
+        human_size(outcome.bytes) +
+        "  " +
+        pad_to_width("\{outcome.elapsed_ms}ms", 8)
+      let tail = match outcome.ending {
+        Some(text) => "  " + text
+        None => ""
+      }
+      lines.push(
+        DetailLine::new(
+          [
+            Span::new(prefix + live + " ", status_style),
+            Span::new(pad_to_width(status, 14) + "  ", status_style),
+            Span::new(metrics + tail, style_dim),
+          ],
+          None,
+        ),
+      )
+    }
   }
   let tabs = response_tab_labels(response, opts.view).map(fn(t) {
     (t.1, opts.view == Some(t.0))
@@ -934,28 +959,24 @@ pub fn response_lines_for(
   match opts.view {
     Some(view) => {
       lines.push(separator_line(1))
-      match response {
+      let body_lines = match response {
         Received(outcome) =>
-          for
-            line in response_view_lines(
-              outcome,
-              view,
-              opts.folds,
-              preview_bytes~,
-            ) {
-            let with_prefix = DetailLine::new(
-              [Span::new(prefix, style_default), ..line.spans],
-              line.fold_path,
-            )
-            if wrap_width > 0 {
-              for wrapped in wrap_detail_line(with_prefix, wrap_width) {
-                lines.push(wrapped)
-              }
-            } else {
-              lines.push(with_prefix)
-            }
+          response_view_lines(outcome, view, opts.folds, preview_bytes~)
+        Streaming(outcome) => stream_view_lines(outcome, view, preview_bytes~)
+        _ => []
+      }
+      for line in body_lines {
+        let with_prefix = DetailLine::new(
+          [Span::new(prefix, style_default), ..line.spans],
+          line.fold_path,
+        )
+        if wrap_width > 0 {
+          for wrapped in wrap_detail_line(with_prefix, wrap_width) {
+            lines.push(wrapped)
           }
-        _ => ()
+        } else {
+          lines.push(with_prefix)
+        }
       }
     }
     None => ()
@@ -1090,6 +1111,169 @@ pub fn response_view_lines(
         response_body_lines(outcome, folds, preview_bytes~)
       }
   }
+}
+
+///|
+/// 流式响应按当前视图出的一串行（不含状态行）。
+fn stream_view_lines(
+  outcome : StreamOutcome,
+  view : ResponseView,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> Array[DetailLine] {
+  match view {
+    Body => stream_event_lines(outcome, preview_bytes~)
+    Headers => stream_header_lines(outcome)
+    Raw => stream_raw_lines(outcome)
+    Timeline => stream_timeline_lines(outcome)
+  }
+}
+
+///|
+fn stream_header_lines(outcome : StreamOutcome) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  for (key, value) in outcome.headers {
+    lines.push(DetailLine::plain("\{key}: \{value}", style_default))
+  }
+  if lines.is_empty() {
+    lines.push(DetailLine::plain("(no headers)", style_dim))
+  }
+  lines
+}
+
+///|
+fn stream_timeline_lines(outcome : StreamOutcome) -> Array[DetailLine] {
+  if outcome.timeline.is_empty() {
+    return [DetailLine::plain("(no timeline)", style_dim)]
+  }
+  let lines : Array[DetailLine] = []
+  for entry in outcome.timeline {
+    let (prefix, style) = match entry.kind {
+      TimelineKind::Info => ("* ", style_dim)
+      TimelineKind::Request => ("> ", style_added)
+      TimelineKind::Response => ("< ", style_modified)
+    }
+    lines.push(DetailLine::plain(prefix + entry.text, style))
+  }
+  lines
+}
+
+///|
+/// 事件列表视图：一条事件一行标题（序号 + 事件名 + 相对到达时刻），
+/// `data` 是 JSON 就按树形展开，否则原样按行铺；内容缩进 4 格挂在标题下面。
+fn stream_event_lines(
+  outcome : StreamOutcome,
+  preview_bytes~ : Int32 = max_body_preview_bytes,
+) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  if outcome.dropped > 0 {
+    lines.push(
+      DetailLine::plain(
+        "… 前面 \{outcome.dropped} 条已丢弃（只保留最近 \{max_stream_events} 条）",
+        style_dim,
+      ),
+    )
+  }
+  if outcome.events.is_empty() {
+    lines.push(
+      DetailLine::plain(
+        if outcome.running {
+          "(waiting for events...)"
+        } else {
+          "(no events)"
+        },
+        style_dim,
+      ),
+    )
+    return lines
+  }
+  let mut budget = preview_bytes
+  let mut index = outcome.dropped
+  for event in outcome.events {
+    if budget <= 0 {
+      lines.push(
+        DetailLine::plain("… 预览到上限，按 m 加载更多", style_dim),
+      )
+      break
+    }
+    index = index + 1
+    let head = "#\{index}  event: \{event.event}   +\{format_event_time(event.at_ms)}"
+    lines.push(DetailLine::plain(head, style_key))
+    if event.id is Some(id) {
+      lines.push(DetailLine::plain("    id: " + id, style_dim))
+    }
+    match event.retry {
+      Some(ms) => lines.push(DetailLine::plain("    retry: \{ms}ms", style_dim))
+      None => ()
+    }
+    let event_bytes = @utf8.encode(event.data).length()
+    let text = truncate_bytes(event.data, budget~)
+    budget = budget - min(budget, event_bytes)
+    let body : Array[DetailLine] = []
+    emit_structured_body_lines(body, text, "$", Map([]))
+    for line in body {
+      lines.push(indent_detail_line(line, 4))
+    }
+  }
+  lines
+}
+
+///|
+/// 给一行前面加 `n` 个空格（保留 `fold_path` 与原有 span 样式）。
+fn indent_detail_line(line : DetailLine, n : Int32) -> DetailLine {
+  let pad = spaces(n)
+  DetailLine::new([Span::new(pad, style_default), ..line.spans], line.fold_path)
+}
+
+///|
+fn stream_raw_lines(outcome : StreamOutcome) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = []
+  lines.push(
+    DetailLine::plain("HTTP/1.1 \{outcome.status} \{outcome.reason}", style_dim),
+  )
+  for (key, value) in outcome.headers {
+    lines.push(DetailLine::plain("\{key}: \{value}", style_dim))
+  }
+  lines.push(DetailLine::empty())
+  for event in outcome.events {
+    if event.event != "message" {
+      lines.push(DetailLine::plain("event: " + event.event, style_dim))
+    }
+    match event.id {
+      Some(id) => lines.push(DetailLine::plain("id: " + id, style_dim))
+      None => ()
+    }
+    for data_line in event.data.split("\n") {
+      lines.push(DetailLine::plain("data: " + trim_cr(data_line), style_dim))
+    }
+    lines.push(DetailLine::empty())
+  }
+  lines
+}
+
+///|
+/// 事件到达时刻（相对流开始）：1.2s / 350ms。
+fn format_event_time(at_ms : Int32) -> String {
+  if at_ms < 1000 {
+    "\{at_ms}ms"
+  } else {
+    "\{at_ms / 1000}.\{(at_ms % 1000) / 100}s"
+  }
+}
+
+///|
+fn truncate_bytes(
+  text : String,
+  budget~ : Int32 = max_body_preview_bytes,
+) -> String {
+  if budget <= 0 {
+    return ""
+  }
+  let bytes = @utf8.encode(text)
+  if bytes.length() <= budget {
+    return text
+  }
+  let n = utf8_safe_prefix_len(bytes, budget)
+  @utf8.decode_lossy(bytes[:n])
 }
 
 ///|

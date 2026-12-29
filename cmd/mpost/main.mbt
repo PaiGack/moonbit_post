@@ -162,12 +162,16 @@ async fn launch_tui(
   )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
-  let sender : @tui.Sender = async fn(request, current) {
-    send_request(request, limits={
-      timeout_ms: current.timeout_ms,
-      connect_timeout_ms: current.connect_timeout_ms,
-      max_body_bytes: current.max_body_bytes,
-    })
+  let sender : @tui.Sender = async fn(request, current, on_update) {
+    send_request(
+      request,
+      limits={
+        timeout_ms: current.timeout_ms,
+        connect_timeout_ms: current.connect_timeout_ms,
+        max_body_bytes: current.max_body_bytes,
+      },
+      on_update,
+    )
   }
   let code : Int32 = try {
     tty.with_raw_mode(() => @tui.run_app(tty, state, sender))
@@ -184,15 +188,16 @@ async fn launch_tui(
 }
 
 ///|
-/// 发送器注入：把 `tui` 的 `SendRequest` 翻成一次 `@http_client.send`。
+/// 发送器注入：把 `tui` 的 `SendRequest` 翻成一次 `@http_client.open_stream`。
 ///
-/// P1 的 `http_client` 合入后，这里不再自己拼 HTTP（之前那段临时的
-/// socket / 解析代码已经删掉）：URL 解析、请求拼装、chunked / gzip、
-/// 超时都归 `http_client`。
+/// URL 解析、请求拼装、chunked / gzip、超时都归 `http_client`。响应是
+/// `text/event-stream` 时逐条事件回传（`Opened` → 若干 `Event`），否则把读干的
+/// 响应整条回传（`Completed`）。
 async fn send_request(
   request : @tui.SendRequest,
   limits~ : RequestLimits,
-) -> @tui.SendOutcome {
+  on_update : (@tui.StreamUpdate) -> Unit,
+) -> @tui.StreamEnd {
   async fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
     let http_request = @http_client.HttpRequest::new(request.http_method, url)
@@ -211,57 +216,111 @@ async fn send_request(
         }
     }
   }
-  async fn run() -> @tui.SendOutcome raise @http_client.HttpError {
-    let http_request = build()
-    let options = @http_client.RequestOptions::default()
-      .with_timeout(limits.timeout_ms)
-      .with_connect_timeout(limits.connect_timeout_ms)
-      .with_max_body_bytes(limits.max_body_bytes)
-    let response = @http_client.send(http_request, options~)
-    let headers : Array[(String, String)] = []
-    for header in response.headers {
-      headers.push((header.name, header.value))
+  let options = @http_client.RequestOptions::default()
+    .with_timeout(limits.timeout_ms)
+    .with_connect_timeout(limits.connect_timeout_ms)
+    .with_max_body_bytes(limits.max_body_bytes)
+  let opened : Result[@http_client.StreamOpen, @http_client.HttpError] = Ok(
+    @http_client.open_stream(build(), options~),
+  ) catch {
+    err => Err(err)
+  }
+  let open = match opened {
+    Ok(open) => open
+    // 连不上 / 头解析失败：交给 `StreamEnd::Failed`，TUI 那边把响应区标成 failed
+    Err(err) => return @tui.StreamEnd::Failed(@http_client.error_text(err))
+  }
+  match open {
+    @http_client.StreamOpen::Full(response) => {
+      on_update(@tui.StreamUpdate::Completed(outcome_of_response(response)))
+      @tui.StreamEnd::Closed
     }
-    let total = match response.header("Content-Length") {
-      Some(value) =>
-        @string.parse_int(value.trim(), radix=10) catch {
-          _ => response.body.length()
+    @http_client.StreamOpen::Sse(stream) => {
+      defer stream.close()
+      let headers : Array[(String, String)] = []
+      for header in stream.headers() {
+        headers.push((header.name, header.value))
+      }
+      let timeline = timeline_of(stream.timeline())
+      on_update(
+        @tui.StreamUpdate::Opened(
+          stream.status(),
+          stream.reason(),
+          headers,
+          timeline,
+        ),
+      )
+      let started = @async.now()
+      for ;; {
+        let next : Result[@http_client.SseEvent?, @http_client.HttpError] = Ok(
+          stream.next_event(),
+        ) catch {
+          err => Err(err)
         }
-      None => response.body.length()
-    }
-    let timeline : Array[@tui.TimelineEntry] = []
-    for entry in response.timeline {
-      let kind : @tui.TimelineKind = match entry.kind {
-        @http_client.TimelineKind::Info => @tui.TimelineKind::Info
-        @http_client.TimelineKind::Request => @tui.TimelineKind::Request
-        @http_client.TimelineKind::Response => @tui.TimelineKind::Response
+        match next {
+          Ok(Some(event)) =>
+            on_update(
+              @tui.StreamUpdate::Event({
+                event: event.event_name(),
+                data: event.data,
+                id: event.id,
+                retry: event.retry,
+                at_ms: (@async.now() - started).to_int(),
+              }),
+            )
+          Ok(None) => return @tui.StreamEnd::Closed
+          Err(err) =>
+            return @tui.StreamEnd::Failed(@http_client.error_text(err))
+        }
       }
-      timeline.push({ kind, text: entry.text, })
-    }
-    {
-      status: response.status,
-      reason: response.reason,
-      headers,
-      body: response.body,
-      body_total: Some(total),
-      truncated: response.truncated,
-      elapsed_ms: response.elapsed_ms.to_int(),
-      timeline,
+      @tui.StreamEnd::Closed
     }
   }
-  run() catch {
-    err =>
-      {
-        status: 0,
-        reason: @http_client.error_text(err),
-        headers: [],
-        body: b"",
-        body_total: None,
-        truncated: false,
-        elapsed_ms: 0,
-        timeline: [],
-      }
+}
+
+///|
+/// `http_client` 的响应 → `tui` 的 `SendOutcome`。
+fn outcome_of_response(
+  response : @http_client.HttpResponse,
+) -> @tui.SendOutcome {
+  let headers : Array[(String, String)] = []
+  for header in response.headers {
+    headers.push((header.name, header.value))
   }
+  let total = match response.header("Content-Length") {
+    Some(value) =>
+      @string.parse_int(value.trim(), radix=10) catch {
+        _ => response.body.length()
+      }
+    None => response.body.length()
+  }
+  {
+    status: response.status,
+    reason: response.reason,
+    headers,
+    body: response.body,
+    body_total: Some(total),
+    truncated: response.truncated,
+    elapsed_ms: response.elapsed_ms.to_int(),
+    timeline: timeline_of(response.timeline),
+  }
+}
+
+///|
+/// `http_client` 的时间线 → `tui` 的时间线。
+fn timeline_of(
+  entries : Array[@http_client.TimelineEntry],
+) -> Array[@tui.TimelineEntry] {
+  let out : Array[@tui.TimelineEntry] = []
+  for entry in entries {
+    let kind : @tui.TimelineKind = match entry.kind {
+      @http_client.TimelineKind::Info => @tui.TimelineKind::Info
+      @http_client.TimelineKind::Request => @tui.TimelineKind::Request
+      @http_client.TimelineKind::Response => @tui.TimelineKind::Response
+    }
+    out.push({ kind, text: entry.text, })
+  }
+  out
 }
 
 ///|

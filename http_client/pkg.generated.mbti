@@ -44,7 +44,13 @@ pub let max_head_bytes_default : Int32
 
 pub let max_request_body_bytes_default : Int32
 
+pub let max_sse_event_bytes : Int32
+
+pub let max_sse_line_bytes : Int32
+
 pub let max_trailer_bytes : Int32
+
+pub async fn open_stream(HttpRequest, options? : RequestOptions) -> StreamOpen raise HttpError
 
 pub fn parse_response_bytes(Bytes, request_verb? : String?, max_body_bytes? : Int32, max_head_bytes? : Int32) -> HttpResponse raise HttpError
 
@@ -183,6 +189,39 @@ pub struct ResponseHead {
   reason : String
   http_version : String
   headers : Array[Header]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SseEvent {
+  event : String?
+  data : String
+  id : String?
+  retry : Int32?
+}
+pub fn SseEvent::event_name(Self) -> String
+
+pub struct SseParser {
+  // private fields
+}
+pub fn SseParser::feed(Self, BytesView) -> Array[SseEvent] raise HttpError
+pub fn SseParser::finish(Self) -> Array[SseEvent] raise HttpError
+pub fn SseParser::new() -> Self
+
+pub struct SseStream {
+  // private fields
+}
+pub fn SseStream::close(Self) -> Unit
+pub fn SseStream::elapsed_ms(Self) -> Int64
+pub fn SseStream::header(Self, String) -> String?
+pub fn SseStream::headers(Self) -> Array[Header]
+pub async fn SseStream::next_event(Self) -> SseEvent? raise HttpError
+pub fn SseStream::reason(Self) -> String
+pub fn SseStream::status(Self) -> Int32
+pub fn SseStream::timeline(Self) -> Array[TimelineEntry]
+
+pub(all) enum StreamOpen {
+  Sse(SseStream)
+  Full(HttpResponse)
 }
 
 #derive(Eq, @debug.Debug)

@@ -7,6 +7,7 @@ import {
   "PaiGack/post/tui",
   "PaiGack/post/workspace",
   "moonbit-community/tty",
+  "moonbitlang/async",
   "moonbitlang/async/fs" @async_fs,
   "moonbitlang/async/stdio",
   "moonbitlang/core/env",

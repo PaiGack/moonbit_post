@@ -108,6 +108,6 @@ TODO（后续增强）：
 2.4 ...
 
 
-3. ws/sse 支持
+3. ws/sse 支持（SSE 已落地，ws 待做）
 4. https 自定义证书 
 5. grpc 支持

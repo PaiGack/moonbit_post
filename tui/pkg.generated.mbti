@@ -6,6 +6,7 @@ import {
   "moonbit-community/tty",
   "moonbit-community/tty/color",
   "moonbit-community/tty/input",
+  "moonbitlang/async",
   "moonbitlang/core/debug",
 }
 
@@ -146,6 +147,8 @@ pub let max_body_preview_bytes : Int32
 
 pub let max_header_rows : Int32
 
+pub let max_stream_events : Int32
+
 pub fn merge_url_and_query(String, Array[@collection.Param]) -> (String, Array[(String, String)])
 
 pub fn method_dropdown_rect(Layout) -> Rect?
@@ -228,7 +231,7 @@ pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview
 
 pub fn response_view_tabs() -> Array[ResponseView]
 
-pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits) -> SendOutcome) -> Unit
+pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd) -> Unit
 
 pub fn scroll_step() -> Int32
 
@@ -388,6 +391,7 @@ pub(all) enum Action {
   RequestTabParams
   RequestTabCurl
   CopyCurl
+  StopStream
   ToggleBuiltinHeaders
   Quit
   ConfirmQuit
@@ -420,6 +424,9 @@ pub(all) struct AppState {
   mut help_visible : Bool
   mut last_layout : Layout?
   mut pending_send : Bool
+  mut stream_task : @async.Task[Unit]?
+  mut stream_path : String?
+  mut stream_follow : Bool
   mut send_after_commit : Bool
   mut response_view : ResponseView?
   mut request_tab : RequestTab?
@@ -461,6 +468,7 @@ pub(all) struct AppState {
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
+pub fn AppState::active_stream_path(Self) -> String?
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
@@ -485,6 +493,8 @@ pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits) -> Self
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
+pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
+pub fn AppState::on_stream_update(Self, String, StreamUpdate) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
@@ -527,6 +537,8 @@ pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
 pub fn AppState::should_show_response(Self) -> Bool
+pub fn AppState::stop_stream(Self) -> Unit
+pub fn AppState::stream_is_running(Self) -> Bool
 pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
 pub fn AppState::toggle_builtin_headers(Self) -> Unit
@@ -1327,6 +1339,7 @@ pub(all) enum ResponseState {
   Idle
   Sending
   Received(SendOutcome)
+  Streaming(StreamOutcome)
   Failed(String)
 }
 pub fn ResponseState::equal(Self, Self) -> Bool
@@ -1456,6 +1469,51 @@ pub fn StartConfig::equal(Self, Self) -> Bool
 pub fn StartConfig::new() -> Self
 pub fn StartConfig::not_equal(Self, Self) -> Bool
 pub fn StartConfig::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamEnd {
+  Closed
+  Stopped
+  Failed(String)
+}
+pub fn StreamEnd::equal(Self, Self) -> Bool
+pub fn StreamEnd::not_equal(Self, Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StreamEvent {
+  event : String
+  data : String
+  id : String?
+  retry : Int32?
+  at_ms : Int32
+}
+pub fn StreamEvent::equal(Self, Self) -> Bool
+pub fn StreamEvent::not_equal(Self, Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StreamOutcome {
+  status : Int32
+  reason : String
+  headers : Array[(String, String)]
+  events : Array[StreamEvent]
+  bytes : Int32
+  dropped : Int32
+  elapsed_ms : Int32
+  timeline : Array[TimelineEntry]
+  running : Bool
+  ending : String?
+}
+pub fn StreamOutcome::equal(Self, Self) -> Bool
+pub fn StreamOutcome::not_equal(Self, Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamUpdate {
+  Opened(Int32, String, Array[(String, String)], Array[TimelineEntry])
+  Event(StreamEvent)
+  Completed(SendOutcome)
+}
+pub fn StreamUpdate::equal(Self, Self) -> Bool
+pub fn StreamUpdate::not_equal(Self, Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Style {
@@ -1591,6 +1649,6 @@ pub(all) struct XmlTreeDoc {
 // Type aliases
 pub type Backend = async (Effect) -> EffectOutcome
 
-pub type Sender = async (SendRequest, RequestLimits) -> SendOutcome
+pub type Sender = async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd
 
 // Traits

@@ -728,6 +728,12 @@ pub fn response_style(response : ResponseState) -> Style {
         style_removed
       }
     }
+    Streaming(outcome) =>
+      if outcome.status >= 200 && outcome.status < 300 {
+        style_added
+      } else {
+        style_removed
+      }
     Failed(_) => style_removed
     Idle | Sending => style_default
   }
@@ -1068,13 +1074,22 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                   ]
               }
             Focus::Response =>
-              [
-                ("↑↓", "move"),
-                ("←→", "fold"),
-                ("r", "view"),
-                ("↵/space", "send"),
-                ("1", "tree"),
-              ]
+              if frame.response is Streaming(outcome) && outcome.running {
+                [
+                  ("x", "stop"),
+                  ("↑↓", "move"),
+                  ("r", "view"),
+                  ("↵/space", "send"),
+                ]
+              } else {
+                [
+                  ("↑↓", "move"),
+                  ("←→", "fold"),
+                  ("r", "view"),
+                  ("↵/space", "send"),
+                  ("1", "tree"),
+                ]
+              }
             Focus::Detail =>
               [
                 ("↵/space", "send"),
@@ -1174,6 +1189,7 @@ fn status_method_badge(frame : Frame) -> String {
 fn status_code_badge(frame : Frame) -> String {
   match frame.response {
     Received(outcome) => "[\{outcome.status}]"
+    Streaming(outcome) => "[\{outcome.status}…]"
     Failed(_) => "[!]"
     Idle | Sending => ""
   }
@@ -1191,7 +1207,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
     "request  2 focus  i edit  p/b/A/H tab  c curl  y copy curl  B builtin  ↵/space send",
-    "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
+    "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view  x stop stream",
     "work     a new  d delete  o import  v env  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
