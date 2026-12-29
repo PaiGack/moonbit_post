@@ -82,6 +82,14 @@ pub(all) struct AppState {
   mut response_wrap : Bool
   /// 响应区水平滚动列偏移（关闭折行或超宽行时使用）
   mut response_hscroll : Int32
+  /// 请求区标签行水平滚动偏移（窄屏 / 标签多时滚动，见 `tab_strip.mbt`）
+  mut request_tab_hscroll : Int32
+  /// 响应区标签行水平滚动偏移
+  mut response_tab_hscroll : Int32
+  /// 上一次「跟随展开」过的请求标签下标（-2 = 还没算过）；变了才 reveal，否则只夹紧
+  mut request_tab_revealed : Int32
+  /// 上一次「跟随展开」过的响应视图下标
+  mut response_tab_revealed : Int32
   /// 响应区行缓存
   mut response_cache : ResponseLinesCache?
   /// 请求区光标所在行（相对内容）
@@ -170,6 +178,10 @@ pub fn AppState::new(
     response_preview_bytes: max_body_preview_bytes,
     response_wrap: true,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    request_tab_revealed: -2,
+    response_tab_revealed: -2,
     response_cache: None,
     request_cursor: 0,
     response_cursor: 0,
@@ -1806,6 +1818,8 @@ async fn draw_frame(
   }
   state.detail_scroll.window = layout.request_rows
   state.detail_scroll.clamp()
+  // 标签条偏移：展开的标签换了就 reveal，否则夹紧（渲染永远拿夹紧后的值）
+  state.sync_tab_hscroll()
   let resp_wrap_w = match layout.pane(PaneId::Response) {
     Some(pane) =>
       if state.response_wrap {
@@ -1849,6 +1863,8 @@ async fn draw_frame(
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: state.request_tab_hscroll,
+    response_tab_hscroll: state.response_tab_hscroll,
     response_lines: Some(cached_resp_lines),
     editor: state.editor,
     filter_input: state.filter_input,
@@ -1996,31 +2012,30 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             )
           }
         } else if row_in_pane == 2 {
-          let params_open = editor.tab == Some(RequestTab::Params)
-          let body_open = editor.tab == Some(RequestTab::Body)
-          let auth_open = editor.tab == Some(RequestTab::Auth)
-          let headers_open = editor.tab == Some(RequestTab::Headers)
-          let params_label = params_tab_label(
-            params_open,
-            editor.params.length(),
+          let strip = editor_tab_strip(
+            editor,
+            pane.inner_width(),
+            state.request_tab_hscroll,
           )
-          let body_label = body_tab_label(body_open, editor.body_config())
-          let auth_label = auth_tab_label(auth_open, editor.auth_config())
-          let headers_label = editor.headers_tab_label(headers_open)
-          let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
           match
-            request_tab_at_col(
-              [
-                (RequestTab::Params, params_label),
-                (RequestTab::Body, body_label),
-                (RequestTab::Auth, auth_label),
-                (RequestTab::Headers, headers_label),
-              ],
-              prefix,
+            editor_tab_hit_at_col(
+              editor,
+              pane.inner_width(),
               col_in_pane,
+              state.request_tab_hscroll,
             ) {
-            Some(tab) => editor.toggle_tab(tab)
-            None => ()
+            TabStripHit::Tab(i) =>
+              editor.toggle_tab(
+                match i {
+                  0 => RequestTab::Params
+                  1 => RequestTab::Body
+                  2 => RequestTab::Auth
+                  _ => RequestTab::Headers
+                },
+              )
+            TabStripHit::LeftArrow => state.request_tab_hscroll = strip.step(-1)
+            TabStripHit::RightArrow => state.request_tab_hscroll = strip.step(1)
+            TabStripHit::None => ()
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
@@ -2311,6 +2326,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     return false
   }
+  // 横向滚轮：滚指针所在面板的标签条一档（不抢焦点，不改正文偏移）
+  if action == MouseAction::ScrollLeft || action == MouseAction::ScrollRight {
+    let dir = if action == MouseAction::ScrollRight { 1 } else { -1 }
+    if pane_id == PaneId::Request {
+      let width = state.request_tab_row_width()
+      let strip = state.request_tab_strip(width)
+      state.request_tab_hscroll = strip.step(dir)
+    } else if pane_id == PaneId::Response {
+      let width = state.response_tab_row_width()
+      let strip = state.response_tab_strip(width)
+      state.response_tab_hscroll = strip.step(dir)
+    }
+    return false
+  }
   match action {
     MouseAction::Select => ()
     MouseAction::SetFocus =>
@@ -2367,32 +2396,234 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       } else if pane_id == PaneId::Response {
         state.response_scroll.scroll_by(scroll_step())
       }
-    MouseAction::None => ()
+    MouseAction::None | MouseAction::ScrollLeft | MouseAction::ScrollRight => ()
   }
   false
 }
 
 ///|
-/// 按标签顺序与列偏移反算命中的请求标签（编辑态与浏览态共用）。
-fn request_tab_at_col(
-  tabs : Array[(RequestTab, String)],
-  prefix : Int32,
-  col_in_pane : Int32,
-  gap~ : Int32 = 2,
-) -> RequestTab? {
-  let mut offset = prefix
-  for i, item in tabs {
-    let (tab, label) = item
-    if i > 0 {
-      offset = offset + gap
+/// 标签行在面板内的可视列宽：面板内容宽扣掉编辑态的光标前缀 `> `。
+fn tab_row_width(pane_width : Int32, prefix : Int32) -> Int32 {
+  max(pane_width - prefix, 1)
+}
+
+///|
+/// 请求区标签行的当前滚动偏移（渲染 `tab_row_line` 前夹紧）。
+pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
+  let labels : Array[String] = []
+  match self.editor {
+    Some(editor) => {
+      labels.push(
+        params_tab_label(
+          editor.tab == Some(RequestTab::Params),
+          editor.params.length(),
+        ),
+      )
+      labels.push(
+        body_tab_label(
+          editor.tab == Some(RequestTab::Body),
+          editor.body_config(),
+        ),
+      )
+      labels.push(
+        auth_tab_label(
+          editor.tab == Some(RequestTab::Auth),
+          editor.auth_config(),
+        ),
+      )
+      labels.push(
+        editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
+      )
     }
-    let width = display_width(label)
-    if col_in_pane >= offset && col_in_pane < offset + width {
-      return Some(tab)
-    }
-    offset = offset + width
+    None =>
+      match self.details {
+        Some(details) =>
+          match details.request {
+            Some(request) =>
+              for entry in request_tab_labels(request, self.request_tab) {
+                labels.push(entry.1)
+              }
+            None => ()
+          }
+        None => ()
+      }
   }
-  None
+  tab_strip(labels, width, self.request_tab_hscroll)
+}
+
+///|
+/// 响应区标签行的当前状态。
+pub fn AppState::response_tab_strip(self : AppState, width : Int32) -> TabStrip {
+  let labels : Array[String] = []
+  for entry in response_tab_labels(self.response, self.response_view) {
+    labels.push(entry.1)
+  }
+  tab_strip(labels, width, self.response_tab_hscroll)
+}
+
+///|
+/// 请求标签行（浏览态 / 编辑态）在面板内的可视宽；拿不到布局时给 0。
+pub fn AppState::request_tab_row_width(self : AppState) -> Int32 {
+  let layout = match self.last_layout {
+    Some(layout) => layout
+    None => return 0
+  }
+  let pane = match
+    layout.pane(
+      if layout.single_column {
+        PaneId::List
+      } else {
+        PaneId::Request
+      },
+    ) {
+    Some(pane) => pane
+    None => return 0
+  }
+  let mut prefix = 0
+  match self.editor {
+    Some(editor) => if editor.active == EditField::Tab { prefix = 2 }
+    None => ()
+  }
+  tab_row_width(pane.inner_width(), prefix)
+}
+
+///|
+/// 响应标签行在面板内的可视宽。
+pub fn AppState::response_tab_row_width(self : AppState) -> Int32 {
+  let layout = match self.last_layout {
+    Some(layout) => layout
+    None => return 0
+  }
+  let pane = match
+    layout.pane(
+      if layout.single_column {
+        PaneId::List
+      } else {
+        PaneId::Response
+      },
+    ) {
+    Some(pane) => pane
+    None => return 0
+  }
+  pane.inner_width()
+}
+
+///|
+/// 当前展开的请求标签在标签条里的下标（编辑态只有 4 个标签，`curl` 在浏览态才有）。
+fn AppState::request_tab_selected_index(self : AppState) -> Int32 {
+  match self.editor {
+    Some(editor) =>
+      match editor.tab {
+        Some(tab) =>
+          match tab {
+            Curl => -1
+            _ => request_tab_index(tab)
+          }
+        None => -1
+      }
+    None =>
+      match self.request_tab {
+        Some(tab) => request_tab_index(tab)
+        None => -1
+      }
+  }
+}
+
+///|
+/// 每帧前同步两条标签行的滚动偏移：
+/// 展开的标签换了 → `reveal` 把它整条揭示出来；没换 → 只夹回合法范围
+/// （这样手动滚过去看别的标签不会被下一帧弹回来）。
+fn AppState::sync_tab_hscroll(self : AppState) -> Unit {
+  let req_width = self.request_tab_row_width()
+  if req_width > 0 {
+    let strip = self.request_tab_strip(req_width)
+    let index = self.request_tab_selected_index()
+    if index != self.request_tab_revealed {
+      self.request_tab_hscroll = strip.reveal_index(index)
+      self.request_tab_revealed = index
+    } else {
+      self.request_tab_hscroll = clamp(
+        self.request_tab_hscroll,
+        0,
+        strip.max_hscroll,
+      )
+    }
+  }
+  let resp_width = self.response_tab_row_width()
+  if resp_width > 0 {
+    let strip = self.response_tab_strip(resp_width)
+    let index = match self.response_view {
+      Some(view) => response_view_index(view)
+      None => -1
+    }
+    if index != self.response_tab_revealed {
+      self.response_tab_hscroll = strip.reveal_index(index)
+      self.response_tab_revealed = index
+    } else {
+      self.response_tab_hscroll = clamp(
+        self.response_tab_hscroll,
+        0,
+        strip.max_hscroll,
+      )
+    }
+  }
+}
+
+///|
+fn request_tab_index(tab : RequestTab) -> Int32 {
+  match tab {
+    Params => 0
+    Body => 1
+    Auth => 2
+    Headers => 3
+    Curl => 4
+  }
+}
+
+///|
+fn response_view_index(view : ResponseView) -> Int32 {
+  match view {
+    Body => 0
+    Headers => 1
+    Raw => 2
+    Timeline => 3
+  }
+}
+
+///|
+/// 编辑态标签行的标签条（光标前缀 `> ` 占 2 列时不参与滚动）。
+/// 渲染（`editor_lines`）与命中共用这一份宽度口径。
+fn editor_tab_strip(
+  editor : EditorState,
+  pane_width : Int32,
+  hscroll : Int32,
+) -> TabStrip {
+  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
+  let labels = [
+    params_tab_label(
+      editor.tab == Some(RequestTab::Params),
+      editor.params.length(),
+    ),
+    body_tab_label(editor.tab == Some(RequestTab::Body), editor.body_config()),
+    auth_tab_label(editor.tab == Some(RequestTab::Auth), editor.auth_config()),
+    editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
+  ]
+  tab_strip(labels, tab_row_width(pane_width, prefix), hscroll)
+}
+
+///|
+/// 编辑态标签行点击结果：标签 / 箭头 / 空。
+fn editor_tab_hit_at_col(
+  editor : EditorState,
+  pane_width : Int32,
+  col_in_pane : Int32,
+  hscroll : Int32,
+) -> TabStripHit {
+  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
+  if col_in_pane < prefix {
+    return TabStripHit::None
+  }
+  editor_tab_strip(editor, pane_width, hscroll).hit_at(col_in_pane - prefix)
 }
 
 ///|
@@ -2422,45 +2653,13 @@ pub fn AppState::select_request_tab_at_col(
     return false
   }
   let col_in_pane = col0 - pane.inner_left()
-  let params_open = self.request_tab == Some(RequestTab::Params)
-  let body_open = self.request_tab == Some(RequestTab::Body)
-  let auth_open = self.request_tab == Some(RequestTab::Auth)
-  let headers_open = self.request_tab == Some(RequestTab::Headers)
-  let curl_open = self.request_tab == Some(RequestTab::Curl)
-  let body_cfg = if request.body_config.mode == BodyMode::None &&
-    request.body is Some(b) &&
-    b != "" {
-    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
-  } else {
-    request.body_config
-  }
-  let params = params_tab_label(params_open, request.query_params.length())
-  let body = body_tab_label(body_open, body_cfg)
-  let auth = auth_tab_label(auth_open, request.auth)
-  let (active_custom, active_builtin, builtin_total) = header_counts(
-    request.effective_header_entries(),
-  )
-  let headers = headers_tab_label(
-    headers_open,
-    active_custom,
-    builtin_count=active_builtin,
-    has_builtin=builtin_total > 0,
-  )
-  let labels = [params, body, auth, headers, curl_tab_label(curl_open)]
-  match
-    request_tab_at_col(
-      [
-        (RequestTab::Params, params),
-        (RequestTab::Body, body),
-        (RequestTab::Auth, auth),
-        (RequestTab::Headers, headers),
-        (RequestTab::Curl, curl_tab_label(curl_open)),
-      ],
-      0,
-      col_in_pane,
-      gap=tab_gap(labels, pane.inner_width()),
-    ) {
-    Some(tab) => {
+  let entries = request_tab_labels(request, self.request_tab)
+  let labels = entries.map(fn(t) { t.1 })
+  let width = pane.inner_width()
+  let strip = tab_strip(labels, width, self.request_tab_hscroll)
+  match strip.hit_at(col_in_pane) {
+    TabStripHit::Tab(i) => {
+      let tab = entries[i].0
       self.request_tab = if self.request_tab == Some(tab) {
         None
       } else {
@@ -2470,7 +2669,15 @@ pub fn AppState::select_request_tab_at_col(
       self.request_scroll.to_top()
       true
     }
-    None => false
+    TabStripHit::LeftArrow => {
+      self.request_tab_hscroll = strip.step(-1)
+      true
+    }
+    TabStripHit::RightArrow => {
+      self.request_tab_hscroll = strip.step(1)
+      true
+    }
+    TabStripHit::None => false
   }
 }
 
@@ -2498,33 +2705,29 @@ pub fn AppState::select_response_tab_at_col(
     return false
   }
   let col_in_pane = col0 - pane.inner_left()
-  let header_count = match self.response {
-    Received(outcome) => Some(outcome.headers.length())
-    _ => None
-  }
-  let body_count = match self.response {
-    Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
-    _ => None
-  }
-  let mut offset = 0
-  for view in response_view_tabs() {
-    let count : Int32? = match view {
-      Body => body_count
-      Headers => header_count
-      Raw | Timeline => Option::None
-    }
-    let shown = self.response_view == Some(view)
-    let label = tab_label(shown, view.label(), count)
-    if col_in_pane >= offset && col_in_pane < offset + display_width(label) {
+  let entries = response_tab_labels(self.response, self.response_view)
+  let labels = entries.map(fn(t) { t.1 })
+  let strip = tab_strip(labels, pane.inner_width(), self.response_tab_hscroll)
+  match strip.hit_at(col_in_pane) {
+    TabStripHit::Tab(i) => {
+      let view = entries[i].0
+      let shown = self.response_view == Some(view)
       self.response_view = if shown { None } else { Some(view) }
       self.clear_response_folds()
       self.response_cursor = 0
       self.response_scroll.to_top()
-      return true
+      true
     }
-    offset = offset + display_width(label) + 2
+    TabStripHit::LeftArrow => {
+      self.response_tab_hscroll = strip.step(-1)
+      true
+    }
+    TabStripHit::RightArrow => {
+      self.response_tab_hscroll = strip.step(1)
+      true
+    }
+    TabStripHit::None => false
   }
-  false
 }
 
 ///|

@@ -311,6 +311,7 @@ pub fn editor_lines(
   editor : EditorState,
   max_width~ : Int32 = 57,
   workspace~ : String = "",
+  tab_hscroll~ : Int32 = 0,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
@@ -380,12 +381,18 @@ pub fn editor_lines(
   let body_label = body_tab_label(body_open, editor.body_config())
   let auth_label = auth_tab_label(auth_open, editor.auth_config())
   let headers_label = editor.headers_tab_label(headers_open)
-  let tabs = tab_line([
-    (params_label, params_open),
-    (body_label, body_open),
-    (auth_label, auth_open),
-    (headers_label, headers_open),
-  ])
+  // 标签行恒由 `> ` 前缀（聚焦标签行时是光标，否则占位）承载，滚动只发生在标签条内部
+  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
+  let tabs = tab_row_line(
+    [
+      (params_label, params_open),
+      (body_label, body_open),
+      (auth_label, auth_open),
+      (headers_label, headers_open),
+    ],
+    max(max_width - prefix, 1),
+    tab_hscroll,
+  )
   if editor.active == EditField::Tab {
     lines.push(
       DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),

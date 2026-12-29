@@ -66,32 +66,23 @@ pub fn curl_tab_label(shown : Bool) -> String {
 }
 
 ///|
-/// auth 标签文本：`[+ auth]` / `[- auth (bearer)]`。
-pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
+/// auth 标签文本：`[+ auth]` / `[- auth]`。
+///
+/// 认证类型不挂在标签上（标签行要留列给别的标签），展开后内容区首行才是
+/// `[apikey]` / `[bearer]` 徽标 —— 「点开才看类型」。
+pub fn auth_tab_label(shown : Bool, _auth : AuthConfig) -> String {
   let mark = if shown { "-" } else { "+" }
-  if auth.auth_type == AuthType::NoAuth {
-    "[\{mark} auth]"
-  } else {
-    "[\{mark} auth (\{auth.auth_type.label()})]"
-  }
+  "[\{mark} auth]"
 }
 
 ///|
-/// body 标签文本：`[- body]` / `[+ body (none)]` / `[+ body (file)]` 等。
-pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
+/// body 标签文本：`[+ body]` / `[- body]`。
+///
+/// body 模式（`none` / `raw` / `urlencoded` / `formdata` / `file`）不挂在标签上，
+/// 展开后内容区首行的徽标就是类型（`raw` 补只读语言徽标，见 `raw_body_badge_line`）。
+pub fn body_tab_label(shown : Bool, _body : BodyConfig) -> String {
   let mark = if shown { "-" } else { "+" }
-  match body.mode {
-    BodyMode::None => "[\{mark} body (none)]"
-    BodyMode::Raw =>
-      if body.raw == "" {
-        "[\{mark} body (empty)]"
-      } else {
-        "[\{mark} body]"
-      }
-    BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
-    BodyMode::FormData => "[\{mark} body (formdata)]"
-    BodyMode::File => "[\{mark} body (file)]"
-  }
+  "[\{mark} body]"
 }
 
 ///|
@@ -136,6 +127,82 @@ pub fn builtin_headers_toggle_label(
 }
 
 ///|
+/// 请求区内容标签文本（浏览态）：`params` / `body` / `auth` / `headers` / `curl`。
+///
+/// 渲染（`request_lines_for`）与鼠标命中（`AppState::select_request_tab_at_col`）
+/// 共用这一份，避免两处各拼一遍标签文字导致列宽错位。
+pub fn request_tab_labels(
+  request : PreparedRequest,
+  tab : RequestTab?,
+) -> Array[(RequestTab, String)] {
+  let entries = request.effective_header_entries()
+  let (active_custom, active_builtin, builtin_total) = header_counts(entries)
+  let body_cfg = request_body_config(request)
+  [
+    (
+      RequestTab::Params,
+      params_tab_label(
+        tab == Some(RequestTab::Params),
+        request.query_params.length(),
+      ),
+    ),
+    (RequestTab::Body, body_tab_label(tab == Some(RequestTab::Body), body_cfg)),
+    (
+      RequestTab::Auth,
+      auth_tab_label(tab == Some(RequestTab::Auth), request.auth),
+    ),
+    (
+      RequestTab::Headers,
+      headers_tab_label(
+        tab == Some(RequestTab::Headers),
+        active_custom,
+        builtin_count=active_builtin,
+        has_builtin=builtin_total > 0,
+      ),
+    ),
+    (RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))),
+  ]
+}
+
+///|
+/// 请求体配置：老数据只有 `body` 字符串、`body_config.mode` 还是 `none` 时补成 `raw`。
+pub fn request_body_config(request : PreparedRequest) -> BodyConfig {
+  if request.body_config.mode == BodyMode::None &&
+    request.body is Some(b) &&
+    b != "" {
+    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+  } else {
+    request.body_config
+  }
+}
+
+///|
+/// 响应区内容标签文本：`body` / `headers` / `raw` / `timeline`（带计数 / 空态）。
+pub fn response_tab_labels(
+  response : ResponseState,
+  view : ResponseView?,
+) -> Array[(ResponseView, String)] {
+  let header_count = match response {
+    Received(outcome) => Some(outcome.headers.length())
+    _ => None
+  }
+  let body_count = match response {
+    Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
+    _ => None
+  }
+  let out : Array[(ResponseView, String)] = []
+  for v in response_view_tabs() {
+    let count = match v {
+      Body => body_count
+      Headers => header_count
+      Raw | Timeline => None
+    }
+    out.push((v, tab_label(view == Some(v), v.label(), count)))
+  }
+  out
+}
+
+///|
 /// 四个响应视图在标签行上的顺序。
 pub fn response_view_tabs() -> Array[ResponseView] {
   [
@@ -159,50 +226,6 @@ pub fn tab_label(shown : Bool, name : String, count : Int32?) -> String {
     None => ""
   }
   "[\{mark} \{name}\{suffix}]"
-}
-
-///|
-/// 标签行：`[- body]  [+ headers (2)]` / `[- body]  [+ headers (5)]  [+ raw]`。
-/// 已显示的标签用 `style_active`，未显示用 `style_dim`，标签之间空 2 列。
-pub fn tab_line(
-  tabs : Array[(String, Bool)],
-  max_width~ : Int32 = 0,
-) -> DetailLine {
-  // 标签多到一行放不下时，标签间距从 2 列压到 1 列（仍放不下就靠屏幕裁）
-  let gap = if tab_gap(tabs.map(fn(t) { t.0 }), max_width) == 1 {
-    " "
-  } else {
-    "  "
-  }
-  let spans : Array[Span] = []
-  for (label, shown) in tabs {
-    if !spans.is_empty() {
-      spans.push(Span::new(gap, style_dim))
-    }
-    spans.push(Span::new(label, if shown { style_active } else { style_dim }))
-  }
-  DetailLine::new(spans, None)
-}
-
-///|
-/// 标签间的间距列数：放得下用 2 列，放不下压到 1 列（渲染与点击命中同一口径）。
-/// `max_width <= 0` 表示不限制。
-pub fn tab_gap(labels : Array[String], max_width : Int32) -> Int32 {
-  if max_width <= 0 {
-    return 2
-  }
-  let mut total = 0
-  for i, label in labels {
-    if i > 0 {
-      total = total + 2
-    }
-    total = total + display_width(label)
-  }
-  if total > max_width {
-    1
-  } else {
-    2
-  }
 }
 
 ///|
@@ -467,6 +490,43 @@ pub fn request_placeholder_lines(
 }
 
 ///|
+/// `raw` body 的只读语言徽标：展开后第一行必见类型（`[json]` / `[xml]` / `[html]` / `[text]`）。
+///
+/// 判定优先用显式 `raw_language`，没配就按 body 内容推断（与 `BodyConfig::content_type` 同口径）。
+pub fn raw_body_language_label(body : BodyConfig) -> String {
+  match body.raw_language {
+    Some(lang) =>
+      match lang.trim().to_lower() {
+        "json" => "json"
+        "xml" => "xml"
+        "html" => "html"
+        "text" => "text"
+        _ => "text"
+      }
+    None =>
+      match detect_body_content_type(Some(body.raw)) {
+        Some(ct) if ct.contains("json") => "json"
+        Some(ct) if ct.contains("xml") => "xml"
+        Some(ct) if ct.contains("html") => "html"
+        _ => "text"
+      }
+  }
+}
+
+///|
+/// `raw` body 的只读徽标行（`[json]`，不参与编辑，只回答「这是什么类型」）。
+pub fn raw_body_badge_line(body : BodyConfig) -> DetailLine {
+  DetailLine::new(
+    [
+      Span::new("[", style_title),
+      Span::new(raw_body_language_label(body), style_active),
+      Span::new("]", style_title),
+    ],
+    None,
+  )
+}
+
+///|
 /// 请求区文本行（`request` 面板）：`── request · <workspace>/<name> ──` 标题行 +
 /// `[METHOD] <url>` 请求行 + 标签行 + （展开时）横线 + 当前标签内容。
 ///
@@ -479,6 +539,7 @@ pub fn request_lines_for(
   max_width~ : Int32 = 57,
   folds~ : Map[String, Unit] = Map([]),
   show_builtin~ : Bool = false,
+  tab_hscroll~ : Int32 = 0,
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -512,45 +573,11 @@ pub fn request_lines_for(
         ),
       )
       // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (自定义+内置)]` 标签行（支持同时折叠）
-      let entries = request.effective_header_entries()
-      let (active_custom, active_builtin, builtin_total) = header_counts(
-        entries,
-      )
-      let params_open = tab == Some(RequestTab::Params)
-      let body_open = tab == Some(RequestTab::Body)
-      let auth_open = tab == Some(RequestTab::Auth)
-      let headers_open = tab == Some(RequestTab::Headers)
-      let curl_open = tab == Some(RequestTab::Curl)
-      let body_cfg = if request.body_config.mode == BodyMode::None &&
-        request.body is Some(b) &&
-        b != "" {
-        { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
-      } else {
-        request.body_config
-      }
-      lines.push(
-        tab_line(
-          [
-            (
-              params_tab_label(params_open, request.query_params.length()),
-              params_open,
-            ),
-            (body_tab_label(body_open, body_cfg), body_open),
-            (auth_tab_label(auth_open, request.auth), auth_open),
-            (
-              headers_tab_label(
-                headers_open,
-                active_custom,
-                builtin_count=active_builtin,
-                has_builtin=builtin_total > 0,
-              ),
-              headers_open,
-            ),
-            (curl_tab_label(curl_open), curl_open),
-          ],
-          max_width~,
-        ),
-      )
+      let body_cfg = request_body_config(request)
+      let tabs = request_tab_labels(request, tab).map(fn(t) {
+        (t.1, tab == Some(t.0))
+      })
+      lines.push(tab_row_line(tabs, max_width, tab_hscroll))
       // 第 3 行起：仅在有标签展开时画横线与内容
       match tab {
         Some(RequestTab::Headers) => {
@@ -569,6 +596,7 @@ pub fn request_lines_for(
               lines.push(DetailLine::plain("- body (none)", style_dim))
             BodyMode::Raw =>
               if body_cfg.raw != "" {
+                lines.push(raw_body_badge_line(body_cfg))
                 emit_structured_body_lines(lines, body_cfg.raw, "req:$", folds)
               } else {
                 lines.push(DetailLine::plain("- body (empty)", style_dim))
@@ -783,6 +811,8 @@ pub fn response_lines_for(
   leading_space~ : Bool = true,
   preview_bytes~ : Int32 = max_body_preview_bytes,
   wrap_width~ : Int32 = 0,
+  tab_width~ : Int32 = 0,
+  tab_hscroll~ : Int32 = 0,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let prefix = ""
@@ -836,25 +866,11 @@ pub fn response_lines_for(
       )
     }
   }
-  let header_count = match response {
-    Received(outcome) => Some(outcome.headers.length())
-    _ => None
-  }
-  let body_count = match response {
-    Received(outcome) => if outcome.body.is_empty() { Some(0) } else { None }
-    _ => None
-  }
-  let tabs : Array[(String, Bool)] = []
-  for view in response_view_tabs() {
-    let count = match view {
-      Body => body_count
-      Headers => header_count
-      Raw | Timeline => None
-    }
-    let shown = opts.view == Some(view)
-    tabs.push((tab_label(shown, view.label(), count), shown))
-  }
-  lines.push(tab_line(tabs))
+  let tabs = response_tab_labels(response, opts.view).map(fn(t) {
+    (t.1, opts.view == Some(t.0))
+  })
+  let width = if tab_width > 0 { tab_width } else { 4096 }
+  lines.push(tab_row_line(tabs, width, tab_hscroll))
   match opts.view {
     Some(view) => {
       lines.push(separator_line(1))

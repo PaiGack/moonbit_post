@@ -169,16 +169,18 @@
 - **一条请求都没有时不留白**（issue #74）：`request` 面板照样画 3 行模板 —— 行 0 `── request · <workspace> ──`、行 1 dim 的 `(no request yet)`、行 2 `a new request  ·  o import file`（`a` / `o` 用 `style_key` 着色）；过滤零命中时后两行换成 `(no match)` + `esc clear filter`。占位三行全是固定行，不参与滚动与光标，`response` 位置不漂移。
 - 编辑态（行 1）：同一行变成 `[POST] > http://127.0.0.1:8080/auth/login_`，**方法与完整 URL 都在这一行**（取消独立 `protocol` 下拉，改用整行完整 URL 以兼容 `{{var}}` 与后续 cURL 导入）；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单，`←→` 快速轮转），`url` 是文本输入（支持围绕光标水平滚动、`‹` / `›` 溢出提示、鼠标点击定位光标、`Ctrl+A/E/U/K/W` 行编辑及 `Ctrl+P` 切换 `https://` ↔ `http://`），两者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称（#74 部分回退：标题行 `── request · <workspace>/<name> ──` 聚焦时就地变输入框，`Tab` / `↑` / 单击标题行可达，不新增行）。
 
-**`[- body]  [+ headers (2)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
+**`[- params (2)]  [- body]  [- auth]  [- headers (2+6)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
 
-- 与响应区共用同一套标签语法：`-` = 已显示、`+` = 未显示；`headers` 带条目数 `(2)`，`body` 空时显示 `body (empty)`。
+- 与响应区共用同一套标签语法：`-` = 已显示、`+` = 未显示；`headers` 带条目数 `(2)` / `(2+6)`，`params` 带启用条数 `(n)`。
+- **类型不挂在标签上**（#62）：`body` 恒为 `[± body]`，`auth` 恒为 `[± auth]`，body 模式（`none`/`raw`/`urlencoded`/`formdata`/`file`）与 auth 类型（`bearer`/`basic`/`apikey`）**点开标签后看内容区首行的徽标**（`[formdata]` / `[apikey]` / `raw` 的只读语言徽标 `[json]` / `[xml]`）。
 - **组内单选展开**：点击其中一个即显示它、隐藏同组其它项；如 `[- body] [+ headers (2)]` 点 `[+ headers (2)]` 后变成 `[+ body] [- headers (2)]`。未显示的内容不占行，内容区保留，切回时恢复。
+- **放不下就水平滚动，不做降级**（#62）：标签文字一个字符都不砍、标签间距恒为 2 列；整条宽于面板时两端出现 `‹` / `›`（可点击、也可横向滚轮滚一档），当前展开的标签自动整条揭示。渲染与点击命中同源 `tab_strip.mbt` 的 `TabStrip`；响应区标签行同一套算法。
 - 标签行下方是一条横线 `────────`，把标签与内容视觉隔开；响应分隔线 `── response ───` 位于固定行，不受标签选择影响。
 
 **当前显示的内容（浏览态）**：
 
 - `headers`：两列对齐沿用 `table_lines`（key 上限 24 列），值里 `{{var}}` 标红；超过 `max_header_rows = 4` 行时只显示前 4 行 + `… +N more`，避免把请求区撑满。
-- `body`：正文（空 body 压成一行 `- body (empty)`）；description 降为 dim 单行放 URL 下或并入 body 顶部，不抢 headers 位置。
+- `body`：正文（`raw` 首行是只读语言徽标 `[json]` / `[xml]`；空 body 压成一行 `- body (empty)`）；description 降为 dim 单行放 URL 下或并入 body 顶部，不抢 headers 位置。
 - 区块之间不再用空行；当前模式由命令带顶部的 `[SEND]` / `[edit]` 表达，标签行只保留 `[- body] [+ headers (n)]` 本身。
 
 **编辑态（`i`）**——本面板就地切到 `editor_lines`，响应区仍在下段正常显示：
@@ -329,6 +331,7 @@
 | `tui/layout.mbt` | 扩展枚举与计算 | `PaneId` 加 `Request` / `Response`；80×24 下主体 22 行按 `request_rows = 6`、`response_rows = 16` 固定切分（浏览态与编辑态一致，保证响应锚点绝对不动）；视觉上用直角/横线分节代替双层方框；左栏固定 22 列（封顶 24，右栏保底 26）；单栏模式暴露三视图提示；`Detail` 作 `Request` 兼容别名 |
 | `tui/focus.mbt` | 小改 | `Focus` 加 `Request` / `Response`；`focus_order = [List, Request, Response]`；`Focus::canonical()` 归一 `Detail → Request`；`focus_pane_id` 同步 |
 | `tui/render.mbt` | 中改 | `draw_header` 改命令带（请求名/完整 URL + 可点击 `[SEND]` + 编辑态 `[edit]`）；`draw_status_bar` 改「5~6 组提示 + 消息前缀 + 右侧计数」；`draw_request_pane` 画 `──` 请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容；`draw_response_pane` 画 `── response ───` 固定分隔行 + 状态行 + `[- body] [+ headers (n)] [+ raw]` 标签行 + 横线 + 当前内容；`draw_help` 分组两列；`draw_delete_confirm` 改小居中框；左栏边框用直角 `┌ ┬ │ └ ┴ ─` |
+| `tui/tab_strip.mbt` | 新增（#62） | 标签行水平滚动模型：`tab_strip` 算布局、`TabStrip::hit_at` 命中、`reveal_index` 跟随展开、`step` 一档步进、`tab_row_line` 出渲染行；请求与响应两条标签行共用，渲染与点击命中共源 |
 | `tui/detail_view.mbt` | 拆分 | 拆 `request_lines_for`（请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容）/ `response_lines_for`（`── response ───` 分隔行 + 状态行 + `[- body] [+ headers (n)] [+ raw]` 标签行 + 横线 + 当前内容）；headers 超长折叠；description 降权；保留 `detail_lines_for` 兼容旧调用点 |
 | `tui/editor.mbt` / `tui/editor_view.mbt` | 中改 | `EditField` 收敛为请求行三字段（`Method`/`Scheme`/`Url`）+ 单选内容标签（`body` / `headers`）+ 结构化 `headers : Array[(TextBuffer, TextBuffer)]`（k/v 各一缓冲）；`editor_lines` 按「method/protocol/uri 同行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容」构造；`editor_caret_line` 同步 |
 | `tui/overlay.mbt` | 小改 | 仅删除确认改小居中框；`popup_fits` 沿用 |

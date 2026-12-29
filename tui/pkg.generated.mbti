@@ -62,7 +62,7 @@ pub fn editor_caret_line(EditorState) -> Int32
 
 pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, Int32)
 
-pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String) -> Array[DetailLine]
+pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String, tab_hscroll? : Int32) -> Array[DetailLine]
 
 pub fn enter_commands() -> Array[@tty.Command]
 
@@ -134,11 +134,17 @@ pub fn parse_url_query_pairs(String) -> Array[(String, String)]
 
 pub async fn probe_terminal() -> String?
 
+pub fn raw_body_badge_line(BodyConfig) -> DetailLine
+
+pub fn raw_body_language_label(BodyConfig) -> String
+
 pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
 
 pub fn replace_url_query_pairs(String, Array[(String, String)]) -> String
 
 pub fn request_banner_line(String, String, style? : Style) -> DetailLine
+
+pub fn request_body_config(PreparedRequest) -> BodyConfig
 
 pub fn request_content_row(Array[DetailLine], Int32, Int32, Int32) -> Int32?
 
@@ -150,11 +156,13 @@ pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32) -> Array[DetailLine]
 
 pub fn request_placeholder_lines(String, filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
 
 pub fn request_scroll_window(Array[DetailLine], Int32, Int32, Int32) -> Int32
+
+pub fn request_tab_labels(PreparedRequest, RequestTab?) -> Array[(RequestTab, String)]
 
 pub fn request_title_line(String, String, String, max_width? : Int32, style? : Style) -> DetailLine
 
@@ -168,9 +176,11 @@ pub fn response_divider_line(Bool) -> DetailLine
 
 pub fn response_header_rows(ResponseState, view? : ResponseView?) -> Int32
 
-pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool, preview_bytes? : Int32, wrap_width? : Int32) -> Array[DetailLine]
+pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool, preview_bytes? : Int32, wrap_width? : Int32, tab_width? : Int32, tab_hscroll? : Int32) -> Array[DetailLine]
 
 pub fn response_style(ResponseState) -> Style
+
+pub fn response_tab_labels(ResponseState, ResponseView?) -> Array[(ResponseView, String)]
 
 pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview_bytes? : Int32) -> Array[DetailLine]
 
@@ -226,11 +236,11 @@ pub let style_title : Style
 
 pub let style_warn : Style
 
-pub fn tab_gap(Array[String], Int32) -> Int32
-
 pub fn tab_label(Bool, String, Int32?) -> String
 
-pub fn tab_line(Array[(String, Bool)], max_width? : Int32) -> DetailLine
+pub fn tab_row_line(Array[(String, Bool)], Int32, Int32) -> DetailLine
+
+pub fn tab_strip(Array[String], Int32, Int32) -> TabStrip
 
 pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
@@ -338,6 +348,10 @@ pub(all) struct AppState {
   mut response_preview_bytes : Int32
   mut response_wrap : Bool
   mut response_hscroll : Int32
+  mut request_tab_hscroll : Int32
+  mut response_tab_hscroll : Int32
+  mut request_tab_revealed : Int32
+  mut response_tab_revealed : Int32
   mut response_cache : ResponseLinesCache?
   mut request_cursor : Int32
   mut response_cursor : Int32
@@ -400,9 +414,13 @@ pub fn AppState::request_header_row_count(Self) -> Int32
 pub fn AppState::request_header_target_at_cursor(Self) -> RequestHeaderRowTarget?
 pub fn AppState::request_scroll_window(Self, Int32) -> Int32
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::request_tab_row_width(Self) -> Int32
+pub fn AppState::request_tab_strip(Self, Int32) -> TabStrip
 pub fn AppState::request_view_lines(Self) -> Array[DetailLine]
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
+pub fn AppState::response_tab_row_width(Self) -> Int32
+pub fn AppState::response_tab_strip(Self, Int32) -> TabStrip
 pub fn AppState::response_wrap_width(Self) -> Int32
 pub fn AppState::scroll_response_horizontal(Self, Int32) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
@@ -738,6 +756,8 @@ pub(all) struct Frame {
   response_cursor : Int32
   detail_cursor : Int32
   response_hscroll : Int32
+  request_tab_hscroll : Int32
+  response_tab_hscroll : Int32
   response_lines : Array[DetailLine]?
   editor : EditorState?
   filter_input : Bool
@@ -881,6 +901,8 @@ pub(all) enum MouseAction {
   Select
   ScrollUp
   ScrollDown
+  ScrollLeft
+  ScrollRight
   ToggleFold
   SetFocus
   SetFocusBack
@@ -1135,6 +1157,30 @@ pub fn Style::is_default(Self) -> Bool
 pub fn Style::not_equal(Self, Self) -> Bool
 pub fn Style::sgr(Self) -> String
 pub fn Style::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TabStrip {
+  items : Array[(Int32, Int32)]
+  total : Int32
+  width : Int32
+  hscroll : Int32
+  max_hscroll : Int32
+  left_arrow : Bool
+  right_arrow : Bool
+  visible_width : Int32
+}
+pub fn TabStrip::hit_at(Self, Int32) -> TabStripHit
+pub fn TabStrip::reveal_index(Self, Int32) -> Int32
+pub fn TabStrip::step(Self, Int32) -> Int32
+pub fn TabStrip::visible_end(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TabStripHit {
+  Tab(Int32)
+  LeftArrow
+  RightArrow
+  None
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TextBuffer {

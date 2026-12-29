@@ -309,6 +309,8 @@ async test "editor is painted in place in the right pane" {
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -499,6 +501,8 @@ async test "method dropdown renders and handles mouse click selection" {
     response_cursor: state.response_cursor,
     detail_cursor: state.request_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: state.editor,
     filter_input: false,
@@ -607,6 +611,8 @@ async test "in-place editor keeps the fixed response divider" {
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -684,9 +690,9 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
   assert_true(lines[1].text().contains("verbose=true"))
   editor.toggle_tab(RequestTab::Body)
   assert_eq(editor.tab, None)
-  let collapsed = editor_lines(editor, max_width=40)
+  let collapsed = editor_lines(editor, max_width=80)
   assert_eq(collapsed.length(), 3)
-  assert_true(collapsed[2].text().contains("[+ body (none)]"))
+  assert_true(collapsed[2].text().contains("[+ body]"))
   assert_true(collapsed[2].text().contains("[+ headers (0+5)]"))
   assert_true(collapsed[2].text().contains("[+ auth]"))
   assert_true(collapsed[2].text().contains("[+ params]"))
