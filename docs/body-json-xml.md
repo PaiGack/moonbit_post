@@ -290,8 +290,9 @@ BodyTreeDoc
   动作行 / 折叠标记），做法与现有 `EditorHeaderRowTarget` 一致，
   供鼠标命中与 `editor_caret_line` 共用，避免渲染与点击各算一遍。
 - 单击折叠标记 / 容器行折叠处：折叠 / 展开（不进入编辑）。
-- 单击格子：选中行 + 该格；JSON 节点单击 type / value 格直接打开类型菜单
-  （与 auth 类型切换一致）；双击 key / tag / attr / text 格进入 `InlineEdit`，
+- 单击格子：选中行 + 该格；JSON 节点单击 type 格直接打开类型菜单
+  （与 auth 类型切换一致）；单击 value 格直接进入值编辑（boolean 值格切换
+  true / false）；双击 key / tag / attr / text 格进入 `InlineEdit`，
   动作行单击执行新增。单击已有编辑中的其他格按 D4.2 的校验规则先提交。
 - 动作行单击 = 新增。
 - 滚轮只滚请求区不抢焦点；选中行移动时通过 `editor_caret_line` 返回

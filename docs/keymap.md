@@ -107,7 +107,7 @@
 | 左键点请求内容标签 `[- body]` / `[+ headers (n)]` | 组内单选展开，不抢焦点 |
 | 左键点响应标签行 `[- body]` / `[+ headers (n)]` / `[+ raw]` | 组内单选展开，不抢焦点 |
 | 左键点请求行 / header 的 key 或 value 格 / 下拉 | 落请求区光标 + 焦点到请求区 |
-| 左键点 json/xml 树节点 / type 徽标 / 动作行 | 选中该行并切到对应格；点 JSON 的 type 徽标或 value 直接开类型菜单（同 auth 类型切换）；双击 key/tag/attr/text 格进入编辑，点动作行新增 |
+| 左键点 json/xml 树节点 / type 徽标 / 动作行 | 选中该行并切到对应格；点 JSON 的 type 徽标直接开类型菜单（同 auth 类型切换）；点 JSON value 直接进入值编辑（boolean 值格切换 true/false）；双击 key/tag/attr/text 格进入编辑，点动作行新增 |
 | 左键点 `add header` | 新增一条空 header 并聚焦其 key 格 |
 | 左键点响应区行 | 落响应区光标 + 焦点到响应区 |
 | 右键点文件夹 / JSON 节点 | 折 / 展 |

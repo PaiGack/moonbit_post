@@ -136,6 +136,17 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
       draw_auth_dropdown(screen, layout, editor)
     Some(editor) if editor.body_menu_open =>
       draw_body_dropdown(screen, layout, editor)
+    Some(editor) =>
+      match editor.body_tree {
+        Some(tree) if tree.kind_menu_open =>
+          draw_kind_dropdown(
+            screen,
+            layout,
+            editor,
+            scroll_offset=frame.request_scroll.offset,
+          )
+        _ => ()
+      }
     _ => ()
   }
 }
@@ -1427,6 +1438,110 @@ fn draw_body_dropdown(
         editor.body_mode.label(),
         editor.body_menu_index,
       )
+    None => ()
+  }
+}
+
+///|
+/// JSON 节点类型下拉框在屏幕上的矩形区域（0-based）。
+/// 锚定当前选中节点的类型徽标列，优先画在行下方，底部放不下时改画在行上方。
+pub fn kind_dropdown_rect(
+  layout : Layout,
+  editor : EditorState,
+  scroll_offset~ : Int32 = 0,
+) -> Rect? {
+  let tree = match editor.body_tree {
+    Some(tree) if tree.kind_menu_open => tree
+    _ => return None
+  }
+  let pane = match
+    layout.pane(
+      if layout.single_column {
+        PaneId::List
+      } else {
+        PaneId::Request
+      },
+    ) {
+    Some(pane) => pane
+    None => return None
+  }
+  let rows = tree.rows()
+  let row_index = match row_index_of(rows, tree.selected) {
+    Some(index) => index
+    None => return None
+  }
+  let row_depth = rows[row_index].depth
+  let anchor_x = match (tree.selected, tree.data) {
+    (JsonNodeRow(path), JsonTree(Some(root))) =>
+      match json_key_and_node(root, path) {
+        Some((key_opt, _)) => {
+          let mut x = 4 + row_depth * 2
+          match key_opt {
+            Some(key) =>
+              x = x + display_width(json_escape_string(key)) + 4
+            None => ()
+          }
+          x
+        }
+        None => 4
+      }
+    _ => 4
+  }
+  let line_index = 5 + row_index
+  let row_screen = pane.inner_top() + line_index - scroll_offset
+  let options = json_kind_options()
+  let width : Int32 = 12
+  let height : Int32 = options.length() + 2
+  let mut left = pane.inner_left() + anchor_x
+  if left + width > layout.cols {
+    left = layout.cols - width
+  }
+  if left < 0 {
+    left = 0
+  }
+  if left + width > layout.cols {
+    return None
+  }
+  let below = row_screen + 1
+  let top = if below + height <= layout.rows {
+    below
+  } else {
+    let above = row_screen - height
+    if above >= 0 {
+      above
+    } else {
+      return None
+    }
+  }
+  Some({ left, top, right: left + width - 1, bottom: top + height - 1, })
+}
+
+///|
+/// 在选中 JSON 节点的类型徽标下方（或上方）绘制类型选择框。
+fn draw_kind_dropdown(
+  screen : Screen,
+  layout : Layout,
+  editor : EditorState,
+  scroll_offset~ : Int32 = 0,
+) -> Unit {
+  match kind_dropdown_rect(layout, editor, scroll_offset~) {
+    Some(rect) => {
+      let tree = match editor.body_tree {
+        Some(tree) => tree
+        None => return
+      }
+      let current = match tree.selected_json_kind() {
+        Some(kind) => kind.label()
+        None => "string"
+      }
+      draw_dropdown_box(
+        screen,
+        rect,
+        json_kind_options(),
+        current,
+        tree.kind_menu_index,
+      )
+    }
     None => ()
   }
 }

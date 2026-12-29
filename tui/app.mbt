@@ -2298,7 +2298,7 @@ fn handle_browse_body_click(
       false
     }
     BodyMode::Json | BodyMode::Xml => {
-      // 与 auth 类型一致：点 value / type 节点直接进编辑态开类型菜单；
+      // 点 type 徽标进编辑态开类型菜单，点 value 进编辑态直接编辑值；
       // 折叠标记行仍交给通用折叠逻辑
       let view_lines = state.request_view_lines()
       let line_idx = req_hdr + content_row
@@ -2327,10 +2327,25 @@ fn handle_browse_body_click(
             let target = targets[target_index]
             editor.tree_set_selected(target)
             match target {
-              JsonNodeRow(_) => {
-                editor.body_tree.unwrap().set_cell(KindCell)
-                ignore(editor.tree_activate())
-              }
+              JsonNodeRow(_) =>
+                match
+                  editor_tree_cell_at_col(
+                    editor,
+                    target,
+                    request_pane_inner_col(layout, col),
+                  ) {
+                  Some(KindCell) => {
+                    editor.body_tree.unwrap().set_cell(KindCell)
+                    ignore(editor.tree_activate())
+                  }
+                  Some(ValueCell) => {
+                    editor.body_tree.unwrap().set_cell(ValueCell)
+                    ignore(editor.tree_activate())
+                  }
+                  Some(KeyCell) =>
+                    editor.body_tree.unwrap().set_cell(KeyCell)
+                  _ => ()
+                }
               _ => ()
             }
           }
@@ -2470,6 +2485,37 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
+      let kind_menu_open = match editor.body_tree {
+        Some(tree) => tree.kind_menu_open
+        None => false
+      }
+      if kind_menu_open {
+        if action == MouseAction::Select {
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          match
+            kind_dropdown_rect(
+              layout,
+              editor,
+              scroll_offset=state.request_scroll.offset,
+            ) {
+            Some(rect) if col0 >= rect.left &&
+              col0 <= rect.right &&
+              row0 >= rect.top &&
+              row0 <= rect.bottom => {
+              if row0 > rect.top && row0 < rect.bottom {
+                ignore(editor.tree_select_kind_index(row0 - rect.top - 1))
+              }
+              return false
+            }
+            _ => {
+              editor.tree_close_kind_menu()
+              return false
+            }
+          }
+        }
+        return false
+      }
       if action == MouseAction::Select && event.row == 1 {
         let buttons = "[SEND]"
         let start = layout.cols - display_width(buttons) + 1
@@ -2576,10 +2622,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                               | EmptyRootRow => true
                               _ => false
                             }
-                            // JSON 节点点 value / type 格：像 auth 类型一样直接开类型菜单
+                            // JSON 节点：点 type 格像 auth 类型一样直接开类型菜单；
+                            // 点 value 格直接进入值编辑（boolean 值格切换 true/false）
                             let opens_kind_menu = match (target, clicked_cell) {
-                              (JsonNodeRow(_), Some(KindCell))
-                              | (JsonNodeRow(_), Some(ValueCell)) => true
+                              (JsonNodeRow(_), Some(KindCell)) => true
+                              _ => false
+                            }
+                            let edits_value = match (target, clicked_cell) {
+                              (JsonNodeRow(_), Some(ValueCell)) => true
                               _ => false
                             }
                             if is_action {
@@ -2588,6 +2638,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                             } else if opens_kind_menu {
                               state.last_body_click_index = None
                               editor.body_tree.unwrap().set_cell(KindCell)
+                              ignore(editor.tree_activate())
+                            } else if edits_value {
+                              state.last_body_click_index = None
+                              editor.body_tree.unwrap().set_cell(ValueCell)
                               ignore(editor.tree_activate())
                             } else if state.last_body_click_index == Some(idx) {
                               state.last_body_click_index = None

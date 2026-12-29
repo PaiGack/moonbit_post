@@ -211,9 +211,16 @@ async test "body tree editor edits json nodes and persists raw+json" {
   // 鼠标点击类型徽标列 → 落到 KindCell
   let kind_cell = editor_tree_cell_at_col(editor, JsonNodeRow("$/1"), 17)
   assert_true(kind_cell == Some(KindCell))
-  // 像 auth 类型一样：点 value 直接开类型菜单
-  state.last_layout = Some(Layout::compute(80, 24))
-  let pane = state.last_layout.unwrap().pane(PaneId::Request).unwrap()
+  // 点 value 直接进入值编辑（不再切类型菜单）
+  state.last_layout = Some(
+    Layout::compute(
+      80,
+      24,
+      request_rows_hint=Some(editor_lines(editor).length()),
+    ),
+  )
+  let layout = state.last_layout.unwrap()
+  let pane = layout.pane(PaneId::Request).unwrap()
   ignore(
     handle_mouse(
       @input.MouseEvent::MouseEvent(
@@ -224,8 +231,64 @@ async test "body tree editor edits json nodes and persists raw+json" {
       state,
     ),
   )
-  assert_true(editor.body_tree.unwrap().kind_menu_open)
+  assert_true(editor.tree_editing_active())
+  let value_buf = editor.tree_editing_buffer().unwrap()
+  assert_eq(value_buf.text(), "0")
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_false(editor.tree_editing_active())
+  // 点 type 徽标（同 auth 类型）：开类型菜单
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 7 + 1,
+        1 + pane.inner_left() + 17,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.body_tree.unwrap().kind_menu_open)
+  let kind_rect = kind_dropdown_rect(layout, editor).unwrap()
+  // 类型菜单渲染为下拉框（与 auth 类型下拉一致）
+  let (_, base_frame) = frame_fixture()
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    ..base_frame,
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: Focus::Request,
+    request_scroll: state.request_scroll,
+    request_tab: state.request_tab,
+    show_builtin_headers: state.show_builtin_headers,
+    folds: state.folds,
+    editor: state.editor,
+  })
+  let screen_text = rows_text(screen)
+  assert_true(screen_text.contains("┌"))
+  assert_true(screen_text.contains("> number"))
+  assert_true(screen_text.contains("boolean"))
+  // 点击菜单中的 string 选项：切换类型、关闭菜单并同步正文
+  let mut string_index = 0
+  for i, label in json_kind_options() {
+    if label == "string" {
+      string_index = i
+    }
+  }
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        kind_rect.top + 1 + string_index + 1,
+        kind_rect.left + 3,
+      ),
+      state,
+    ),
+  )
+  assert_false(editor.body_tree.unwrap().kind_menu_open)
+  assert_true(editor.body.text().contains("\"name\": \"0\""))
   // 保存 / 发送口径：fixed content-type + raw_language json
   let send = editor.to_send_request()
   assert_true(send.headers.contains(("Content-Type", "application/json")))
@@ -297,4 +360,77 @@ async test "body config maps json/xml raw languages to explicit modes" {
   let explicit = { ..empty_json, mode: BodyMode::Json, }
   assert_true(explicit.content_type() == Some("application/json"))
   assert_true(explicit.to_collection_body() is Some(_))
+}
+///|
+/// 浏览态 JSON 树：点 value 直接进编辑态编辑值，点 type 徽标开类型菜单并可用鼠标切换。
+async test "browse json value click edits value and type badge opens kind menu" {
+  let state = tree_editor_state_with_body("{\"name\": \"alice\"}", "json", "")
+  state.editor = None
+  state.request_tab = Some(RequestTab::Body)
+  let preview_layout = Layout::compute(
+    80,
+    24,
+    request_rows_hint=Some(state.request_view_lines().length()),
+  )
+  state.last_layout = Some(preview_layout)
+  let pane = preview_layout.pane(PaneId::Request).unwrap()
+  // 浏览态 body 内容：第 0 行 `[json]` 徽标，第 1 行根对象，第 2 行 `name` 值
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 4 + 2 + 1,
+        1 + pane.inner_left() + 24,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Body))
+  assert_eq(editor.active, EditField::BodyTree)
+  assert_false(editor.body_tree.unwrap().kind_menu_open)
+  assert_true(editor.body_tree.unwrap().selected == JsonNodeRow("$/0"))
+  assert_true(editor.tree_editing_active())
+  let value_buf = editor.tree_editing_buffer().unwrap()
+  assert_eq(value_buf.text(), "alice")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_false(editor.tree_editing_active())
+  // 点 type 徽标 → 开类型菜单
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 4 + 2 + 1,
+        1 + pane.inner_left() + 17,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.body_tree.unwrap().kind_menu_open)
+  // 模拟下一帧重绘：布局按编辑态行数重算，菜单锚定选中行
+  let layout = Layout::compute(
+    80,
+    24,
+    request_rows_hint=Some(editor_lines(editor).length()),
+  )
+  state.last_layout = Some(layout)
+  let rect = kind_dropdown_rect(layout, editor).unwrap()
+  let mut number_index = 0
+  for i, label in json_kind_options() {
+    if label == "number" {
+      number_index = i
+    }
+  }
+  ignore(
+    handle_mouse(
+      @input.MouseEvent::MouseEvent(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1 + number_index + 1,
+        rect.left + 3,
+      ),
+      state,
+    ),
+  )
+  assert_false(editor.body_tree.unwrap().kind_menu_open)
+  assert_true(editor.body.text().contains("\"name\": 0"))
 }

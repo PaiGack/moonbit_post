@@ -134,6 +134,8 @@ pub fn json_replace_at(JsonNode, String, JsonNode) -> JsonNode
 
 pub fn json_unique_key(JsonNode, String) -> String
 
+pub fn kind_dropdown_rect(Layout, EditorState, scroll_offset? : Int32) -> Rect?
+
 pub fn looks_binary(SendOutcome) -> Bool
 
 pub fn max(Int32, Int32) -> Int32
