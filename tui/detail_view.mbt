@@ -66,23 +66,39 @@ pub fn curl_tab_label(shown : Bool) -> String {
 }
 
 ///|
-/// auth 标签文本：`[+ auth]` / `[- auth]`。
+/// auth 标签文本：`[+ auth]` / `[- auth (bearer)]`。
 ///
-/// 认证类型不挂在标签上（标签行要留列给别的标签），展开后内容区首行才是
-/// `[apikey]` / `[bearer]` 徽标 —— 「点开才看类型」。
-pub fn auth_tab_label(shown : Bool, _auth : AuthConfig) -> String {
+/// 认证类型直接挂在标签上；标签行放不下时走水平滚动（见 `tab_strip.mbt`），
+/// 不砍标签文字。
+pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
   let mark = if shown { "-" } else { "+" }
-  "[\{mark} auth]"
+  if auth.auth_type == AuthType::NoAuth {
+    "[\{mark} auth]"
+  } else {
+    "[\{mark} auth (\{auth.auth_type.label()})]"
+  }
 }
 
 ///|
-/// body 标签文本：`[+ body]` / `[- body]`。
+/// body 标签文本：`[+ body (none)]` / `[+ body (raw)]` / `[+ body (urlencoded)]` /
+/// `[+ body (formdata)]` / `[+ body (file)]`，空 raw 为 `[+ body (empty)]`。
 ///
-/// body 模式（`none` / `raw` / `urlencoded` / `formdata` / `file`）不挂在标签上，
-/// 展开后内容区首行的徽标就是类型（`raw` 补只读语言徽标，见 `raw_body_badge_line`）。
-pub fn body_tab_label(shown : Bool, _body : BodyConfig) -> String {
+/// body 模式直接挂在标签上（与编辑态的 `[raw v]` 下拉同一口径）；`raw` 的语言
+/// 仍由展开后首行的只读徽标给出。标签行放不下时走水平滚动。
+pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
   let mark = if shown { "-" } else { "+" }
-  "[\{mark} body]"
+  match body.mode {
+    BodyMode::None => "[\{mark} body (none)]"
+    BodyMode::Raw =>
+      if body.raw == "" {
+        "[\{mark} body (empty)]"
+      } else {
+        "[\{mark} body (raw)]"
+      }
+    BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
+    BodyMode::FormData => "[\{mark} body (formdata)]"
+    BodyMode::File => "[\{mark} body (file)]"
+  }
 }
 
 ///|
@@ -490,7 +506,8 @@ pub fn request_placeholder_lines(
 }
 
 ///|
-/// `raw` body 的只读语言徽标：展开后第一行必见类型（`[json]` / `[xml]` / `[html]` / `[text]`）。
+/// `raw` body 的语言标签：`json` / `xml` / `html` / `text`，展开后首行
+/// 的只读徽标 `[json]` 用它（标签上只到 `[+ body (raw)]`）。
 ///
 /// 判定优先用显式 `raw_language`，没配就按 body 内容推断（与 `BodyConfig::content_type` 同口径）。
 pub fn raw_body_language_label(body : BodyConfig) -> String {
@@ -514,7 +531,8 @@ pub fn raw_body_language_label(body : BodyConfig) -> String {
 }
 
 ///|
-/// `raw` body 的只读徽标行（`[json]`，不参与编辑，只回答「这是什么类型」）。
+/// `raw` body 的只读语言徽标行（`[json]` / `[xml]`，不参与编辑）：标签上只到
+/// `[+ body (raw)]`，语言这一层细节展开后看首行。
 pub fn raw_body_badge_line(body : BodyConfig) -> DetailLine {
   DetailLine::new(
     [

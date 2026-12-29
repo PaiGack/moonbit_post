@@ -63,9 +63,9 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
-  // 标签行有 5 个标签（60 列）> 右栏 57 列：水平滚动，末尾 `›` 提示还有内容
+  // 标签行 5 个标签（带类型后缀 67 列）> 右栏 57 列：水平滚动，末尾 `›` 提示还有内容
   assert_true(
-    text.contains("[+ params]  [- body]  [+ auth]  [+ headers (1+6)]"),
+    text.contains("[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]"),
   )
   assert_true(screen.row_string(3).contains("›"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
@@ -404,9 +404,9 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(1).contains("── request"))
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
-  // 编辑态标签行同样带滚动：80 列下四个标签（49 列）全可见
+  // 编辑态标签行同样带滚动：新建空请求 body 为 none
   assert_true(screen.row_string(3).contains("[+ params]"))
-  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(3).contains("[- body (none)]"))
   assert_true(screen.row_string(3).contains("[+ auth]"))
   assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
@@ -485,7 +485,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
   assert_true(screen.row_string(1).contains("── request"))
   assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("http://127.0.0.1:8080/long"))
-  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(3).contains("[- body (raw)]"))
   // 正文首行是 raw 语言的只读徽标，`line-0` 被它顶到下一行
   assert_true(screen.row_string(6).contains("line-2"))
   assert_false(screen.row_string(6).contains("line-0"))
@@ -561,7 +561,7 @@ async test "single column renders request and response views by focus" {
   let req_text = rows_text(screen_req)
   assert_true(req_text.contains("[POST]"))
   assert_true(req_text.contains("http://127.0.0.1:8080"))
-  assert_true(req_text.contains("[- body]"))
+  assert_true(req_text.contains("[- body (raw)]"))
   let screen_resp = Screen::new(layout.cols, layout.rows)
   draw(screen_resp, { ..base, focus: Focus::Response, })
   let resp_text = rows_text(screen_resp)

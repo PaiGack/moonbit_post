@@ -302,7 +302,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(
     body_texts[2],
-    "[+ params]  [- body]  [+ auth]  [+ headers (1+6)]  [+ curl]",
+    "[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]  [+ curl]",
   )
   assert_true(body_texts[3].contains("─"))
   // raw body 首行是只读语言徽标（点开标签才看得到类型）
@@ -321,7 +321,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(headers_texts[1], body_texts[1])
   assert_eq(
     headers_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ curl]",
   )
   assert_eq(headers_texts[3], body_texts[3])
   // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
@@ -350,7 +350,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   let shown_texts = shown_lines.map(fn(line) { line.text() })
   assert_eq(
     shown_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ curl]",
   )
   assert_eq(shown_texts[4], "[- builtin (7)]")
   assert_true(shown_texts[5].contains("Content-Type"))
@@ -369,7 +369,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(collapsed_texts.length(), 3)
   assert_eq(
     collapsed_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [+ headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [+ headers (1+6)]  [+ curl]",
   )
 }
 
@@ -416,7 +416,7 @@ async test "empty headers and body collapse to placeholders" {
   assert_eq(texts[1], "[GET] https://example.com/bare")
   assert_eq(
     texts[2],
-    "[+ params]  [- body]  [+ auth]  [+ headers (0+5)]  [+ curl]",
+    "[+ params]  [- body (none)]  [+ auth]  [+ headers (0+5)]  [+ curl]",
   )
   assert_eq(texts[4], "- body (none)")
 }
@@ -468,8 +468,8 @@ async test "auth config generates request header and displays in headers and aut
     max_width=80,
   )
   let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
-  assert_true(auth_text.contains("[+ body]"))
-  assert_true(auth_text.contains("[- auth]"))
+  assert_true(auth_text.contains("[+ body (none)]"))
+  assert_true(auth_text.contains("[- auth (bearer)]"))
   assert_true(auth_text.contains("bearer"))
   assert_true(auth_text.contains("sec-123"))
   let send = details.request.unwrap().to_send_request()
@@ -539,7 +539,7 @@ async test "request pane renders params tab and non-raw body modes" {
     )
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(body_text.contains("[- body]"))
+  assert_true(body_text.contains("[- body (formdata)]"))
   assert_true(body_text.contains("[+ params (2)]"))
   assert_true(body_text.contains("[formdata]"))
   assert_true(body_text.contains("[file] ./a.png"))
@@ -615,7 +615,11 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     }),
   )
   // 默认隐藏：顶部显示 1+8，正文只有 X-Custom 和 `[+ builtin (8)]`
-  let hidden = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let hidden = request_lines_for(
+      details,
+      tab=Some(RequestTab::Headers),
+      max_width=80,
+    )
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(hidden.contains("[- headers (1+8)]"))
@@ -629,6 +633,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
       details,
       tab=Some(RequestTab::Headers),
       show_builtin=true,
+      max_width=80,
     )
     .map(fn(l) { l.text() })
     .join("\n")

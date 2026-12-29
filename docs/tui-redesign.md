@@ -169,10 +169,10 @@
 - **一条请求都没有时不留白**（issue #74）：`request` 面板照样画 3 行模板 —— 行 0 `── request · <workspace> ──`、行 1 dim 的 `(no request yet)`、行 2 `a new request  ·  o import file`（`a` / `o` 用 `style_key` 着色）；过滤零命中时后两行换成 `(no match)` + `esc clear filter`。占位三行全是固定行，不参与滚动与光标，`response` 位置不漂移。
 - 编辑态（行 1）：同一行变成 `[POST] > http://127.0.0.1:8080/auth/login_`，**方法与完整 URL 都在这一行**（取消独立 `protocol` 下拉，改用整行完整 URL 以兼容 `{{var}}` 与后续 cURL 导入）；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单，`←→` 快速轮转），`url` 是文本输入（支持围绕光标水平滚动、`‹` / `›` 溢出提示、鼠标点击定位光标、`Ctrl+A/E/U/K/W` 行编辑及 `Ctrl+P` 切换 `https://` ↔ `http://`），两者由 `Tab` / `Alt+←→` 在行内左右换焦点（见 §4.2）。`name` 字段移出主表单，沿用树上的名称（#74 部分回退：标题行 `── request · <workspace>/<name> ──` 聚焦时就地变输入框，`Tab` / `↑` / 单击标题行可达，不新增行）。
 
-**`[- params (2)]  [- body]  [- auth]  [- headers (2+6)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
+**`[- params (2)]  [- body (raw)]  [- auth (bearer)]  [- headers (2+6)]` 标签行（行 2，浏览态与编辑态同位置、同视觉）**：
 
 - 与响应区共用同一套标签语法：`-` = 已显示、`+` = 未显示；`headers` 带条目数 `(2)` / `(2+6)`，`params` 带启用条数 `(n)`。
-- **类型不挂在标签上**（#62）：`body` 恒为 `[± body]`，`auth` 恒为 `[± auth]`，body 模式（`none`/`raw`/`urlencoded`/`formdata`/`file`）与 auth 类型（`bearer`/`basic`/`apikey`）**点开标签后看内容区首行的徽标**（`[formdata]` / `[apikey]` / `raw` 的只读语言徽标 `[json]` / `[xml]`）。
+- **类型挂在标签上**（#62）：`body` 为 `[± body (none)]` / `[± body (raw)]` / `[± body (urlencoded)]` / `[± body (formdata)]` / `[± body (file)]`（空 raw 为 `(empty)`），`auth` 为 `[± auth]` / `[± auth (bearer)]` / `[± auth (basic)]` / `[± auth (apikey)]`，一眼看出当前类型；`raw` 的语言仍由展开后首行的只读徽标 `[json]` / `[xml]` 给出。标签行放不下就横向滚动，不做降级。
 - **组内单选展开**：点击其中一个即显示它、隐藏同组其它项；如 `[- body] [+ headers (2)]` 点 `[+ headers (2)]` 后变成 `[+ body] [- headers (2)]`。未显示的内容不占行，内容区保留，切回时恢复。
 - **放不下就水平滚动，不做降级**（#62）：标签文字一个字符都不砍、标签间距恒为 2 列；整条宽于面板时两端出现 `‹` / `›`（可点击、也可横向滚轮滚一档），当前展开的标签自动整条揭示。渲染与点击命中同源 `tab_strip.mbt` 的 `TabStrip`；响应区标签行同一套算法。
 - 标签行下方是一条横线 `────────`，把标签与内容视觉隔开；响应分隔线 `── response ───` 位于固定行，不受标签选择影响。
@@ -181,7 +181,7 @@
 
 - `headers`：两列对齐沿用 `table_lines`（key 上限 24 列），值里 `{{var}}` 标红；超过 `max_header_rows = 4` 行时只显示前 4 行 + `… +N more`，避免把请求区撑满。
 - `body`：正文（`raw` 首行是只读语言徽标 `[json]` / `[xml]`；空 body 压成一行 `- body (empty)`）；description 降为 dim 单行放 URL 下或并入 body 顶部，不抢 headers 位置。
-- 区块之间不再用空行；当前模式由命令带顶部的 `[SEND]` / `[edit]` 表达，标签行只保留 `[- body] [+ headers (n)]` 本身。
+- 区块之间不再用空行；当前模式由命令带顶部的 `[SEND]` / `[edit]` 表达，标签行只保留标签本身（不含当前展开的额外说明）。
 
 **编辑态（`i`）**——本面板就地切到 `editor_lines`，响应区仍在下段正常显示：
 
