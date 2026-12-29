@@ -54,13 +54,18 @@ fn draw_importer(
   let left = pane.inner_left()
   let top = pane.inner_top()
   let bottom = pane.inner_bottom()
-  screen.write_text(left, top, truncate_to_width("path: ", width))
-  let query = importer.query.text()
-  let line = if query == "" { "_" } else { query + "_" }
+  let curl_mode = importer.is_curl_input()
+  let prompt = if curl_mode { "curl: " } else { "path: " }
+  screen.write_text(left, top, truncate_to_width(prompt, width))
+  let preview = importer.query_preview()
+  let line = if preview == "" { "_" } else { preview + "_" }
   screen.write_styled(
     left,
     top,
-    truncate_to_width("path: " + line, width),
+    truncate_to_width(
+      prompt + truncate_keep_tail(line, max(width - display_width(prompt), 1)),
+      width,
+    ),
     style_active,
   )
   let mut row = top + 1
@@ -107,7 +112,14 @@ fn draw_importer(
         screen.write_styled(
           left,
           bottom,
-          truncate_to_width("↑↓ pick  enter import  esc cancel", width),
+          truncate_to_width(
+            if curl_mode {
+              "enter import curl  esc cancel"
+            } else {
+              "↑↓ pick  enter import  esc cancel  (paste a curl command to import it)"
+            },
+            width,
+          ),
           style_dim,
         )
     }

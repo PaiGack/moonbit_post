@@ -1,0 +1,33 @@
+// Generated file, DON'T EDIT IT
+package "PaiGack/post/curl"
+
+import {
+  "PaiGack/post/collection",
+}
+
+// Values
+pub fn curl_of(@collection.Request) -> String
+
+pub fn error_text(CurlError) -> String
+
+pub fn import_curl(StringView) -> @collection.Collection raise CurlError
+
+pub fn looks_like_curl(StringView) -> Bool
+
+pub fn shell_quote(String) -> String
+
+pub fn split_commands(StringView) -> Array[Array[String]] raise CurlError
+
+// Errors
+pub suberror CurlError {
+  Empty(String)
+  Syntax(String)
+  MissingArgument(String)
+  MissingUrl
+}
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -51,6 +51,27 @@ pub fn ImportState::set_error(self : ImportState, message : String) -> Unit {
 }
 
 ///|
+/// 输入框里是不是一段 curl 命令（粘贴进来的多行命令也算）。
+pub fn ImportState::is_curl_input(self : ImportState) -> Bool {
+  @curl.looks_like_curl(self.query.text()[:])
+}
+
+///|
+/// 输入框的单行预览：多行粘贴的 curl 命令把换行折成 `⏎`，行数写在尾巴上。
+pub fn ImportState::query_preview(self : ImportState) -> String {
+  let text = self.query.text()
+  let lines : Array[String] = []
+  for line in text.split("\n") {
+    lines.push(line.to_owned())
+  }
+  if lines.length() <= 1 {
+    return text
+  }
+  let head = lines[0].trim_end().to_owned()
+  "\{head} ⏎ (\{lines.length()} lines)"
+}
+
+///|
 pub fn ImportState::move_by(self : ImportState, delta : Int32) -> Unit {
   self.cursor = clamp(self.cursor + delta, 0, max(self.files.length() - 1, 0))
   if self.cursor < self.offset {

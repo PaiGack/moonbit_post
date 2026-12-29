@@ -34,10 +34,14 @@ pub(all) enum Effect {
   SaveRequest(RequestDraft)
   /// 删一条原生请求
   DeleteRequest(String)
-  /// 导入一份文件（collection / openapi）进工作区
+  /// 导入一份文件（collection / openapi / curl 文本文件）进工作区
   ImportFile(String)
+  /// 把一段粘贴进来的 curl 命令直接落成原生请求（不写 imports/ 快照）
+  ImportCurl(String)
   /// 写工作区变量（env 编辑器）
   SaveVariables(Array[(String, String)])
+  /// 写剪贴板（`y` 复制 curl 命令）：`run_app` 就地消费，不落到后端
+  CopyText(String)
 }
 
 ///|

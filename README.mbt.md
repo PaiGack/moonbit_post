@@ -249,7 +249,8 @@ ERROR  GET {{baseUrl}}/users/{{missingUserId}}  -  0ms
 | `i` | 进编辑模式（请求行 method/protocol/uri 同行 + 结构化 k/v headers；`Esc` 保存退出，退出后 `Enter` 发送） |
 | `a` | 新建请求（进编辑模式，`Esc` 落盘到 `.mpost/requests/`，保存后光标落到新请求上） |
 | `d` | 删除请求（小居中确认框，默认 `[cancel]`，仅 `y` 确认） |
-| `o` | 导入文件（collection / OpenAPI，敲路径或从候选文件里挑） |
+| `o` | 导入文件（collection / OpenAPI / curl 脚本，敲路径或从候选文件里挑；输入框里粘贴 `curl ...` 回车即导入） |
+| `c` / `y` | 展开请求区 `[+ curl]` 标签看当前请求的 curl 命令 / 把 curl 命令复制到剪贴板 |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行，`Ctrl+S` 写回 `workspace.json`） |
 | `r` | 切换响应视图（body / headers / raw），`b` / `H` 切请求内容标签 |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空） |
@@ -316,7 +317,7 @@ response_time < 500
 还计划补齐的方向包括：
 
 - 环境变量文件的**加载与切换**（当前只有工作区 `variables` 一份）、请求历史与响应回放
-- 更多导入来源（curl 命令、Insomnia / HAR 等；OpenAPI / Swagger 已落地）与认证方式
+- 更多导入来源（Insomnia / HAR 等；Postman、OpenAPI / Swagger、curl 已落地）与认证方式
 - 逐步扩展断言与脚本能力
 
 以上均为方向，尚未实现；具体取舍以 [docs/design.md](docs/design.md) 为准。

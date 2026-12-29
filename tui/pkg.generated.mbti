@@ -42,6 +42,8 @@ pub fn clamp(Int32, Int32, Int32) -> Int32
 
 pub fn clear_pane(Screen, Pane) -> Unit
 
+pub fn curl_tab_label(Bool) -> String
+
 pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
 
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
@@ -222,9 +224,11 @@ pub let style_title : Style
 
 pub let style_warn : Style
 
+pub fn tab_gap(Array[String], Int32) -> Int32
+
 pub fn tab_label(Bool, String, Int32?) -> String
 
-pub fn tab_line(Array[(String, Bool)]) -> DetailLine
+pub fn tab_line(Array[(String, Bool)], max_width? : Int32) -> DetailLine
 
 pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
@@ -285,6 +289,8 @@ pub(all) enum Action {
   RequestTabHeaders
   RequestTabAuth
   RequestTabParams
+  RequestTabCurl
+  CopyCurl
   ToggleBuiltinHeaders
   Quit
   ConfirmQuit
@@ -354,6 +360,7 @@ pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[Detai
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
+pub fn AppState::copy_current_curl(Self) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
 pub fn AppState::ensure_pane_cursor_visible(Self, PaneId) -> Unit
@@ -363,6 +370,7 @@ pub fn AppState::focus_path(Self, String) -> Unit
 pub fn AppState::focus_response_pane(Self) -> Unit
 pub fn AppState::fold_json_all(Self) -> Unit
 pub fn AppState::fold_request_all(Self) -> Unit
+pub fn AppState::handle_paste(Self, String) -> Unit
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
@@ -490,6 +498,7 @@ pub(all) struct DetailSource {
   request : PreparedRequest?
   undefined_vars : Array[String]
   message : String?
+  curl_text : String?
 }
 pub fn DetailSource::to_repr(Self) -> @debug.Repr
 
@@ -643,7 +652,9 @@ pub(all) enum Effect {
   SaveRequest(RequestDraft)
   DeleteRequest(String)
   ImportFile(String)
+  ImportCurl(String)
   SaveVariables(Array[(String, String)])
+  CopyText(String)
 }
 
 pub(all) struct EffectOutcome {
@@ -777,8 +788,10 @@ pub(all) struct ImportState {
   mut error : String?
 }
 pub fn ImportState::ensure_visible(Self, Int32) -> Unit
+pub fn ImportState::is_curl_input(Self) -> Bool
 pub fn ImportState::move_by(Self, Int32) -> Unit
 pub fn ImportState::new() -> Self
+pub fn ImportState::query_preview(Self) -> String
 pub fn ImportState::selected(Self) -> String
 pub fn ImportState::set_error(Self, String) -> Unit
 pub fn ImportState::set_files(Self, Array[String]) -> Unit
@@ -973,6 +986,7 @@ pub(all) enum RequestTab {
   Body
   Auth
   Headers
+  Curl
 }
 pub fn RequestTab::label(Self) -> String
 

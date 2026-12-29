@@ -114,3 +114,55 @@ curl/
    - `moon test --target all`
    - `moon info && moon fmt` 检查 `.mbti` 变更是否符合预期
    - 端到端验证：`mpost run` 执行 `.curl` fixture 文件
+
+---
+
+## 五、落地结果（issue #64）
+
+已按上面一～三节实现，另外补了「显示对应的 curl 命令」（todo.md 1.8）：
+
+### 新增包 `curl/`
+
+- `curl/error.mbt`：`CurlError`（`Empty` / `Syntax` / `MissingArgument` / `MissingUrl`）+ `error_text`
+- `curl/lexer.mbt`：shell 词法（单引号 / 双引号 / `$'...'` ANSI-C 引号 / `\` 续行 / `#` 注释 /
+  未引号 `;` `&&` `|` 与换行切命令）+ `split_commands` + `looks_like_curl`
+- `curl/parser.mbt`：flag → `@collection.Request`，`import_curl(text) -> Collection`
+  - `-X` / `--url` / `-H` / `-b`（多条与 `-H 'Cookie: …'` 合并成一条）/ `-A` / `-e` / `-u` /
+    `-d` `--data*` `--json` / `--data-urlencode` / `-F` `--form` `--form-string` / `-G` / `-I`
+  - 无害 flag（`-s -v -k -L --compressed -i …`）忽略；带参 flag（`-o --max-time --resolve …`）吃参数
+  - URL 缺 scheme 补 `http://`（`{{var}}` 开头的不补）；query 拆进 `url.query`，`raw` 不带 query
+    （与 openapi 导入同一口径，`Url::to_string()` 拼回完整地址）
+  - 请求名 `<METHOD> /path`（无路径用 host）
+- `curl/emit.mbt`：`curl_of(request) -> String`
+  - `GET` 不写 `-X`；内置头（Host / Accept / Accept-Encoding / Content-Length / Connection / User-Agent）不输出
+  - auth：`basic` → `-u`；`bearer` → `-H 'Authorization: Bearer …'`；`apikey` header → `-H`，query → 并进 URL
+  - body：`raw` → `-d`（json 补 `-H 'Content-Type: application/json'`）、`urlencoded` → `--data-urlencode`、
+    `formdata` → `-F 'k=v'` / `-F 'k=@path'`、`file` → `--data-binary '@path'`
+  - 全部单引号包裹，内部 `'` → `'\''`；**用未插值的 `Request` 生成，`{{var}}` 原样保留**
+- `curl/curl_test.mbt`：26 条单测（引号 / 续行 / Chrome Copy as cURL / `-G` / `-F` / `-b` /
+  `{{var}}` 保留 / `curl_of → import_curl` 往返）
+
+### 入口
+
+- `cmd/mpost/import.mbt`：`import_text` 最前先 `@curl.looks_like_curl` → `@curl.import_curl`；
+  `Unsupported` 文案补 `curl command`。`mpost <file>` / `mpost run <file>` / TUI `o` 导入自动打通
+- `cmd/mpost/backend.mbt`：`list_import_candidates` 后缀扩到 `.curl` / `.sh` / `.txt`；
+  新增 `Effect::ImportCurl(text)`：粘贴的 curl 命令逐条 `@workspace.save_request` 落成原生请求，
+  **不写** `imports/` 快照与 `sources[]`
+- `cmd/mpost/main.mbt` / `cli.mbt`：`-` 从 stdin 读（`pbpaste | mpost run -`；`mpost -` 进 TUI）
+- `tui/`：
+  - `run_app` 开 bracketed paste（对称关），`InputEvent::Paste(text)` 交给 `AppState::handle_paste`
+  - 导入选择器粘贴多行 curl：提示行变 `curl:`，`Enter` 挂 `Effect::ImportCurl`；浏览态直接粘贴 curl
+    会开选择器并预填
+  - 浏览态 `c` 切 `[+ curl]` 标签：`DetailSource.curl_text`（由 `raw_request_of` 的未插值请求
+    `@curl.curl_of` 算出）逐行只读显示；编辑态不显示该标签
+  - `y` 复制：挂 `Effect::CopyText(text)`，`run_app` 就地 `tty.set_clipboard`（OSC 52）消费
+  - 标签多到一行放不下时间距 2 列 → 1 列（`tab_gap`，渲染与点击命中同一口径）
+- 文档：`docs/keymap.md` 补 `c` / `y` / 粘贴导入；`docs/todo.md` 勾掉 1.7 / 1.8
+
+### 端到端
+
+```text
+mpost run demo.curl --json      # 文件里的多条 curl 命令依次发出去
+pbpaste | mpost run - --json    # 从标准输入读
+```

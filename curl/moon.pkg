@@ -1,0 +1,8 @@
+import {
+  "PaiGack/post/collection",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "+native"
+
+warnings = "-test_unqualified_package"
