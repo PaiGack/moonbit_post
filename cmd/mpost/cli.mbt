@@ -51,7 +51,7 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
         i = i + 1
       }
       other => {
-        if other.has_prefix("-") || path is Some(_) {
+        if (other.has_prefix("-") && other != "-") || path is Some(_) {
           return None
         }
         path = Some(other)
@@ -65,6 +65,9 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
 ///|
 fn run_usage() -> Unit {
   eprintln("usage: mpost run [file] [--json] [--timeout ms]")
+  eprintln(
+    "       (pass `-` as the file to read a document / curl command from stdin)",
+  )
 }
 
 ///|
@@ -72,11 +75,16 @@ fn run_usage() -> Unit {
 async fn collection_of_document(
   path : String,
 ) -> Result[@collection.Collection, String] {
-  let text = @async_fs.read_file(path).text() catch {
-    err => return Err("cannot read " + path + ": " + err.to_string())
+  let label = if path == "-" { "<stdin>" } else { path }
+  let text = if path == "-" {
+    stdin_text()
+  } else {
+    @async_fs.read_file(path).text() catch {
+      err => return Err("cannot read " + path + ": " + err.to_string())
+    }
   }
   let collection : @collection.Collection = try import_text(text[:]) catch {
-    err => return Err("cannot parse " + path + ": " + import_error_text(err))
+    err => return Err("cannot parse " + label + ": " + import_error_text(err))
   } noraise {
     c => c
   }

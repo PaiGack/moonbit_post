@@ -36,13 +36,15 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
-/// 请求内容标签：浏览态与编辑态共用同一组单选展开（`params` / `body` / `auth` / `headers`）。
+/// 请求内容标签：`params` / `body` / `auth` / `headers` 浏览态与编辑态共用同一组
+/// 单选展开；`curl` 只在浏览态出现（编辑态表单里没有它）。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
   Params
   Body
   Auth
   Headers
+  Curl
 }
 
 ///|
@@ -52,7 +54,15 @@ pub fn RequestTab::label(self : RequestTab) -> String {
     Body => "body"
     Auth => "auth"
     Headers => "headers"
+    Curl => "curl"
   }
+}
+
+///|
+/// curl 标签文本：`[+ curl]` / `[- curl]`。
+pub fn curl_tab_label(shown : Bool) -> String {
+  let mark = if shown { "-" } else { "+" }
+  "[\{mark} curl]"
 }
 
 ///|
@@ -154,15 +164,45 @@ pub fn tab_label(shown : Bool, name : String, count : Int32?) -> String {
 ///|
 /// 标签行：`[- body]  [+ headers (2)]` / `[- body]  [+ headers (5)]  [+ raw]`。
 /// 已显示的标签用 `style_active`，未显示用 `style_dim`，标签之间空 2 列。
-pub fn tab_line(tabs : Array[(String, Bool)]) -> DetailLine {
+pub fn tab_line(
+  tabs : Array[(String, Bool)],
+  max_width~ : Int32 = 0,
+) -> DetailLine {
+  // 标签多到一行放不下时，标签间距从 2 列压到 1 列（仍放不下就靠屏幕裁）
+  let gap = if tab_gap(tabs.map(fn(t) { t.0 }), max_width) == 1 {
+    " "
+  } else {
+    "  "
+  }
   let spans : Array[Span] = []
   for (label, shown) in tabs {
     if !spans.is_empty() {
-      spans.push(Span::new("  ", style_dim))
+      spans.push(Span::new(gap, style_dim))
     }
     spans.push(Span::new(label, if shown { style_active } else { style_dim }))
   }
   DetailLine::new(spans, None)
+}
+
+///|
+/// 标签间的间距列数：放得下用 2 列，放不下压到 1 列（渲染与点击命中同一口径）。
+/// `max_width <= 0` 表示不限制。
+pub fn tab_gap(labels : Array[String], max_width : Int32) -> Int32 {
+  if max_width <= 0 {
+    return 2
+  }
+  let mut total = 0
+  for i, label in labels {
+    if i > 0 {
+      total = total + 2
+    }
+    total = total + display_width(label)
+  }
+  if total > max_width {
+    1
+  } else {
+    2
+  }
 }
 
 ///|
@@ -480,6 +520,7 @@ pub fn request_lines_for(
       let body_open = tab == Some(RequestTab::Body)
       let auth_open = tab == Some(RequestTab::Auth)
       let headers_open = tab == Some(RequestTab::Headers)
+      let curl_open = tab == Some(RequestTab::Curl)
       let body_cfg = if request.body_config.mode == BodyMode::None &&
         request.body is Some(b) &&
         b != "" {
@@ -488,23 +529,27 @@ pub fn request_lines_for(
         request.body_config
       }
       lines.push(
-        tab_line([
-          (
-            params_tab_label(params_open, request.query_params.length()),
-            params_open,
-          ),
-          (body_tab_label(body_open, body_cfg), body_open),
-          (auth_tab_label(auth_open, request.auth), auth_open),
-          (
-            headers_tab_label(
-              headers_open,
-              active_custom,
-              builtin_count=active_builtin,
-              has_builtin=builtin_total > 0,
+        tab_line(
+          [
+            (
+              params_tab_label(params_open, request.query_params.length()),
+              params_open,
             ),
-            headers_open,
-          ),
-        ]),
+            (body_tab_label(body_open, body_cfg), body_open),
+            (auth_tab_label(auth_open, request.auth), auth_open),
+            (
+              headers_tab_label(
+                headers_open,
+                active_custom,
+                builtin_count=active_builtin,
+                has_builtin=builtin_total > 0,
+              ),
+              headers_open,
+            ),
+            (curl_tab_label(curl_open), curl_open),
+          ],
+          max_width~,
+        ),
       )
       // 第 3 行起：仅在有标签展开时画横线与内容
       match tab {
@@ -639,6 +684,16 @@ pub fn request_lines_for(
             for row in table_lines(request.query_params) {
               lines.push(row)
             }
+          }
+        }
+        Some(RequestTab::Curl) => {
+          lines.push(separator_line(1))
+          match details.curl_text {
+            Some(text) =>
+              for line in text.split("\n") {
+                lines.push(DetailLine::plain(trim_cr(line), style_default))
+              }
+            None => lines.push(DetailLine::plain("(none)", style_dim))
           }
         }
         None => ()

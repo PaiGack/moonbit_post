@@ -1257,7 +1257,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
           }
         Some(RequestTab::Body) => self.active = EditField::BodyMode
         Some(RequestTab::Auth) => self.active = EditField::AuthType
-        None => self.active = EditField::Tab
+        Some(RequestTab::Curl) | None => self.active = EditField::Tab
       }
     HeaderCheck => self.active = EditField::HeaderKey
     HeaderKey => self.active = EditField::HeaderValue
@@ -1366,7 +1366,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
             Basic => self.active = EditField::AuthField2
             ApiKey => self.active = EditField::AuthIn
           }
-        None => self.active = EditField::Url
+        Some(RequestTab::Curl) | None => self.active = EditField::Url
       }
     Method => self.active = EditField::Name
     Name => self.active = EditField::Tab

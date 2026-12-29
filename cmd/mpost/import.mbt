@@ -33,10 +33,17 @@ pub fn import_error_text(err : ImportError) -> String {
 }
 
 ///|
-/// 文本 → collection。认不出格式时抛 `Unsupported`，错误信息里列清支持的格式。
+/// 文本 → collection。先认 `curl` 命令文本，再认 JSON / YAML 文档；
+/// 都认不出时抛 `Unsupported`，错误信息里列清支持的格式。
 pub fn import_text(
   text : StringView,
 ) -> @collection.Collection raise ImportError {
+  // curl 命令是 shell 文本，不是合法 JSON：必须在 JSON / YAML 之前认掉
+  if @curl.looks_like_curl(text) {
+    return @curl.import_curl(text) catch {
+      err => raise Unreadable(@curl.error_text(err))
+    }
+  }
   let json = @openapi.parse_document(text) catch {
     err => raise document_error(err)
   }
@@ -55,7 +62,7 @@ pub fn import_text(
               raise Unsupported(
                 "not a supported document (" +
                 msg +
-                "); expected a Postman Collection v2.1 (v2.1.0) " +
+                "); expected a curl command, a Postman Collection v2.1 (v2.1.0) " +
                 "or an OpenAPI / Swagger document (swagger 2.0, openapi 3.0, openapi 3.1)",
               )
           }

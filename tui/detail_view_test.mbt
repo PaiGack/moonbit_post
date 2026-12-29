@@ -296,7 +296,10 @@ async test "request pane renders banner, single-select tabs and active content" 
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_true(body_texts[0].contains("── request"))
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
-  assert_eq(body_texts[2], "[+ params]  [- body]  [+ auth]  [+ headers (1+6)]")
+  assert_eq(
+    body_texts[2],
+    "[+ params] [- body] [+ auth] [+ headers (1+6)] [+ curl]",
+  )
   assert_true(body_texts[3].contains("─"))
   assert_eq(body_texts[4], "- {")
   assert_eq(body_texts[5], "    \"user\": \"a\"")
@@ -308,7 +311,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(headers_texts[1], body_texts[1])
   assert_eq(
     headers_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]",
+    "[+ params] [+ body] [+ auth] [- headers (1+6)] [+ curl]",
   )
   assert_eq(headers_texts[3], body_texts[3])
   // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
@@ -334,7 +337,10 @@ async test "request pane renders banner, single-select tabs and active content" 
     show_builtin=true,
   )
   let shown_texts = shown_lines.map(fn(line) { line.text() })
-  assert_eq(shown_texts[2], "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]")
+  assert_eq(
+    shown_texts[2],
+    "[+ params] [+ body] [+ auth] [- headers (1+6)] [+ curl]",
+  )
   assert_eq(shown_texts[4], "[- builtin (7)]")
   assert_true(shown_texts[5].contains("Content-Type"))
   assert_true(shown_texts[5].contains("(overridden)"))
@@ -352,7 +358,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(collapsed_texts.length(), 3)
   assert_eq(
     collapsed_texts[2],
-    "[+ params]  [+ body]  [+ auth]  [+ headers (1+6)]",
+    "[+ params] [+ body] [+ auth] [+ headers (1+6)] [+ curl]",
   )
 }
 
@@ -397,7 +403,7 @@ async test "empty headers and body collapse to placeholders" {
   assert_eq(texts[1], "[GET] https://example.com/bare")
   assert_eq(
     texts[2],
-    "[+ params]  [- body (none)]  [+ auth]  [+ headers (0+5)]",
+    "[+ params] [- body (none)] [+ auth] [+ headers (0+5)] [+ curl]",
   )
   assert_eq(texts[4], "- body (none)")
 }

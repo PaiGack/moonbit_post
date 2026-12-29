@@ -890,7 +890,8 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   clear_pane(screen, pane)
   let lines = [
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
-    "request  2 focus  i edit  p/b/A/H tab  B builtin  ↵/space send", "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
+    "request  2 focus  i edit  p/b/A/H tab  c curl  y copy curl  B builtin  ↵/space send",
+    "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view",
     "work     a new  d delete  o import  v env", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]

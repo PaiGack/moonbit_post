@@ -62,7 +62,7 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
   assert_true(
-    text.contains("[+ params]  [- body]  [+ auth]  [+ headers (1+6)]"),
+    text.contains("[+ params] [- body] [+ auth] [+ headers (1+6)] [+ curl]"),
   )
   assert_true(screen.row_string(8).contains("── response  ● idle"))
   assert_eq(screen.get(frame.layout.cols - 1, 8), "─")

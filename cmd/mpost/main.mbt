@@ -23,6 +23,9 @@ let exit_config_error : Int32 = 2
 fn usage() -> Unit {
   eprintln("usage: mpost [file]")
   eprintln("       mpost run [file] [--json] [--timeout ms]")
+  eprintln(
+    "       (pass `-` as the file to read a document / curl command from stdin)",
+  )
 }
 
 ///|
@@ -58,18 +61,24 @@ async fn main {
         (_ws, collection) => (collection, Some(root))
       }
     }
-    // 一次性入口：只读打开这份文件，不写工作区（`i` 导入才落盘）
+    // 一次性入口：只读打开这份文件，不写工作区（`i` 导入才落盘）。
+    // `-` 表示从标准输入读（`pbpaste | mpost -`）。
     [_, path] => {
-      let text = @async_fs.read_file(path).text() catch {
-        err => {
-          eprintln("cannot read " + path + ": " + err.to_string())
-          exit_process(exit_config_error)
-          return
+      let text = if path == "-" {
+        stdin_text()
+      } else {
+        @async_fs.read_file(path).text() catch {
+          err => {
+            eprintln("cannot read " + path + ": " + err.to_string())
+            exit_process(exit_config_error)
+            return
+          }
         }
       }
+      let label = if path == "-" { "<stdin>" } else { path }
       let collection = import_text(text[:]) catch {
         err => {
-          eprintln("cannot parse " + path + ": " + import_error_text(err))
+          eprintln("cannot parse " + label + ": " + import_error_text(err))
           exit_process(exit_config_error)
           return
         }
@@ -91,6 +100,13 @@ async fn main {
   } noraise {
     code => exit_process(code)
   }
+}
+
+///|
+/// 读标准输入到 EOF（`mpost -` / `mpost run -` 用）：整段文本交给 `import_text`。
+async fn stdin_text() -> String {
+  let data = @stdio.stdin.read_all() catch { _ => b"" }
+  @utf8.decode_lossy(data.binary())
 }
 
 ///|

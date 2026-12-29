@@ -34,10 +34,16 @@ async fn handle_effect(
       import_into_workspace(root, path) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    @tui.Effect::ImportCurl(text) =>
+      import_curl_text(root, text) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
     @tui.Effect::SaveVariables(pairs) =>
       save_variables(root, pairs) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
+    @tui.Effect::CopyText(_) => @tui.EffectOutcome::done()
   }
 }
 
@@ -151,6 +157,38 @@ async fn import_into_workspace(
 }
 
 ///|
+/// 粘贴进来的 curl 命令直接落成原生请求：解析后逐条 `save_request`，
+/// **不写** `imports/<hash>.json` 快照与 `sources[]`（没有磁盘源文件可对账）。
+async fn import_curl_text(
+  root : String,
+  text : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let collection = @curl.import_curl(text[:]) catch {
+    err => return @tui.EffectOutcome::failed(@curl.error_text(err))
+  }
+  let items = collection.request_items()
+  let mut last_id = ""
+  for item in items {
+    let request = match item.request {
+      Some(request) => request
+      None => continue
+    }
+    let id = @workspace.new_id()
+    @workspace.save_request(
+      root,
+      @workspace.NativeRequest::new(id, item.name, request),
+    )
+    last_id = id
+  }
+  let reloaded = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(reloaded),
+    message="imported \{items.length()} curl request(s)",
+    focus_id=if last_id == "" { None } else { Some(last_id) },
+  )
+}
+
+///|
 /// 文件路径相对工作区根解释；已经是绝对路径就用原样。
 fn resolve_input_path(root : String, path : String) -> String {
   let raw : @path.Path = path
@@ -180,7 +218,8 @@ async fn save_variables(
 }
 
 ///|
-/// 列导入候选：当前目录（工作区根）下的 `.json` / `.yaml` / `.yml`，加上
+/// 列导入候选：当前目录（工作区根）下的 `.json` / `.yaml` / `.yml` /
+/// `.curl` / `.sh` / `.txt`，加上
 /// `imports/` 里已有快照的源路径（方便重导）。按名字排序，最多 50 条。
 async fn list_import_candidates(
   root : String,
@@ -191,7 +230,10 @@ async fn list_import_candidates(
     let lower = name.to_lower()
     if lower.has_suffix(".json") ||
       lower.has_suffix(".yaml") ||
-      lower.has_suffix(".yml") {
+      lower.has_suffix(".yml") ||
+      lower.has_suffix(".curl") ||
+      lower.has_suffix(".sh") ||
+      lower.has_suffix(".txt") {
       files.push(name)
     }
     if files.length() >= max_import_candidates {

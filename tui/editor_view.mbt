@@ -582,7 +582,7 @@ pub fn editor_lines(
         None => ()
       }
     }
-    None => ()
+    Some(RequestTab::Curl) | None => ()
   }
   lines
 }

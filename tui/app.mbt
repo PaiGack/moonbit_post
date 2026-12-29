@@ -1372,9 +1372,75 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
     importer.set_error("type a path or pick a file below")
     return
   }
+  // 输入框里是一段 curl 命令（通常是粘贴进来的）：直接解析落盘，
+  // 不当文件路径读、也不写 imports/ 快照
+  if typed != "" && @curl.looks_like_curl(typed[:]) {
+    self.importer = None
+    self.pending_effect = Some(Effect::ImportCurl(typed.to_owned()))
+    self.set_status_now("importing curl command ...")
+    return
+  }
   self.importer = None
   self.pending_effect = Some(Effect::ImportFile(path))
   self.set_status_now("importing " + path + " ...")
+}
+
+///|
+/// 终端粘贴（bracketed paste）：把整段文本塞进当前打开的输入框。
+///
+/// - 导入选择器开着：进它的输入框（粘贴 `curl ...` 回车即导入）
+/// - 编辑态开着：进当前字段的缓冲（单行字段把换行换成空格）
+/// - env 编辑器开着：追加到变量文本
+/// - 哪个模态都没有：整段是 curl 命令 → 直接开导入选择器并填进去
+pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
+  if self.confirm_quit || self.confirm_delete is Some(_) {
+    return
+  }
+  match self.importer {
+    Some(importer) => {
+      importer.query.insert_text(text)
+      return
+    }
+    None => ()
+  }
+  if self.env_editor is Some(editor) {
+    editor.buf.insert_text(text)
+    return
+  }
+  if self.editor is Some(editor) {
+    match editor.active {
+      EditField::Body => editor.body.insert_text(text)
+      EditField::Tab
+      | EditField::BodyMode
+      | EditField::AuthType
+      | EditField::AuthIn
+      | EditField::FormKind
+      | EditField::BuiltinHeaders
+      | EditField::BuiltinItem
+      | EditField::HeaderCheck => ()
+      other => {
+        let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join(" ")
+        editor.active_buffer().insert_text(flat)
+        sync_editor_url_params(editor)
+        ignore(other)
+      }
+    }
+    return
+  }
+  if self.filter_input {
+    self.view.append_query(text)
+    self.refresh_details()
+    return
+  }
+  // 浏览态直接粘贴一段 curl：开导入选择器并预填
+  if @curl.looks_like_curl(text[:]) && self.has_workspace() && self.modal_fits() {
+    self.importer = Some(ImportState::new())
+    match self.importer {
+      Some(importer) => importer.query.insert_text(text)
+      None => ()
+    }
+    self.set_status_now("curl command pasted: enter to import")
+  }
 }
 
 ///|
@@ -1420,6 +1486,23 @@ pub fn AppState::set_status(
 pub fn AppState::set_status_now(self : AppState, text : String) -> Unit {
   self.status = Some(text)
   self.status_error = false
+}
+
+///|
+/// `y`：把当前请求的 curl 命令写进剪贴板（`Effect::CopyText`，由 `run_app`
+/// 就地用 OSC 52 消费）。没有可复制的请求时只在状态行说一句。
+pub fn AppState::copy_current_curl(self : AppState) -> Unit {
+  match self.details {
+    Some(details) =>
+      match details.curl_text {
+        Some(text) => {
+          self.pending_effect = Some(Effect::CopyText(text))
+          self.set_status_now("copied curl command to clipboard")
+        }
+        None => self.set_status("no request to copy", error=true)
+      }
+    None => self.set_status("no request to copy", error=true)
+  }
 }
 
 ///|
@@ -1499,6 +1582,10 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
   defer @async.protect_from_cancel(() => alt.leave(tty))
   tty.enable_mouse(mouse_tracking_mode(pixel_mouse=false))
   defer @async.protect_from_cancel(() => tty.disable_mouse())
+  // bracketed paste：让终端把粘贴内容包成 Paste 事件，而不是逐字符当按键喂进来
+  // （多行 curl 命令粘贴时不会把换行当回车提前提交）
+  tty.enable_bracketed_paste()
+  defer @async.protect_from_cancel(() => tty.disable_bracketed_paste())
   draw_frame(tty, painter, state)
   let events : @aqueue.Queue[AppEvent] = @aqueue.Queue::Queue(
     kind=@aqueue.Kind::Unbounded,
@@ -1528,6 +1615,8 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
               quit_now = apply_action(action, state)
             }
           }
+        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Paste(text))) =>
+          state.handle_paste(text)
         AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Mouse(mouse))) => {
           let size = window_size(tty)
           let mouse = resolve_mouse(mouse, size.cols, size.rows)
@@ -1551,12 +1640,22 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
         }
         None => ()
       }
-      match (state.pending_effect, state.backend) {
-        (Some(effect), Some(backend)) => {
+      match state.pending_effect {
+        Some(Effect::CopyText(text)) => {
           state.pending_effect = None
-          spawn_effect(group, backend, effect, events)
+          tty.set_clipboard(text[:]) catch {
+            _ => state.set_status("cannot copy to clipboard", error=true)
+          }
         }
-        _ => ()
+        Some(effect) =>
+          match state.backend {
+            Some(backend) => {
+              state.pending_effect = None
+              spawn_effect(group, backend, effect, events)
+            }
+            None => ()
+          }
+        None => ()
       }
       if quit_now {
         quit = true
@@ -1915,6 +2014,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
+            Some(RequestTab::Curl) => ()
             Some(RequestTab::Body) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
@@ -2268,12 +2368,13 @@ fn request_tab_at_col(
   tabs : Array[(RequestTab, String)],
   prefix : Int32,
   col_in_pane : Int32,
+  gap~ : Int32 = 2,
 ) -> RequestTab? {
   let mut offset = prefix
   for i, item in tabs {
     let (tab, label) = item
     if i > 0 {
-      offset = offset + 2
+      offset = offset + gap
     }
     let width = display_width(label)
     if col_in_pane >= offset && col_in_pane < offset + width {
@@ -2315,6 +2416,7 @@ pub fn AppState::select_request_tab_at_col(
   let body_open = self.request_tab == Some(RequestTab::Body)
   let auth_open = self.request_tab == Some(RequestTab::Auth)
   let headers_open = self.request_tab == Some(RequestTab::Headers)
+  let curl_open = self.request_tab == Some(RequestTab::Curl)
   let body_cfg = if request.body_config.mode == BodyMode::None &&
     request.body is Some(b) &&
     b != "" {
@@ -2334,6 +2436,7 @@ pub fn AppState::select_request_tab_at_col(
     builtin_count=active_builtin,
     has_builtin=builtin_total > 0,
   )
+  let labels = [params, body, auth, headers, curl_tab_label(curl_open)]
   match
     request_tab_at_col(
       [
@@ -2341,9 +2444,11 @@ pub fn AppState::select_request_tab_at_col(
         (RequestTab::Body, body),
         (RequestTab::Auth, auth),
         (RequestTab::Headers, headers),
+        (RequestTab::Curl, curl_tab_label(curl_open)),
       ],
       0,
       col_in_pane,
+      gap=tab_gap(labels, pane.inner_width()),
     ) {
     Some(tab) => {
       self.request_tab = if self.request_tab == Some(tab) {

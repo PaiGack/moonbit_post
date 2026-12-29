@@ -128,6 +128,9 @@ pub(all) struct DetailSource {
   undefined_vars : Array[String]
   /// 没有请求可看时给的一句话
   message : String?
+  /// 当前请求对应的 curl 命令文本（未插值，`{{var}}` 原样保留）；
+  /// 文件夹 / 无请求时为 `None`
+  curl_text : String?
 }
 
 ///|
@@ -745,6 +748,7 @@ pub fn detail_source_of(
                 request: None,
                 undefined_vars: [],
                 message: Some("(folder: pick a request under it)"),
+                curl_text: None,
               })
             Some(request) => {
               let (prepared, undefined_vars) = prepare_request(request, vars)
@@ -755,6 +759,7 @@ pub fn detail_source_of(
                 request: Some(prepared),
                 undefined_vars,
                 message: None,
+                curl_text: Some(@curl.curl_of(request)),
               })
             }
           }

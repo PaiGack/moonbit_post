@@ -63,6 +63,10 @@ pub(all) enum Action {
   RequestTabHeaders
   RequestTabAuth
   RequestTabParams
+  /// 展开 / 收起 `curl` 标签（浏览态 `c`）
+  RequestTabCurl
+  /// 复制当前请求的 curl 命令到剪贴板（浏览态 `y`）
+  CopyCurl
   /// 查看 / 隐藏请求内置请求头（`B` 浏览态）
   ToggleBuiltinHeaders
   Quit
@@ -131,6 +135,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('H') => Action::RequestTabHeaders
     @input.KeyCode::Char('A') => Action::RequestTabAuth
     @input.KeyCode::Char('p') => Action::RequestTabParams
+    @input.KeyCode::Char('c') => Action::RequestTabCurl
+    @input.KeyCode::Char('y') => Action::CopyCurl
     @input.KeyCode::Char('B') => Action::ToggleBuiltinHeaders
     @input.KeyCode::Char('z') => Action::FoldAll
     @input.KeyCode::Char('Z') => Action::UnfoldAll
@@ -245,6 +251,20 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       state.request_cursor = 0
       state.request_scroll.to_top()
+      return false
+    }
+    Action::RequestTabCurl => {
+      state.request_tab = if state.request_tab == Some(RequestTab::Curl) {
+        None
+      } else {
+        Some(RequestTab::Curl)
+      }
+      state.request_cursor = 0
+      state.request_scroll.to_top()
+      return false
+    }
+    Action::CopyCurl => {
+      state.copy_current_curl()
       return false
     }
     Action::ToggleBuiltinHeaders => {
@@ -744,7 +764,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               Some(RequestTab::Params) => Some(RequestTab::Headers)
               Some(RequestTab::Body) => Some(RequestTab::Params)
               Some(RequestTab::Auth) => Some(RequestTab::Body)
-              Some(RequestTab::Headers) | None => Some(RequestTab::Auth)
+              Some(RequestTab::Headers) | Some(RequestTab::Curl) | None =>
+                Some(RequestTab::Auth)
             }
           } else {
             editor.active_buffer().move_left()
@@ -755,7 +776,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Body)
-              Some(RequestTab::Body) | None => Some(RequestTab::Auth)
+              Some(RequestTab::Body) | Some(RequestTab::Curl) | None =>
+                Some(RequestTab::Auth)
               Some(RequestTab::Auth) => Some(RequestTab::Headers)
               Some(RequestTab::Headers) => Some(RequestTab::Params)
             }
@@ -934,7 +956,7 @@ fn editor_move_down(editor : EditorState) -> Unit {
           }
         Some(RequestTab::Body) => editor.active = EditField::BodyMode
         Some(RequestTab::Auth) => editor.active = EditField::AuthType
-        None => ()
+        Some(RequestTab::Curl) | None => ()
       }
     EditField::BodyMode =>
       match editor.body_mode {
