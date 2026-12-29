@@ -45,6 +45,7 @@
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `s` | 设置浮层：改请求的三项限制（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
+| `x` | 停掉当前这条 SSE 流（只影响选中的那条；没有流时状态行提示 `no running stream`） |
 | `b` / `H` | 切请求内容标签 `body` / `headers`（浏览态）；`Ctrl+B` / `Ctrl+H` 编辑态直达 |
 | `c` | 展开 / 收起请求区末尾的 `[+ curl]` 标签：只读显示当前请求对应的 curl 命令（`{{var}}` 原样保留，可整段复制回去跑） |
 | `y` | 把当前请求的 curl 命令写进剪贴板（OSC 52，状态行提示 `copied curl command`） |

@@ -98,18 +98,86 @@ pub fn outcome_header(self : SendOutcome, name : String) -> String? {
 }
 
 ///|
-/// 响应状态：P2 只做「发出去 → 显示响应」。
+/// 一条流最多在内存里留多少条事件：再多就把老的丢掉（`dropped` 计数），
+/// 免得一个跑一整天的流把内存吃光。
+pub let max_stream_events : Int32 = 2000
+
+///|
+/// 一条 SSE 事件（TUI 侧视图，`http_client` 的 `SseEvent` 由发送器翻译过来）。
+#derive(Eq, Debug)
+pub(all) struct StreamEvent {
+  /// 事件名；没有 `event:` 字段时按规范是 `message`
+  event : String
+  /// `data:` 拼接后的内容
+  data : String
+  id : String?
+  retry : Int32?
+  /// 事件到达时刻（相对流开始的毫秒数）
+  at_ms : Int32
+}
+
+///|
+/// 流式响应的快照：响应头 + 已经收到的全部事件 + 是否还在跑。
+#derive(Eq, Debug)
+pub(all) struct StreamOutcome {
+  status : Int32
+  reason : String
+  headers : Array[(String, String)]
+  events : Array[StreamEvent]
+  /// 事件 data 累计字节数
+  bytes : Int32
+  /// 超出上限被丢掉的老事件数（`events` 只留最近 `max_stream_events` 条）
+  dropped : Int32
+  elapsed_ms : Int32
+  timeline : Array[TimelineEntry]
+  /// 流还在跑（`false` = 已结束：对端关闭 / 用户停止 / 出错）
+  running : Bool
+  /// 结束说明（`None` = 还在跑）
+  ending : String?
+}
+
+///|
+/// 响应状态：普通响应给 `Received`，`text/event-stream` 给 `Streaming`。
 #derive(Eq, Debug)
 pub(all) enum ResponseState {
   Idle
   Sending
   Received(SendOutcome)
+  /// `text/event-stream`：响应头已到，事件还在往里来（或已流完）
+  Streaming(StreamOutcome)
+  Failed(String)
+}
+
+///|
+/// 流式发送过程中回传的更新。
+#derive(Eq, Debug)
+pub(all) enum StreamUpdate {
+  /// 流已建立：响应头 + 时间线到了
+  Opened(Int32, String, Array[(String, String)], Array[TimelineEntry])
+  /// 一条 SSE 事件
+  Event(StreamEvent)
+  /// 不是 SSE：整条响应读完了（走原来的 `Received` 路径）
+  Completed(SendOutcome)
+}
+
+///|
+/// 流的终结原因（`Completed` 的正常响应也给 `Closed`）。
+#derive(Eq, Debug)
+pub(all) enum StreamEnd {
+  /// 正常结束：对端关闭 / 流读完
+  Closed
+  /// 用户按 `x` 停止
+  Stopped
+  /// 读失败 / 解析失败
   Failed(String)
 }
 
 ///|
 /// 发送器：由 `cmd/mpost` 注入（读到 `<collection.json>` 的程序知道怎么发请求）。
-pub type Sender = async (SendRequest, RequestLimits) -> SendOutcome
+///
+/// 流式响应通过 `on_update` 逐条回传（`Opened` → 若干 `Event`）；普通响应只给
+/// 一条 `Completed`。返回值说明流怎么结束的。
+pub type Sender = async (SendRequest, RequestLimits, (StreamUpdate) -> Unit) -> StreamEnd
 
 ///|
 /// 选中项的详情数据源。`request` 为 `None` 表示选中的是文件夹（或空列表），
@@ -1376,6 +1444,18 @@ pub extend SendOutcome with Eq::{equal, not_equal}
 
 ///|
 pub extend SendOutcome with @debug.Debug::{to_repr}
+
+///|
+pub extend StreamEvent with Eq::{equal, not_equal}
+
+///|
+pub extend StreamOutcome with Eq::{equal, not_equal}
+
+///|
+pub extend StreamUpdate with Eq::{equal, not_equal}
+
+///|
+pub extend StreamEnd with Eq::{equal, not_equal}
 
 ///|
 pub extend ResponseState with Eq::{equal, not_equal}

@@ -69,6 +69,8 @@ pub(all) enum Action {
   RequestTabCurl
   /// 复制当前请求的 curl 命令到剪贴板（浏览态 `y`）
   CopyCurl
+  /// 停掉当前这条流（浏览态 `x`）
+  StopStream
   /// 查看 / 隐藏请求内置请求头（`B` 浏览态）
   ToggleBuiltinHeaders
   Quit
@@ -140,6 +142,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('p') => Action::RequestTabParams
     @input.KeyCode::Char('c') => Action::RequestTabCurl
     @input.KeyCode::Char('y') => Action::CopyCurl
+    @input.KeyCode::Char('x') => Action::StopStream
     @input.KeyCode::Char('B') => Action::ToggleBuiltinHeaders
     @input.KeyCode::Char('z') => Action::FoldAll
     @input.KeyCode::Char('Z') => Action::UnfoldAll
@@ -274,6 +277,14 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.copy_current_curl()
       return false
     }
+    Action::StopStream => {
+      if state.stream_is_running() {
+        state.stop_stream()
+      } else {
+        state.set_status("no running stream")
+      }
+      return false
+    }
     Action::ToggleBuiltinHeaders => {
       if state.request_tab == Some(RequestTab::Headers) {
         state.toggle_builtin_headers()
@@ -325,6 +336,15 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
   if state.focus.canonical() == Focus::Response {
     // 响应焦点：↑↓ 移响应区光标，←→ / Space 折叠响应区 JSON 节点
     let pane = PaneId::Response
+    // 手动滚了就解除「跟到流尾」，不再自动跳到最新一条
+    match action {
+      Action::MoveUp
+      | Action::MoveDown
+      | Action::PageUp
+      | Action::PageDown
+      | Action::Home => state.stream_follow = false
+      _ => ()
+    }
     match action {
       Action::MoveUp => state.move_pane_cursor(pane, -1)
       Action::MoveDown => state.move_pane_cursor(pane, 1)

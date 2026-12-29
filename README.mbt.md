@@ -312,6 +312,7 @@ response_time < 500
 - 不生成 OpenAPI 的断言：响应定义只作 description 备注（语义对不上，硬凑会误报）
 - OpenAPI 的外部文件引用（`./other.yaml#/...`）不跟进，当缺省；`oneOf`/`anyOf` 取第一支
 - 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
+- SSE（`text/event-stream`）按响应头自动识别，事件逐条增量读；不做自动重连 / `Last-Event-ID` 续传
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步；本地 `.mpost/` 工作区一把梭
 - 未定义变量**不静默替换成空串**：保持原样 `{{token}}` 并在 `Resolution.undefined` 里报出来

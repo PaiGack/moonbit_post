@@ -340,14 +340,12 @@ fn cap_of(limit : Int32) -> Int32 {
 }
 
 ///|
-/// 读出一条响应（body 已解压）。`method` 用于决定 HEAD 的响应没有 body。
-async fn read_response(
+/// 读响应头并写时间线（不读 body）。返回 `(head, body 起始偏移)`。
+async fn process_head(
   conn : Conn,
-  verb : String,
-  started : Int64,
   opts : RequestOptions,
   timeline : Array[TimelineEntry],
-) -> HttpResponse raise HttpError {
+) -> (ResponseHead, Int32) raise HttpError {
   let body_start = conn.read_head(opts.max_head_bytes)
   let data = conn.buf.to_bytes()
   let head = match parse_response_head(data) {
@@ -364,6 +362,21 @@ async fn read_response(
   for line in framing_warnings(head) {
     timeline.push({ kind: Info, text: line, })
   }
+  (head, body_start)
+}
+
+///|
+/// 把响应头已有的字节读成 `HttpResponse`（body 已解压）。
+/// `method` 用于决定 HEAD 的响应没有 body。
+async fn read_response_from_head(
+  conn : Conn,
+  head : ResponseHead,
+  body_start : Int32,
+  verb : String,
+  started : Int64,
+  opts : RequestOptions,
+  timeline : Array[TimelineEntry],
+) -> HttpResponse raise HttpError {
   let will_redirect = is_redirect_status(head.status) &&
     opts.follow_redirects &&
     header_merged(head.headers, "Location") is Some(_)
@@ -397,14 +410,9 @@ async fn read_response(
 }
 
 ///|
-/// 发送一条 HTTP 请求（支持重定向跟随与 timeline 记录）。`elapsed_ms` 是墙钟耗时，`body` 已解压。
-pub async fn send(
-  req : HttpRequest,
-  options? : RequestOptions,
-) -> HttpResponse raise HttpError {
-  let opts = options.unwrap_or(RequestOptions::default())
-  let started = @async.now()
-  let timeline : Array[TimelineEntry] = [
+/// 时间线的开头：几条设置项（每次请求都记，方便在 TUI 里对照）。
+fn options_timeline(opts : RequestOptions) -> Array[TimelineEntry] {
+  [
     { kind: Info, text: "Setting validate_certificates=\{opts.verify_tls}", },
     { kind: Info, text: "Setting redirects=\{opts.follow_redirects}", },
     { kind: Info, text: "Setting timeout=\{opts.timeout_ms}ms", },
@@ -414,29 +422,53 @@ pub async fn send(
     },
     { kind: Info, text: "Setting max_body_bytes=\{opts.max_body_bytes}", },
   ]
+}
+
+///|
+/// 连一次、发一次请求、读到响应头为止（不读 body，不跟重定向）。
+/// 返回的连接里 `buf` 还留着 body 起始处的字节。
+async fn open_once(
+  req : HttpRequest,
+  opts : RequestOptions,
+  timeline : Array[TimelineEntry],
+) -> (Conn, ResponseHead, Int32) raise HttpError {
+  let payload = req.to_bytes()
+  timeline.push({
+    kind: Request,
+    text: "\{req.verb} \{req.url.request_target()}",
+  })
+  for h in req.headers {
+    timeline.push({ kind: Request, text: "\{h.name}: \{h.value}", })
+  }
+  timeline.push({ kind: Info, text: "Sending request to server", })
+  let transport = connect(req.url, opts.verify_tls, opts.connect_timeout_ms)
+  errdefer transport.close()
+  transport.write_all(payload)
+  let conn : Conn = { transport, buf: @buffer.Buffer(), }
+  errdefer conn.transport.close()
+  let (head, body_start) = process_head(conn, opts, timeline)
+  (conn, head, body_start)
+}
+
+///|
+/// 发送一条 HTTP 请求（支持重定向跟随与 timeline 记录）。`elapsed_ms` 是墙钟耗时，`body` 已解压。
+pub async fn send(
+  req : HttpRequest,
+  options? : RequestOptions,
+) -> HttpResponse raise HttpError {
+  let opts = options.unwrap_or(RequestOptions::default())
+  let started = @async.now()
+  let timeline = options_timeline(opts)
   let result = @async.with_timeout_opt(opts.timeout_ms, () => {
     async fn inner() -> HttpResponse raise HttpError {
       let mut current_req = req
       for hop = 0; ; hop = hop + 1 {
-        let payload = current_req.to_bytes()
-        timeline.push({
-          kind: Request,
-          text: "\{current_req.verb} \{current_req.url.request_target()}",
-        })
-        for h in current_req.headers {
-          timeline.push({ kind: Request, text: "\{h.name}: \{h.value}", })
-        }
-        timeline.push({ kind: Info, text: "Sending request to server", })
-        let transport = connect(
-          current_req.url,
-          opts.verify_tls,
-          opts.connect_timeout_ms,
-        )
-        defer transport.close()
-        transport.write_all(payload)
-        let conn : Conn = { transport, buf: @buffer.Buffer(), }
-        let resp = read_response(
+        let (conn, head, body_start) = open_once(current_req, opts, timeline)
+        defer conn.transport.close()
+        let resp = read_response_from_head(
           conn,
+          head,
+          body_start,
           current_req.verb,
           started,
           opts,

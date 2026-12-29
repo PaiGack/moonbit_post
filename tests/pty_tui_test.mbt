@@ -683,3 +683,81 @@ async test "pty: ctrl+enter commits and sends via kitty keyboard protocol" {
     fail("server did not receive the win32 edited request: \{sent[1]}")
   }
 }
+
+///|
+/// SSE 端到端：Enter 发出去，响应头里 `text/event-stream` → 事件逐条画出来，
+/// 按 `x` 停流后流断掉（服务端看到的连接被关）。
+///
+/// 增量重绘只吐变了的格子，所以用**语义副作用**钉住：服务端一次写一条事件、
+/// 中间停一下，客户端能看到两条事件的 `data` 内容，说明是真的增量读而不是读干。
+async test "pty: sse streams events incrementally and x stops it" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let stopped : Ref[Bool] = Ref(false)
+  @async.with_timeout(25000, () => {
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          let (conn, _addr) = server.accept() catch { _ => return }
+          ignore(read_http_request(conn))
+          conn.write(
+            @utf8.encode(
+              "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n",
+            ),
+          ) catch {
+            _ => ()
+          }
+          conn.write(@utf8.encode("data: alpha\n\n")) catch {
+            _ => ()
+          }
+          @async.sleep(120)
+          conn.write(@utf8.encode("data: beta\n\n")) catch {
+            _ => ()
+          }
+          // 之后不再发东西：等客户端按 `x` 把连接关掉（读到 0 / 出错都算关了）
+          let buf = FixedArray::make(16, b'\x00')
+          for ;; {
+            let probe = @async.with_timeout_opt(500, () => {
+              async fn read_once() -> Int32 {
+                conn.read(buf, offset=0, max_len=16) catch {
+                  _ => -1
+                }
+              }
+              read_once()
+            }) catch {
+              _ => Some(-1)
+            }
+            match probe {
+              Some(n) => if n <= 0 { break }
+              None => ()
+            }
+          }
+          stopped.val = true
+          conn.close()
+        })
+        // 光标落到 health 再 Enter
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\r")
+        let drawn = pty_read_until(pty, "beta")
+        if !drawn.contains("alpha") || !drawn.contains("beta") {
+          fail("sse events were not drawn: \{drawn}")
+        }
+        if !drawn.contains("200 OK") {
+          fail("sse status was not drawn: \{drawn}")
+        }
+        // `x` 停流
+        pty_write(pty, "x")
+        let after = pty_read_until(pty, "stopped")
+        if !after.contains("stopped") {
+          fail("x did not stop the stream: \{after}")
+        }
+        pty_write(pty, "q")
+        let _ = pty_drain(pty)
+      })
+    })
+  })
+  if !stopped.val {
+    fail("server did not see the stream connection closed after x")
+  }
+}

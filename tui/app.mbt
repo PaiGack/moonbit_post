@@ -55,6 +55,12 @@ pub(all) struct AppState {
   mut last_layout : Layout?
   /// 是否有一个待起的发送任务（`apply_action` 置真、`run_app` 消费）
   mut pending_send : Bool
+  /// 正在跑的流式任务（按 `x` 停止时取消它）；非流式 / 已结束为 `None`
+  mut stream_task : @async.Task[Unit]?
+  /// 当前流的请求路径（流结束时清掉）
+  mut stream_path : String?
+  /// 响应区是否跟随流的最新一条（手动上滚就解除）
+  mut stream_follow : Bool
   /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
   /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
   mut send_after_commit : Bool
@@ -176,6 +182,9 @@ pub fn AppState::new(
     help_visible: false,
     last_layout: None,
     pending_send: false,
+    stream_task: None,
+    stream_path: None,
+    stream_follow: true,
     send_after_commit: false,
     response_view: Some(ResponseView::Body),
     request_tab: Some(RequestTab::Body),
@@ -426,6 +435,16 @@ pub fn AppState::load_more_response_bytes(self : AppState) -> Bool {
       self.response_preview_bytes = min(
         self.response_preview_bytes + max_body_preview_bytes,
         outcome.body.length(),
+      )
+      true
+    }
+    Streaming(outcome) => {
+      if self.response_preview_bytes >= outcome.bytes {
+        return false
+      }
+      self.response_preview_bytes = min(
+        self.response_preview_bytes + max_body_preview_bytes,
+        outcome.bytes,
       )
       true
     }
@@ -1763,6 +1782,11 @@ pub fn AppState::request_send(self : AppState) -> Unit {
     Some(details) =>
       match details.request {
         Some(_) => {
+          // 流还在跑就先把这条流停掉，不挂第二条长连接
+          if self.stream_is_running() {
+            self.stop_stream()
+            return
+          }
           self.response = ResponseState::Sending
           self.response_version = self.response_version + 1
           self.response_preview_bytes = max_body_preview_bytes
@@ -1800,6 +1824,165 @@ pub fn AppState::on_send_done(
     None => ()
   }
   self.pending_send = false
+}
+
+///|
+/// 当前响应是不是一条还在跑的流。
+pub fn AppState::stream_is_running(self : AppState) -> Bool {
+  self.response is Streaming(outcome) && outcome.running
+}
+
+///|
+/// 正在跑的流的请求路径（没有则 `None`）。
+pub fn AppState::active_stream_path(self : AppState) -> String? {
+  match self.stream_path {
+    Some(path) => Some(path)
+    None => None
+  }
+}
+
+///|
+/// `x`：停掉当前这条流（取消后台任务 + 把状态标成已停止）。
+/// 只影响当前选中的流，不动别的东西。
+pub fn AppState::stop_stream(self : AppState) -> Unit {
+  guard self.stream_is_running() else { return }
+  let path = match self.stream_path {
+    Some(path) => path
+    None => ""
+  }
+  match self.stream_task {
+    Some(task) => task.cancel()
+    None => ()
+  }
+  self.stream_task = None
+  self.stream_path = None
+  match self.responses.get(path) {
+    Some(Streaming(outcome)) =>
+      self.responses.set(
+        path,
+        Streaming({
+          ..outcome,
+          running: false,
+          ending: Some("stopped by user"),
+        }),
+      )
+    _ => ()
+  }
+  self.sync_response()
+  self.set_status("stream stopped")
+}
+
+///|
+/// 流式更新落到 `responses[path]`（`Opened` / `Event` / `Completed`）。
+pub fn AppState::on_stream_update(
+  self : AppState,
+  path : String,
+  update : StreamUpdate,
+) -> Unit {
+  match update {
+    Opened(status, reason, headers, timeline) => {
+      let next : ResponseState = Streaming({
+        status,
+        reason,
+        headers,
+        events: [],
+        bytes: 0,
+        elapsed_ms: 0,
+        timeline,
+        running: true,
+        ending: None,
+        dropped: 0,
+      })
+      self.responses.set(path, next)
+      self.stream_follow = true
+      self.sync_if_current(path)
+    }
+    Event(event) =>
+      match self.responses.get(path) {
+        Some(Streaming(outcome)) =>
+          if outcome.running {
+            let events = outcome.events.copy()
+            events.push(event)
+            let mut dropped = outcome.dropped
+            while events.length() > max_stream_events {
+              ignore(events.remove(0))
+              dropped = dropped + 1
+            }
+            let bytes = outcome.bytes + @utf8.encode(event.data).length()
+            self.responses.set(
+              path,
+              Streaming({
+                ..outcome,
+                events,
+                bytes,
+                dropped,
+                elapsed_ms: max(outcome.elapsed_ms, event.at_ms),
+              }),
+            )
+            self.sync_if_current(path)
+            if self.stream_follow && self.stream_path == Some(path) {
+              let length = self.pane_content_length(PaneId::Response)
+              self.response_cursor = max(length - 1, 0)
+              self.ensure_pane_cursor_visible(PaneId::Response)
+            }
+          }
+        _ => ()
+      }
+    Completed(outcome) => {
+      self.responses.set(path, Received(outcome))
+      self.sync_if_current(path)
+    }
+  }
+}
+
+///|
+/// 流结束（对端关闭 / 用户停止 / 出错）：只改状态，事件保留着给人看。
+pub fn AppState::on_stream_end(
+  self : AppState,
+  path : String,
+  end : StreamEnd,
+) -> Unit {
+  self.stream_task = None
+  if self.stream_path == Some(path) {
+    self.stream_path = None
+  }
+  match self.responses.get(path) {
+    Some(Streaming(outcome)) => {
+      let (ending, message) : (String?, String?) = match end {
+        Closed => (Some("closed"), None)
+        Stopped => (Some("stopped by user"), None)
+        Failed(text) => (Some("failed: " + text), Some(text))
+      }
+      self.responses.set(
+        path,
+        Streaming({ ..outcome, running: false, ending, }),
+      )
+      self.sync_if_current(path)
+      match message {
+        Some(message) => self.set_status(message, error=true)
+        None => ()
+      }
+    }
+    _ =>
+      // 还没等到响应头就挂了（连不上 / 头解析失败 / 超时）：响应区直接进 Failed
+      match end {
+        Failed(text) => {
+          self.responses.set(path, Failed(text))
+          self.response_version = self.response_version + 1
+          self.sync_if_current(path)
+          self.set_status(text, error=true)
+        }
+        _ => ()
+      }
+  }
+}
+
+///|
+/// 更新的是当前选中的请求才同步到响应区视图。
+fn AppState::sync_if_current(self : AppState, path : String) -> Unit {
+  if self.view.cursor_path_from_visible() == Some(path) {
+    self.sync_response()
+  }
 }
 
 ///|
@@ -1890,8 +2073,9 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           let size = window_size(tty)
           state.on_resize(size.cols, size.rows)
         }
-        AppEvent::SendDone(outcome) => state.on_send_done(Some(outcome), None)
-        AppEvent::SendFailed(message) => state.on_send_done(None, Some(message))
+        AppEvent::StreamUpdate(path, update) =>
+          state.on_stream_update(path, update)
+        AppEvent::StreamFinished(path, end) => state.on_stream_end(path, end)
         AppEvent::EffectDone(outcome) => state.apply_effect_outcome(outcome)
       }
       // 动作可能改了光标（换选中项），也可能要求发请求
@@ -1899,7 +2083,15 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       match state.pending_request() {
         Some(request) => {
           state.pending_send = false
-          spawn_send(group, sender, request, state.limits, events)
+          let path = match state.view.cursor_path_from_visible() {
+            Some(path) => path
+            None => ""
+          }
+          state.stream_path = Some(path)
+          state.stream_follow = true
+          state.stream_task = Some(
+            spawn_send(group, sender, request, state.limits, events, path),
+          )
         }
         None => ()
       }
@@ -1931,26 +2123,32 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
 }
 
 ///|
-/// 发送任务：在独立 task 里跑 `sender`，结果送回 `EventQueue`。
+/// 发送任务：在独立 task 里跑 `sender`，流式更新与终结原因送回 `EventQueue`。
+/// 返回任务句柄（`x` 停止流时取消它）。
 fn spawn_send(
   group : @async.TaskGroup[Unit],
   sender : Sender,
   request : SendRequest,
   limits : RequestLimits,
   events : @aqueue.Queue[AppEvent],
-) -> Unit {
-  group.spawn_bg(no_wait=true, allow_failure=true, () => {
-    let result = sender(request, limits) catch {
-      error => {
-        events.put(AppEvent::SendFailed(error.to_string())) catch {
-          _ => ()
-        }
-        return
-      }
+  path : String,
+) -> @async.Task[Unit] {
+  group.spawn(no_wait=true, allow_failure=true, () => {
+    let update : (StreamUpdate) -> Unit = fn(update) {
+      ignore(
+        events.try_put(AppEvent::StreamUpdate(path, update)) catch {
+          _ => false
+        },
+      )
     }
-    events.put(AppEvent::SendDone(result)) catch {
-      _ => ()
+    let end = sender(request, limits, update) catch {
+      error => StreamEnd::Failed(error.to_string())
     }
+    ignore(
+      events.try_put(AppEvent::StreamFinished(path, end)) catch {
+        _ => false
+      },
+    )
   })
 }
 
@@ -1980,11 +2178,12 @@ fn spawn_effect(
 }
 
 ///|
-/// 主循环里传递的事件：终端事件 + 发送结果 + 工作区副作用回执。
+/// 主循环里传递的事件：终端事件 + 发送任务回传 + 工作区副作用回执。
+/// 普通响应也走 `StreamUpdate::Completed`，不再单独分一路。
 priv enum AppEvent {
   Terminal(@tty.Event)
-  SendDone(SendOutcome)
-  SendFailed(String)
+  StreamUpdate(String, StreamUpdate)
+  StreamFinished(String, StreamEnd)
   EffectDone(EffectOutcome)
 }
 
@@ -2342,8 +2541,7 @@ fn handle_browse_body_click(
                     editor.body_tree.unwrap().set_cell(ValueCell)
                     ignore(editor.tree_activate())
                   }
-                  Some(KeyCell) =>
-                    editor.body_tree.unwrap().set_cell(KeyCell)
+                  Some(KeyCell) => editor.body_tree.unwrap().set_cell(KeyCell)
                   _ => ()
                 }
               _ => ()
@@ -2809,7 +3007,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   let resp_hdr = response_header_rows(state.response, view=state.response_view)
   let resp_tab_row : Int32 = match state.response {
     Idle => 1
-    Sending | Failed(_) | Received(_) => 2
+    Sending | Failed(_) | Received(_) | Streaming(_) => 2
   }
   if action == MouseAction::Select {
     if pane_id == PaneId::Request &&

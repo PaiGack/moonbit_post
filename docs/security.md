@@ -69,5 +69,5 @@
 ## 五、不在范围
 
 - 不做 HTTP 代理 / 证书固定 / 客户端证书（见 Issue #67）
-- 不做 websocket / SSE（见 Issue #66）
+- 不做 websocket（见 Issue #66；SSE 已支持）
 - `Content-Encoding: br` 这类未知编码原样返回（不解压，也不报错）
