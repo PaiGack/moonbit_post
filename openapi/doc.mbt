@@ -68,17 +68,9 @@ pub fn parse_document(text : StringView) -> Json raise DocumentError {
   match as_json {
     Some(value) => value
     None =>
-      try yaml_to_json(text) catch {
-        err =>
-          raise InvalidDocument(
-            "neither JSON nor YAML: " + yaml_error_text(err),
-          )
-      } noraise {
-        docs =>
-          match docs {
-            [] => raise InvalidDocument("empty document")
-            [first, ..] => first
-          }
+      match yaml_to_json(text) {
+        [] => raise InvalidDocument("empty document")
+        [first, ..] => first
       }
   }
 }

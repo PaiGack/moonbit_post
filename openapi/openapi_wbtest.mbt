@@ -43,3 +43,31 @@ test "schema：示例生成（allOf 合并 / oneOf 取第一支 / 环检测）" 
     "{\"id\":0,\"child\":{\"id\":0,\"child\":{}}}",
   )
 }
+
+///|
+test "yaml：别名指数膨胀（Billion Laughs）与超深嵌套被拦截" {
+  let bomb = "a: &a [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]\n" +
+    "b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]\n" +
+    "c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]\n" +
+    "d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]\n" +
+    "e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]\n" +
+    "f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]\n" +
+    "g: [*f,*f,*f,*f,*f,*f,*f,*f,*f]\n"
+  let outcome = try {
+    ignore(parse_document(bomb[:]))
+    "no-error"
+  } catch {
+    InvalidDocument(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("maximum expanded size"))
+  let deep = "- ".repeat(150) + "x\n"
+  let deep_outcome = try {
+    ignore(parse_document(deep[:]))
+    "no-error"
+  } catch {
+    InvalidDocument(msg) => msg
+    _ => "other"
+  }
+  assert_true(deep_outcome.contains("nesting too deep"))
+}
