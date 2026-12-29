@@ -146,7 +146,8 @@ fn SseParser::handle_line(
   match field {
     "event" => self.event = Some(value)
     "data" => {
-      self.data_bytes = self.data_bytes + value.length()
+      let sep = if self.data.is_empty() { 0 } else { 1 }
+      self.data_bytes = self.data_bytes + value.length() + sep
       if self.data_bytes > max_sse_event_bytes {
         raise BadResponse(
           "sse event data too large (> \{max_sse_event_bytes} bytes)",

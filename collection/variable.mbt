@@ -115,7 +115,8 @@ pub fn interpolate(
 ) -> Resolution raise VarError {
   let undefined : Array[String] = []
   let out = StringBuilder()
-  expand(text, scope, [], out, undefined)
+  let budget : Ref[Int32] = { val: max_expand_output_chars, }
+  expand(text, scope, [], out, undefined, budget)
   { text: out.to_string(), undefined, }
 }
 
@@ -136,6 +137,21 @@ pub fn interpolate_strict(
 let max_expand_depth : Int32 = 32
 
 ///|
+let max_expand_output_chars : Int32 = 4 * 1024 * 1024
+
+///|
+fn consume_expand_budget(
+  budget : Ref[Int32],
+  count : Int32,
+  stack : Array[String],
+) -> Unit raise VarError {
+  if count > budget.val {
+    raise Circular(stack)
+  }
+  budget.val = budget.val - count
+}
+
+///|
 /// 逐字符扫描 `text`，把 `{{name}}` 换成解析后的值。
 fn expand(
   text : StringView,
@@ -143,6 +159,7 @@ fn expand(
   stack : Array[String],
   out : StringBuilder,
   undefined : Array[String],
+  budget : Ref[Int32],
 ) -> Unit raise VarError {
   if stack.length() > max_expand_depth {
     raise Circular(stack)
@@ -150,20 +167,25 @@ fn expand(
   let mut rest = text
   while true {
     guard rest.find("{{") is Some(start) else {
+      consume_expand_budget(budget, rest.length(), stack)
       out.write_stringview(rest)
       break
     }
+    consume_expand_budget(budget, start, stack)
     out.write_stringview(rest[0:start])
     let after = rest[start + 2:]
     guard after.find("}}") is Some(end) else {
       // 没有配对的 `}}`，原样输出
-      out.write_stringview(rest[start:])
+      let tail = rest[start:]
+      consume_expand_budget(budget, tail.length(), stack)
+      out.write_stringview(tail)
       break
     }
     let raw_name = after[0:end]
     let name = raw_name.trim().to_owned()
     rest = after[end + 2:]
     if name == "" {
+      consume_expand_budget(budget, end + 4, stack)
       out.write_string("{{")
       out.write_stringview(after[0:end + 2])
       continue
@@ -172,6 +194,7 @@ fn expand(
       raise Circular(stack + [name])
     }
     guard lookup(name, scope) is Some((value, is_builtin)) else {
+      consume_expand_budget(budget, end + 4, stack)
       out.write_string("{{")
       out.write_stringview(after[0:end + 2])
       if !undefined.contains(name) {
@@ -180,9 +203,10 @@ fn expand(
       continue
     }
     if is_builtin {
+      consume_expand_budget(budget, value.length(), stack)
       out.write_string(value)
     } else {
-      expand(value[:], scope, stack + [name], out, undefined)
+      expand(value[:], scope, stack + [name], out, undefined, budget)
     }
   }
 }

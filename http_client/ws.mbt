@@ -241,7 +241,7 @@ pub async fn WsConn::recv(self : WsConn) -> WsMessage raise HttpError {
     self.opts.timeout_ms,
     () => {
       async fn once() -> Result[WsMessage, HttpError] {
-        Ok(ws_recv_once(self.conn)) catch {
+        Ok(ws_recv_once(self.conn, self.opts.max_body_bytes)) catch {
           e => Err(e)
         }
       }
@@ -258,8 +258,11 @@ pub async fn WsConn::recv(self : WsConn) -> WsMessage raise HttpError {
 }
 
 ///|
-/// 读一条消息并翻成 `WsMessage`；对端 close → `Closed`。
-async fn ws_recv_once(conn : @websocket.Conn) -> WsMessage raise HttpError {
+/// 读一条消息并翻成 `WsMessage`；对端 close → `Closed`，消息体积超 `max_body_bytes` 拦截报 `Io`。
+async fn ws_recv_once(
+  conn : @websocket.Conn,
+  max_body_bytes : Int32,
+) -> WsMessage raise HttpError {
   let msg = conn.recv() catch {
     @websocket.WebSocketError::ConnectionClosed(code, _) =>
       return WsMessage::Closed(Some(close_code_number(code)))
@@ -271,7 +274,25 @@ async fn ws_recv_once(conn : @websocket.Conn) -> WsMessage raise HttpError {
         raise ws_io_error(e)
       }
   }
-  let data = msg.read_all() catch { e => raise ws_io_error(e) }
+  let buf = @buffer.Buffer()
+  let tmp = FixedArray::make(4096, b'\x00')
+  let view = tmp.mut_view(start=0, end=4096)
+  while true {
+    let n = msg.read_into(view) catch { e => raise ws_io_error(e) }
+    if n == 0 {
+      break
+    }
+    if buf.length() + n > max_body_bytes {
+      conn.close()
+      raise Io(
+        "websocket message exceeds max_body_bytes (" +
+        max_body_bytes.to_string() +
+        ")",
+      )
+    }
+    buf.write_bytesview(tmp.unsafe_reinterpret_as_bytes()[:n])
+  }
+  let data = buf.to_bytes()
   match msg.kind {
     @websocket.MessageKind::Text => WsMessage::Text(@utf8.decode_lossy(data))
     @websocket.MessageKind::Binary => WsMessage::Binary(data)
@@ -317,24 +338,54 @@ fn ws_io_error(err : Error) -> HttpError {
 }
 
 ///|
-/// 发一条文本帧。
+/// 发一条文本帧（受 `timeout_ms` 写入超时保护）。
 pub async fn WsConn::send_text(
   self : WsConn,
   text : String,
 ) -> Unit raise HttpError {
-  self.conn.send_text(text[:]) catch {
-    e => raise ws_io_error(e)
+  let result : Result[Unit, HttpError]? = @async.with_timeout_opt(
+    self.opts.timeout_ms,
+    () => {
+      async fn once() -> Result[Unit, HttpError] {
+        Ok(self.conn.send_text(text[:])) catch {
+          e => Err(ws_io_error(e))
+        }
+      }
+      once()
+    },
+  ) catch {
+    e => raise Io(error_text(e))
+  }
+  match result {
+    None => raise Timeout(self.opts.timeout_ms)
+    Some(Ok(_)) => ()
+    Some(Err(e)) => raise e
   }
 }
 
 ///|
-/// 发一条二进制帧。
+/// 发一条二进制帧（受 `timeout_ms` 写入超时保护）。
 pub async fn WsConn::send_binary(
   self : WsConn,
   data : Bytes,
 ) -> Unit raise HttpError {
-  self.conn.send_binary(data[:]) catch {
-    e => raise ws_io_error(e)
+  let result : Result[Unit, HttpError]? = @async.with_timeout_opt(
+    self.opts.timeout_ms,
+    () => {
+      async fn once() -> Result[Unit, HttpError] {
+        Ok(self.conn.send_binary(data[:])) catch {
+          e => Err(ws_io_error(e))
+        }
+      }
+      once()
+    },
+  ) catch {
+    e => raise Io(error_text(e))
+  }
+  match result {
+    None => raise Timeout(self.opts.timeout_ms)
+    Some(Ok(_)) => ()
+    Some(Err(e)) => raise e
   }
 }
 

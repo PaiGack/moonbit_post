@@ -129,3 +129,22 @@ test "interpolate: 超过最大展开深度报 Circular 防栈溢出" {
   }
   assert_eq(outcome, "circular")
 }
+
+///|
+test "interpolate: 指数级膨胀被输出预算拦截报 Circular" {
+  let pairs : Array[(String, String)] = []
+  for i = 0; i < 25; i = i + 1 {
+    let next = "{{b" + (i + 1).to_string() + "}}"
+    pairs.push(("b" + i.to_string(), next + next))
+  }
+  pairs.push(("b25", "x"))
+  let s = scope_of(pairs)
+  let outcome = try {
+    ignore(@collection.interpolate("{{b0}}", s))
+    "no-error"
+  } catch {
+    @collection.Circular(_) => "circular"
+    _ => "other"
+  }
+  assert_eq(outcome, "circular")
+}

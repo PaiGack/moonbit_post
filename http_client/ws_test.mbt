@@ -196,3 +196,26 @@ async test "ws: wss TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout
     assert_eq(outcome, "connect-timeout:120")
   }
 }
+
+///|
+async test "ws: 服务端发送超 max_body_bytes 的消息被拦截报 Io" {
+  let (server, port) = ws_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_ws_once(server, async fn(ws) { ws.send_text("x".repeat(8192)) })
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let opts = @http_client.RequestOptions::default().with_max_body_bytes(1024)
+    let conn = @http_client.ws_connect(req, options=opts)
+    defer conn.close()
+    let outcome = try {
+      ignore(conn.recv())
+      "no-error"
+    } catch {
+      @http_client.Io(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("max_body_bytes"))
+  }
+}

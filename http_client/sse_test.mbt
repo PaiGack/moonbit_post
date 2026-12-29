@@ -108,3 +108,23 @@ test "sse: 非全数字的 retry 忽略" {
   assert_eq(events.length(), 1)
   assert_eq(events[0].retry, None)
 }
+
+///|
+test "sse: 大量空 data: 行计入换行预算，超 max_sse_event_bytes 报 BadResponse" {
+  let p = @http_client.SseParser::new()
+  let batch = sse_bytes("data:\n".repeat(4096))
+  let mut outcome = "ok"
+  for _ in 0..<1100 {
+    ignore(p.feed(batch)) catch {
+      @http_client.BadResponse(msg) => {
+        outcome = msg
+        break
+      }
+      _ => {
+        outcome = "other"
+        break
+      }
+    }
+  }
+  assert_true(outcome.contains("sse event data too large"))
+}
