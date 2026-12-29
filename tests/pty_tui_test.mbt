@@ -205,8 +205,15 @@ async test "pty: q quits and restores the terminal" {
         if !on_conpty() && !first.contains("\u{1b}[?1049h") {
           fail("did not enter the alternate screen: \{first}")
         }
+        // 键盘协议：只推 kitty 的 disambiguate（flags=1），退出时弹出。
+        if !on_conpty() && !first.contains("\u{1b}[>1u") {
+          fail("did not request the kitty keyboard protocol: \{first}")
+        }
         pty_write(pty, "q")
         let rest = pty_drain(pty)
+        if !on_conpty() && !rest.contains("\u{1b}[<1u") {
+          fail("did not pop the kitty keyboard protocol flags: \{rest}")
+        }
         // 退出序列：复位样式 → 显示光标 → 离开 alternate screen
         if !rest.contains("\u{1b}[?1049l") {
           fail("did not leave the alternate screen: \{rest}")
@@ -598,4 +605,81 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
       })
     })
   })
+}
+
+///|
+/// `Ctrl+Enter`：走真实字节链路。kitty 的 disambiguate 模式把 `Ctrl+Enter`
+/// 报成 `CSI 13;5u`，编辑态收到后应提交并把改过的请求发出去。
+async test "pty: ctrl+enter commits and sends via kitty keyboard protocol" {
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let sent : Array[String] = []
+  @async.with_timeout(20000, () => {
+    with_app(server.addr.port(), pty => {
+      @async.with_task_group(group => {
+        group.spawn_bg(no_wait=true, () => {
+          for ;; {
+            let (conn, _addr) = server.accept() catch { _ => break }
+            let request = read_http_request(conn)
+            sent.push(first_line_of(request))
+            let body = if request.contains("/win") {
+              "win-sent"
+            } else {
+              "ctrl-sent"
+            }
+            let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+              body.length().to_string() +
+              "\r\nConnection: close\r\n\r\n" +
+              body
+            conn.write(response) catch {
+              _ => ()
+            }
+            conn.close()
+          }
+        })
+        // 光标从 auth 文件夹落到 health 请求，再 `i` 进编辑态
+        // （光标默认在 uri 字段末尾），把路径改成 /health/ctrl
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "\u{1b}[B")
+        pty_write(pty, "i")
+        let editor = pty_read_until(pty, "[edit]")
+        if !editor.contains("[edit]") {
+          fail("i did not open the editor: \{editor}")
+        }
+        pty_write(pty, "/ctrl")
+        // kitty disambiguate：Ctrl+Enter = CSI 13;5u
+        pty_write(pty, "\u{1b}[13;5u")
+        let after = pty_read_until(pty, "ctrl-sent")
+        if !after.contains("ctrl-sent") {
+          fail("ctrl+enter did not commit and send: \{after}")
+        }
+        // win32-input-mode：Ctrl+Enter 是 VK_RETURN(13) + 左 Ctrl(0x0008)。
+        // ConPTY 的输入管道不接收手工注入的 win32 记录（那是宿主键盘事件
+        // 转码后的输出方向），所以这条字节断言只在 Unix PTY 上钉；
+        // Windows 侧由上面的 kitty CSI-u 端到端用例覆盖应用行为。
+        if !on_conpty() {
+          pty_write(pty, "i")
+          let editor2 = pty_read_until(pty, "[edit]")
+          if !editor2.contains("[edit]") {
+            fail("second i did not open the editor: \{editor2}")
+          }
+          pty_write(pty, "/win")
+          pty_write(pty, "\u{1b}[13;28;13;1;8;1_")
+          let after2 = pty_read_until(pty, "win-sent")
+          if !after2.contains("win-sent") {
+            fail("win32 ctrl+enter did not commit and send: \{after2}")
+          }
+        }
+        pty_write(pty, "q")
+        let _ = pty_drain(pty)
+      })
+    })
+  })
+  let expected = if on_conpty() { 1 } else { 2 }
+  if sent.length() != expected || !sent[0].contains("GET /health/ctrl") {
+    fail("server did not receive the edited requests: \{sent.join(" | ")}")
+  }
+  if !on_conpty() && !sent[1].contains("GET /health/ctrl/win") {
+    fail("server did not receive the win32 edited request: \{sent[1]}")
+  }
 }

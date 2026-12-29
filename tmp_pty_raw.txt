@@ -1,0 +1,1 @@
+C [96C│[31;2H│[19C [96C│[32;2H│[19C [96C│[33;2H│[19C [96C│[34;2H│[19C [96C│[35;2H│[19C [96C│[36;2H│[19C [96C│[37;2H│[19C [96C│[38;2H│[90m↑↓ pick  enter open/import  esc cancel  (paste a curl command to import it)[m[41C│[39;2H└[19C─[96C┴[96m[40;6H↑↓ [mpick[1C [96menter [mimport[1C [96mesc [mcancel  [2C [1C    [5;13H[?25h

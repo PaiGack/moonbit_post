@@ -28,10 +28,10 @@ pub(all) struct RequestDraft {
 /// 要后端做的事。
 #derive(Eq, Debug)
 pub(all) enum Effect {
-  /// 列可导入的候选文件（`i` 打开选择器时）
-  ListFiles
-  /// 列可用于 `file` / `formdata` 请求体的当前目录文件
-  ListBodyFiles
+  /// 列可导入的候选文件与子目录（`o` 打开选择器时）；参数为相对工作区根的目录，`""` 表示根
+  ListFiles(String)
+  /// 列可用于 `file` / `formdata` 请求体的当前目录文件与子目录；参数为相对当前工作目录的目录，`""` 表示当前目录
+  ListBodyFiles(String)
   /// 保存一条请求（`id` 为空 = 新建）
   SaveRequest(RequestDraft)
   /// 删一条原生请求
@@ -58,6 +58,8 @@ pub(all) enum Effect {
 pub(all) struct EffectOutcome {
   collection : @collection.Collection?
   files : Array[String]
+  /// 候选列表对应的当前目录绝对路径（供选择器标题显示；空串表示未知）
+  directory : String
   message : String
   error : String?
   focus_id : String?
@@ -69,7 +71,7 @@ pub fn EffectOutcome::done(
   message~ : String = "",
   focus_id~ : String? = None,
 ) -> EffectOutcome {
-  { collection, files: [], message, error: None, focus_id, }
+  { collection, files: [], directory: "", message, error: None, focus_id, }
 }
 
 ///|
@@ -77,6 +79,7 @@ pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
   {
     collection: None,
     files: [],
+    directory: "",
     message: "",
     error: Some(message),
     focus_id: None,
@@ -85,7 +88,23 @@ pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
 
 ///|
 pub fn EffectOutcome::listing(files : Array[String]) -> EffectOutcome {
-  { collection: None, files, message: "", error: None, focus_id: None, }
+  EffectOutcome::listing_in("", files)
+}
+
+///|
+/// 带当前目录绝对路径的候选列表回执（选择器标题据此显示绝对路径）。
+pub fn EffectOutcome::listing_in(
+  directory : String,
+  files : Array[String],
+) -> EffectOutcome {
+  {
+    collection: None,
+    files,
+    directory,
+    message: "",
+    error: None,
+    focus_id: None,
+  }
 }
 
 ///|

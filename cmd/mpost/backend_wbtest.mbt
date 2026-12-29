@@ -1,0 +1,49 @@
+///|
+/// 目录列举基础：`../` 在最前，子目录带 `/`，文件按过滤条件与名称排序。
+async test "list_entries_in lists parent, directories and filtered files" {
+  let root = @async_fs.tmpdir(prefix="mpostlist")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @async_fs.mkdir("\{root}/docs", recursive=true, allow_exist=true)
+  @async_fs.write_file("\{root}/a.json", "{}")
+  @async_fs.write_file("\{root}/b.txt", "x")
+  @async_fs.write_file("\{root}/.hidden.json", "{}")
+  @async_fs.write_file("\{root}/noext", "x")
+  let entries = list_entries_in(root, fn(name) { name.has_suffix(".json") })
+  assert_eq(entries, ["../", "docs/", "a.json"])
+  let body_entries = list_entries_in(root, fn(_name) { true })
+  // readdir(sort=true) 是 SHORTLEX 序：长度优先，再按码点
+  assert_eq(body_entries, ["../", "docs/", "b.txt", "noext", "a.json"])
+}
+
+///|
+/// 导入候选按 `dir` 相对工作区根列目录，子目录仍按后缀过滤且不追加根来源。
+async test "list_import_candidates lists subdirectories and files" {
+  let root = @async_fs.tmpdir(prefix="mpostimp")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @async_fs.mkdir("\{root}/docs/nested", recursive=true, allow_exist=true)
+  @async_fs.write_file("\{root}/a.json", "{}")
+  @async_fs.write_file("\{root}/b.yaml", "a: 1")
+  @async_fs.write_file("\{root}/skip.bin", "x")
+  @async_fs.write_file("\{root}/docs/api.yaml", "a: 1")
+  @async_fs.write_file("\{root}/docs/readme.md", "hi")
+  let at_root = list_import_candidates(root, "") catch {
+    err => fail("root listing failed: \{@workspace.error_text(err)}")
+  }
+  assert_eq(at_root.files, ["../", "docs/", "a.json", "b.yaml"])
+  let in_docs = list_import_candidates(root, "docs") catch {
+    err => fail("docs listing failed: \{@workspace.error_text(err)}")
+  }
+  assert_eq(in_docs.files, ["../", "nested/", "api.yaml"])
+  let missing = list_import_candidates(root, "missing") catch {
+    err => fail("missing listing failed: \{@workspace.error_text(err)}")
+  }
+  assert_eq(missing.files, ["../"])
+}

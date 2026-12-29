@@ -606,6 +606,16 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
+  // 兼容：部分 Windows 终端把 Ctrl+Enter 压成与普通 Enter 相同的 CR，
+  // 事件里没有 ctrl 修饰位。此刻 Ctrl 物理键仍按着，用 Win32 异步键状态补判。
+  if event.code == @input.KeyCode::Enter &&
+    !event.modifiers.ctrl() &&
+    ctrl_key_held() {
+    if state.editor is Some(editor) {
+      state.commit_editor(editor, then_send=true)
+      return Some(false)
+    }
+  }
   if event.modifiers.ctrl() {
     match event.code {
       @input.KeyCode::Char('s') => {
@@ -615,7 +625,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Enter => {
+      // Windows Terminal 未被 win32-input-mode 覆盖时，Ctrl+Enter 发 LF，
+      // 解码器把 0x0A 映射成 Ctrl+J；请求编辑态里等同 Ctrl+Enter。
+      @input.KeyCode::Enter | @input.KeyCode::Char('j') => {
         match state.editor {
           Some(editor) => state.commit_editor(editor, then_send=true)
           None => ()
@@ -1119,4 +1131,23 @@ fn editor_move_down(editor : EditorState) -> Unit {
       }
     }
   }
+}
+
+///|
+/// Windows 上某些终端（经典 conhost、未协商增强键盘协议的宿主）把
+/// Ctrl+Enter 编码成与 Enter 相同的 CR，事件里丢失 Ctrl 修饰位。
+/// 这时读取物理键状态补判：Ctrl 仍按着就把这条 Enter 当 Ctrl+Enter。
+#cfg(platform="windows")
+extern "C" fn get_async_key_state(vk : Int32) -> Int32 = "GetAsyncKeyState"
+
+///|
+#cfg(platform="windows")
+fn ctrl_key_held() -> Bool {
+  (get_async_key_state(0x11) & 0x8000) != 0
+}
+
+///|
+#cfg(not(platform="windows"))
+fn ctrl_key_held() -> Bool {
+  false
 }

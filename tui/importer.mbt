@@ -1,14 +1,19 @@
 ///|
-/// 导入文件的选择器（`i` 打开）：一个路径输入框 + 候选文件列表。
+/// 导入文件的选择器（`o` 打开）：一个路径输入框 + 候选文件 / 目录列表。
 ///
-/// 候选文件由后端列（`Effect::ListFiles`），TUI 只负责展示与挑选：
+/// 候选由后端列（`Effect::ListFiles(dir)`），TUI 只负责展示与挑选：
 /// 输入框非空就用输入（手敲相对 / 绝对路径），空着就用 `↑↓` 高亮的那一条。
-/// 回车 → `Effect::ImportFile`，Esc 关掉选择器。
+/// 目录条目回车进入目录；文件条目回车 → `Effect::ImportFile`，Esc 关掉选择器。
 
 ///|
 #derive(Eq, Debug)
 pub(all) struct ImportState {
   query : TextBuffer
+  /// 当前所在目录：相对工作区根的 `/` 路径，`""` 表示根；
+  /// 也可为 `C:/` 这类绝对盘符路径（Windows 切换磁盘）
+  mut dir : String
+  /// 当前目录的绝对路径（显示在浮层标题里；由后端回执提供）
+  mut abs_dir : String
   mut files : Array[String]
   mut cursor : Int32
   mut offset : Int32
@@ -19,6 +24,8 @@ pub(all) struct ImportState {
 pub fn ImportState::new() -> ImportState {
   {
     query: TextBuffer::from_string(""),
+    dir: "",
+    abs_dir: "",
     files: [],
     cursor: 0,
     offset: 0,
@@ -43,6 +50,28 @@ pub fn ImportState::selected(self : ImportState) -> String {
     return ""
   }
   self.files[self.cursor]
+}
+
+///|
+/// 当前高亮条目对应的相对路径；目录条目返回 `""`（只用于导航，不能直接导入）。
+pub fn ImportState::selected_path(self : ImportState) -> String {
+  let entry = self.selected()
+  if entry == "" || picker_is_dir_entry(entry) {
+    ""
+  } else {
+    picker_join_path(self.dir, entry)
+  }
+}
+
+///|
+/// 进入一个目录：清空输入与旧列表，等待后端新的候选回执。
+pub fn ImportState::enter_dir(self : ImportState, dir : String) -> Unit {
+  self.dir = dir
+  self.query.set_text("")
+  self.files = []
+  self.cursor = 0
+  self.offset = 0
+  self.error = None
 }
 
 ///|

@@ -694,8 +694,8 @@ pub fn EditorState::url_text(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Effect {
-  ListFiles
-  ListBodyFiles
+  ListFiles(String)
+  ListBodyFiles(String)
   SaveRequest(RequestDraft)
   DeleteRequest(String)
   ImportFile(String)
@@ -708,6 +708,7 @@ pub(all) enum Effect {
 pub(all) struct EffectOutcome {
   collection : @collection.Collection?
   files : Array[String]
+  directory : String
   message : String
   error : String?
   focus_id : String?
@@ -715,6 +716,7 @@ pub(all) struct EffectOutcome {
 pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?) -> Self
 pub fn EffectOutcome::failed(String) -> Self
 pub fn EffectOutcome::listing(Array[String]) -> Self
+pub fn EffectOutcome::listing_in(String, Array[String]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EnvEditorState {
@@ -726,6 +728,8 @@ pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
 pub(all) struct FilePickerState {
   target : FilePickerTarget
   query : TextBuffer
+  mut dir : String
+  mut abs_dir : String
   mut prefer_selected : Bool
   mut files : Array[String]
   mut cursor : Int32
@@ -735,12 +739,14 @@ pub(all) struct FilePickerState {
 pub fn FilePickerState::backspace(Self) -> Unit
 pub fn FilePickerState::delete(Self) -> Unit
 pub fn FilePickerState::ensure_visible(Self, Int32) -> Unit
+pub fn FilePickerState::enter_dir(Self, String) -> Unit
 pub fn FilePickerState::insert(Self, Char) -> Unit
 pub fn FilePickerState::insert_text(Self, String) -> Unit
 pub fn FilePickerState::move_by(Self, Int32) -> Unit
 pub fn FilePickerState::new(FilePickerTarget, initial? : String) -> Self
 pub fn FilePickerState::resolved_path(Self) -> String
 pub fn FilePickerState::selected(Self) -> String
+pub fn FilePickerState::selected_path(Self) -> String
 pub fn FilePickerState::set_error(Self, String) -> Unit
 pub fn FilePickerState::set_files(Self, Array[String]) -> Unit
 
@@ -862,17 +868,21 @@ pub fn HeaderSource::label(Self) -> String
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportState {
   query : TextBuffer
+  mut dir : String
+  mut abs_dir : String
   mut files : Array[String]
   mut cursor : Int32
   mut offset : Int32
   mut error : String?
 }
 pub fn ImportState::ensure_visible(Self, Int32) -> Unit
+pub fn ImportState::enter_dir(Self, String) -> Unit
 pub fn ImportState::is_curl_input(Self) -> Bool
 pub fn ImportState::move_by(Self, Int32) -> Unit
 pub fn ImportState::new() -> Self
 pub fn ImportState::query_preview(Self) -> String
 pub fn ImportState::selected(Self) -> String
+pub fn ImportState::selected_path(Self) -> String
 pub fn ImportState::set_error(Self, String) -> Unit
 pub fn ImportState::set_files(Self, Array[String]) -> Unit
 

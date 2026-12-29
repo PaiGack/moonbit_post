@@ -8,3 +8,4 @@
 | [security.md](security.md) | 安全与边界：默认值 / 上限 / 报错文案对照表 |
 | [keymap.md](keymap.md) | 键位与鼠标操作全表 |
 | [tui-redesign.md](tui-redesign.md) | TUI 页面重设计方案（取代旧稿 `tui-ergonomics.md`，已落地） |
+| [ctrl-enter-spec.md](ctrl-enter-spec.md) | `Ctrl+Enter` 保存并发送输入链路修复 Spec（[todo.md](todo.md) 6）：协议协商、行为契约、测试验收 |

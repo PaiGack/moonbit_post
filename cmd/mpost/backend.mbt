@@ -18,11 +18,11 @@ async fn handle_effect(
   effect : @tui.Effect,
 ) -> @tui.EffectOutcome {
   match effect {
-    @tui.Effect::ListFiles =>
-      list_import_candidates(root) catch {
+    @tui.Effect::ListFiles(dir) =>
+      list_import_candidates(root, dir) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::ListBodyFiles => list_body_candidates()
+    @tui.Effect::ListBodyFiles(dir) => list_body_candidates(dir)
     @tui.Effect::SaveRequest(draft) =>
       save_draft(root, draft) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
@@ -262,56 +262,82 @@ async fn save_settings(
 }
 
 ///|
-/// 列导入候选：当前目录（工作区根）下的 `.json` / `.yaml` / `.yml` /
-/// `.curl` / `.sh` / `.txt`，加上
-/// `imports/` 里已有快照的源路径（方便重导）。按名字排序，最多 50 条。
-async fn list_import_candidates(
-  root : String,
-) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let files : Array[String] = []
-  let names = @async_fs.readdir(root, sort=true) catch { _ => [] }
+/// 列一个目录的选择器候选：`../` 在最前，随后是子目录（`name/`）与满足
+/// `accept_file` 的普通文件，各自按名字排序。跳过隐藏条目与 `_build`，
+/// 最多 50 条（含 `../` 与目录项）。目录读不了时只返回 `../`。
+async fn list_entries_in(
+  target : String,
+  accept_file : (String) -> Bool,
+) -> Array[String] noraise {
+  let entries : Array[String] = ["../"]
+  let names = @async_fs.readdir(target, sort=true) catch { _ => [] }
+  let dir_names : Array[String] = []
+  let file_names : Array[String] = []
   for name in names {
-    let lower = name.to_lower()
-    if lower.has_suffix(".json") ||
-      lower.has_suffix(".yaml") ||
-      lower.has_suffix(".yml") ||
-      lower.has_suffix(".curl") ||
-      lower.has_suffix(".sh") ||
-      lower.has_suffix(".txt") {
-      files.push(name)
+    if name.has_prefix(".") || name == "_build" {
+      continue
     }
-    if files.length() >= max_import_candidates {
-      break
+    let child = @path.Path::join(@path.Path(target), @path.Path(name)).to_string()
+    let kind = @async_fs.kind(child) catch { _ => @async_fs.FileKind::Unknown }
+    if kind == @async_fs.FileKind::Directory {
+      dir_names.push(name)
+    } else if kind == @async_fs.FileKind::Regular && accept_file(name) {
+      file_names.push(name)
     }
   }
-  let ws = @workspace.ensure_workspace(root)
-  for source in ws.sources {
-    if !files.contains(source.source) && files.length() < max_import_candidates {
-      files.push(source.source)
+  for name in dir_names {
+    if entries.length() >= max_import_candidates {
+      break
+    }
+    entries.push(name + "/")
+  }
+  for name in file_names {
+    if entries.length() >= max_import_candidates {
+      break
+    }
+    entries.push(name)
+  }
+  entries
+}
+
+///|
+/// 列导入候选：`dir`（相对工作区根，`""` 为根）下的子目录与可导入文件
+/// （`.json` / `.yaml` / `.yml` / `.curl` / `.sh` / `.txt`），根目录再加
+/// `imports/` 里已有快照的源路径（方便重导）。最多 50 条。
+async fn list_import_candidates(
+  root : String,
+  dir : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let target = @path.Path::join(@path.Path(root), @path.Path(dir))
+  let files = list_entries_in(target.to_string(), fn(name) {
+    let lower = name.to_lower()
+    lower.has_suffix(".json") ||
+    lower.has_suffix(".yaml") ||
+    lower.has_suffix(".yml") ||
+    lower.has_suffix(".curl") ||
+    lower.has_suffix(".sh") ||
+    lower.has_suffix(".txt")
+  })
+  if dir == "" {
+    let ws = @workspace.ensure_workspace(root)
+    for source in ws.sources {
+      if !files.contains(source.source) &&
+        files.length() < max_import_candidates {
+        files.push(source.source)
+      }
     }
   }
   @tui.EffectOutcome::listing(files)
 }
 
 ///|
-/// 列 `file` / `formdata` 候选文件：当前工作目录下的普通文件（跳过隐藏文件与 `_build`），
-/// 按名字排序，最多 50 条。
-async fn list_body_candidates() -> @tui.EffectOutcome {
-  let files : Array[String] = []
-  let names = @async_fs.readdir(".", sort=true) catch { _ => [] }
-  for name in names {
-    if name.has_prefix(".") || name == "_build" {
-      continue
-    }
-    let kind = @async_fs.kind(name) catch { _ => @async_fs.FileKind::Unknown }
-    if kind == @async_fs.FileKind::Regular {
-      files.push(name)
-    }
-    if files.length() >= max_import_candidates {
-      break
-    }
-  }
-  @tui.EffectOutcome::listing(files)
+/// 列 `file` / `formdata` 候选：`dir`（相对当前工作目录，`""` 为 cwd）下的
+/// 普通文件与子目录（跳过隐藏文件与 `_build`），带 `../` 入口，最多 50 条。
+async fn list_body_candidates(dir : String) -> @tui.EffectOutcome {
+  let target = @path.Path::join(@path.Path("."), @path.Path(dir))
+  @tui.EffectOutcome::listing(
+    list_entries_in(target.to_string(), fn(_name) { true }),
+  )
 }
 
 ///|

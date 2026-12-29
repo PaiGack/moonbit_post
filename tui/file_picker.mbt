@@ -16,6 +16,11 @@ pub(all) enum FilePickerTarget {
 pub(all) struct FilePickerState {
   target : FilePickerTarget
   query : TextBuffer
+  /// 当前所在目录：相对初始目录的 `/` 路径，`""` 表示初始目录；
+  /// 也可为 `C:/` 这类绝对盘符路径（Windows 切换磁盘）
+  mut dir : String
+  /// 当前目录的绝对路径（显示在浮层标题里；由后端回执提供）
+  mut abs_dir : String
   mut prefer_selected : Bool
   mut files : Array[String]
   mut cursor : Int32
@@ -31,12 +36,151 @@ pub fn FilePickerState::new(
   {
     target,
     query: TextBuffer::from_string(initial),
+    dir: "",
+    abs_dir: "",
     prefer_selected: false,
     files: [],
     cursor: 0,
     offset: 0,
     error: None,
   }
+}
+
+///|
+/// 条目是不是目录（含上一级入口 `../`）：目录行用末尾 `/` 或 `\` 标识。
+fn picker_is_dir_entry(entry : String) -> Bool {
+  entry == ".." || entry.has_suffix("/") || entry.has_suffix("\\")
+}
+
+///|
+/// 是不是 `C:` 这类 Windows 盘符前缀。
+fn picker_has_drive_prefix(path : String) -> Bool {
+  match path.to_array() {
+    [c, ':', ..] =>
+      (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    _ => false
+  }
+}
+
+///|
+/// 目录路径是不是绝对路径（Unix `/...`、UNC `\\...` 或 Windows 盘符 `C:...`）。
+fn picker_is_absolute_dir(path : String) -> Bool {
+  path.has_prefix("/") ||
+  path.has_prefix("\\\\") ||
+  picker_has_drive_prefix(path)
+}
+
+///|
+/// 把路径和条目拼起来；`dir` 为空时直接用条目名。
+fn picker_join_path(dir : String, name : String) -> String {
+  if dir == "" {
+    name
+  } else if name == "" {
+    dir
+  } else if dir.has_suffix("/") || dir.has_suffix("\\") {
+    dir + name
+  } else {
+    dir + "/" + name
+  }
+}
+
+///|
+/// 当前目录的上一级：初始目录的上一级是 `..`，之后按 `/` 逐段退；
+/// 绝对路径无法再退时停在根（Windows 盘符根 `C:/` 或 Unix `/`）。
+fn picker_parent_dir(dir : String) -> String {
+  if dir == "" {
+    return ".."
+  }
+  if dir == ".." {
+    return "../.."
+  }
+  if dir == "/" {
+    return "/"
+  }
+  if dir.has_prefix("/") {
+    match dir.rev_split_once("/") {
+      Some((head, _)) => if head == "" { "/" } else { head.to_owned() }
+      None => "/"
+    }
+  } else if picker_has_drive_prefix(dir) {
+    let chars = dir.to_array()
+    if chars.length() <= 2 {
+      return dir + "/"
+    }
+    if chars.length() == 3 && (chars[2] == '/' || chars[2] == '\\') {
+      return dir
+    }
+    match dir.rev_split_once("/") {
+      Some((head, _)) =>
+        if head.length() == 2 && picker_has_drive_prefix(head.to_owned()) {
+          head.to_owned() + "/"
+        } else {
+          head.to_owned()
+        }
+      None =>
+        match dir.rev_split_once("\\") {
+          Some((head, _)) =>
+            if head.length() == 2 && picker_has_drive_prefix(head.to_owned()) {
+              head.to_owned() + "/"
+            } else {
+              head.to_owned()
+            }
+          None => dir
+        }
+    }
+  } else {
+    match dir.rev_split_once("/") {
+      Some((head, last)) =>
+        if last == ".." {
+          dir + "/.."
+        } else {
+          head.to_owned()
+        }
+      None => ""
+    }
+  }
+}
+
+///|
+/// 让选择器选中一个目录条目后的新目录：`../` 回上级，绝对目录（如盘符根）
+/// 直接切换，其余目录名拼到当前目录后。
+fn picker_navigate_dir(dir : String, entry : String) -> String {
+  if entry == ".." || entry == "../" || entry == "..\\" {
+    return picker_parent_dir(dir)
+  }
+  if picker_is_absolute_dir(entry) {
+    return entry
+  }
+  let name = if (entry.has_suffix("/") || entry.has_suffix("\\")) &&
+    entry.length() > 0 {
+    entry[:entry.length() - 1].to_owned()
+  } else {
+    entry
+  }
+  picker_join_path(dir, name)
+}
+
+///|
+/// 目录条目本身不能作为最终路径；文件条目拼上当前目录前缀。
+pub fn FilePickerState::selected_path(self : FilePickerState) -> String {
+  let entry = self.selected()
+  if entry == "" || picker_is_dir_entry(entry) {
+    ""
+  } else {
+    picker_join_path(self.dir, entry)
+  }
+}
+
+///|
+/// 进入一个目录：清空输入与旧列表，等待后端新的候选回执。
+pub fn FilePickerState::enter_dir(self : FilePickerState, dir : String) -> Unit {
+  self.dir = dir
+  self.query.set_text("")
+  self.prefer_selected = true
+  self.files = []
+  self.cursor = 0
+  self.offset = 0
+  self.error = None
 }
 
 ///|
@@ -111,11 +255,11 @@ pub fn FilePickerState::delete(self : FilePickerState) -> Unit {
 }
 
 ///|
-/// 确认时实际采用的路径：若用 `↑↓` 挑过列表则取选中项，否则优先取输入框文本，
-/// 输入框为空再退回高亮候选。
+/// 确认时实际采用的路径：若用 `↑↓` 挑过列表则取选中项（目录条目不可确认），
+/// 否则优先取输入框文本，输入框为空再退回高亮候选。
 pub fn FilePickerState::resolved_path(self : FilePickerState) -> String {
   if self.prefer_selected {
-    let picked = self.selected()
+    let picked = self.selected_path()
     if picked != "" {
       return picked
     }
@@ -124,7 +268,7 @@ pub fn FilePickerState::resolved_path(self : FilePickerState) -> String {
   if typed != "" {
     typed.to_owned()
   } else {
-    self.selected()
+    self.selected_path()
   }
 }
 

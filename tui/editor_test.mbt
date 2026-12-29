@@ -975,14 +975,14 @@ async test "editor file and formdata file fields open interactive file picker ov
   let state = workspace_state()
   state.open_editor()
   guard state.editor is Some(editor) else { fail("expected editor") }
-  // 1. file 模式：Enter 打开选择器，挂上 ListBodyFiles
+  // 1. file 模式：Enter 打开选择器，挂上 ListBodyFiles("")
   editor.set_tab(RequestTab::Body)
   editor.select_body_index(4)
   assert_eq(editor.body_mode, BodyMode::File)
   assert_eq(editor.active, EditField::BodyFile)
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(state.file_picker is Some(_))
-  assert_true(state.pending_effect is Some(Effect::ListBodyFiles))
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("")))
   state.apply_effect_outcome(EffectOutcome::listing(["a.bin", "payload.json"]))
   // 浮层能画出来
   let overlay_text = draw_text_of(state)
@@ -1029,4 +1029,143 @@ async test "editor file and formdata file fields open interactive file picker ov
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(state.file_picker is None)
   assert_eq(editor.formdata.length(), 2)
+}
+
+///|
+/// 文件选择器支持目录切换：目录条目只导航不确认，最终只能选文件。
+async test "file picker navigates directories and confirms file with dir prefix" {
+  let state = workspace_state()
+  state.open_editor()
+  guard state.editor is Some(editor) else { fail("expected editor") }
+  editor.set_tab(RequestTab::Body)
+  editor.select_body_index(4)
+  assert_eq(editor.body_mode, BodyMode::File)
+  assert_eq(editor.active, EditField::BodyFile)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("")))
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "docs/", "payload.json"]),
+  )
+  let picker = state.file_picker.unwrap()
+  assert_eq(picker.dir, "")
+  // 光标 0 是 `../`，下移到 `docs/` 回车进入目录
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "docs/")
+  assert_eq(picker.selected_path(), "")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  assert_eq(picker.dir, "docs")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("docs")))
+  assert_eq(picker.files, [])
+  assert_eq(editor.body_file.text(), "")
+  // 子目录回执；进入后光标从 `../` 开始
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "nested/", "inner.json"]),
+  )
+  let overlay_text = draw_text_of(state)
+  assert_true(overlay_text.contains("pick file · docs/"))
+  assert_true(overlay_text.contains("nested/"))
+  assert_eq(picker.selected(), "../")
+  // `../` 回上一级（docs -> 初始目录）
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  assert_eq(picker.dir, "")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("")))
+  assert_eq(editor.body_file.text(), "")
+  // 回到根目录列表，重新进入 docs 再选文件
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "docs/", "payload.json"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "docs")
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "nested/", "inner.json"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "nested/")
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "inner.json")
+  assert_eq(picker.selected_path(), "docs/inner.json")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.body_file.text(), "docs/inner.json")
+}
+
+///|
+/// 文件选择器可以一路往上级走，并从 `..` 继续进入子目录。
+async test "file picker goes to parent directory and supports nested parent paths" {
+  let state = workspace_state()
+  state.open_editor()
+  guard state.editor is Some(editor) else { fail("expected editor") }
+  editor.set_tab(RequestTab::Body)
+  editor.select_body_index(4)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
+  let picker = state.file_picker.unwrap()
+  // 初始目录的 `../` 回到上级（dir = ".."）
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  assert_eq(picker.dir, "..")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("..")))
+  assert_eq(editor.body_file.text(), "")
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "sub/", "above.json"]),
+  )
+  // 再上一级：../.. 
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "../..")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("../..")))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "sub/"]))
+  // 从 `../..` 进入 child 仍拼相对前缀
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(picker.selected(), "sub/")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(picker.dir, "../../sub")
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles("../../sub")))
+  assert_true(state.file_picker is Some(_))
+}
+
+///|
+/// 手输路径优先于目录高亮：初始路径非空时回车仍直接确认，不会误进 `../`。
+async test "file picker keeps typed path priority over directory rows" {
+  let state = workspace_state()
+  state.open_editor()
+  guard state.editor is Some(editor) else { fail("expected editor") }
+  editor.set_tab(RequestTab::Body)
+  editor.select_body_index(4)
+  editor.body_file.set_text("typed.bin")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
+  assert_eq(state.file_picker.unwrap().selected(), "../")
+  assert_false(state.file_picker.unwrap().prefer_selected)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.body_file.text(), "typed.bin")
+}
+
+///|
+/// `Ctrl+Enter` 在 body 多行字段上也是保存并发送，而不是插入换行；
+/// Windows Terminal 未启用 win32-input-mode 时 `Ctrl+Enter` 发 LF，解码成
+/// `Ctrl+J`，同样按保存并发送处理。
+async test "ctrl+enter and legacy ctrl+j send from the body field" {
+  let state = plain_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Body
+  ignore(handle_text_mode(key(@input.KeyCode::Enter, ctrl=true), state))
+  assert_true(state.editor is None)
+  assert_true(state.pending_request() is Some(_))
+
+  let state2 = plain_state()
+  state2.view.move_to(1)
+  state2.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state2))
+  let editor2 = state2.editor.unwrap()
+  editor2.active = EditField::Body
+  ignore(handle_text_mode(key(@input.KeyCode::Char('j'), ctrl=true), state2))
+  assert_true(state2.editor is None)
+  assert_true(state2.pending_request() is Some(_))
 }

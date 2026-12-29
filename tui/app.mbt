@@ -1207,6 +1207,16 @@ pub fn AppState::apply_effect_outcome(
     None => ()
   }
   // 候选文件是 `o` / 文件选择器要的：浮层还开着就填进去
+  if outcome.directory != "" {
+    match self.importer {
+      Some(importer) => importer.abs_dir = outcome.directory
+      None => ()
+    }
+    match self.file_picker {
+      Some(picker) => picker.abs_dir = outcome.directory
+      None => ()
+    }
+  }
   if !outcome.files.is_empty() {
     match self.importer {
       Some(importer) => importer.set_files(outcome.files)
@@ -1447,15 +1457,28 @@ pub fn AppState::open_importer(self : AppState) -> Unit {
     return
   }
   self.importer = Some(ImportState::new())
-  self.pending_effect = Some(Effect::ListFiles)
+  self.pending_effect = Some(Effect::ListFiles(""))
 }
 
 ///|
-/// 导入选择器里回车：有输入就用输入，没输入就用高亮候选。
+/// 导入选择器里回车：目录条目进入目录；有输入就用输入，没输入就用高亮文件候选。
 pub fn AppState::confirm_import(self : AppState) -> Unit {
   guard self.importer is Some(importer) else { return }
   let typed = importer.query.text().trim()
-  let path = if typed != "" { typed.to_owned() } else { importer.selected() }
+  if typed == "" {
+    let entry = importer.selected()
+    if picker_is_dir_entry(entry) {
+      let next = picker_navigate_dir(importer.dir, entry)
+      importer.enter_dir(next)
+      self.pending_effect = Some(Effect::ListFiles(next))
+      return
+    }
+  }
+  let path = if typed != "" {
+    typed.to_owned()
+  } else {
+    importer.selected_path()
+  }
   if path == "" {
     importer.set_error("type a path or pick a file below")
     return
@@ -1499,14 +1522,26 @@ pub fn AppState::open_file_picker(self : AppState) -> Unit {
   }
   self.file_picker = Some(FilePickerState::new(target, initial~))
   if self.backend is Some(_) {
-    self.pending_effect = Some(Effect::ListBodyFiles)
+    self.pending_effect = Some(Effect::ListBodyFiles(""))
   }
 }
 
 ///|
-/// 文件选择器里回车：把选中候选或手输路径（含 `{{var}}` / 相对路径）写回编辑态字段。
+/// 文件选择器里回车：目录条目进入目录；文件条目或手输路径（含 `{{var}}` / 相对路径）写回编辑态字段。
 pub fn AppState::confirm_file_picker(self : AppState) -> Unit {
   guard self.file_picker is Some(picker) else { return }
+  let typed = picker.query.text().trim()
+  if typed == "" || picker.prefer_selected {
+    let entry = picker.selected()
+    if picker_is_dir_entry(entry) {
+      let next = picker_navigate_dir(picker.dir, entry)
+      picker.enter_dir(next)
+      if self.backend is Some(_) {
+        self.pending_effect = Some(Effect::ListBodyFiles(next))
+      }
+      return
+    }
+  }
   let path = picker.resolved_path()
   if path == "" {
     picker.set_error("type a path or pick a file below")
@@ -1766,11 +1801,24 @@ pub fn AppState::pending_request(self : AppState) -> SendRequest? {
 ///
 /// 全屏的进出都在这里：进之前先 `enter`，退出走 `defer`，因此 panic / 取消 /
 /// 正常读到 `q` 三条路都会还原终端；鼠标跟踪的开关与进出全屏对称配对。
+///
+/// 键盘协议也在进出时成对协商：只推 kitty 的 `disambiguate` 标志（不打开
+/// `full`，否则带 Shift 的可打印键会报成未移位 code，破坏现有按 code 输入的
+/// 逻辑），让 `Ctrl+Enter` 报成 `CSI 13;5u`；Windows 上再加 win32-input-mode
+/// （`CSI ?9001h`），覆盖不把 Enter 修饰报成 kitty 序列的 Windows Terminal。
 pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit {
   let painter = Painter::new()
   let alt = AltScreen::new()
   alt.enter(tty)
   defer @async.protect_from_cancel(() => alt.leave(tty))
+  tty.push_keyboard_enhancement_flags(
+    @tty.KeyboardEnhancementFlags::disambiguate(),
+  )
+  defer @async.protect_from_cancel(() => tty.pop_keyboard_enhancement_flags())
+  if @async.platform is Windows {
+    tty.write("\u{1b}[?9001h")
+    defer @async.protect_from_cancel(() => tty.write("\u{1b}[?9001l"))
+  }
   tty.enable_mouse(mouse_tracking_mode(pixel_mouse=false))
   defer @async.protect_from_cancel(() => tty.disable_mouse())
   // bracketed paste：让终端把粘贴内容包成 Paste 事件，而不是逐字符当按键喂进来

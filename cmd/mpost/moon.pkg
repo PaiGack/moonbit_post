@@ -15,6 +15,11 @@ import {
   "moonbitlang/core/string",
 }
 
+import {
+  "moonbitlang/async",
+  "moonbitlang/async/fs" @async_fs,
+} for "wbtest"
+
 pkgtype(kind: "executable")
 
 supported_targets = "+native"

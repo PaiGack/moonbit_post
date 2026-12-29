@@ -36,6 +36,16 @@ fn popup_pane(layout : Layout, title : String) -> Pane? {
 }
 
 ///|
+/// 选择器标题：有当前目录时附在标题后面（`pick file · src/`）。
+fn picker_popup_title(base : String, dir : String) -> String {
+  if dir == "" {
+    base
+  } else {
+    base + " · " + dir + "/"
+  }
+}
+
+///|
 /// 导入选择器与 `file` / `formdata` 文件选择器的共用绘制骨架。
 fn draw_file_selector_popup(
   screen : Screen,
@@ -128,8 +138,9 @@ fn draw_importer(
   frame : Frame,
   importer : ImportState,
 ) -> Unit {
+  let title = picker_popup_title("import file", importer.dir)
   if !importer.files.is_empty() {
-    match popup_pane(layout, "import file") {
+    match popup_pane(layout, title) {
       Some(pane) => importer.ensure_visible(max(pane.inner_height() - 3, 1))
       None => return
     }
@@ -139,12 +150,12 @@ fn draw_importer(
   let hint = if curl_mode {
     "enter import curl  esc cancel"
   } else {
-    "↑↓ pick  enter import  esc cancel  (paste a curl command to import it)"
+    "↑↓ pick  enter open/import  esc cancel  (paste a curl command to import it)"
   }
   draw_file_selector_popup(
     screen,
     layout,
-    "import file",
+    title,
     prompt,
     importer.query_preview(),
     importer.files,
@@ -164,8 +175,9 @@ fn draw_file_picker(
   frame : Frame,
   picker : FilePickerState,
 ) -> Unit {
+  let title = picker_popup_title("pick file", picker.dir)
   if !picker.files.is_empty() {
-    match popup_pane(layout, "pick file") {
+    match popup_pane(layout, title) {
       Some(pane) => picker.ensure_visible(max(pane.inner_height() - 3, 1))
       None => return
     }
@@ -173,14 +185,14 @@ fn draw_file_picker(
   draw_file_selector_popup(
     screen,
     layout,
-    "pick file",
+    title,
     "path: ",
     picker.query.text(),
     picker.files,
     picker.cursor,
     picker.offset,
     picker.error,
-    "↑↓ pick  enter select  esc cancel  (supports relative path & {{var}})",
+    "↑↓ pick  enter open dir/select file  esc cancel  (relative path & {{var}})",
   )
   let _ = frame
 }

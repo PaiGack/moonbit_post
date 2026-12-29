@@ -41,7 +41,7 @@
 | `i` | 进编辑模式（就地表单，顶线 `── request · <workspace>/<name> ──`，请求行 `[METHOD] > <url>` 同行 + `[- body] [+ headers]` 标签 + headers 结构化 k/v 编辑） |
 | `a` | 新建请求（进编辑模式，`Esc` 保存后光标落到新请求上） |
 | `d` | 删除请求 → 小型居中确认框，默认高亮 `[cancel]`，仅 `y` 才删 |
-| `o` | 导入文件（collection / OpenAPI / curl 脚本）：敲路径，或 `↑↓` 挑候选后 `Enter`；输入框里粘贴一段 `curl ...` 回车即按 curl 命令导入 |
+| `o` | 导入文件（collection / OpenAPI / curl 脚本）：敲路径，或 `↑↓` 挑候选后 `Enter`；候选里的目录行（`../` / `dir/`）回车切换目录，文件行回车导入；输入框里粘贴一段 `curl ...` 回车即按 curl 命令导入 |
 | `v` | 编辑环境变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `s` | 设置浮层：改请求的三项限制（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
@@ -115,7 +115,8 @@
 | 场景 | 键 |
 |---|---|
 | 请求编辑（`i` / `a`，**就地**在右栏） | 见上表；在 URL 框里粘贴一段 `curl ...` 命令会直接解析成 method / url / headers / body / auth 填进表单（不支持 bracketed paste 的终端在 `Esc` 退出时兜底识别） |
-| 导入选择器（`o`） | 直接敲路径（优先于候选）、`↑↓` 挑候选、`Enter` 导入、`Esc` 取消；粘贴多行 `curl` 命令时提示行变 `curl:`，`Enter` 把它解析成原生请求落盘（不写 `imports/` 快照） |
+| 导入选择器（`o`） | 直接敲路径（优先于候选）、`↑↓` 挑候选（`../` 与 `dir/` 目录行 `Enter` 进入 / 返回上级，文件行 `Enter` 导入）、`Esc` 取消；标题显示当前目录；粘贴多行 `curl` 命令时提示行变 `curl:`，`Enter` 把它解析成原生请求落盘（不写 `imports/` 快照） |
+| 文件选择器（编辑态 `file` / `formdata [file]` 路径格 `Enter`） | 与导入选择器相同：手输路径 / `{{var}}` 优先，列表支持 `↑↓` 选择、目录行 `Enter` 切换目录、`../` 返回上级、文件行 `Enter` 写回路径；目录本身不能作为最终选择 |
 | env 编辑器（`v`） | 多行文本、`Enter` 换行、`Ctrl+S` 保存、`Esc` 取消 |
 | 设置浮层（`s`） | `↑↓` / `Tab` 换字段、只吃数字、`Backspace` 删、`Ctrl+S` 保存、`Esc` 取消；非法值（空 / 0 / 超 Int32）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**，优先级不变：`MPOST_*` 环境变量 > `workspace.json` 的 `settings` > 默认值（30000 / 10000 / 4194304） |
 | 删除确认（`d`） | 小居中确认框，默认高亮 `[cancel]`；`Enter` / `Esc` / 任意非 `y` 键取消，仅 `y` 确认删除 |

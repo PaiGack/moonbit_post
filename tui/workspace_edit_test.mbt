@@ -222,7 +222,7 @@ async test "i opens the importer and lists candidates" {
   let state = workspace_state()
   ignore(apply_action(Action::ImportFile, state))
   assert_true(state.importer is Some(_))
-  assert_true(state.pending_effect is Some(Effect::ListFiles))
+  assert_true(state.pending_effect is Some(Effect::ListFiles("")))
   state.apply_effect_outcome(EffectOutcome::listing(["a.json", "b.yaml"]))
   let importer = state.importer.unwrap()
   assert_eq(importer.files, ["a.json", "b.yaml"])
@@ -571,4 +571,88 @@ async test "a opens the new-request editor, n is unbound" {
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
   assert_eq(editor.url.text(), "https://")
+}
+
+///|
+/// 导入选择器支持目录切换：目录行回车只导航，最终文件挂带目录前缀的 ImportFile。
+async test "importer navigates directories and imports file with dir prefix" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  assert_true(state.pending_effect is Some(Effect::ListFiles("")))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/", "a.json"]))
+  let importer = state.importer.unwrap()
+  assert_eq(importer.dir, "")
+  // 光标 0 是 `../`，下移到 `docs/` 回车进入目录
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected(), "docs/")
+  assert_eq(importer.selected_path(), "")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is Some(_))
+  assert_eq(importer.dir, "docs")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("docs")))
+  assert_eq(importer.files, [])
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "api.yaml"]))
+  let overlay_text = draw_text_of(state)
+  assert_true(overlay_text.contains("import file · docs/"))
+  assert_true(overlay_text.contains("../"))
+  assert_true(overlay_text.contains("api.yaml"))
+  // 光标回到 0 (`../`)，下移到 api.yaml
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected(), "api.yaml")
+  assert_eq(importer.selected_path(), "docs/api.yaml")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is None)
+  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+    fail("expected ImportFile effect")
+  }
+  assert_eq(path, "docs/api.yaml")
+}
+
+///|
+/// 导入选择器可以返回上一级目录，且目录行不会触发 ImportFile。
+async test "importer goes to parent directory without importing a directory row" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
+  let importer = state.importer.unwrap()
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is Some(_))
+  assert_eq(importer.dir, "..")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("..")))
+  state.apply_effect_outcome(
+    EffectOutcome::listing(["../", "shared/", "outer.json"]),
+  )
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(importer.dir, "../..")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("../..")))
+  assert_true(state.importer is Some(_))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "shared/"]))
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(importer.selected(), "shared/")
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(importer.dir, "../../shared")
+  assert_true(state.pending_effect is Some(Effect::ListFiles("../../shared")))
+  assert_true(state.importer is Some(_))
+}
+
+///|
+/// 导入选择器里手输路径仍然优先于目录高亮，也不拼当前目录前缀。
+async test "importer keeps typed path priority inside a navigated directory" {
+  let state = workspace_state()
+  ignore(apply_action(Action::ImportFile, state))
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
+  let importer = state.importer.unwrap()
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(importer.dir, "docs")
+  state.apply_effect_outcome(EffectOutcome::listing(["../", "api.yaml"]))
+  for ch in "other.json" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.importer is None)
+  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+    fail("expected ImportFile effect")
+  }
+  assert_eq(path, "other.json")
 }
