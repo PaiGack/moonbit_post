@@ -38,6 +38,8 @@ pub(all) enum EditField {
   FormKey
   FormKind
   FormValue
+  GraphQLQuery
+  GraphQLVariables
   AuthType
   AuthField1
   AuthField2
@@ -74,6 +76,8 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | BodyFile
     | FormKey
     | FormValue
+    | GraphQLQuery
+    | GraphQLVariables
     | AuthField1
     | AuthField2 => false
   }
@@ -100,6 +104,8 @@ pub fn EditField::label(self : EditField) -> String {
     FormKey => "form_key"
     FormKind => "form_kind"
     FormValue => "form_value"
+    GraphQLQuery => "query"
+    GraphQLVariables => "variables"
     AuthType => "auth"
     AuthField1 => "field1"
     AuthField2 => "field2"
@@ -110,7 +116,7 @@ pub fn EditField::label(self : EditField) -> String {
 ///|
 /// 请求体模式的下拉候选。
 pub fn body_mode_options() -> Array[String] {
-  ["none", "raw", "json", "xml", "urlencoded", "formdata", "file"]
+  ["none", "raw", "json", "xml", "urlencoded", "formdata", "file", "graphql"]
 }
 
 ///|
@@ -419,6 +425,10 @@ pub(all) struct EditorState {
   formdata : Array[FormRow]
   /// 当前选中的表单行下标
   mut form_index : Int32
+  /// `graphql` 模式 query 多行文本
+  graphql_query : TextBuffer
+  /// `graphql` 模式 variables 多行文本（一段 JSON）
+  graphql_variables : TextBuffer
   mut auth_type : AuthType
   auth_token : TextBuffer
   auth_username : TextBuffer
@@ -534,6 +544,8 @@ pub fn EditorState::from_prepared(
     urlencoded,
     formdata,
     form_index: 0,
+    graphql_query: TextBuffer::from_string(body_cfg.graphql_query),
+    graphql_variables: TextBuffer::from_string(body_cfg.graphql_variables),
     auth_type: auth.auth_type,
     auth_token: TextBuffer::from_string(auth.token),
     auth_username: TextBuffer::from_string(auth.username),
@@ -582,6 +594,8 @@ pub fn EditorState::blank() -> EditorState {
     urlencoded: [],
     formdata: [],
     form_index: 0,
+    graphql_query: TextBuffer::from_string(""),
+    graphql_variables: TextBuffer::from_string(""),
     auth_type: AuthType::NoAuth,
     auth_token: TextBuffer::from_string(""),
     auth_username: TextBuffer::from_string(""),
@@ -631,6 +645,24 @@ pub fn EditorState::body_config(self : EditorState) -> BodyConfig {
     urlencoded,
     formdata,
     file_src: self.body_file.text().trim().to_owned(),
+    graphql_query: self.graphql_query.text(),
+    graphql_variables: self.graphql_variables.text(),
+  }
+}
+
+///|
+/// 编辑态 `body` 内容行 → `graphql` 的哪个文本框（点击落焦点用）。
+/// 内容行 0 是模式徽标行，1 是 `query:` 标签，随后是 query 各行，再是
+/// `variables:` 标签与 variables 各行。
+pub fn EditorState::graphql_field_for_content_row(
+  self : EditorState,
+  content_row : Int32,
+) -> EditField {
+  let query_lines = buffer_line_count(self.graphql_query)
+  if content_row <= 1 + query_lines {
+    EditField::GraphQLQuery
+  } else {
+    EditField::GraphQLVariables
   }
 }
 
@@ -674,7 +706,7 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
   let auth = self.auth_config()
   let auth_part = "\{auth.auth_type.label()}\t\{auth.token}\t\{auth.username}\t\{auth.password}\t\{auth.key}\t\{auth.value}\t\{auth.in_location}"
   let raw_lang = self.body_raw_language.unwrap_or("")
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}"
+  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}"
 }
 
 ///|
@@ -997,6 +1029,7 @@ pub fn EditorState::select_body_index(
     None => ()
     Raw => self.active = EditField::Body
     Json | Xml => self.active = self.body_content_field()
+    GraphQL => self.active = EditField::GraphQLQuery
     File => self.active = EditField::BodyFile
     UrlEncoded | FormData =>
       if self.active_form_rows().is_empty() {
@@ -1076,6 +1109,8 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
         TextBuffer::from_string("")
       }
     Body => self.body
+    GraphQLQuery => self.graphql_query
+    GraphQLVariables => self.graphql_variables
     BodyTree =>
       match self.tree_editing_buffer() {
         Some(buf) => buf
@@ -1180,6 +1215,8 @@ pub fn EditorState::apply_curl(self : EditorState, text : String) -> Bool {
     _ => ()
   }
   self.body_file.set_text(body_cfg.file_src)
+  self.graphql_query.set_text(body_cfg.graphql_query)
+  self.graphql_variables.set_text(body_cfg.graphql_variables)
   self.urlencoded.clear()
   for (k, v) in body_cfg.urlencoded {
     self.urlencoded.push(FormRow::from_pair(k, v))
@@ -1427,6 +1464,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         None => self.active = EditField::Tab
         Raw => self.active = EditField::Body
         Json | Xml => self.active = self.body_content_field()
+        GraphQL => self.active = EditField::GraphQLQuery
         File => self.active = EditField::BodyFile
         UrlEncoded | FormData =>
           if self.active_form_rows().is_empty() {
@@ -1440,6 +1478,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
             self.active = EditField::FormKey
           }
       }
+    GraphQLQuery => self.active = EditField::GraphQLVariables
+    GraphQLVariables => self.active = EditField::Tab
     FormKey =>
       if self.body_mode == BodyMode::FormData {
         self.active = EditField::FormKind
@@ -1478,6 +1518,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
             None => self.active = EditField::BodyMode
             Raw => self.active = EditField::Body
             Json | Xml => self.active = self.body_content_field()
+            GraphQL => self.active = EditField::GraphQLVariables
             File => self.active = EditField::BodyFile
             UrlEncoded | FormData =>
               if self.active_form_rows().is_empty() {
@@ -1517,6 +1558,8 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
     Url => self.active = EditField::Method
     BodyMode => self.active = EditField::Url
     Body | BodyTree | BodyFile => self.active = EditField::BodyMode
+    GraphQLQuery => self.active = EditField::BodyMode
+    GraphQLVariables => self.active = EditField::GraphQLQuery
     FormKey => self.active = EditField::BodyMode
     FormKind => self.active = EditField::FormKey
     FormValue =>
@@ -1776,6 +1819,8 @@ pub fn EditorState::apply_draft(self : EditorState, draft : Draft) -> Unit {
   self.body_raw_language = body_cfg.raw_language
   self.body.set_text(body_cfg.raw)
   self.body_file.set_text(body_cfg.file_src)
+  self.graphql_query.set_text(body_cfg.graphql_query)
+  self.graphql_variables.set_text(body_cfg.graphql_variables)
   self.urlencoded.clear()
   for (k, v) in body_cfg.urlencoded {
     self.urlencoded.push(FormRow::from_pair(k, v))

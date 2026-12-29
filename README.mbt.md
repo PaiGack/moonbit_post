@@ -44,6 +44,8 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
     request(url/header/body/query/auth) / variable`），未知字段原样保留进 `extra`
   - `variable.mbt`：`{{var}}` 插值 + 作用域优先级（环境 > collection > 内置）、
     `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}` 动态变量、循环检测、未定义变量报出
+  - `graphql.mbt`：`graphql` 请求体（`body.graphql.{query,variables}`）的外壳拼装与
+    variables 的 JSON 校验；TUI 预览、`http_client` 发送、curl 导出共用同一份
 - `collection/fixtures/postman_collection.json`：一份真的 v2.1 fixture
 - `openapi/` 包（第二个导入源，见 [docs/import.md](docs/import.md)）：
   - `doc.mbt`：底层数据抽象就两层函数 —— `parse_document`（文本 → `Json`，
@@ -69,7 +71,10 @@ Postman Collection v2.1 与 OpenAPI / Swagger 文档是**可选入口**（`mpost
     组件级百分号编码；`Host` 头非默认端口带端口号、IPv6 加方括号）
   - `request.mbt`：请求行 + header 拼装（`Host` 必带、`Content-Length` 或
     `Transfer-Encoding: chunked`、`Accept-Encoding: gzip, deflate`），
-    以及 `collection.Request` → `HttpRequest`（URL / header / body / auth 一起插值）
+    以及 `collection.Request` → `HttpRequest`（URL / header / body / auth 一起插值）；
+    body 支持 `raw` / `urlencoded` / `formdata` / `file` / `graphql`
+    （`graphql` 拼成 `{"query":…,"variables":{…}}` + `application/json`，
+    variables 不是合法 JSON 对象/数组时报 `InvalidGraphQLVariables` 拦下）
   - `response.mbt`：状态行 / header（大小写不敏感、多值合并）/ body 三种分帧
     （`Content-Length`、chunked、读到 EOF）/ gzip、deflate 解压 / 大小与截断
   - `client.mbt`：`@socket.Tcp` + `@tls.Tls` 连接、发送、读响应，
@@ -311,7 +316,8 @@ response_time < 500
 - 不引 `curl` 子进程，不引 `moonfetch` / `moonpostman`
 - 不生成 OpenAPI 的断言：响应定义只作 description 备注（语义对不上，硬凑会误报）
 - OpenAPI 的外部文件引用（`./other.yaml#/...`）不跟进，当缺省；`oneOf`/`anyOf` 取第一支
-- 不做 GraphQL / gRPC / WebSocket；只做 HTTP/1.1 明文 + TLS
+- 不做 GraphQL 的订阅 / introspection / 语法校验，也不做 gRPC / WebSocket；
+  `graphql` 只当「带固定 JSON 外壳的请求体」（`mode: "graphql"`），传输仍是 HTTP/1.1 明文 + TLS
 - SSE（`text/event-stream`）按响应头自动识别，事件逐条增量读；不做自动重连 / `Last-Event-ID` 续传
 - 不跟重定向、不存 cookie（P2 之后按需再加，方案里标的是可选）
 - 不做多用户 / 云同步；本地 `.mpost/` 工作区一把梭

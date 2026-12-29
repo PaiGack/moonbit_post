@@ -919,6 +919,25 @@ async test "editor supports switching all body modes and editing file/formdata/u
   assert_eq(send.body_config.mode, BodyMode::File)
   assert_eq(send.body_config.file_src, "{{dir}}/payload.json")
   assert_true(send.headers.contains(("Content-Type", "application/json")))
+  // 切到 graphql 模式：query / variables 各一个多行文本框，Enter 换行
+  editor.active = EditField::BodyMode
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.body_mode, BodyMode::GraphQL)
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::GraphQLQuery)
+  editor.graphql_query.insert_text("query { a }")
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::GraphQLVariables)
+  editor.graphql_variables.insert_text("{\"id\":1}")
+  let gql = editor.to_send_request()
+  assert_eq(gql.body_config.mode, BodyMode::GraphQL)
+  assert_eq(gql.body_config.graphql_query, "query { a }")
+  assert_eq(gql.body_config.graphql_variables, "{\"id\":1}")
+  assert_true(gql.headers.contains(("Content-Type", "application/json")))
+  assert_eq(
+    gql.body,
+    Some("{\"query\":\"query { a }\",\"variables\":{\"id\":1}}"),
+  )
   // 切到 none 模式
   editor.active = EditField::BodyMode
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
@@ -1271,4 +1290,100 @@ fn select_body_file_mode(editor : EditorState) -> Unit {
 ///|
 fn select_body_formdata_mode(editor : EditorState) -> Unit {
   select_body_mode(editor, BodyMode::FormData)
+}
+
+///|
+/// `graphql` 的 variables 必须是合法 JSON：发送前拦下并给状态行提示，
+/// 状态不转 `Sending`；改成合法 JSON 后再按 Enter 才发得出去。
+async test "graphql variables 非 JSON 时发送前拦下并给状态行提示" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.switch_body_mode(BodyMode::GraphQL)
+  editor.graphql_query.set_text("query { a }")
+  editor.graphql_variables.set_text("{id: 7")
+  // `Esc` 保存照常（草稿可以直接存着，别在打字中途卡死）
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  assert_eq(state.draft.unwrap().body_config.graphql_variables, "{id: 7")
+  // 内容行能看到非法提示
+  let text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(text.contains("graphql variables is not valid JSON"))
+  // 发送前拦下
+  ignore(apply_action(Action::Send, state))
+  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.status, Some("graphql variables is not valid JSON"))
+  assert_true(state.status_error)
+  // 改成合法 JSON 后能发出去
+  ignore(apply_action(Action::Edit, state))
+  let editor2 = state.editor.unwrap()
+  editor2.graphql_variables.set_text("{\"id\": 7}")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(apply_action(Action::Send, state))
+  assert_eq(state.response, ResponseState::Sending)
+}
+
+///|
+/// `graphql` 的 query 里 `{{var}}` 与其它字段同一条插值路径：未定义变量标出来，
+/// 已定义的照常展开。
+async test "graphql query / variables 参与变量插值" {
+  let state = AppState::new(test_collection(), start=StartConfig::new())
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  editor.switch_body_mode(BodyMode::GraphQL)
+  editor.graphql_query.set_text("query { user(id: {{nope}}) { name } }")
+  editor.graphql_variables.set_text("{\"page\": \"{{page}}\"}")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  assert_true(details.undefined_vars.contains("nope"))
+  let body = details.request.unwrap().body.unwrap()
+  assert_true(body.contains("query { user(id: {{nope}}) { name } }"))
+  assert_true(body.contains("\"variables\":{\"page\":\"1\"}"))
+}
+
+///|
+/// `graphql` 编辑态画两块多行框（`query` / `variables`），光标行号与
+/// `editor_caret_line` 对齐。
+async test "graphql 编辑态渲染 query / variables 两块并定位光标行" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.switch_body_mode(BodyMode::GraphQL)
+  editor.graphql_query.set_text("query {\n  a\n}")
+  editor.graphql_variables.set_text("{\"id\":1}")
+  editor.active = EditField::GraphQLQuery
+  editor.graphql_query.move_home()
+  let lines = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(lines.contains("[graphql]"))
+  assert_true(lines.contains("> query:"))
+  assert_true(lines.contains("variables:"))
+  assert_true(lines.contains("{\"id\":1}"))
+  // 行 4 = `[graphql]`，行 5 = `query:` 标签，行 6 起是 query 内容
+  assert_eq(editor_caret_line(editor), 6)
+  assert_true(editor_lines(editor)[5].text().has_prefix("> query:"))
+  // Tab 到 variables：行 9 是 `variables:` 标签，行 10 是它的第 0 行
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::GraphQLVariables)
+  assert_eq(editor_caret_line(editor), 10)
+  assert_true(editor_lines(editor)[9].text().has_prefix("> variables:"))
+}
+
+///|
+/// 模板校验：variables 里带 `{{var}}` 时不该被判成非法 JSON（`Esc` 保存照常）。
+async test "graphql variables 里带 {{var}} 占位时不算非法 JSON" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.switch_body_mode(BodyMode::GraphQL)
+  editor.graphql_query.set_text("query { a }")
+  editor.graphql_variables.set_text("{\"id\": {{userId}}, \"page\": {{page}}}")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  assert_false(state.status_error)
+  // 真正歪掉的（不是占位）还是要拦
+  assert_eq(
+    graphql_variables_template_error("{\"id\": {{userId}}"),
+    Some("graphql variables is not valid JSON"),
+  )
+  assert_eq(graphql_variables_template_error("{\"id\": {{userId}}}"), None)
 }

@@ -137,7 +137,8 @@ curl/
   - `GET` 不写 `-X`；内置头（Host / Accept / Accept-Encoding / Content-Length / Connection / User-Agent）不输出
   - auth：`basic` → `-u`；`bearer` → `-H 'Authorization: Bearer …'`；`apikey` header → `-H`，query → 并进 URL
   - body：`raw` → `-d`（json 补 `-H 'Content-Type: application/json'`）、`urlencoded` → `--data-urlencode`、
-    `formdata` → `-F 'k=v'` / `-F 'k=@path'`、`file` → `--data-binary '@path'`
+    `formdata` → `-F 'k=v'` / `-F 'k=@path'`、`file` → `--data-binary '@path'`、
+    `graphql` → `-d '{"query":…,"variables":…}'` + `-H 'Content-Type: application/json'`
   - 全部单引号包裹，内部 `'` → `'\''`；**用未插值的 `Request` 生成，`{{var}}` 原样保留**
 - `curl/curl_test.mbt`：26 条单测（引号 / 续行 / Chrome Copy as cURL / `-G` / `-F` / `-b` /
   `{{var}}` 保留 / `curl_of → import_curl` 往返）

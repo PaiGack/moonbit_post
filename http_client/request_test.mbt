@@ -203,7 +203,7 @@ test "request: noauth 不报错也不追加 Authorization 头" {
 }
 
 ///|
-test "request: unsupported body mode is reported" {
+test "request: 未知 body mode 仍报 UnsupportedBody" {
   let json : Json = {
     "info": { "name": "c" },
     "item": [
@@ -211,7 +211,7 @@ test "request: unsupported body mode is reported" {
         "name": "r",
         "request": {
           "url": "http://h/",
-          "body": { "mode": "graphql", "graphql": { "query": "{}" } },
+          "body": { "mode": "protobuf2", "protobuf2": {} },
         },
       },
     ],
@@ -230,7 +230,106 @@ test "request: unsupported body mode is reported" {
     @http_client.UnsupportedBody(m) => m
     _ => "other"
   }
-  assert_eq(mode, "graphql")
+  assert_eq(mode, "protobuf2")
+}
+
+///|
+test "request: graphql body 组装成 {query,variables} 并带 JSON Content-Type" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": {
+            "mode": "graphql",
+            "graphql": {
+              "query": "query Q($id: ID!) { user(id: $id) { name } }",
+              "variables": "{\"id\": 7}",
+            },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let r = @http_client.HttpRequest::from_collection(
+    req,
+    @collection.VarScope::new(),
+  )
+  assert_eq(r.header("Content-Type"), Some("application/json"))
+  assert_eq(
+    @utf8.decode_lossy(r.body.unwrap()),
+    "{\"query\":\"query Q($id: ID!) { user(id: $id) { name } }\",\"variables\":{\"id\":7}}",
+  )
+}
+
+///|
+test "request: graphql query 与 variables 里的 {{var}} 都展开，空 variables 省略键" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": {
+            "mode": "graphql",
+            "graphql": { "query": "query { user(id: {{userId}}) { name } }" },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let scope = @collection.VarScope::from_collection(c).with_env(
+    Map([("userId", "42")]),
+  )
+  let r = @http_client.HttpRequest::from_collection(req, scope)
+  assert_eq(
+    @utf8.decode_lossy(r.body.unwrap()),
+    "{\"query\":\"query { user(id: 42) { name } }\"}",
+  )
+  assert_false(@utf8.decode_lossy(r.body.unwrap()).contains("variables"))
+}
+
+///|
+test "request: graphql variables 不是合法 JSON 时报错拦下" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": "http://h/graphql",
+          "body": {
+            "mode": "graphql",
+            "graphql": { "query": "{ __typename }", "variables": "{id: 7" },
+          },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  let text = try {
+    ignore(
+      @http_client.HttpRequest::from_collection(
+        req,
+        @collection.VarScope::new(),
+      ),
+    )
+    "no-error"
+  } catch {
+    e => @http_client.error_text(e)
+  }
+  assert_true(text.has_prefix("graphql variables is not a valid JSON object: "))
 }
 
 ///|
@@ -389,4 +488,47 @@ async test "request: file body 小文件正常读出来" {
   }
   assert_true(built.body is Some(_))
   assert_eq(built.header("Content-Type"), Some("application/json"))
+}
+
+///|
+/// 异步路径（TUI 的发送器走这条）：graphql 也组装得出来。
+async test "request: graphql body 走异步组装路径也成立" {
+  let body = @collection.Body::make(
+    "graphql",
+    graphql_query="{ viewer { login } }",
+    graphql_variables="{\"id\": 1}",
+  )
+  let r = req_of("POST", "http://example.com/graphql").with_collection_body_async(
+    body,
+  )
+  assert_eq(r.header("Content-Type"), Some("application/json"))
+  assert_eq(
+    @utf8.decode_lossy(r.body.unwrap()),
+    "{\"query\":\"{ viewer { login } }\",\"variables\":{\"id\":1}}",
+  )
+}
+
+///|
+/// variables 是 JSON 但不是对象/数组（比如一个裸字符串）：同样拦下。
+async test "request: graphql variables 不是对象/数组也拦下" {
+  let body = @collection.Body::make(
+    "graphql",
+    graphql_query="{ a }",
+    graphql_variables="\"just a string\"",
+  )
+  let text = try {
+    ignore(
+      @http_client.HttpRequest::from_collection(
+        @collection.Request::new(
+          "POST",
+          @collection.Url::make("http://h/graphql"),
+        ).with_body(body),
+        @collection.VarScope::new(),
+      ),
+    )
+    "no-error"
+  } catch {
+    e => @http_client.error_text(e)
+  }
+  assert_true(text.has_prefix("graphql variables is not a valid JSON object: "))
 }

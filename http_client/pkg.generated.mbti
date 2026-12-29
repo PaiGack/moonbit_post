@@ -78,6 +78,7 @@ pub suberror HttpError {
   Decompress(String)
   Variable(String)
   UnsupportedBody(String)
+  InvalidGraphQLVariables(String)
 }
 pub fn HttpError::to_string(Self) -> String
 pub impl Show for HttpError

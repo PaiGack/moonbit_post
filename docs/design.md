@@ -174,7 +174,10 @@ ESC 序列与鼠标事件的解码沿用 `moonbit_dive/tui` 里的 `keys.mbt` / 
   **声明式的一小组**：`status`、`header`、`json_path 等于/包含/存在`、`response_time < N`。
   写清楚「这是子集」，别假装兼容。
 - **不引 `curl` 子进程**，也不做 `curl` 命令回显（要做也只做「复制为 curl」，不执行）。
-- **不做 GraphQL / gRPC / WebSocket**。HTTP/1.1 明文 + TLS 够。
+- **GraphQL 只做请求体**：`body.mode = "graphql"`（`query` + `variables`，发出去是
+  `POST` + `application/json` 的 `{"query":…,"variables":{…}}`），variables 必须是
+  合法 JSON 对象/数组否则拦下不发；不做订阅 / WebSocket 传输 / introspection / 语法校验。
+  **不做 gRPC / WebSocket**。HTTP/1.1 明文 + TLS 够。
 - **SSE（`text/event-stream`）支持**：靠响应头里的 `Content-Type` 自动识别，逐条事件
   增量读，不当成一次性响应读干（见 `http_client/sse.mbt` / `http_client/stream.mbt`）。
 - **不做多用户 / 云同步**。本地 `.mpost/` 工作区一把梭（工作区本身已落地，见 §4.7）。

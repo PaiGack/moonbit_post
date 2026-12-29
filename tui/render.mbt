@@ -916,6 +916,23 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
               ("ctrl+enter", "send"),
             ]
           }
+        BodyMode::GraphQL =>
+          if editor.active == EditField::GraphQLQuery ||
+            editor.active == EditField::GraphQLVariables {
+            [
+              ("type", "query/{{var}}"),
+              ("tab", "move"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          } else {
+            [
+              ("←→/space", "pick"),
+              ("tab", "move"),
+              ("esc", "save"),
+              ("ctrl+enter", "send"),
+            ]
+          }
         BodyMode::File | BodyMode::None =>
           [
             ("←→/space", "pick"),

@@ -7,6 +7,10 @@ import {
 }
 
 // Values
+pub fn graphql_body_json(String, String) -> String?
+
+pub fn graphql_variables_error(String) -> String?
+
 pub fn interpolate(StringView, VarScope) -> Resolution raise VarError
 
 pub fn interpolate_strict(StringView, VarScope) -> String raise VarError
@@ -79,9 +83,12 @@ pub struct Body {
   urlencoded : Array[Param]
   formdata : Array[Param]
   file_src : String?
+  graphql_query : String?
+  graphql_variables : String?
   extra : Map[String, @json.Json]
 }
-pub fn Body::make(String, raw? : String, raw_language? : String, urlencoded? : Array[Param], formdata? : Array[Param], file_src? : String) -> Self
+pub fn Body::graphql_body_json(Self) -> String?
+pub fn Body::make(String, raw? : String, raw_language? : String, urlencoded? : Array[Param], formdata? : Array[Param], file_src? : String, graphql_query? : String, graphql_variables? : String) -> Self
 pub fn Body::none() -> Self
 pub fn Body::to_json(Self) -> @json.Json
 

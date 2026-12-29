@@ -101,6 +101,8 @@ pub fn Body::make(
   urlencoded~ : Array[Param] = [],
   formdata~ : Array[Param] = [],
   file_src~ : String = "",
+  graphql_query~ : String = "",
+  graphql_variables~ : String = "",
 ) -> Body {
   {
     mode,
@@ -109,6 +111,8 @@ pub fn Body::make(
     urlencoded,
     formdata,
     file_src: non_empty(file_src),
+    graphql_query: non_empty(graphql_query),
+    graphql_variables: non_empty(graphql_variables),
     extra: Map([]),
   }
 }

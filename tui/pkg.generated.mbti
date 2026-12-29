@@ -93,6 +93,12 @@ pub fn format_env_lines(Array[(String, String)]) -> String
 
 pub fn graphemes(StringView) -> Iter[StringView]
 
+pub fn graphql_body_json(String, String) -> String?
+
+pub fn graphql_variables_error(String) -> String?
+
+pub fn graphql_variables_template_error(String) -> String?
+
 pub fn handle_mouse(@input.MouseEvent, AppState) -> Bool
 
 pub fn handle_text_mode(@input.KeyEvent, AppState) -> Bool?
@@ -586,9 +592,13 @@ pub(all) struct BodyConfig {
   urlencoded : Array[(String, String)]
   formdata : Array[FormField]
   file_src : String
+  graphql_query : String
+  graphql_variables : String
 }
 pub fn BodyConfig::content_type(Self) -> String?
 pub fn BodyConfig::from_collection(@collection.Body?) -> Self
+pub fn BodyConfig::graphql_field_at_row(Self, Int32) -> EditField
+pub fn BodyConfig::graphql_rows(Self) -> Array[(String, String)]
 pub fn BodyConfig::interpolate(Self, @collection.VarScope, Array[String]) -> Self
 pub fn BodyConfig::is_empty(Self) -> Bool
 pub fn BodyConfig::none() -> Self
@@ -604,6 +614,7 @@ pub(all) enum BodyMode {
   UrlEncoded
   FormData
   File
+  GraphQL
 }
 pub fn BodyMode::from_label(String) -> Self
 pub fn BodyMode::label(Self) -> String
@@ -755,6 +766,8 @@ pub(all) enum EditField {
   FormKey
   FormKind
   FormValue
+  GraphQLQuery
+  GraphQLVariables
   AuthType
   AuthField1
   AuthField2
@@ -797,6 +810,8 @@ pub(all) struct EditorState {
   urlencoded : Array[FormRow]
   formdata : Array[FormRow]
   mut form_index : Int32
+  graphql_query : TextBuffer
+  graphql_variables : TextBuffer
   mut auth_type : AuthType
   auth_token : TextBuffer
   auth_username : TextBuffer
@@ -836,6 +851,7 @@ pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::effective_header_entries(Self) -> Array[HeaderEntry]
 pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?) -> Self
+pub fn EditorState::graphql_field_for_content_row(Self, Int32) -> EditField
 pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::headers_tab_label(Self, Bool) -> String

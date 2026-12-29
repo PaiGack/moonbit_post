@@ -100,6 +100,7 @@ pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
     BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
     BodyMode::FormData => "[\{mark} body (formdata)]"
     BodyMode::File => "[\{mark} body (file)]"
+    BodyMode::GraphQL => "[\{mark} body (graphql)]"
   }
 }
 
@@ -723,6 +724,30 @@ pub fn request_lines_for(
               } else {
                 for row in table_lines([("src", body_cfg.file_src)]) {
                   lines.push(row)
+                }
+              }
+            }
+            BodyMode::GraphQL => {
+              lines.push(
+                DetailLine::new(
+                  [
+                    Span::new("[", style_title),
+                    Span::new("graphql", style_active),
+                    Span::new("]", style_title),
+                  ],
+                  None,
+                ),
+              )
+              if body_cfg.is_empty() {
+                lines.push(DetailLine::plain("(empty)", style_dim))
+              } else {
+                for row in table_lines(body_cfg.graphql_rows()) {
+                  lines.push(row)
+                }
+                match graphql_variables_error(body_cfg.graphql_variables) {
+                  Some(message) =>
+                    lines.push(DetailLine::plain("! " + message, style_warn))
+                  None => ()
                 }
               }
             }

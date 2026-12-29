@@ -134,6 +134,8 @@ pub struct Auth {
 
 ///|
 /// 请求体。`mode` 为 `raw` / `urlencoded` / `formdata` / `file` / `graphql` / `none`。
+/// `graphql_query` / `graphql_variables` 只在 `mode == "graphql"` 时有意义
+///（Postman v2.1 的 `body.graphql.{query,variables}`，variables 是 JSON 文本）。
 pub struct Body {
   mode : String
   raw : String?
@@ -141,6 +143,8 @@ pub struct Body {
   urlencoded : Array[Param]
   formdata : Array[Param]
   file_src : String?
+  graphql_query : String?
+  graphql_variables : String?
   extra : Map[String, Json]
 }
 
@@ -153,6 +157,8 @@ pub fn Body::none() -> Body {
     urlencoded: [],
     formdata: [],
     file_src: None,
+    graphql_query: None,
+    graphql_variables: None,
     extra: Map([]),
   }
 }

@@ -418,3 +418,23 @@ test "looks_like_curl skips blanks and comments; rejects json / other commands" 
   assert_false(looks_like_curl("curly http://a/x"[:]))
   assert_false(looks_like_curl("   "[:]))
 }
+
+///|
+test "curl_of graphql body 输出 JSON 外壳并补 Content-Type" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("https://api.example.com/graphql"),
+  ).with_body(
+    @collection.Body::make(
+      "graphql",
+      graphql_query="query { user(id: {{id}}) { name } }",
+      graphql_variables="{\"page\": {{page}}}",
+    ),
+  )
+  let curl = curl_of(req)
+  assert_true(curl.contains("-H 'Content-Type: application/json'"))
+  // `{{var}}` 原样留在命令里，不改写
+  assert_true(curl.contains("query { user(id: {{id}}) { name } }"))
+  assert_true(curl.contains("{\"page\": {{page}}}"))
+  assert_true(curl.contains("-d '"))
+}

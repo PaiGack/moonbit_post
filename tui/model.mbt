@@ -381,6 +381,7 @@ pub(all) enum BodyMode {
   UrlEncoded
   FormData
   File
+  GraphQL
 }
 
 ///|
@@ -393,6 +394,7 @@ pub fn BodyMode::label(self : BodyMode) -> String {
     UrlEncoded => "urlencoded"
     FormData => "formdata"
     File => "file"
+    GraphQL => "graphql"
   }
 }
 
@@ -405,6 +407,7 @@ pub fn BodyMode::from_label(label : String) -> BodyMode {
     "urlencoded" => UrlEncoded
     "formdata" => FormData
     "file" => File
+    "graphql" => GraphQL
     _ => None
   }
 }
@@ -452,6 +455,10 @@ pub(all) struct BodyConfig {
   urlencoded : Array[(String, String)]
   formdata : Array[FormField]
   file_src : String
+  /// `graphql` 模式的 query 文本（`{{var}}` 与其它字段同一条插值路径）
+  graphql_query : String
+  /// `graphql` 模式的 variables 文本，必须是一段 JSON（对象或数组）
+  graphql_variables : String
 }
 
 ///|
@@ -463,6 +470,8 @@ pub fn BodyConfig::none() -> BodyConfig {
     urlencoded: [],
     formdata: [],
     file_src: "",
+    graphql_query: "",
+    graphql_variables: "",
   }
 }
 
@@ -550,6 +559,13 @@ pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
             mode: BodyMode::File,
             file_src: b.file_src.unwrap_or(""),
           }
+        "graphql" =>
+          {
+            ..BodyConfig::none(),
+            mode: BodyMode::GraphQL,
+            graphql_query: b.graphql_query.unwrap_or(""),
+            graphql_variables: b.graphql_variables.unwrap_or(""),
+          }
         _ => BodyConfig::none()
       }
   }
@@ -590,6 +606,14 @@ pub fn BodyConfig::to_collection_body(self : BodyConfig) -> @collection.Body? {
       Some(@collection.Body::make("formdata", formdata=params))
     }
     File => Some(@collection.Body::make("file", file_src=self.file_src))
+    GraphQL =>
+      Some(
+        @collection.Body::make(
+          "graphql",
+          graphql_query=self.graphql_query,
+          graphql_variables=self.graphql_variables,
+        ),
+      )
   }
 }
 
@@ -628,6 +652,17 @@ pub fn BodyConfig::interpolate(
     }
     File =>
       { ..self, file_src: interpolate_into(self.file_src, vars, undefined), }
+    // query / variables 里的 `{{var}}` 与其它字段同一条路径展开
+    GraphQL =>
+      {
+        ..self,
+        graphql_query: interpolate_into(self.graphql_query, vars, undefined),
+        graphql_variables: interpolate_into(
+          self.graphql_variables,
+          vars,
+          undefined,
+        ),
+      }
   }
 }
 
@@ -639,6 +674,9 @@ pub fn BodyConfig::is_empty(self : BodyConfig) -> Bool {
     UrlEncoded => self.urlencoded.is_empty()
     FormData => self.formdata.is_empty()
     File => self.file_src.trim().is_empty()
+    GraphQL =>
+      self.graphql_query.trim().is_empty() &&
+      self.graphql_variables.trim().is_empty()
   }
 }
 
@@ -675,6 +713,89 @@ pub fn BodyConfig::summary_text(self : BodyConfig) -> String? {
       } else {
         Some("@" + self.file_src.trim().to_owned())
       }
+    // 文本视图给 `{"query":...}` 的成品外壳，发送与预览同一份内容
+    GraphQL => graphql_body_json(self.graphql_query, self.graphql_variables)
+  }
+}
+
+///|
+/// `graphql` 的文本形态：`{"query":"...","variables":{...}}`，两样都空给 `None`
+/// （实现见 `collection`，与 `http_client` / curl 导出共用一份）。
+pub fn graphql_body_json(query : String, variables : String) -> String? {
+  @collection.graphql_body_json(query, variables)
+}
+
+///|
+/// `graphql` variables 的校验：空或合法 JSON 对象/数组算通过。
+pub fn graphql_variables_error(variables : String) -> String? {
+  @collection.graphql_variables_error(variables)
+}
+
+///|
+/// 编辑态用：variables 的**模板**校验 —— `{{var}}` 还没展开，先按占位替成 `0`
+/// 再判 JSON，免得用户刚打出 `{"id": {{userId}}}` 就被报「不合法」。
+pub fn graphql_variables_template_error(variables : String) -> String? {
+  let buf = StringBuilder()
+  let chars = variables.to_array()
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    if i + 1 < n && chars[i] == '{' && chars[i + 1] == '{' {
+      let mut end = -1
+      let mut j = i + 2
+      while j + 1 < n {
+        if chars[j] == '}' && chars[j + 1] == '}' {
+          end = j
+          break
+        }
+        j = j + 1
+      }
+      if end >= 0 {
+        buf.write_char('0')
+        i = end + 2
+        continue
+      }
+    }
+    buf.write_char(chars[i])
+    i = i + 1
+  }
+  graphql_variables_error(buf.to_string())
+}
+
+///|
+/// `graphql` 待展示的行：`("query"|"variables", 文本)`，空块不出行。
+/// 浏览态渲染与「哪一行属于哪个字段」共用它，避免两处各算一遍行号。
+pub fn BodyConfig::graphql_rows(self : BodyConfig) -> Array[(String, String)] {
+  let rows : Array[(String, String)] = []
+  if self.graphql_query.trim() != "" {
+    for line in self.graphql_query.split("\n") {
+      rows.push(("query", trim_cr(line)))
+    }
+  }
+  if self.graphql_variables.trim() != "" {
+    for line in self.graphql_variables.split("\n") {
+      rows.push(("variables", trim_cr(line)))
+    }
+  }
+  rows
+}
+
+///|
+/// 浏览态 `body` 内容行 → 该行属于 `graphql` 的哪个字段（双击进对应文本框）。
+/// 内容行 0 是 `[graphql]` 徽标行，其后按 `graphql_rows()` 的顺序排列。
+pub fn BodyConfig::graphql_field_at_row(
+  self : BodyConfig,
+  content_row : Int32,
+) -> EditField {
+  let rows = self.graphql_rows()
+  let index = content_row - 1
+  if index >= 0 && index < rows.length() {
+    match rows[index].0 {
+      "variables" => EditField::GraphQLVariables
+      _ => EditField::GraphQLQuery
+    }
+  } else {
+    EditField::GraphQLQuery
   }
 }
 
@@ -731,6 +852,7 @@ pub fn BodyConfig::content_type(self : BodyConfig) -> String? {
       } else {
         Some(infer_file_mime(self.file_src))
       }
+    GraphQL => Some("application/json")
   }
 }
 
@@ -1257,6 +1379,21 @@ pub fn resolve_effective_headers(
         }
       }
     UrlEncoded =>
+      match body_config.summary_text() {
+        Some(b) if b != "" =>
+          push_builtin(
+            "Content-Length",
+            @utf8.encode(b).length().to_string(),
+            HeaderSource::Mpost,
+          )
+        _ => {
+          let m = http_method.to_upper()
+          if m == "POST" || m == "PUT" || m == "PATCH" {
+            push_builtin("Content-Length", "0", HeaderSource::Mpost)
+          }
+        }
+      }
+    GraphQL =>
       match body_config.summary_text() {
         Some(b) if b != "" =>
           push_builtin(
