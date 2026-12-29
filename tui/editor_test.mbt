@@ -333,7 +333,7 @@ async test "editor is painted in place in the right pane" {
   assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("{{baseUrl}}/auth/login"))
   // 标签行
-  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(3).contains("[- body (raw)]"))
   assert_true(screen.row_string(3).contains("[+ headers (1+5)]"))
   assert_true(text.contains("esc save"))
 }
@@ -426,14 +426,14 @@ async test "in-place editor lays out the request row and kv table" {
   assert_true(lines[0].text().contains("── request · auth/login"))
   assert_true(lines[1].text().contains("[POST]"))
   assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
-  assert_true(lines[2].text().contains("[- body]"))
+  assert_true(lines[2].text().contains("[- body (raw)]"))
   assert_true(lines[2].text().contains("[+ headers (1+5)]"))
   assert_true(lines[4].text().contains("[raw]"))
   assert_eq(lines[5].text(), "{ \"user\": \"a\" }")
   editor.set_tab(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let kv = editor_lines(editor)
-  assert_true(kv[2].text().contains("[+ body]"))
+  assert_true(kv[2].text().contains("[+ body (raw)]"))
   assert_true(kv[2].text().contains("[- headers (1+5)]"))
   // 内置在最前面（第 4 行），`[custom]` 分组标签 + 自定义行在后（第 5 行起）
   assert_true(kv[4].text().contains("[+ builtin (6)]"))
@@ -692,7 +692,7 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
   assert_eq(editor.tab, None)
   let collapsed = editor_lines(editor, max_width=80)
   assert_eq(collapsed.length(), 3)
-  assert_true(collapsed[2].text().contains("[+ body]"))
+  assert_true(collapsed[2].text().contains("[+ body (none)]"))
   assert_true(collapsed[2].text().contains("[+ headers (0+5)]"))
   assert_true(collapsed[2].text().contains("[+ auth]"))
   assert_true(collapsed[2].text().contains("[+ params]"))
@@ -931,9 +931,11 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   // 再开启 Bearer auth 提供 Authorization
   editor.auth_type = AuthType::Bearer
   editor.auth_token.insert_text("tok-edit")
-  let live_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  let live_text = editor_lines(editor, max_width=80)
+    .map(fn(l) { l.text() })
+    .join("\n")
   assert_true(live_text.contains("[- headers (0+6)]"))
-  assert_false(live_text.contains("[auth]"))
+  assert_true(live_text.contains("[+ auth (bearer)]"))
   assert_true(live_text.contains("Bearer tok-edit"))
   // Esc 保存退出后，浏览态保留内置请求头展开状态与禁用内置头状态
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))

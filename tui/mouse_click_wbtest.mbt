@@ -30,8 +30,8 @@ async test "click request content tab switches single-select" {
   let state = click_state()
   assert_eq(state.request_tab, Some(RequestTab::Body))
   let layout = state.last_layout.unwrap()
-  // 标签行：`[+ params]` (10) + 2 + `[- body]` (8) + 2 + `[+ auth]` (8) + 2 = 32
-  let col = layout.request_inner_origin().0 + 1 + 34
+  // 标签行：`[+ params]` (10) + 2 + `[- body (raw)]` (14) + 2 + `[+ auth]` (8) + 2 = 38
+  let col = layout.request_inner_origin().0 + 1 + 40
   let row = layout.request_inner_origin().1 + 2 + 1
   ignore(
     handle_mouse(
