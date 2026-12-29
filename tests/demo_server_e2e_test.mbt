@@ -134,3 +134,83 @@ async test "e2e demo_server: 重定向过多报错" {
     })
   })
 }
+
+///|
+async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量跑通" {
+  let app = build_runner_app()
+  let cwd = @env.current_dir().unwrap_or(".")
+  let fixture = @fs.read_file("\{cwd}/runner/fixtures/echo_all_collection.json").text()
+  let root = @fs.tmpdir(prefix="mpostwse2e")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      let (reader, writer) = @process.read_from_process()
+      let proc = @process.spawn(
+        group,
+        "python3",
+        ["examples/demo_server.py", "0"],
+        stdout=writer,
+        cwd~,
+        no_wait=true,
+      )
+      defer {
+        reader.close()
+        proc.cancel()
+      }
+      let port = read_server_port(reader)
+      @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
+      @fs.mkdir("\{root}/.mpost/imports", recursive=true, allow_exist=true)
+      @fs.mkdir("\{root}/.mpost/env", recursive=true, allow_exist=true)
+      @fs.mkdir("\{root}/runner/fixtures", recursive=true, allow_exist=true)
+      let readme = @fs.read_file("\{cwd}/runner/fixtures/README.md").text()
+      @fs.write_file("\{root}/runner/fixtures/README.md", readme)
+      // echo_all_collection.json 自带的 baseUrl 是 8080；由 active_env 覆盖成真实端口
+      @fs.write_file("\{root}/echo_all.json", fixture)
+      let ws : Json = {
+        "version": Json::number(1),
+        "name": Json::string("demo_ws"),
+        "active_env": Json::string("dev"),
+        "variables": Json::array([]),
+        "sources": Json::array([
+          {
+            "source": Json::string("echo_all.json"),
+            "hash": Json::string("stale"),
+            "imported_at": Json::number(1),
+            "ids": Json::array([]),
+          },
+        ]),
+      }
+      @fs.write_file(
+        "\{root}/.mpost/workspace.json",
+        ws.stringify(indent=2) + "\n",
+      )
+      let dev_env : Json = {
+        "name": Json::string("dev"),
+        "values": Json::array([
+          {
+            "key": Json::string("baseUrl"),
+            "value": Json::string("http://127.0.0.1:" + port.to_string()),
+          },
+        ]),
+      }
+      @fs.write_file(
+        "\{root}/.mpost/env/dev.json",
+        dev_env.stringify(indent=2) + "\n",
+      )
+      let (code, out) = @process.collect_stdout(app, ["run"], cwd=root, extra_env={
+        "MPOST_WORKSPACE": "",
+      })
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}:\n\{text}")
+      }
+      if !text.contains("0 failed, 0 errored") {
+        fail("expected all workspace cases to pass:\n\{text}")
+      }
+    })
+  })
+}

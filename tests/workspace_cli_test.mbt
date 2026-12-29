@@ -1154,3 +1154,68 @@ async test "ws: 设置浮层 s 改 timeout 并落盘 settings 段" {
     )
   })
 }
+
+///|
+/// `active_env` 生效：TUI 启动后请求详情里的 `{{baseUrl}}` 按 `.mpost/env/<name>.json`
+/// 插值，优先于 `workspace.json` 的 `variables`。
+async test "ws: active_env 在 TUI 里覆盖工作区变量并插值" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostwsenv")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  ws_mkdir("\{root}/.mpost/requests")
+  ws_mkdir("\{root}/.mpost/env")
+  let ws : Json = {
+    "version": Json::number(1),
+    "name": Json::string("envtui"),
+    "active_env": Json::string("dev"),
+    "variables": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string("http://127.0.0.1:1111"),
+      },
+    ]),
+    "sources": Json::array([]),
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2))
+  let dev_env : Json = {
+    "name": Json::string("dev"),
+    "values": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string("http://127.0.0.1:2222"),
+      },
+    ]),
+  }
+  @fs.write_file("\{root}/.mpost/env/dev.json", dev_env.stringify(indent=2))
+  let req : Json = {
+    "id": Json::string("req-envtui0000000001"),
+    "name": Json::string("ping"),
+    "request": {
+      "method": Json::string("GET"),
+      "url": { "raw": Json::string("{{baseUrl}}/ping") },
+    },
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-envtui0000000001.json",
+    req.stringify(indent=2),
+  )
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let out = ws_read_plain(pty, "2222/ping")
+        if !out.contains("http://127.0.0.1:2222/ping") {
+          fail("expected active_env interpolated URL in TUI: \{out}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+}

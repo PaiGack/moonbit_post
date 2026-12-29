@@ -618,3 +618,166 @@ async test "cli run: workspace settings 生效，环境变量优先" {
     })
   })
 }
+
+///|
+/// `active_env`（`.mpost/env/<name>.json`）优先于 `workspace.json` 的 `variables`，
+/// 且 `disabled: true` 的环境变量不会覆盖下层变量。
+async test "cli run: active_env 优先于 workspace.json 变量，disabled 变量不覆盖" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let root = @fs.tmpdir(prefix="mpostenv")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
+  @fs.mkdir("\{root}/.mpost/env", recursive=true, allow_exist=true)
+  let ws : Json = {
+    "version": Json::number(1),
+    "name": Json::string("envws"),
+    "active_env": Json::string("dev"),
+    "variables": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string("http://127.0.0.1:1"),
+      },
+      { "key": Json::string("keep"), "value": Json::string("from-ws") },
+    ]),
+    "sources": Json::array([]),
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2) + "\n")
+  let dev_env : Json = {
+    "name": Json::string("dev"),
+    "values": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string(
+          "http://127.0.0.1:" + server.addr.port().to_string(),
+        ),
+      },
+      {
+        "key": Json::string("keep"),
+        "value": Json::string("disabled-in-env"),
+        "disabled": Json::boolean(true),
+      },
+    ]),
+  }
+  @fs.write_file(
+    "\{root}/.mpost/env/dev.json",
+    dev_env.stringify(indent=2) + "\n",
+  )
+  let req : Json = {
+    "id": Json::string("req-env0000000000001"),
+    "name": Json::string("check_env"),
+    "request": {
+      "method": Json::string("GET"),
+      "url": { "raw": Json::string("{{baseUrl}}/echo?keep={{keep}}") },
+    },
+    "assertions": Json::array([
+      Json::string("status == 200"),
+      Json::string("json_path $.ok == true"),
+    ]),
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-env0000000000001.json",
+    req.stringify(indent=2) + "\n",
+  )
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        let (conn, _addr) = server.accept() catch { _ => return }
+        let raw = read_req(conn)
+        let (status, body) = if raw.contains("/echo?keep=from-ws") {
+          ("200 OK", "{\"ok\":true}")
+        } else {
+          ("400 Bad Request", "{\"ok\":false}")
+        }
+        let head = "HTTP/1.1 " +
+          status +
+          "\r\nContent-Type: application/json\r\nContent-Length: " +
+          body.length().to_string() +
+          "\r\nConnection: close\r\n\r\n"
+        conn.write(@utf8.encode(head)) catch {
+          _ => ()
+        }
+        conn.write(@utf8.encode(body)) catch {
+          _ => ()
+        }
+        conn.close()
+      })
+      let (code, out) = @process.collect_stdout(app, ["run"], cwd=root, extra_env={
+        "MPOST_WORKSPACE": "",
+      })
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}: \{text}")
+      }
+      if !text.contains("1 passed, 0 failed, 0 errored") {
+        fail("unexpected report: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// `active_env` 指向不存在的环境文件时不报错，回退到 `workspace.json` 变量。
+async test "cli run: active_env 指向不存在的环境文件时回退到工作区变量" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let root = @fs.tmpdir(prefix="mpostenvmiss")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
+  let ws : Json = {
+    "version": Json::number(1),
+    "name": Json::string("envmiss"),
+    "active_env": Json::string("missing"),
+    "variables": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string(
+          "http://127.0.0.1:" + server.addr.port().to_string(),
+        ),
+      },
+    ]),
+    "sources": Json::array([]),
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2) + "\n")
+  let login : Json = {
+    "id": Json::string("req-envmiss000000001"),
+    "name": Json::string("login"),
+    "request": {
+      "method": Json::string("POST"),
+      "url": { "raw": Json::string("{{baseUrl}}/login") },
+    },
+    "assertions": Json::array([
+      Json::string("status == 200"),
+      Json::string("json_path $.token exists"),
+    ]),
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-envmiss000000001.json",
+    login.stringify(indent=2) + "\n",
+  )
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 1))
+      let (code, out) = @process.collect_stdout(app, ["run"], cwd=root, extra_env={
+        "MPOST_WORKSPACE": "",
+      })
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}: \{text}")
+      }
+      if !text.contains("1 passed, 0 failed, 0 errored") {
+        fail("unexpected report: \{text}")
+      }
+    })
+  })
+}
