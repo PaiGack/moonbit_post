@@ -463,8 +463,9 @@ async test "left click on a request JSON node folds and unfolds it" {
   let layout = state.last_layout.unwrap()
   let origin_col = layout.request_inner_origin().0
   let origin_top = layout.request_inner_origin().1
-  // request_header_rows(Some(Body)) == 4，第 0 行内容 `- {` 在 1-based 第 origin_top + 4 + 1 行
-  let row = origin_top + 4 + 1
+  // request_header_rows(Some(Body)) == 4，raw body 首行是 `[json]` 徽标、
+  // 第 0 行内容 `- {` 在它下一行
+  let row = origin_top + 4 + 2
   let col = origin_col + 2
   ignore(
     handle_mouse(
@@ -709,4 +710,58 @@ async test "click builtin headers toggle in browse and edit modes" {
   assert_eq(editor.headers.length(), hdr_count_before)
   assert_eq(editor.active, EditField::BuiltinItem)
   assert_false(editor.disabled_builtins.is_empty())
+}
+
+///|
+/// 标签行溢出时：点右箭头 `›` 滚一档（不抢焦点），滚开后左箭头 `‹` 出现，
+/// 横向滚轮也能滚回开头；标签文字全程不降级。
+async test "tab row arrows and horizontal wheel scroll the tab strip" {
+  let state = click_state()
+  // 用 64 列窄窗让请求标签行溢出（右栏 41 列）
+  let layout = Layout::compute(64, 24)
+  state.last_layout = Some(layout)
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let tab_row = req_pane.inner_top() + 2 + 1
+  let right_arrow_col = req_pane.inner_left() + req_pane.inner_width()
+  assert_eq(state.request_tab_hscroll, 0)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        tab_row,
+        right_arrow_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.request_tab_hscroll > 0)
+  // 点箭头不抢焦点、不改展开的标签
+  assert_eq(state.focus, Focus::List)
+  assert_eq(state.request_tab, Some(RequestTab::Body))
+  // 横向滚轮一档一格（吸附到标签边界）：连按几次能滚回开头
+  for _ in 0..<4 {
+    ignore(
+      handle_mouse(
+        mouse_event(
+          @input.MouseEventKind::Scroll(@input.MouseScroll::Left),
+          tab_row,
+          req_pane.inner_left() + 2,
+        ),
+        state,
+      ),
+    )
+  }
+  assert_eq(state.request_tab_hscroll, 0)
+  // 横向滚轮向右再滚一档
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Scroll(@input.MouseScroll::Right),
+        tab_row,
+        req_pane.inner_left() + 2,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.request_tab_hscroll > 0)
 }

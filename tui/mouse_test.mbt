@@ -53,7 +53,7 @@ async test "right click folds, ctrl right click switches focus backwards" {
 }
 
 ///|
-/// 滚轮上下各走一步；左右滚轮本轮不接。
+/// 滚轮上下各走一步；左右滚轮翻成标签条水平滚动（#62）。
 async test "mouse wheel maps to scrolling" {
   assert_eq(
     action_of_mouse(
@@ -71,7 +71,13 @@ async test "mouse wheel maps to scrolling" {
     action_of_mouse(
       mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Left)),
     ),
-    MouseAction::None,
+    MouseAction::ScrollLeft,
+  )
+  assert_eq(
+    action_of_mouse(
+      mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Right)),
+    ),
+    MouseAction::ScrollRight,
   )
 }
 

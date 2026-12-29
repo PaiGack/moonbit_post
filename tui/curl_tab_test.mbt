@@ -9,9 +9,17 @@ async test "curl tab renders the current request as a curl command" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let body_lines = request_lines_for(details, tab=Some(RequestTab::Body))
+  let body_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Body),
+    max_width=80,
+  )
   assert_true(body_lines[2].text().contains("[+ curl]"))
-  let curl_lines = request_lines_for(details, tab=Some(RequestTab::Curl))
+  let curl_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Curl),
+    max_width=80,
+  )
   let texts = curl_lines.map(fn(line) { line.text() })
   // 第 3 行是横线，其后是命令
   assert_true(texts[3].contains("─"))

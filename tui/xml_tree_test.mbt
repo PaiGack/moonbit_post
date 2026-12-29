@@ -51,15 +51,27 @@ async test "xml request body renders foldable tree" {
     curl_text: None,
   }
   let folds : Map[String, Unit] = Map([])
-  let lines = request_lines_for(details, tab=Some(RequestTab::Body), folds~)
+  let lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Body),
+    folds~,
+    max_width=80,
+  )
   let texts = lines.map(fn(line) { line.text() })
-  assert_eq(texts[4], "- <order>")
-  assert_eq(texts[5], "    <item sku=\"A1\">book</item>")
-  assert_eq(texts[6], "  </order>")
+  // raw body 的只读语言徽标：内容区首行就是类型
+  assert_eq(texts[4], "[xml]")
+  assert_eq(texts[5], "- <order>")
+  assert_eq(texts[6], "    <item sku=\"A1\">book</item>")
+  assert_eq(texts[7], "  </order>")
   folds.set("req:$", ())
-  let folded = request_lines_for(details, tab=Some(RequestTab::Body), folds~)
-  assert_eq(folded[4].text(), "+ <order>...</order>")
-  assert_eq(folded.length(), 5)
+  let folded = request_lines_for(
+    details,
+    tab=Some(RequestTab::Body),
+    folds~,
+    max_width=80,
+  )
+  assert_eq(folded[5].text(), "+ <order>...</order>")
+  assert_eq(folded.length(), 6)
 }
 
 ///|

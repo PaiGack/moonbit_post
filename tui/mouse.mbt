@@ -21,13 +21,16 @@ pub(all) enum MouseAction {
   /// 滚轮向上 / 向下
   ScrollUp
   ScrollDown
+  /// 滚轮向左 / 向右：标签行水平滚动一档（请求 / 响应标签条）
+  ScrollLeft
+  ScrollRight
   /// 右键：切换光标所在文件夹的展开状态
   ToggleFold
   /// `Ctrl + 左键`：切焦点（点一下树/详情，键盘就交给那块面板）；
   /// `Ctrl + 右键`：反向切（与 `Shift+Tab` 对称）
   SetFocus
   SetFocusBack
-  /// 没绑定的鼠标事件（拖拽、移动、中键、滚轮左右）
+  /// 没绑定的鼠标事件（拖拽、移动、中键）
   None
 }
 
@@ -64,7 +67,11 @@ pub fn action_of_mouse(event : @input.MouseEvent) -> MouseAction {
       MouseAction::ScrollUp
     @input.MouseEventKind::Scroll(@input.MouseScroll::Down) =>
       MouseAction::ScrollDown
-    // 中键、滚轮左右、拖拽与移动：本轮不接（拖拽/框选在 #51 的非目标里）
+    @input.MouseEventKind::Scroll(@input.MouseScroll::Left) =>
+      MouseAction::ScrollLeft
+    @input.MouseEventKind::Scroll(@input.MouseScroll::Right) =>
+      MouseAction::ScrollRight
+    // 中键、拖拽与移动：不接（拖拽/框选在 #51 的非目标里）
     _ => MouseAction::None
   }
 }

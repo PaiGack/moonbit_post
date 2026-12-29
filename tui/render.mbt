@@ -48,6 +48,10 @@ pub(all) struct Frame {
   detail_cursor : Int32
   /// 响应区水平滚动列偏移
   response_hscroll : Int32
+  /// 请求区标签行水平滚动偏移
+  request_tab_hscroll : Int32
+  /// 响应区标签行水平滚动偏移
+  response_tab_hscroll : Int32
   /// 预计算的响应区行缓存（为空时由 `draw_response_pane` 现场计算）
   response_lines : Array[DetailLine]?
   /// P3：编辑器（非空时画就地表单）
@@ -338,7 +342,13 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::Request
   let lines = match frame.editor {
-    Some(editor) => editor_lines(editor, max_width=width, workspace=frame.title)
+    Some(editor) =>
+      editor_lines(
+        editor,
+        max_width=width,
+        workspace=frame.title,
+        tab_hscroll=frame.request_tab_hscroll,
+      )
     None =>
       match frame.details {
         Some(details) =>
@@ -350,6 +360,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             max_width=width,
             folds=frame.folds,
             show_builtin=frame.show_builtin_headers,
+            tab_hscroll=frame.request_tab_hscroll,
           )
         // 一条请求都没有：仍画出 `── request ──` 模板与 `a` / `o` 提示
         None =>
@@ -543,6 +554,11 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     frame.response,
     view=frame.response_view,
   )
+  // 标签行在固定头部里的位置：视图展开时第 3 行是横线，折叠时标签就是最后一行
+  let tab_row_index = match frame.response_view {
+    Some(_) => header_rows - 2
+    None => header_rows - 1
+  }
   let bottom_rule_rows = if layout.single_column { 0 } else { 1 }
   let visible_height = max(height - bottom_rule_rows, 0)
   let window = max(visible_height - header_rows, 1)
@@ -559,10 +575,16 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       frame.response_scroll.offset + row
     }
     if line_index < lines.length() {
-      let line = lines[line_index]
+      let line = if line_index == tab_row_index {
+        response_tab_row(frame, width)
+      } else {
+        lines[line_index]
+      }
       let selected = focused &&
         line_index - header_rows == frame.response_cursor &&
         row >= header_rows
+      // 固定头部（分隔线 / 状态行 / 标签行 / 横线）不跟着正文水平滚动
+      let offset = if row < header_rows { 0 } else { frame.response_hscroll }
       if selected {
         let marker : Array[Span] = [Span::new("> ", style_title), ..line.spans]
         write_spans_offset(
@@ -570,7 +592,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
           origin_col,
           origin_row + row,
           width,
-          frame.response_hscroll,
+          offset,
           marker,
         )
       } else {
@@ -579,7 +601,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
           origin_col,
           origin_row + row,
           width,
-          frame.response_hscroll,
+          offset,
           line.spans,
         )
       }
@@ -620,6 +642,17 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     frame.response_scroll.offset + window,
     max(lines.length() - header_rows, 0),
   )
+}
+
+///|
+/// 响应区标签行：按当前面板宽与滚动偏移现算（走缓存会把箭头和偏移冻住）。
+fn response_tab_row(frame : Frame, width : Int32) -> DetailLine {
+  let tabs = response_tab_labels(frame.response, frame.response_view).map(fn(
+    t,
+  ) {
+    (t.1, frame.response_view == Some(t.0))
+  })
+  tab_row_line(tabs, width, frame.response_tab_hscroll)
 }
 
 ///|

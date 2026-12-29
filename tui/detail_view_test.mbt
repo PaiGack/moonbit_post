@@ -292,26 +292,36 @@ async test "request pane renders banner, single-select tabs and active content" 
     response=ResponseState::Received(outcome_with("{\"a\":1}")),
   )
   let details = state.details.unwrap()
-  let body_lines = request_lines_for(details, tab=Some(RequestTab::Body))
+  let body_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Body),
+    max_width=80,
+  )
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_true(body_texts[0].contains("── request"))
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(
     body_texts[2],
-    "[+ params] [- body] [+ auth] [+ headers (1+6)] [+ curl]",
+    "[+ params]  [- body]  [+ auth]  [+ headers (1+6)]  [+ curl]",
   )
   assert_true(body_texts[3].contains("─"))
-  assert_eq(body_texts[4], "- {")
-  assert_eq(body_texts[5], "    \"user\": \"a\"")
-  assert_eq(body_texts[6], "  }")
+  // raw body 首行是只读语言徽标（点开标签才看得到类型）
+  assert_eq(body_texts[4], "[json]")
+  assert_eq(body_texts[5], "- {")
+  assert_eq(body_texts[6], "    \"user\": \"a\"")
+  assert_eq(body_texts[7], "  }")
   // 默认隐藏内置请求头：内置切换行在最前面，下方显示自定义请求头（含禁用项）
-  let headers_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let headers_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Headers),
+    max_width=80,
+  )
   let headers_texts = headers_lines.map(fn(line) { line.text() })
   assert_eq(headers_texts[0], body_texts[0])
   assert_eq(headers_texts[1], body_texts[1])
   assert_eq(
     headers_texts[2],
-    "[+ params] [+ body] [+ auth] [- headers (1+6)] [+ curl]",
+    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]  [+ curl]",
   )
   assert_eq(headers_texts[3], body_texts[3])
   // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
@@ -335,11 +345,12 @@ async test "request pane renders banner, single-select tabs and active content" 
     details,
     tab=Some(RequestTab::Headers),
     show_builtin=true,
+    max_width=80,
   )
   let shown_texts = shown_lines.map(fn(line) { line.text() })
   assert_eq(
     shown_texts[2],
-    "[+ params] [+ body] [+ auth] [- headers (1+6)] [+ curl]",
+    "[+ params]  [+ body]  [+ auth]  [- headers (1+6)]  [+ curl]",
   )
   assert_eq(shown_texts[4], "[- builtin (7)]")
   assert_true(shown_texts[5].contains("Content-Type"))
@@ -353,12 +364,12 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_true(joined_headers.contains("User-Agent"))
   assert_true(joined_headers.contains("mpost"))
   assert_false(joined_headers.contains("mpost  [mpost]"))
-  let collapsed_lines = request_lines_for(details, tab=None)
+  let collapsed_lines = request_lines_for(details, tab=None, max_width=80)
   let collapsed_texts = collapsed_lines.map(fn(line) { line.text() })
   assert_eq(collapsed_texts.length(), 3)
   assert_eq(
     collapsed_texts[2],
-    "[+ params] [+ body] [+ auth] [+ headers (1+6)] [+ curl]",
+    "[+ params]  [+ body]  [+ auth]  [+ headers (1+6)]  [+ curl]",
   )
 }
 
@@ -396,14 +407,16 @@ async test "empty headers and body collapse to placeholders" {
   )
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
-  let texts = request_lines_for(state.details.unwrap()).map(fn(line) {
+  let texts = request_lines_for(state.details.unwrap(), max_width=80).map(fn(
+    line,
+  ) {
     line.text()
   })
   assert_true(texts[0].contains("── request"))
   assert_eq(texts[1], "[GET] https://example.com/bare")
   assert_eq(
     texts[2],
-    "[+ params] [- body (none)] [+ auth] [+ headers (0+5)] [+ curl]",
+    "[+ params]  [- body]  [+ auth]  [+ headers (0+5)]  [+ curl]",
   )
   assert_eq(texts[4], "- body (none)")
 }
@@ -424,7 +437,11 @@ async test "auth config generates request header and displays in headers and aut
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let hidden_lines = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let hidden_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Headers),
+    max_width=80,
+  )
   let hidden_text = hidden_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(hidden_text.contains("[- headers (0+6)]"))
   assert_true(hidden_text.contains("[+ builtin (6)]"))
@@ -433,6 +450,7 @@ async test "auth config generates request header and displays in headers and aut
     details,
     tab=Some(RequestTab::Headers),
     show_builtin=true,
+    max_width=80,
   )
   let header_text = header_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(header_text.contains("[- headers (0+6)]"))
@@ -444,10 +462,14 @@ async test "auth config generates request header and displays in headers and aut
   assert_true(header_text.contains("User-Agent"))
   assert_true(header_text.contains("mpost"))
   assert_false(header_text.contains("mpost  [mpost]"))
-  let auth_lines = request_lines_for(details, tab=Some(RequestTab::Auth))
+  let auth_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Auth),
+    max_width=80,
+  )
   let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
-  assert_true(auth_text.contains("[+ body (none)]"))
-  assert_true(auth_text.contains("[- auth (bearer)]"))
+  assert_true(auth_text.contains("[+ body]"))
+  assert_true(auth_text.contains("[- auth]"))
   assert_true(auth_text.contains("bearer"))
   assert_true(auth_text.contains("sec-123"))
   let send = details.request.unwrap().to_send_request()
@@ -510,10 +532,14 @@ async test "request pane renders params tab and non-raw body modes" {
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let body_text = request_lines_for(details, tab=Some(RequestTab::Body))
+  let body_text = request_lines_for(
+      details,
+      tab=Some(RequestTab::Body),
+      max_width=80,
+    )
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(body_text.contains("[- body (formdata)]"))
+  assert_true(body_text.contains("[- body]"))
   assert_true(body_text.contains("[+ params (2)]"))
   assert_true(body_text.contains("[formdata]"))
   assert_true(body_text.contains("[file] ./a.png"))

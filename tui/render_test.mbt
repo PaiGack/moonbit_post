@@ -32,6 +32,8 @@ fn frame_fixture(
       response_cursor: 0,
       detail_cursor: 0,
       response_hscroll: 0,
+      request_tab_hscroll: 0,
+      response_tab_hscroll: 0,
       response_lines: None,
       editor: None,
       filter_input: false,
@@ -61,9 +63,11 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
+  // 标签行有 5 个标签（60 列）> 右栏 57 列：水平滚动，末尾 `›` 提示还有内容
   assert_true(
-    text.contains("[+ params] [- body] [+ auth] [+ headers (1+6)] [+ curl]"),
+    text.contains("[+ params]  [- body]  [+ auth]  [+ headers (1+6)]"),
   )
+  assert_true(screen.row_string(3).contains("›"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
   assert_eq(screen.get(frame.layout.cols - 1, 8), "─")
   assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
@@ -161,6 +165,8 @@ async test "empty workspace keeps the request pane template with new/import hint
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -224,6 +230,8 @@ async test "narrow terminal drops the detail pane" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -278,6 +286,8 @@ async test "undefined variables are highlighted" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -376,6 +386,8 @@ async test "editor paints request row and tabs in place" {
     response_cursor: state.response_cursor,
     detail_cursor: state.detail_cursor,
     response_hscroll: state.response_hscroll,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: state.editor,
     filter_input: state.filter_input,
@@ -392,10 +404,11 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(1).contains("── request"))
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
-  assert_true(screen.row_string(3).contains("[- body (none)]"))
-  assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
-  assert_true(screen.row_string(3).contains("[+ auth]"))
+  // 编辑态标签行同样带滚动：80 列下四个标签（49 列）全可见
   assert_true(screen.row_string(3).contains("[+ params]"))
+  assert_true(screen.row_string(3).contains("[- body]"))
+  assert_true(screen.row_string(3).contains("[+ auth]"))
+  assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
   assert_true(screen.row_string(8).contains("── response  ● idle"))
   assert_eq(screen.get(layout.cols - 1, 8), "─")
   assert_true(text.contains("esc save"))
@@ -456,6 +469,8 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -471,8 +486,9 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
   assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("http://127.0.0.1:8080/long"))
   assert_true(screen.row_string(3).contains("[- body]"))
-  assert_true(screen.row_string(5).contains("line-2"))
-  assert_false(screen.row_string(5).contains("line-0"))
+  // 正文首行是 raw 语言的只读徽标，`line-0` 被它顶到下一行
+  assert_true(screen.row_string(6).contains("line-2"))
+  assert_false(screen.row_string(6).contains("line-0"))
 }
 
 ///|
@@ -527,6 +543,8 @@ async test "single column renders request and response views by focus" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -585,6 +603,8 @@ async test "response cursor on last overflowing timeline line stays above bottom
     response_cursor: 24,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -667,6 +687,8 @@ async test "headers group label sticks to the top while scrolling" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
@@ -706,6 +728,8 @@ async test "headers group label sticks to the top while scrolling" {
     response_cursor: 0,
     detail_cursor: 0,
     response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
     response_lines: None,
     editor: None,
     filter_input: false,
