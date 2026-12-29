@@ -468,7 +468,7 @@ pub fn editor_lines(
           )
           lines.push(
             DetailLine::plain(
-              "  tip: path relative to cwd, supports {{var}}", style_dim,
+              "  tip: enter pick file, or type relative path / {{var}}", style_dim,
             ),
           )
         }

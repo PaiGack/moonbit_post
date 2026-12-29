@@ -43,6 +43,7 @@ fn frame_fixture(
       confirm_quit: false,
       confirm_quit_yes: false,
       importer: None,
+      file_picker: None,
       env_editor: None,
       settings_editor: None,
     },
@@ -69,9 +70,15 @@ async test "draw paints header, list, request and response" {
     text.contains("[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]"),
   )
   assert_true(screen.row_string(3).contains("›"))
-  assert_true(screen.row_string(8).contains("── response  ● idle"))
-  assert_eq(screen.get(frame.layout.cols - 1, 8), "─")
-  assert_true(text.contains("[- body]  [+ headers]  [+ raw]"))
+  assert_false(text.contains("── response"))
+  assert_eq(screen.get(frame.layout.left_end, 1), "┬")
+  assert_eq(screen.get(frame.layout.left_end + 1, 1), "─")
+  assert_eq(screen.get(frame.layout.left_end, frame.layout.body_bottom), "┴")
+  assert_eq(
+    screen.get(frame.layout.left_end + 1, frame.layout.body_bottom),
+    "─",
+  )
+  assert_eq(screen.get(frame.layout.cols - 1, frame.layout.body_bottom), "─")
   assert_true(screen.row_string(23).contains("↵/space send"))
 }
 
@@ -177,15 +184,16 @@ async test "empty workspace keeps the request pane template with new/import hint
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(screen.row_string(1).contains("── request · empty ws"))
   assert_true(text.contains("(no request yet)"))
-  assert_true(text.contains("a new request"))
-  assert_true(text.contains("o import file"))
-  assert_true(text.contains("── response  ● idle"))
+  assert_true(text.contains("[a] new request"))
+  assert_true(text.contains("[o] import file"))
+  assert_false(text.contains("── response"))
   // 提示里的 `a` / `o` 用键位色
   let origin_col = layout.request_inner_origin().0
   let origin_row = layout.request_inner_origin().1
@@ -243,6 +251,7 @@ async test "narrow terminal drops the detail pane" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -300,6 +309,7 @@ async test "undefined variables are highlighted" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -401,6 +411,7 @@ async test "editor paints request row and tabs in place" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })
@@ -414,8 +425,7 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(3).contains("[- body (none)]"))
   assert_true(screen.row_string(3).contains("[+ auth]"))
   assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
-  assert_true(screen.row_string(8).contains("── response  ● idle"))
-  assert_eq(screen.get(layout.cols - 1, 8), "─")
+  assert_false(text.contains("── response"))
   assert_true(text.contains("esc save"))
   assert_eq(screen.get(layout.cols - 1, 1), "─")
 }
@@ -485,6 +495,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -560,6 +571,7 @@ async test "single column renders request and response views by focus" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   }
@@ -621,6 +633,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -706,6 +719,7 @@ async test "headers group label sticks to the top while scrolling" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -748,6 +762,7 @@ async test "headers group label sticks to the top while scrolling" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })

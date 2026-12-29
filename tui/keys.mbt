@@ -545,6 +545,47 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
+  // 文件选择器浮层（编辑态 `file` / `formdata [file]`）
+  if state.file_picker is Some(picker) {
+    if event.modifiers.ctrl() {
+      match event.code {
+        @input.KeyCode::Char('a') => picker.query.move_home()
+        @input.KeyCode::Char('e') => picker.query.move_end()
+        @input.KeyCode::Char('u') => {
+          picker.query.kill_to_start()
+          picker.prefer_selected = false
+          picker.error = None
+        }
+        @input.KeyCode::Char('k') => {
+          picker.query.kill_to_end()
+          picker.prefer_selected = false
+          picker.error = None
+        }
+        @input.KeyCode::Char('w') => {
+          picker.query.delete_word_backward()
+          picker.prefer_selected = false
+          picker.error = None
+        }
+        _ => ()
+      }
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Escape => state.file_picker = None
+      @input.KeyCode::Enter => state.confirm_file_picker()
+      @input.KeyCode::Up => picker.move_by(-1)
+      @input.KeyCode::Down => picker.move_by(1)
+      @input.KeyCode::Backspace => picker.backspace()
+      @input.KeyCode::Delete => picker.delete()
+      @input.KeyCode::Left => picker.query.move_left()
+      @input.KeyCode::Right => picker.query.move_right()
+      @input.KeyCode::Home => picker.query.move_home()
+      @input.KeyCode::End => picker.query.move_end()
+      @input.KeyCode::Char(ch) => picker.insert(ch)
+      _ => ()
+    }
+    return Some(false)
+  }
   // 导入选择器
   if state.importer is Some(importer) {
     if event.modifiers.ctrl() {
@@ -689,6 +730,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      @input.KeyCode::Char('o') => {
+        match state.editor {
+          Some(editor) => if editor.can_pick_file() { state.open_file_picker() }
+          None => ()
+        }
+        return Some(false)
+      }
       _ => return Some(false)
     }
   }
@@ -779,9 +827,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
             EditField::ParamKey | EditField::ParamValue => editor.add_param()
-            EditField::FormKey | EditField::FormValue => editor.add_form_row()
+            EditField::FormKey => editor.add_form_row()
+            EditField::FormValue =>
+              if editor.can_pick_file() {
+                state.open_file_picker()
+              } else {
+                editor.add_form_row()
+              }
             EditField::Body => editor.body.insert('\n')
-            EditField::BodyFile => ()
+            EditField::BodyFile => state.open_file_picker()
             EditField::AuthField1 | EditField::AuthField2 =>
               editor_move_down(editor)
           }

@@ -70,6 +70,8 @@ pub(all) struct Frame {
   confirm_quit_yes : Bool
   /// 导入文件的选择器
   importer : ImportState?
+  /// `file` / `formdata` 文件路径选择器
+  file_picker : FilePickerState?
   /// env 编辑器
   env_editor : EnvEditorState?
   /// 设置浮层（三项请求限制）
@@ -108,6 +110,10 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     Some(importer) => draw_importer(screen, layout, frame, importer)
     None => ()
   }
+  match frame.file_picker {
+    Some(picker) => draw_file_picker(screen, layout, frame, picker)
+    None => ()
+  }
   match frame.env_editor {
     Some(editor) => draw_env_editor(screen, layout, frame, editor)
     None => ()
@@ -135,7 +141,7 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
 }
 
 ///|
-/// 绘制分节横线：左栏右竖线 `│` 接 `├` 或 `└`，右栏横线铺到屏幕右缘。
+/// 绘制分节横线：左栏右竖线 `│` 接 `├`（中间分节）或 `┴`（底边收口），右栏横线铺到屏幕右缘。
 fn draw_section_rule(
   screen : Screen,
   row : Int32,
@@ -144,7 +150,7 @@ fn draw_section_rule(
   top~ : Bool,
 ) -> Unit {
   if left_end >= 0 && left_end < cols {
-    screen.set(left_end, row, if top { "├" } else { "└" })
+    screen.set(left_end, row, if top { "├" } else { "┴" })
   }
   for col = left_end + 1; col < cols; col = col + 1 {
     screen.set(col, row, "─")
@@ -264,7 +270,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     )
   }
   if view.visible.length() == 0 {
-    let hint = if view.has_query() { "(no match)" } else { "a new · o import" }
+    let hint = if view.has_query() { "(no match)" } else { "(empty)" }
     screen.write_styled(
       origin_col,
       origin_row + (if view.has_query() { 1 } else { 0 }),
@@ -387,12 +393,19 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   } else {
     request_header_rows(active_tab)
   }
+  let bottom_rule_rows = if !layout.single_column &&
+    layout.pane(PaneId::Response) is None {
+    1
+  } else {
+    0
+  }
+  let visible_height = max(height - bottom_rule_rows, 0)
   frame.request_scroll.set_content(max(lines.length() - header_rows, 0))
   frame.request_scroll.window = request_scroll_window(
     lines,
     header_rows,
     frame.request_scroll.offset,
-    height,
+    visible_height,
   )
   match frame.editor {
     Some(editor) => {
@@ -432,7 +445,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     lines,
     header_rows,
     frame.request_scroll.offset,
-    height,
+    visible_height,
   )
   frame.request_scroll.clamp()
   draw_request_section(
@@ -440,13 +453,38 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     origin_col,
     origin_row,
     width,
-    height,
+    visible_height,
     header_rows,
     lines,
     focused,
     frame.request_cursor,
     frame.request_scroll.offset,
   )
+  if !layout.single_column &&
+    layout.left_end >= 0 &&
+    layout.left_end < layout.cols &&
+    visible_height > 0 &&
+    lines.length() > 0 &&
+    lines[0].text().has_prefix("── ") {
+    for col = layout.left_end + 1; col < origin_col; col = col + 1 {
+      screen.set_styled(col, origin_row, "─", style_title)
+    }
+  }
+  if !layout.single_column &&
+    (
+      layout.pane(PaneId::Response) is None ||
+      frame.details is None ||
+      frame.response == ResponseState::Idle
+    ) {
+    // 无响应区时由请求区替右栏底边 `└────┴` 收口
+    draw_section_rule(
+      screen,
+      layout.body_bottom,
+      layout.left_end,
+      layout.cols,
+      top=false,
+    )
+  }
   paint_overflow_hint(
     screen,
     pane,
@@ -530,6 +568,10 @@ fn draw_request_section(
 /// 右栏下段 `response`：第 0 行 `── response ───...` 固定分隔线（铺满右缘），
 /// 第 1 行状态行，第 2 行标签行，第 3 行横线，其后是响应内容（独立视口与光标）。
 fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  if !layout.single_column &&
+    (frame.details is None || frame.response == ResponseState::Idle) {
+    return
+  }
   let pane = if layout.single_column {
     match layout.pane(PaneId::List) {
       Some(pane) => pane
@@ -618,6 +660,9 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       layout.left_end >= 0 &&
       layout.left_end < layout.cols {
       screen.set(layout.left_end, origin_row, "├")
+      for col = layout.left_end + 1; col < origin_col; col = col + 1 {
+        screen.set_styled(col, origin_row, "─", style_title)
+      }
     }
     let mut used = 0
     for span in lines[0].spans {
@@ -749,82 +794,97 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
 ///|
 /// 状态行左侧的按键提示（按模式与焦点切换，按键着色，80 列内完整可读）。
 fn status_hint_spans(frame : Frame) -> Array[Span] {
-  let pairs : Array[(String, String)] = match frame.editor {
-    Some(editor) =>
-      if editor.active.is_select() && editor.active != EditField::Method {
-        [
-          ("←→/space", "pick"),
-          ("tab", "move"),
-          ("esc", "save"),
-          ("ctrl+enter", "send"),
-        ]
-      } else {
-        [
-          ("tab", "move"),
-          ("esc", "save"),
-          ("ctrl+enter", "send"),
-          ("ctrl+q/b/t/h", "tab"),
-        ]
-      }
-    None =>
-      if frame.confirm_quit {
-        [
-          ("←→", "select"),
-          ("enter", "confirm"),
-          ("y/q", "quit"),
-          ("esc", "cancel"),
-        ]
-      } else if frame.confirm_delete is Some(_) {
-        [("y", "delete"), ("enter/esc", "cancel")]
-      } else if frame.filter_input {
-        [("type", "filter"), ("enter", "keep"), ("esc", "clear")]
-      } else if frame.view.has_query() {
-        [("/", "filter: \{frame.view.query}"), ("esc", "clear"), ("?", "keys")]
-      } else if layout_is_single(frame.layout) {
-        [
-          ("1", "tree"),
-          ("2", "req"),
-          ("3", "resp"),
-          ("↵/space", "send"),
-          ("/", "find"),
-          ("?", "keys"),
-        ]
-      } else {
-        match frame.focus.canonical() {
-          Focus::List =>
-            [
-              ("↵/space", "send"),
-              ("/", "find"),
-              ("i", "edit"),
-              ("a", "new"),
-              ("?", "keys"),
-            ]
-          Focus::Request =>
-            [
-              ("↑↓", "move"),
-              ("i", "edit"),
-              ("↵/space", "send"),
-              ("1", "tree"),
-              ("3", "resp"),
-            ]
-          Focus::Response =>
-            [
-              ("↑↓", "move"),
-              ("←→", "fold"),
-              ("r", "view"),
-              ("↵/space", "send"),
-              ("1", "tree"),
-            ]
-          Focus::Detail =>
-            [
-              ("↵/space", "send"),
-              ("/", "find"),
-              ("i", "edit"),
-              ("a", "new"),
-              ("?", "keys"),
-            ]
+  let pairs : Array[(String, String)] = if frame.file_picker is Some(_) {
+    [("↑↓", "pick"), ("enter", "select"), ("esc", "cancel")]
+  } else {
+    match frame.editor {
+      Some(editor) =>
+        if editor.active.is_select() && editor.active != EditField::Method {
+          [
+            ("←→/space", "pick"),
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+          ]
+        } else if editor.can_pick_file() {
+          [
+            ("enter", "pick file"),
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+          ]
+        } else {
+          [
+            ("tab", "move"),
+            ("esc", "save"),
+            ("ctrl+enter", "send"),
+            ("ctrl+q/b/t/h", "tab"),
+          ]
         }
-      }
+      None =>
+        if frame.confirm_quit {
+          [
+            ("←→", "select"),
+            ("enter", "confirm"),
+            ("y/q", "quit"),
+            ("esc", "cancel"),
+          ]
+        } else if frame.confirm_delete is Some(_) {
+          [("y", "delete"), ("enter/esc", "cancel")]
+        } else if frame.filter_input {
+          [("type", "filter"), ("enter", "keep"), ("esc", "clear")]
+        } else if frame.view.has_query() {
+          [
+            ("/", "filter: \{frame.view.query}"),
+            ("esc", "clear"),
+            ("?", "keys"),
+          ]
+        } else if layout_is_single(frame.layout) {
+          [
+            ("1", "tree"),
+            ("2", "req"),
+            ("3", "resp"),
+            ("↵/space", "send"),
+            ("/", "find"),
+            ("?", "keys"),
+          ]
+        } else {
+          match frame.focus.canonical() {
+            Focus::List =>
+              [
+                ("↵/space", "send"),
+                ("/", "find"),
+                ("i", "edit"),
+                ("a", "new"),
+                ("?", "keys"),
+              ]
+            Focus::Request =>
+              [
+                ("↑↓", "move"),
+                ("i", "edit"),
+                ("↵/space", "send"),
+                ("1", "tree"),
+                ("3", "resp"),
+              ]
+            Focus::Response =>
+              [
+                ("↑↓", "move"),
+                ("←→", "fold"),
+                ("r", "view"),
+                ("↵/space", "send"),
+                ("1", "tree"),
+              ]
+            Focus::Detail =>
+              [
+                ("↵/space", "send"),
+                ("/", "find"),
+                ("i", "edit"),
+                ("a", "new"),
+                ("?", "keys"),
+              ]
+          }
+        }
+    }
   }
   build_hint_spans(pairs)
 }

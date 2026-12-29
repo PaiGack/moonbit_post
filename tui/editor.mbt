@@ -999,6 +999,20 @@ pub fn EditorState::active_form_rows(self : EditorState) -> Array[FormRow] {
 }
 
 ///|
+/// 当前聚焦字段是不是 `file` / `formdata [file]` 路径格（可打开文件选择器浮层）。
+pub fn EditorState::can_pick_file(self : EditorState) -> Bool {
+  match self.active {
+    BodyFile => true
+    FormValue =>
+      self.body_mode == BodyMode::FormData &&
+      self.form_index >= 0 &&
+      self.form_index < self.formdata.length() &&
+      self.formdata[self.form_index].kind == FormFieldKind::File
+    _ => false
+  }
+}
+
+///|
 /// 取某个文本字段的缓冲。下拉字段与标签行没有文本缓冲，给一个空缓冲兜底。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {

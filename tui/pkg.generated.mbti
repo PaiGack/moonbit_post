@@ -374,6 +374,7 @@ pub(all) struct AppState {
   mut confirm_quit : Bool
   mut confirm_quit_yes : Bool
   mut importer : ImportState?
+  mut file_picker : FilePickerState?
   mut env_editor : EnvEditorState?
   mut settings_editor : SettingsEditorState?
   mut limits : RequestLimits
@@ -384,6 +385,7 @@ pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
+pub fn AppState::confirm_file_picker(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::confirm_settings(Self) -> Unit
 pub fn AppState::copy_current_curl(Self) -> Unit
@@ -406,6 +408,7 @@ pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
+pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::open_settings_editor(Self) -> Unit
@@ -441,6 +444,7 @@ pub fn AppState::select_response_tab_at_col(Self, Int32) -> Bool
 pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
+pub fn AppState::should_show_response(Self) -> Bool
 pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
 pub fn AppState::toggle_builtin_headers(Self) -> Unit
@@ -636,6 +640,7 @@ pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
 pub fn EditorState::builtin_header_count(Self) -> Int32
 pub fn EditorState::builtin_headers(Self) -> Array[HeaderEntry]
+pub fn EditorState::can_pick_file(Self) -> Bool
 pub fn EditorState::close_auth_menu(Self) -> Unit
 pub fn EditorState::close_body_menu(Self) -> Unit
 pub fn EditorState::close_method_menu(Self) -> Unit
@@ -684,6 +689,7 @@ pub fn EditorState::url_text(Self) -> String
 #derive(Eq, @debug.Debug)
 pub(all) enum Effect {
   ListFiles
+  ListBodyFiles
   SaveRequest(RequestDraft)
   DeleteRequest(String)
   ImportFile(String)
@@ -709,6 +715,34 @@ pub(all) struct EnvEditorState {
   buf : TextBuffer
 }
 pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FilePickerState {
+  target : FilePickerTarget
+  query : TextBuffer
+  mut prefer_selected : Bool
+  mut files : Array[String]
+  mut cursor : Int32
+  mut offset : Int32
+  mut error : String?
+}
+pub fn FilePickerState::backspace(Self) -> Unit
+pub fn FilePickerState::delete(Self) -> Unit
+pub fn FilePickerState::ensure_visible(Self, Int32) -> Unit
+pub fn FilePickerState::insert(Self, Char) -> Unit
+pub fn FilePickerState::insert_text(Self, String) -> Unit
+pub fn FilePickerState::move_by(Self, Int32) -> Unit
+pub fn FilePickerState::new(FilePickerTarget, initial? : String) -> Self
+pub fn FilePickerState::resolved_path(Self) -> String
+pub fn FilePickerState::selected(Self) -> String
+pub fn FilePickerState::set_error(Self, String) -> Unit
+pub fn FilePickerState::set_files(Self, Array[String]) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FilePickerTarget {
+  BodyFile
+  FormRow(Int32)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Focus {
@@ -779,6 +813,7 @@ pub(all) struct Frame {
   confirm_quit : Bool
   confirm_quit_yes : Bool
   importer : ImportState?
+  file_picker : FilePickerState?
   env_editor : EnvEditorState?
   settings_editor : SettingsEditorState?
 }
@@ -858,7 +893,7 @@ pub(all) struct Layout {
   request_rows : Int32
 }
 pub fn Layout::body_height(Self) -> Int32
-pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?) -> Self
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool) -> Self
 pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::equal(Self, Self) -> Bool
 pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?

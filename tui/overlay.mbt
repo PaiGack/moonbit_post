@@ -36,28 +36,30 @@ fn popup_pane(layout : Layout, title : String) -> Pane? {
 }
 
 ///|
-/// 导入选择器：上面一行路径输入框，下面是候选文件（`↑↓` 选、`Enter` 确认）。
-fn draw_importer(
+/// 导入选择器与 `file` / `formdata` 文件选择器的共用绘制骨架。
+fn draw_file_selector_popup(
   screen : Screen,
   layout : Layout,
-  frame : Frame,
-  importer : ImportState,
+  title : String,
+  prompt : String,
+  preview : String,
+  files : Array[String],
+  cursor : Int32,
+  offset : Int32,
+  error : String?,
+  hint : String,
 ) -> Unit {
-  let pane = match popup_pane(layout, "import file") {
+  let pane = match popup_pane(layout, title) {
     Some(pane) => pane
     None => return
   }
   clear_pane(screen, pane)
   paint_pane(screen, pane, true)
   let width = pane.inner_width()
-  let height = pane.inner_height()
   let left = pane.inner_left()
   let top = pane.inner_top()
   let bottom = pane.inner_bottom()
-  let curl_mode = importer.is_curl_input()
-  let prompt = if curl_mode { "curl: " } else { "path: " }
   screen.write_text(left, top, truncate_to_width(prompt, width))
-  let preview = importer.query_preview()
   let line = if preview == "" { "_" } else { preview + "_" }
   screen.write_styled(
     left,
@@ -69,7 +71,7 @@ fn draw_importer(
     style_active,
   )
   let mut row = top + 1
-  if importer.files.is_empty() {
+  if files.is_empty() {
     if row <= bottom {
       screen.write_styled(
         left,
@@ -79,12 +81,11 @@ fn draw_importer(
       )
     }
   } else {
-    importer.ensure_visible(max(height - 3, 1))
-    let mut index = importer.offset
-    while row <= bottom - 1 && index < importer.files.length() {
-      let selected = index == importer.cursor
+    let mut index = offset
+    while row <= bottom - 1 && index < files.length() {
+      let selected = index == cursor
       let mark = if selected { ">" } else { " " }
-      let text = "\{mark} \{importer.files[index]}"
+      let text = "\{mark} \{files[index]}"
       screen.write_styled(
         left,
         row,
@@ -100,7 +101,7 @@ fn draw_importer(
     }
   }
   if row <= bottom {
-    match importer.error {
+    match error {
       Some(message) =>
         screen.write_styled(
           left,
@@ -112,18 +113,75 @@ fn draw_importer(
         screen.write_styled(
           left,
           bottom,
-          truncate_to_width(
-            if curl_mode {
-              "enter import curl  esc cancel"
-            } else {
-              "↑↓ pick  enter import  esc cancel  (paste a curl command to import it)"
-            },
-            width,
-          ),
+          truncate_to_width(hint, width),
           style_dim,
         )
     }
   }
+}
+
+///|
+/// 导入选择器：上面一行路径输入框，下面是候选文件（`↑↓` 选、`Enter` 确认）。
+fn draw_importer(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  importer : ImportState,
+) -> Unit {
+  if !importer.files.is_empty() {
+    match popup_pane(layout, "import file") {
+      Some(pane) => importer.ensure_visible(max(pane.inner_height() - 3, 1))
+      None => return
+    }
+  }
+  let curl_mode = importer.is_curl_input()
+  let prompt = if curl_mode { "curl: " } else { "path: " }
+  let hint = if curl_mode {
+    "enter import curl  esc cancel"
+  } else {
+    "↑↓ pick  enter import  esc cancel  (paste a curl command to import it)"
+  }
+  draw_file_selector_popup(
+    screen,
+    layout,
+    "import file",
+    prompt,
+    importer.query_preview(),
+    importer.files,
+    importer.cursor,
+    importer.offset,
+    importer.error,
+    hint,
+  )
+  let _ = frame
+}
+
+///|
+/// `file` / `formdata` 文件路径选择器：支持手输路径、`{{var}}` 与相对路径，或从候选列表挑选。
+fn draw_file_picker(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  picker : FilePickerState,
+) -> Unit {
+  if !picker.files.is_empty() {
+    match popup_pane(layout, "pick file") {
+      Some(pane) => picker.ensure_visible(max(pane.inner_height() - 3, 1))
+      None => return
+    }
+  }
+  draw_file_selector_popup(
+    screen,
+    layout,
+    "pick file",
+    "path: ",
+    picker.query.text(),
+    picker.files,
+    picker.cursor,
+    picker.offset,
+    picker.error,
+    "↑↓ pick  enter select  esc cancel  (supports relative path & {{var}})",
+  )
   let _ = frame
 }
 

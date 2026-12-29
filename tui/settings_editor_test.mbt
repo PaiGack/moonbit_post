@@ -165,6 +165,7 @@ async test "settings overlay draws three labelled rows and the hint line" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: state.settings_editor,
   })

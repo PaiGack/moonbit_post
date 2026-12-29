@@ -386,16 +386,17 @@ async test "empty workspace paints the new/import hint" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })
   let text = rows_text(screen)
-  // 左栏空态提示 + 右栏请求区占位模板（含 `a` 新建 / `o` 导入）
-  assert_true(text.contains("a new · o import"))
+  // 左栏空态提示 + 右栏请求区占位模板（仅在右栏提示 `a` 新建 / `o` 导入，避免重复）
+  assert_true(text.contains("(empty)"))
   assert_true(text.contains("── request · empty ws"))
   assert_true(text.contains("(no request yet)"))
-  assert_true(text.contains("a new request"))
-  assert_true(text.contains("o import file"))
+  assert_true(text.contains("[a] new request"))
+  assert_true(text.contains("[o] import file"))
 }
 
 ///|
@@ -494,6 +495,7 @@ fn draw_text_of(state : AppState) -> String {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })

@@ -30,6 +30,8 @@ pub(all) struct RequestDraft {
 pub(all) enum Effect {
   /// 列可导入的候选文件（`i` 打开选择器时）
   ListFiles
+  /// 列可用于 `file` / `formdata` 请求体的当前目录文件
+  ListBodyFiles
   /// 保存一条请求（`id` 为空 = 新建）
   SaveRequest(RequestDraft)
   /// 删一条原生请求

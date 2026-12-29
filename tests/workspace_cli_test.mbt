@@ -115,13 +115,16 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_until(pty, "mpost")
+        let first = ws_read_plain(pty, "[o] import")
         if !first.contains("mpost") {
           fail("tui was not drawn: \{first}")
         }
-        // 空工作区：右栏请求区仍画出占位模板并提示新建 / 导入
-        if !first.contains("a new") || !first.contains("o import") {
+        // 空工作区：右栏请求区仍画出占位模板并提示新建 / 导入，且不显示 response 区域
+        if !first.contains("[a] new") || !first.contains("[o] import") {
           fail("empty workspace hint missing: \{first}")
+        }
+        if first.contains("── response") {
+          fail("unexpected response pane on empty workspace: \{first}")
         }
         pty.write("q") catch {
           _ => ()

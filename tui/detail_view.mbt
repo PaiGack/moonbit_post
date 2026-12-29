@@ -492,10 +492,10 @@ pub fn request_placeholder_lines(
     lines.push(
       DetailLine::new(
         [
-          Span::new("a", style_key),
+          Span::new("[a]", style_key),
           Span::new(" new request", style_default),
           Span::new("  ·  ", style_dim),
-          Span::new("o", style_key),
+          Span::new("[o]", style_key),
           Span::new(" import file", style_default),
         ],
         None,

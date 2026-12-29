@@ -120,6 +120,8 @@ pub(all) struct AppState {
   mut confirm_quit_yes : Bool
   /// 导入文件的选择器（`i` 打开）
   mut importer : ImportState?
+  /// `file` / `formdata` 文件路径选择器
+  mut file_picker : FilePickerState?
   /// env 编辑器（`v` 打开）
   mut env_editor : EnvEditorState?
   /// 设置浮层（`s` 打开）：三项请求限制
@@ -202,6 +204,7 @@ pub fn AppState::new(
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
     limits,
@@ -1143,10 +1146,14 @@ pub fn AppState::apply_effect_outcome(
       self.replace_collection(collection, focus_id=outcome.focus_id)
     None => ()
   }
-  // 候选文件是 `i` 要的：选择器还开着就填进去
+  // 候选文件是 `o` / 文件选择器要的：浮层还开着就填进去
   if !outcome.files.is_empty() {
     match self.importer {
       Some(importer) => importer.set_files(outcome.files)
+      None => ()
+    }
+    match self.file_picker {
+      Some(picker) => picker.set_files(outcome.files)
       None => ()
     }
   }
@@ -1239,6 +1246,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     cols,
     rows,
     request_rows_hint=Some(self.desired_request_rows()),
+    show_response=self.should_show_response(),
   )
   match self.editor {
     Some(editor) =>
@@ -1406,6 +1414,59 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
 }
 
 ///|
+/// 编辑态 `file` / `formdata [file]` 打开文件选择器浮层。
+pub fn AppState::open_file_picker(self : AppState) -> Unit {
+  guard self.editor is Some(editor) else { return }
+  let (target, initial) = match editor.active {
+    EditField::BodyFile => (FilePickerTarget::BodyFile, editor.body_file.text())
+    EditField::FormValue =>
+      if editor.body_mode == BodyMode::FormData &&
+        editor.form_index >= 0 &&
+        editor.form_index < editor.formdata.length() &&
+        editor.formdata[editor.form_index].kind == FormFieldKind::File {
+        (
+          FilePickerTarget::FormRow(editor.form_index),
+          editor.formdata[editor.form_index].value.text(),
+        )
+      } else {
+        return
+      }
+    _ => return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("file picker")
+    return
+  }
+  self.file_picker = Some(FilePickerState::new(target, initial~))
+  if self.backend is Some(_) {
+    self.pending_effect = Some(Effect::ListBodyFiles)
+  }
+}
+
+///|
+/// 文件选择器里回车：把选中候选或手输路径（含 `{{var}}` / 相对路径）写回编辑态字段。
+pub fn AppState::confirm_file_picker(self : AppState) -> Unit {
+  guard self.file_picker is Some(picker) else { return }
+  let path = picker.resolved_path()
+  if path == "" {
+    picker.set_error("type a path or pick a file below")
+    return
+  }
+  match self.editor {
+    Some(editor) =>
+      match picker.target {
+        FilePickerTarget::BodyFile => editor.body_file.set_text(path)
+        FilePickerTarget::FormRow(idx) =>
+          if idx >= 0 && idx < editor.formdata.length() {
+            editor.formdata[idx].value.set_text(path)
+          }
+      }
+    None => ()
+  }
+  self.file_picker = None
+}
+
+///|
 /// 终端粘贴（bracketed paste）：把整段文本塞进当前打开的输入框。
 ///
 /// - 导入选择器开着：进它的输入框（粘贴 `curl ...` 回车即导入）
@@ -1419,6 +1480,13 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
   match self.importer {
     Some(importer) => {
       importer.query.insert_text(text)
+      return
+    }
+    None => ()
+  }
+  match self.file_picker {
+    Some(picker) => {
+      picker.insert_text(text)
       return
     }
     None => ()
@@ -1827,6 +1895,7 @@ async fn draw_frame(
     help_visible=state.help_visible,
     overlay_title="keys",
     request_rows_hint=Some(state.desired_request_rows()),
+    show_response=state.should_show_response(),
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
   state.view.page_height = max(layout.body_height() - 1, 1)
@@ -1916,6 +1985,7 @@ async fn draw_frame(
     confirm_quit: state.confirm_quit,
     confirm_quit_yes: state.confirm_quit_yes,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: state.settings_editor,
   })
@@ -1930,6 +2000,7 @@ async fn draw_frame(
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
     state.importer is Some(_) ||
+    state.file_picker is Some(_) ||
     state.env_editor is Some(_) ||
     state.settings_editor is Some(_) ||
     state.confirm_delete is Some(_) ||
@@ -2252,6 +2323,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     Sending | Failed(_) | Received(_) => 2
   }
   if action == MouseAction::Select {
+    if pane_id == PaneId::Request &&
+      state.details is None &&
+      !state.view.has_query() &&
+      row_in_pane == 2 {
+      let col_in_pane = request_pane_inner_col(layout, event.col)
+      if col_in_pane >= 0 && col_in_pane < 15 {
+        state.open_new_editor()
+        return false
+      }
+      if col_in_pane >= 20 && col_in_pane < 35 {
+        state.open_importer()
+        return false
+      }
+    }
     if pane_id == PaneId::Request && row_in_pane == 1 {
       state.open_editor()
       return false
@@ -2308,14 +2393,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 return false
               }
               Some(RequestHeaderRowTarget::CustomRow(c_idx)) => {
-                let col_in_pane = match layout.pane(PaneId::Request) {
-                  Some(p) => event.col - 1 - p.inner_left()
-                  None =>
-                    match layout.pane(PaneId::List) {
-                      Some(p) => event.col - 1 - p.inner_left()
-                      None => 0
-                    }
-                }
+                let col_in_pane = request_pane_inner_col(layout, event.col)
                 if col_in_pane < 4 {
                   state.last_header_click_index = None
                   state.toggle_custom_header_enabled(c_idx)
@@ -2529,6 +2607,25 @@ pub fn AppState::request_tab_row_width(self : AppState) -> Int32 {
     None => ()
   }
   tab_row_width(pane.inner_width(), prefix)
+}
+
+///|
+/// 是否需要显示右栏下段 `response`：有选中请求且已发过请求（非 `Idle`）时才显示。
+pub fn AppState::should_show_response(self : AppState) -> Bool {
+  self.details is Some(_) && self.response != ResponseState::Idle
+}
+
+///|
+/// 计算 1-based 鼠标列号在请求面板内容区的 0-based 列偏移（兼容双栏与单栏模式）。
+fn request_pane_inner_col(layout : Layout, col : Int32) -> Int32 {
+  match layout.pane(PaneId::Request) {
+    Some(p) => col - 1 - p.inner_left()
+    None =>
+      match layout.pane(PaneId::List) {
+        Some(p) => col - 1 - p.inner_left()
+        None => -1
+      }
+  }
 }
 
 ///|

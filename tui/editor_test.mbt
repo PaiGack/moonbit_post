@@ -320,6 +320,7 @@ async test "editor is painted in place in the right pane" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })
@@ -513,6 +514,7 @@ async test "method dropdown renders and handles mouse click selection" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
+    file_picker: None,
     env_editor: None,
     settings_editor: None,
   })
@@ -624,12 +626,13 @@ async test "in-place editor keeps the fixed response divider" {
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: state.importer,
+    file_picker: state.file_picker,
     env_editor: state.env_editor,
     settings_editor: None,
   })
   let text = rows_text(screen)
   assert_true(text.contains("esc save"))
-  assert_true(screen.row_string(8).contains("── response  ● idle"))
+  assert_false(text.contains("── response"))
 }
 
 ///|
@@ -963,4 +966,67 @@ async test "editor toggles builtin headers without marking dirty and reflects au
 fn clear_name(editor : EditorState) -> Unit {
   editor.name.move_end()
   editor.name.kill_to_start()
+}
+
+///|
+/// `file` / `formdata [file]` 路径格支持按 `Enter` 打开文件选择器浮层：
+/// 支持 `{{var}}` / 相对路径文本输入，也支持 `↑↓` 从候选列表挑选并写回字段。
+async test "editor file and formdata file fields open interactive file picker overlay" {
+  let state = workspace_state()
+  state.open_editor()
+  guard state.editor is Some(editor) else { fail("expected editor") }
+  // 1. file 模式：Enter 打开选择器，挂上 ListBodyFiles
+  editor.set_tab(RequestTab::Body)
+  editor.select_body_index(4)
+  assert_eq(editor.body_mode, BodyMode::File)
+  assert_eq(editor.active, EditField::BodyFile)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  assert_true(state.pending_effect is Some(Effect::ListBodyFiles))
+  state.apply_effect_outcome(EffectOutcome::listing(["a.bin", "payload.json"]))
+  // 浮层能画出来
+  let overlay_text = draw_text_of(state)
+  assert_true(overlay_text.contains("pick file"))
+  assert_true(overlay_text.contains("payload.json"))
+  // ↓ 选中第二项并回车写回 body_file
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.body_file.text(), "payload.json")
+  // 再次打开时预填当前路径，手输 {{var}} + 相对路径并回车覆盖
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(state.file_picker.unwrap().query.text(), "payload.json")
+  for _ in 0..<12 {
+    ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
+  }
+  for ch in "{{dir}}/rel.bin" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.body_file.text(), "{{dir}}/rel.bin")
+  // Esc 取消不改原值
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.body_file.text(), "{{dir}}/rel.bin")
+  // 2. formdata 模式：file 行按 Enter 打开选择器，text 行按 Enter 仍新增一行
+  editor.select_body_index(3)
+  assert_eq(editor.body_mode, BodyMode::FormData)
+  editor.formdata[0].key.insert_text("avatar")
+  editor.formdata[0].kind = FormFieldKind::File
+  editor.active = EditField::FormValue
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is Some(_))
+  for ch in "./avatar.png" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.formdata[0].value.text(), "./avatar.png")
+  // text 行按 Enter 仍新增一行
+  editor.formdata[0].kind = FormFieldKind::Text
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_true(state.file_picker is None)
+  assert_eq(editor.formdata.length(), 2)
 }

@@ -223,6 +223,7 @@ pub fn Layout::compute(
   help_visible~ : Bool = false,
   overlay_title~ : String = "keys",
   request_rows_hint~ : Int32? = None,
+  show_response~ : Bool = true,
 ) -> Layout {
   let cols = max(cols, 1)
   let rows = max(rows, 1)
@@ -270,22 +271,35 @@ pub fn Layout::compute(
     bottom: body_bottom,
   }
   // 右栏上下分节：请求区与响应区之间固定留 1 行空行，避免折叠时标签行紧贴 `── response ───`。
+  // 空工作区或请求未发送时隐藏响应区，让请求区占满右栏。
   let right_height = body_bottom - body_top + 1
   let request_height = if has_right {
-    split_request_rows(right_height, hint=request_rows_hint)
+    if show_response {
+      split_request_rows(right_height, hint=request_rows_hint)
+    } else {
+      right_height
+    }
   } else {
     0
   }
-  let request_response_gap = if right_height > 2 { 1 } else { 0 }
+  let request_response_gap = if show_response && right_height > 2 {
+    1
+  } else {
+    0
+  }
   let split = body_top + request_height - 1
   let (request_rect, response_rect) = if has_right {
     (
       { left: right_start, top: body_top, right: right_end, bottom: split, },
-      {
-        left: right_start,
-        top: min(split + 1 + request_response_gap, body_bottom),
-        right: right_end,
-        bottom: body_bottom,
+      if show_response {
+        {
+          left: right_start,
+          top: min(split + 1 + request_response_gap, body_bottom),
+          right: right_end,
+          bottom: body_bottom,
+        }
+      } else {
+        { left: 0, top: body_top, right: -1, bottom: body_top, }
       },
     )
   } else {
@@ -311,13 +325,15 @@ pub fn Layout::compute(
       title: "",
       focusable: true,
     })
-    panes.push({
-      id: PaneId::Response,
-      rect: response_rect,
-      bordered: false,
-      title: "",
-      focusable: true,
-    })
+    if show_response {
+      panes.push({
+        id: PaneId::Response,
+        rect: response_rect,
+        bordered: false,
+        title: "",
+        focusable: true,
+      })
+    }
   }
   panes.push({
     id: PaneId::Status,

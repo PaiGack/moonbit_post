@@ -765,3 +765,69 @@ async test "tab row arrows and horizontal wheel scroll the tab strip" {
   )
   assert_true(state.request_tab_hscroll > 0)
 }
+
+///|
+/// 空工作区时，点击右栏占位提示里的 `[a]` / `[o]` 可直接进入新建编辑态或导入浮层；
+/// 且空工作区或未发送请求时不显示 `resp` 面板。
+async test "click placeholder [a]/[o] enters new request or importer and hides idle resp" {
+  let empty = @collection.Collection::new("empty", [], [], Json::object({}))
+  let state = AppState::new(
+    empty,
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  assert_false(state.should_show_response())
+  state.last_layout = Some(
+    Layout::compute(80, 24, show_response=state.should_show_response()),
+  )
+  let layout = state.last_layout.unwrap()
+  assert_true(layout.pane(PaneId::Response) is None)
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let hint_row = req_pane.inner_top() + 2 + 1
+  // 单击 `[a]`（1-based）直接进入新建编辑态
+  let a_col = req_pane.inner_left() + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        hint_row,
+        a_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is Some(_))
+  // 关掉编辑态后，单击 `[o]`（偏移 20 列起）直接进入导入选择器
+  state.editor = None
+  let o_col = req_pane.inner_left() + 20 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        hint_row,
+        o_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.importer is Some(_))
+  // 有选中请求但未发送（Idle）时同样不显示 resp；发完收到响应后显示 resp
+  let req_state = wb_state()
+  req_state.view.move_to(1)
+  req_state.refresh_details_after_action()
+  assert_false(req_state.should_show_response())
+  let req_layout = Layout::compute(
+    80,
+    24,
+    show_response=req_state.should_show_response(),
+  )
+  assert_true(req_layout.pane(PaneId::Response) is None)
+  let sent_state = click_state()
+  assert_true(sent_state.should_show_response())
+  let sent_layout = Layout::compute(
+    80,
+    24,
+    show_response=sent_state.should_show_response(),
+  )
+  assert_true(sent_layout.pane(PaneId::Response) is Some(_))
+}

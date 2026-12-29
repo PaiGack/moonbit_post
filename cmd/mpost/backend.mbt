@@ -22,6 +22,7 @@ async fn handle_effect(
       list_import_candidates(root) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    @tui.Effect::ListBodyFiles => list_body_candidates()
     @tui.Effect::SaveRequest(draft) =>
       save_draft(root, draft) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
@@ -287,6 +288,27 @@ async fn list_import_candidates(
   for source in ws.sources {
     if !files.contains(source.source) && files.length() < max_import_candidates {
       files.push(source.source)
+    }
+  }
+  @tui.EffectOutcome::listing(files)
+}
+
+///|
+/// 列 `file` / `formdata` 候选文件：当前工作目录下的普通文件（跳过隐藏文件与 `_build`），
+/// 按名字排序，最多 50 条。
+async fn list_body_candidates() -> @tui.EffectOutcome {
+  let files : Array[String] = []
+  let names = @async_fs.readdir(".", sort=true) catch { _ => [] }
+  for name in names {
+    if name.has_prefix(".") || name == "_build" {
+      continue
+    }
+    let kind = @async_fs.kind(name) catch { _ => @async_fs.FileKind::Unknown }
+    if kind == @async_fs.FileKind::Regular {
+      files.push(name)
+    }
+    if files.length() >= max_import_candidates {
+      break
     }
   }
   @tui.EffectOutcome::listing(files)
