@@ -117,3 +117,63 @@ test "url: from_collection rebuilds an url that has no raw" {
   assert_eq(h.port, 8080)
   assert_eq(h.request_target(), "/v1/users?q=1")
 }
+
+///|
+test "url: 端口边界（0 / 65536 / 负数 / 非数字 / 超长）" {
+  assert_eq(url_err_of("http://example.com:0/"), "invalid-url")
+  assert_eq(url_err_of("http://example.com:65536/"), "invalid-url")
+  assert_eq(url_err_of("http://example.com:-1/"), "invalid-url")
+  assert_eq(url_err_of("http://example.com:abc/"), "invalid-url")
+  assert_eq(url_err_of("http://example.com:99999999999999/"), "invalid-url")
+  // 边界值本身合法
+  let top = @http_client.HttpUrl::parse("http://example.com:65535/")
+  assert_eq(top.port, 65535)
+  assert_eq(top.host_header(), "example.com:65535")
+  let one = @http_client.HttpUrl::parse("http://example.com:1/")
+  assert_eq(one.port, 1)
+}
+
+///|
+test "url: IPv6 未闭合 / 多余字符报 InvalidUrl" {
+  assert_eq(url_err_of("http://[::1:8080/"), "invalid-url")
+  assert_eq(url_err_of("http://[::1]x:8080/"), "invalid-url")
+  // 正常的 IPv6 带端口
+  let ok = @http_client.HttpUrl::parse("http://[::1]:8080/p")
+  assert_eq(ok.host, "::1")
+  assert_eq(ok.port, 8080)
+  assert_eq(ok.host_header(), "[::1]:8080")
+}
+
+///|
+test "url: 超长 host 不 panic，照常解析出来" {
+  let host = "a".repeat(300) + ".example.com"
+  let u = @http_client.HttpUrl::parse("http://" + host + "/p")
+  assert_eq(u.host, host)
+  assert_eq(u.path, "/p")
+}
+
+///|
+test "url: 没有 host（只有 scheme / 只有端口 / 空 authority）报 InvalidUrl" {
+  assert_eq(url_err_of("http://:8080/p"), "invalid-url")
+  assert_eq(url_err_of("http://"), "invalid-url")
+  assert_eq(url_err_of("http:///p"), "invalid-url")
+}
+
+///|
+test "url: 非 http(s) scheme 报 UnsupportedScheme" {
+  assert_eq(url_err_of("file:///etc/passwd"), "scheme")
+  assert_eq(url_err_of("FTP://x/"), "scheme")
+}
+
+///|
+test "url: resolve 非 http scheme 的 Location 报 UnsupportedScheme" {
+  let base = @http_client.HttpUrl::parse("http://a.com/x")
+  let code = try {
+    ignore(base.resolve("file:///etc/passwd"))
+    "no-error"
+  } catch {
+    @http_client.UnsupportedScheme(_) => "scheme"
+    _ => "other"
+  }
+  assert_eq(code, "scheme")
+}

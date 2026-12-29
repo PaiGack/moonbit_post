@@ -75,6 +75,8 @@ pub struct Workspace {
   sources : Array[SourceRef]
   /// 激活的环境名（`env/<name>.json`）；`None` 表示没有激活环境
   active_env : String?
+  /// 请求默认限制（`settings` 段，全字段可选）
+  settings : WorkspaceSettings
   extra : Map[String, Json]
 }
 
@@ -86,6 +88,7 @@ pub fn Workspace::new(name : String) -> Workspace {
     variables: [],
     sources: [],
     active_env: None,
+    settings: WorkspaceSettings::empty(),
     extra: Map([]),
   }
 }
@@ -100,6 +103,11 @@ pub fn Workspace::to_json(self : Workspace) -> Json {
   match self.active_env {
     Some(name) => m.set("active_env", Json::string(name))
     None => ()
+  }
+  let settings_json = self.settings.to_json()
+  match settings_json {
+    Object(sm) if !sm.is_empty() => m.set("settings", settings_json)
+    _ => ()
   }
   put_extra(m, self.extra)
   Json::object(m)
@@ -138,14 +146,19 @@ pub fn Workspace::from_json(
     Some(name) if is_valid_id(name) => Some(name)
     _ => None
   }
+  let settings = match m.get("settings") {
+    Some(json) => WorkspaceSettings::from_json(json)
+    None => WorkspaceSettings::empty()
+  }
   {
     version,
     name: text_or(m, "name", ""),
     variables,
     sources,
     active_env,
+    settings,
     extra: unknown_of(m, [
-      "version", "name", "variables", "sources", "active_env",
+      "version", "name", "variables", "sources", "active_env", "settings",
     ]),
   }
 }

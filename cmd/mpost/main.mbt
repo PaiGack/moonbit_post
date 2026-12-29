@@ -22,7 +22,9 @@ let exit_config_error : Int32 = 2
 ///|
 fn usage() -> Unit {
   eprintln("usage: mpost [file]")
-  eprintln("       mpost run [file] [--json] [--timeout ms]")
+  eprintln(
+    "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]",
+  )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
@@ -142,10 +144,23 @@ async fn launch_tui(
     start=@tui.StartConfig::new(),
     backend~,
   )
+  // 请求限制与 `run` 同一套优先级：环境变量 > workspace.json 的 settings > 默认
+  // （TUI 没有 CLI flag，所以少最前面那一层）。
+  let limits = match tui_limits(workspace_root) {
+    Ok(limits) => limits
+    Err(message) => {
+      tty.close()
+      eprintln(message)
+      return exit_config_error
+    }
+  }
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
+  let sender : @tui.Sender = async fn(request) {
+    send_request(request, limits~)
+  }
   let code : Int32 = try {
-    tty.with_raw_mode(() => @tui.run_app(tty, state, send_request))
+    tty.with_raw_mode(() => @tui.run_app(tty, state, sender))
     exit_ok
   } catch {
     err => {
@@ -164,7 +179,10 @@ async fn launch_tui(
 /// P1 的 `http_client` 合入后，这里不再自己拼 HTTP（之前那段临时的
 /// socket / 解析代码已经删掉）：URL 解析、请求拼装、chunked / gzip、
 /// 超时都归 `http_client`。
-async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
+async fn send_request(
+  request : @tui.SendRequest,
+  limits~ : RequestLimits,
+) -> @tui.SendOutcome {
   async fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
     let http_request = @http_client.HttpRequest::new(request.http_method, url)
@@ -185,7 +203,11 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
   }
   async fn run() -> @tui.SendOutcome raise @http_client.HttpError {
     let http_request = build()
-    let response = @http_client.send(http_request)
+    let options = @http_client.RequestOptions::default()
+      .with_timeout(limits.timeout_ms)
+      .with_connect_timeout(limits.connect_timeout_ms)
+      .with_max_body_bytes(limits.max_body_bytes)
+    let response = @http_client.send(http_request, options~)
     let headers : Array[(String, String)] = []
     for header in response.headers {
       headers.push((header.name, header.value))
@@ -230,6 +252,31 @@ async fn send_request(request : @tui.SendRequest) -> @tui.SendOutcome {
         timeline: [],
       }
   }
+}
+
+///|
+/// TUI 会话的请求限制：环境变量 > `workspace.json` 的 `settings` 段 > 默认。
+/// 非法环境变量给一句话错误（调用方打到 stderr 退 2）。
+async fn tui_limits(workspace_root : String?) -> Result[RequestLimits, String] {
+  let env_layer = match limits_from_env() {
+    Ok(layer) => layer
+    Err(message) => return Err(message)
+  }
+  let settings : @workspace.WorkspaceSettings = match workspace_root {
+    None => @workspace.WorkspaceSettings::empty()
+    Some(root) => {
+      let loaded : Result[@workspace.Workspace, @workspace.WorkspaceError] = Ok(
+        @workspace.ensure_workspace(root),
+      ) catch {
+        err => Err(err)
+      }
+      match loaded {
+        Ok(ws) => ws.settings
+        Err(_) => @workspace.WorkspaceSettings::empty()
+      }
+    }
+  }
+  Ok(resolve_limits([env_layer, limits_from_workspace(settings)]))
 }
 
 ///|

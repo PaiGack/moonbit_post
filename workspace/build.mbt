@@ -33,6 +33,15 @@ pub fn Workspace::with_active_env(
 }
 
 ///|
+/// 换 `settings` 段（请求默认限制）。
+pub fn Workspace::with_settings(
+  self : Workspace,
+  settings : WorkspaceSettings,
+) -> Workspace {
+  { ..self, settings, }
+}
+
+///|
 /// 追加一个未知字段（写回时原样带回去）。
 pub fn Workspace::with_field(
   self : Workspace,

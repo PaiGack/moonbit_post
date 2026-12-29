@@ -426,3 +426,195 @@ async test "cli run: 没有工作区时报错退 2，不新建 .mpost/" {
     fail("`run` created a workspace without being asked")
   }
 }
+
+///|
+/// #81 验收：`--timeout` / `--connect-timeout` / `--max-body` 三个 flag 都认；
+/// 后面的值不是正整数 → usage + 退 2。
+async test "cli run: 限制 flag 认值；非法值退 2" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let collection = write_runner_collection(server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 1))
+      let (code, out) = @process.collect_stdout(app, [
+        "run", collection, "--timeout", "5000", "--connect-timeout", "2000", "--max-body",
+        "1024",
+      ])
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1 (users fails), got \{code}: \{text}")
+      }
+    })
+  })
+  // 非正整数 → 退 2（usage 打到 stderr）
+  let err_path = "\{@fs.tmpdir(prefix="mpostflags")}/run.stderr"
+  let err_out = @process.redirect_to_file(err_path)
+  let (code, _out) = @process.collect_stdout(
+    app,
+    ["run", collection, "--timeout", "0"],
+    stderr=err_out,
+  )
+  if code != 2 {
+    fail("expected exit code 2 for --timeout 0, got \{code}")
+  }
+  let (code2, _out2) = @process.collect_stdout(
+    app,
+    ["run", collection, "--max-body", "abc"],
+    stderr=err_out,
+  )
+  if code2 != 2 {
+    fail("expected exit code 2 for --max-body abc, got \{code2}")
+  }
+}
+
+///|
+/// #81 验收：环境变量 `MPOST_TIMEOUT_MS` 生效（给个 1ms —— 环回服务要 sleep，
+/// 请求必然超时），且非法值给一行明确报错退 2（不静默回退）。
+async test "cli run: MPOST_TIMEOUT_MS 生效，非法值退 2" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let collection = write_runner_collection(server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      // 每个连接都慢 200ms 再回，1ms 超时必炸
+      group.spawn_bg(no_wait=true, () => {
+        for _ in 0..<2 {
+          let (conn, _addr) = server.accept() catch { _ => continue }
+          ignore(read_req(conn))
+          @async.sleep(200)
+          let head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+          conn.write(@utf8.encode(head)) catch {
+            _ => ()
+          }
+          conn.close()
+        }
+      })
+      let (code, out) = @process.collect_stdout(
+        app,
+        ["run", collection, "--json"],
+        extra_env={ "MPOST_TIMEOUT_MS": "1", "MPOST_WORKSPACE": "" },
+      )
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1 (timeout), got \{code}: \{text}")
+      }
+      if !text.contains("timed out") {
+        fail("timeout reason missing: \{text}")
+      }
+    })
+  })
+  // 非法环境变量 → stderr 一句话，退 2
+  let root = @fs.tmpdir(prefix="mpostenvbad")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let err_path = "\{root}/run.stderr"
+  let err_out = @process.redirect_to_file(err_path)
+  let (code, _out) = @process.collect_stdout(
+    app,
+    ["run", collection],
+    extra_env={ "MPOST_TIMEOUT_MS": "abc", "MPOST_WORKSPACE": "" },
+    stderr=err_out,
+  )
+  let err_text = @fs.read_file(err_path).text()
+  if code != 2 {
+    fail("expected exit code 2, got \{code}: \{err_text}")
+  }
+  if !err_text.contains("invalid MPOST_TIMEOUT_MS") {
+    fail("env error message missing: \{err_text}")
+  }
+}
+
+///|
+/// #81 验收：`workspace.json` 的 `settings` 段也能生效，且
+/// 环境变量优先于 `settings`。
+async test "cli run: workspace settings 生效，环境变量优先" {
+  let app = build_runner_app()
+  let root = @fs.tmpdir(prefix="mpostsettings")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  // 起一个慢服务：每个连接 sleep 200ms 再回，settings 的 1ms 超时必炸
+  let slow = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer slow.close()
+  write_run_workspace(root, slow.addr.port())
+  let ws_path = "\{root}/.mpost/workspace.json"
+  let ws_json = @fs.read_file(ws_path).text()
+  guard @json.parse(ws_json[:]) is Object(m) else {
+    fail("workspace.json is not an object")
+  }
+  m.set("settings", {
+    "timeout_ms": Json::number(1),
+    "connect_timeout_ms": Json::number(5000),
+    "max_body_bytes": Json::number(1024),
+  })
+  @fs.write_file(ws_path, Json::object(m).stringify(indent=2) + "\n")
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        for _ in 0..<2 {
+          let (conn, _addr) = slow.accept() catch { _ => continue }
+          ignore(read_req(conn))
+          @async.sleep(200)
+          let head = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+          conn.write(@utf8.encode(head)) catch {
+            _ => ()
+          }
+          conn.close()
+        }
+      })
+      let (code, out) = @process.collect_stdout(
+        app,
+        ["run", "--json"],
+        cwd=root,
+        extra_env={ "MPOST_WORKSPACE": "" },
+      )
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1 (settings timeout), got \{code}: \{text}")
+      }
+      if !text.contains("timed out") {
+        fail("settings timeout not applied: \{text}")
+      }
+    })
+  })
+  // 环境变量给的 20s 覆盖 settings 的 1ms：换一个正常服务，不超时（只是断言失败退 1）
+  let fast = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer fast.close()
+  write_run_workspace(root, fast.addr.port())
+  let ws_json2 = @fs.read_file(ws_path).text()
+  guard @json.parse(ws_json2[:]) is Object(m2) else {
+    fail("workspace.json is not an object")
+  }
+  m2.set("settings", {
+    "timeout_ms": Json::number(1),
+    "connect_timeout_ms": Json::number(5000),
+    "max_body_bytes": Json::number(1024),
+  })
+  @fs.write_file(ws_path, Json::object(m2).stringify(indent=2) + "\n")
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(fast, 2))
+      let (code, out) = @process.collect_stdout(
+        app,
+        ["run", "--json"],
+        cwd=root,
+        extra_env={ "MPOST_TIMEOUT_MS": "20000", "MPOST_WORKSPACE": "" },
+      )
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      if text.contains("timed out") {
+        fail("env timeout should win over settings: \{text}")
+      }
+    })
+  })
+}

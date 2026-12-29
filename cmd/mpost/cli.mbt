@@ -19,55 +19,91 @@
 let exit_run_failed : Int32 = 1
 
 ///|
-/// `run` 的参数解析结果：位置参数（可无）与 `--json` / `--timeout <ms>`。
+/// `run` 的参数解析结果：位置参数（可无）+ `--json` + 三个限制 flag。
 priv struct RunFlags {
   path : String?
   json : Bool
   timeout_ms : Int32?
+  connect_timeout_ms : Int32?
+  max_body_bytes : Int32?
 }
 
 ///|
 /// 解析 `run` 之后的参数：flag 与位置参数可以任意顺序，位置参数最多一个。
-/// 认不出的 flag、`--timeout` 后面不是正整数、给了两个位置参数都返回 `None`。
+/// 认不出的 flag、限制 flag 后面不是正整数、给了两个位置参数都返回 `None`。
 fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
   let mut path : String? = None
   let mut json = false
   let mut timeout_ms : Int32? = None
+  let mut connect_timeout_ms : Int32? = None
+  let mut max_body_bytes : Int32? = None
   let mut i = 0
   while i < args.length() {
-    match args[i] {
-      "--json" => json = true
-      "--timeout" => {
+    let flag = args[i]
+    let target = match flag {
+      "--timeout" => Some(0)
+      "--connect-timeout" => Some(1)
+      "--max-body" => Some(2)
+      _ => None
+    }
+    match target {
+      Some(which) => {
         if i + 1 >= args.length() {
           return None
         }
-        let parsed = @string.parse_int(args[i + 1], radix=10) catch {
-          _ => return None
+        let parsed = match parse_positive_int(args[i + 1]) {
+          Some(n) => n
+          None => return None
         }
-        if parsed <= 0 {
-          return None
+        match which {
+          0 => timeout_ms = Some(parsed)
+          1 => connect_timeout_ms = Some(parsed)
+          _ => max_body_bytes = Some(parsed)
         }
-        timeout_ms = Some(parsed)
         i = i + 1
       }
-      other => {
-        if (other.has_prefix("-") && other != "-") || path is Some(_) {
+      None =>
+        if flag == "--json" {
+          json = true
+        } else if (flag.has_prefix("-") && flag != "-") || path is Some(_) {
           return None
+        } else {
+          path = Some(flag)
         }
-        path = Some(other)
-      }
     }
     i = i + 1
   }
-  Some({ path, json, timeout_ms, })
+  Some({ path, json, timeout_ms, connect_timeout_ms, max_body_bytes, })
 }
 
 ///|
 fn run_usage() -> Unit {
-  eprintln("usage: mpost run [file] [--json] [--timeout ms]")
+  eprintln(
+    "usage: mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]",
+  )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
+}
+
+///|
+/// 当前工作区的 `settings` 段（`run` 无参时用）。定位不到 / 读不了给空设置 ——
+/// 限制配不上不挡着跑请求。
+async fn workspace_settings_of_current() -> @workspace.WorkspaceSettings {
+  match existing_workspace_root() {
+    Err(_) => @workspace.WorkspaceSettings::empty()
+    Ok(root) => {
+      let loaded : Result[@workspace.Workspace, @workspace.WorkspaceError] = Ok(
+        @workspace.ensure_workspace(root),
+      ) catch {
+        err => Err(err)
+      }
+      match loaded {
+        Ok(ws) => ws.settings
+        Err(_) => @workspace.WorkspaceSettings::empty()
+      }
+    }
+  }
 }
 
 ///|
@@ -136,10 +172,32 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   let mut options = @runner.RunOptions::new(
     @collection.VarScope::from_collection(collection),
   )
-  match flags.timeout_ms {
-    Some(ms) => options = options.with_timeout(ms)
-    None => ()
+  // 限制优先级：CLI flag > 环境变量 > workspace.json 的 settings > 默认
+  let workspace_settings = if flags.path is Some(_) {
+    @workspace.WorkspaceSettings::empty()
+  } else {
+    workspace_settings_of_current()
   }
+  let env_layer = match limits_from_env() {
+    Ok(layer) => layer
+    Err(message) => {
+      eprintln(message)
+      return exit_config_error
+    }
+  }
+  let limits = resolve_limits([
+    {
+      timeout_ms: flags.timeout_ms,
+      connect_timeout_ms: flags.connect_timeout_ms,
+      max_body_bytes: flags.max_body_bytes,
+      extra: Map([]),
+    },
+    env_layer,
+    limits_from_workspace(workspace_settings),
+  ])
+  options = options.with_timeout(limits.timeout_ms)
+  options = options.with_connect_timeout(limits.connect_timeout_ms)
+  options = options.with_max_body_bytes(limits.max_body_bytes)
   let report = @runner.run_collection(collection, options~)
   if flags.json {
     println(report.to_json().stringify(indent=2))

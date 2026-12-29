@@ -42,6 +42,8 @@ pub let max_chunk_size_line_bytes : Int32
 
 pub let max_head_bytes_default : Int32
 
+pub let max_request_body_bytes_default : Int32
+
 pub let max_trailer_bytes : Int32
 
 pub fn parse_response_bytes(Bytes, request_verb? : String?, max_body_bytes? : Int32, max_head_bytes? : Int32) -> HttpResponse raise HttpError
