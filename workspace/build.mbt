@@ -112,9 +112,48 @@ pub fn NativeRequest::updated(
 }
 
 ///|
-/// 从导入源引用里摘掉一个 id（删请求后用，别留悬空引用）。
+/// 从导入源引用里摘掉一个 id（删请求后用，别留悬空引用）；目录树里的
+/// 对应叶子也摘掉，被删空的文件夹节点保留。
 pub fn SourceRef::without_id(self : SourceRef, id : String) -> SourceRef {
-  { ..self, ids: self.ids.filter(fn(x) { x != id }), }
+  let tree : Array[SourceTreeNode] = []
+  for node in self.tree {
+    match node.without_request_id(id) {
+      Some(kept) => tree.push(kept)
+      None => ()
+    }
+  }
+  { ..self, ids: self.ids.filter(fn(x) { x != id }), tree, }
+}
+
+///|
+/// 换掉导入源保存的目录树。
+pub fn SourceRef::with_tree(
+  self : SourceRef,
+  tree : Array[SourceTreeNode],
+) -> SourceRef {
+  { ..self, tree, }
+}
+
+///|
+/// 从目录树里摘掉一条请求叶子；被删空的文件夹节点保留。
+pub fn SourceTreeNode::without_request_id(
+  self : SourceTreeNode,
+  id : String,
+) -> SourceTreeNode? {
+  match self.request_id {
+    Some(request_id) if request_id == id => None
+    Some(_) => Some(self)
+    None => {
+      let items : Array[SourceTreeNode] = []
+      for child in self.items {
+        match child.without_request_id(id) {
+          Some(kept) => items.push(kept)
+          None => ()
+        }
+      }
+      Some({ ..self, items, })
+    }
+  }
 }
 
 ///|

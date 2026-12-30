@@ -91,3 +91,49 @@ async test "parse fixture: variables and interpolation" {
   assert_eq(r2.text, "Bearer {{legacyToken}} {{missing}}")
   assert_eq(r2.undefined, ["legacyToken", "missing"])
 }
+
+///|
+fn assert_public_nested_sample(c : @collection.Collection) -> Unit raise {
+  assert_eq(c.info_name, "multi-level-folders-v2")
+  assert_eq(c.items.map(fn(i) { i.name }), ["F1", "F2", "R1"])
+  let f1 = c.items[0]
+  assert_true(f1.is_folder())
+  assert_eq(f1.items.map(fn(i) { i.name }), ["F1.R1", "F1.R2", "F1.R3"])
+  for item in f1.items {
+    assert_false(item.is_folder())
+  }
+  let f2 = c.items[1]
+  assert_true(f2.is_folder())
+  assert_eq(f2.items.map(fn(i) { i.name }), ["F2.F3", "F4", "F2.R1"])
+  let f2f3 = f2.items[0]
+  assert_true(f2f3.is_folder())
+  assert_eq(f2f3.items.map(fn(i) { i.name }), ["F2.F3.R1"])
+  let f4 = f2.items[1]
+  assert_true(f4.is_folder())
+  assert_true(f4.items.is_empty())
+  assert_false(f2.items[2].is_folder())
+  assert_eq(c.request_items().map(fn(i) { i.name }), [
+    "F1.R1", "F1.R2", "F1.R3", "F2.F3.R1", "F2.R1", "R1",
+  ])
+}
+
+///|
+/// 公共样例：postmanlabs/postman-collection
+/// `examples/nested-v2-collection.json`（Apache-2.0，develop@42072b6）。
+async test "parse public postman-collection nested sample" {
+  let text = @fs.read_file("collection/fixtures/nested-v2-collection.json").text()
+  let c = @collection.parse_collection_json(text[:])
+  assert_public_nested_sample(c)
+}
+
+///|
+/// 公共样例：postmanlabs/newman
+/// `test/integration/multi-level-folders-v2.postman_collection.json`
+/// （Apache-2.0，develop@8fbb2eb）。
+async test "parse public newman multi-level-folders sample" {
+  let text = @fs.read_file(
+    "collection/fixtures/multi-level-folders-v2.postman_collection.json",
+  ).text()
+  let c = @collection.parse_collection_json(text[:])
+  assert_public_nested_sample(c)
+}

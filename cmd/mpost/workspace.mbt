@@ -121,7 +121,9 @@ async fn open_workspace_at(
 /// 把工作区里的原生请求排成一棵树交给 TUI（#40）。
 ///
 /// 层级：原生新建的请求（没有 `source`）排在最前面，一个导入源一个文件夹
-/// （文件夹名取源文件 basename，重名带 `#2` 后缀），里面是那次导入产生的请求。
+/// （文件夹名取源文件 basename，重名带 `#2` 后缀）；导入源文件夹里的内容
+/// 按导入时保存的目录树还原（多级文件夹、原顺序、空文件夹都保留，见
+/// `SourceRef.tree`），老工作区没有目录树时退回按请求平铺。
 /// 每条请求都挂上自己的 `id`——TUI 靠它把「树上选中的那一行」映射回
 /// `requests/<id>.json`，`e` / `d` 才落得下去。
 ///
@@ -133,9 +135,13 @@ async fn collection_of_workspace(
 ) -> @collection.Collection raise @workspace.WorkspaceError {
   let ids = @workspace.list_request_ids(root)
   let natives : Array[@workspace.NativeRequest] = []
+  let native_by_id : Map[String, @workspace.NativeRequest] = Map([])
   for id in ids {
     match load_request_quietly(root, id) {
-      Some(request) => natives.push(request)
+      Some(request) => {
+        natives.push(request)
+        native_by_id.set(id, request)
+      }
       None => ()
     }
   }
@@ -146,8 +152,14 @@ async fn collection_of_workspace(
       items.push(native_item(native))
     }
   }
+  let refs : Map[String, @workspace.SourceRef] = Map([])
+  for source in ws.sources {
+    if !refs.contains(source.source) {
+      refs.set(source.source, source)
+    }
+  }
   // 按 source 分组，组的顺序跟 ws.sources 一致（导入的时间顺序），
-  // 组里没有请求的（全删了）就不建空文件夹
+  // 组里没有存活请求的（全删了）就不建空文件夹
   let seen : Array[String] = []
   let sources : Array[String] = []
   for source in ws.sources {
@@ -163,16 +175,54 @@ async fn collection_of_workspace(
   }
   for source in sources {
     let children : Array[@collection.Item] = []
+    let mut live_requests = 0
+    match refs.get(source) {
+      Some(source_ref) if !source_ref.tree.is_empty() => {
+        let (tree_items, found) = source_tree_items(
+          source_ref.tree,
+          native_by_id,
+          seen,
+        )
+        for item in tree_items {
+          children.push(item)
+        }
+        live_requests += found
+      }
+      _ => ()
+    }
+    // 老工作区没有 `tree`：按 `ids` 原来的导入顺序平铺；新工作区也顺手兜底
+    // `tree` 里没记到但 `ids` 里还挂着的请求。
+    match refs.get(source) {
+      Some(source_ref) =>
+        for id in source_ref.ids {
+          match native_by_id.get(id) {
+            Some(native) =>
+              match native.source {
+                Some(owner) if owner == source && !seen.contains(id) => {
+                  seen.push(id)
+                  children.push(native_item(native))
+                  live_requests += 1
+                }
+                _ => ()
+              }
+            None => ()
+          }
+        }
+      None => ()
+    }
+    // 兜底：请求文件里 `source` 还在、但 `tree` / `ids` 都没记到的
+    //（手工拷进来的文件）。
     for native in natives {
       match native.source {
         Some(owner) if owner == source && !seen.contains(native.id) => {
           seen.push(native.id)
           children.push(native_item(native))
+          live_requests += 1
         }
         _ => ()
       }
     }
-    if children.is_empty() {
+    if live_requests == 0 {
       continue
     }
     let folder_name = source_folder_name(source, items)
@@ -318,4 +368,39 @@ async fn sync_imports(root : String) -> Unit noraise {
   for line in report.warnings() {
     eprintln(line)
   }
+}
+
+///|
+/// 把导入源保存的目录树还原成 collection 的 Item 树：文件夹（包括空文件夹）
+/// 原样保留，请求叶子按 `request_id` 找回最新的原生请求。
+fn source_tree_items(
+  nodes : Array[@workspace.SourceTreeNode],
+  native_by_id : Map[String, @workspace.NativeRequest],
+  seen : Array[String],
+) -> (Array[@collection.Item], Int32) {
+  let items : Array[@collection.Item] = []
+  let mut live_requests = 0
+  for node in nodes {
+    match node.request_id {
+      Some(id) =>
+        match native_by_id.get(id) {
+          Some(native) if !seen.contains(id) => {
+            seen.push(id)
+            items.push(native_item(native))
+            live_requests += 1
+          }
+          _ => ()
+        }
+      None => {
+        let (children, found) = source_tree_items(
+          node.items,
+          native_by_id,
+          seen,
+        )
+        items.push(@collection.Item::new_folder(node.name, children))
+        live_requests += found
+      }
+    }
+  }
+  (items, live_requests)
 }

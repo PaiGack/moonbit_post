@@ -177,16 +177,9 @@ pub async fn import_source(
   let snap = ImportSnapshot::new(source, text, collection, now_ms())
   save_snapshot(root, snap)
   let ids : Array[String] = []
-  for item in collection.request_items() {
-    guard item.request is Some(request) else { continue }
-    let id = new_id()
-    let native = NativeRequest::new(id, item.name, request)
-      .with_assertions(@collection.test_script_lines(item.extra))
-      .with_source(source)
-    save_request(root, native)
-    ids.push(id)
-  }
-  let next = SourceRef::new(source, hash, snap.imported_at, ids)
+  let tree : Array[SourceTreeNode] = []
+  import_collection_items(root, source, collection.items, ids, tree)
+  let next = SourceRef::new(source, hash, snap.imported_at, ids).with_tree(tree)
   let sources : Array[SourceRef] = []
   let stale : Array[String] = []
   let mut replaced = false
@@ -214,6 +207,36 @@ pub async fn import_source(
     }
   }
   ws.with_sources(sources)
+}
+
+///|
+/// 按 collection 原始层级落盘：叶子请求写 `requests/<id>.json`，同时把
+/// 文件夹树记进 `SourceRef.tree`（空文件夹也保留），供工作区侧栏重建。
+async fn import_collection_items(
+  root : String,
+  source : String,
+  items : Array[@collection.Item],
+  ids : Array[String],
+  tree : Array[SourceTreeNode],
+) -> Unit raise WorkspaceError {
+  for item in items {
+    match item.request {
+      Some(request) => {
+        let id = new_id()
+        let native = NativeRequest::new(id, item.name, request)
+          .with_assertions(@collection.test_script_lines(item.extra))
+          .with_source(source)
+        save_request(root, native)
+        ids.push(id)
+        tree.push(SourceTreeNode::request(item.name, id))
+      }
+      None => {
+        let children : Array[SourceTreeNode] = []
+        import_collection_items(root, source, item.items, ids, children)
+        tree.push(SourceTreeNode::folder(item.name, children))
+      }
+    }
+  }
 }
 
 ///|

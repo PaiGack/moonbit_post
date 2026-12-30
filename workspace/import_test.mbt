@@ -218,3 +218,68 @@ async test "sync_sources: 源在但解析失败 → 保留旧缓存并报 warnin
   }
   assert_eq(ids.length(), 1)
 }
+
+///|
+/// 公共样例：postmanlabs/postman-collection
+/// `examples/nested-v2-collection.json`（Apache-2.0，develop@42072b6）。
+/// 导入时把整棵目录树写进 `SourceRef.tree`：多级文件夹、顺序和空文件夹 F4
+/// 都保留；删请求只摘掉对应叶子，空文件夹仍在。
+async test "import_source: 保留公共 Postman 样例的多级目录树" {
+  let root = temp_dir("wtree")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let text = @fs.read_file("collection/fixtures/nested-v2-collection.json").text()
+  let collection = @collection.parse_collection_json(text[:]) catch {
+    InvalidJson(msg) => fail(msg)
+    NotCollection(msg) => fail(msg)
+  }
+  let ws = @workspace.import_source(
+    root, "postman/nested.json", text, collection,
+  ) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(ws.sources.length(), 1)
+  let source = ws.sources[0]
+  assert_eq(source.ids.length(), 6)
+  assert_eq(source.tree.length(), 3)
+  assert_eq(source.tree.map(fn(n) { n.name }), ["F1", "F2", "R1"])
+  let f1 = source.tree[0]
+  assert_true(f1.request_id is None)
+  assert_eq(f1.items.map(fn(n) { n.name }), ["F1.R1", "F1.R2", "F1.R3"])
+  let f2 = source.tree[1]
+  assert_true(f2.request_id is None)
+  assert_eq(f2.items.map(fn(n) { n.name }), ["F2.F3", "F4", "F2.R1"])
+  let f2f3 = f2.items[0]
+  assert_eq(f2f3.items.map(fn(n) { n.name }), ["F2.F3.R1"])
+  let f4 = f2.items[1]
+  assert_true(f4.request_id is None)
+  assert_true(f4.items.is_empty())
+  let r1 = source.tree[2]
+  match r1.request_id {
+    Some(id) => {
+      assert_true(source.ids.contains(id))
+      let loaded = @workspace.load_request(root, id) catch {
+        err => fail(@workspace.error_text(err))
+      }
+      assert_eq(loaded.name, "R1")
+      assert_eq(loaded.source, Some("postman/nested.json"))
+    }
+    None => fail("top-level request R1 is not a leaf")
+  }
+  // workspace.json 往返后目录树仍在
+  let reloaded = @workspace.ensure_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(reloaded.sources[0].tree.length(), 3)
+  assert_eq(reloaded.sources[0].tree[1].items.map(fn(n) { n.name }), [
+    "F2.F3", "F4", "F2.R1",
+  ])
+  // 删一条请求：只摘对应叶子，空文件夹 F4 仍保留
+  let deleted_id = match f1.items[0].request_id {
+    Some(id) => id
+    None => fail("F1.R1 is not a leaf")
+  }
+  let pruned = @workspace.SourceRef::without_id(source, deleted_id)
+  assert_eq(pruned.ids.length(), 5)
+  assert_eq(pruned.tree[0].items.map(fn(n) { n.name }), ["F1.R2", "F1.R3"])
+  assert_eq(pruned.tree[1].items.map(fn(n) { n.name }), ["F2.F3", "F4", "F2.R1"])
+}

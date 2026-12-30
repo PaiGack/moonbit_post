@@ -124,13 +124,26 @@ pub struct SourceRef {
   hash : String
   imported_at : Int64
   ids : Array[String]
+  tree : Array[SourceTreeNode]
   extra : Map[String, @json.Json]
 }
 pub fn SourceRef::from_json(@json.Json) -> Self
 pub fn SourceRef::new(String, String, Int64, Array[String]) -> Self
 pub fn SourceRef::to_json(Self) -> @json.Json
 pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
+pub fn SourceRef::with_tree(Self, Array[SourceTreeNode]) -> Self
 pub fn SourceRef::without_id(Self, String) -> Self
+
+pub struct SourceTreeNode {
+  name : String
+  request_id : String?
+  items : Array[SourceTreeNode]
+}
+pub fn SourceTreeNode::folder(String, Array[Self]) -> Self
+pub fn SourceTreeNode::from_json(@json.Json) -> Self?
+pub fn SourceTreeNode::request(String, String) -> Self
+pub fn SourceTreeNode::to_json(Self) -> @json.Json
+pub fn SourceTreeNode::without_request_id(Self, String) -> Self?
 
 pub struct SyncReport {
   cached : Array[String]

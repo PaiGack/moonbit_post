@@ -21,12 +21,13 @@ pub let version_current : Int32 = 1
 
 ///|
 /// 一个导入源的缓存引用：源路径、原文 hash、导入时间（毫秒时间戳）、
-/// 这个源过来的原生请求 id 列表。
+/// 这个源过来的原生请求 id 列表，以及导入时的目录树（空文件夹也保留）。
 pub struct SourceRef {
   source : String
   hash : String
   imported_at : Int64
   ids : Array[String]
+  tree : Array[SourceTreeNode]
   extra : Map[String, Json]
 }
 
@@ -37,7 +38,7 @@ pub fn SourceRef::new(
   imported_at : Int64,
   ids : Array[String],
 ) -> SourceRef {
-  { source, hash, imported_at, ids, extra: Map([]), }
+  { source, hash, imported_at, ids, tree: [], extra: Map([]), }
 }
 
 ///|
@@ -47,6 +48,9 @@ pub fn SourceRef::to_json(self : SourceRef) -> Json {
   m.set("hash", Json::string(self.hash))
   m.set("imported_at", Json::number(self.imported_at.to_double()))
   m.set("ids", Json::array(self.ids.map(Json::string)))
+  if !self.tree.is_empty() {
+    m.set("tree", Json::array(self.tree.map(fn(n) { n.to_json() })))
+  }
   put_extra(m, self.extra)
   Json::object(m)
 }
@@ -54,15 +58,32 @@ pub fn SourceRef::to_json(self : SourceRef) -> Json {
 ///|
 pub fn SourceRef::from_json(json : Json) -> SourceRef {
   match json {
-    Object(m) =>
+    Object(m) => {
+      let tree : Array[SourceTreeNode] = []
+      for node in array_or(m, "tree") {
+        match SourceTreeNode::from_json(node) {
+          Some(parsed) => tree.push(parsed)
+          None => ()
+        }
+      }
       {
         source: text_or(m, "source", ""),
         hash: text_or(m, "hash", ""),
         imported_at: int64_or(m, "imported_at", 0L),
         ids: strings_of(m, "ids"),
-        extra: unknown_of(m, ["source", "hash", "imported_at", "ids"]),
+        tree,
+        extra: unknown_of(m, ["source", "hash", "imported_at", "ids", "tree"]),
       }
-    _ => { source: "", hash: "", imported_at: 0L, ids: [], extra: Map([]), }
+    }
+    _ =>
+      {
+        source: "",
+        hash: "",
+        imported_at: 0L,
+        ids: [],
+        tree: [],
+        extra: Map([]),
+      }
   }
 }
 
@@ -168,5 +189,62 @@ fn int64_or(m : Map[String, Json], key : String, default : Int64) -> Int64 {
   match m.get(key) {
     Some(Number(d, ..)) => d.to_int64()
     _ => default
+  }
+}
+
+///|
+/// 导入源目录树上的一个节点：文件夹（`request_id == None`，`items` 是子节点）
+/// 或请求叶子（`request_id == Some(id)`）。空文件夹用 `items: []` 的文件夹表示。
+pub struct SourceTreeNode {
+  name : String
+  request_id : String?
+  items : Array[SourceTreeNode]
+}
+
+///|
+pub fn SourceTreeNode::folder(
+  name : String,
+  items : Array[SourceTreeNode],
+) -> SourceTreeNode {
+  { name, request_id: None, items, }
+}
+
+///|
+pub fn SourceTreeNode::request(name : String, id : String) -> SourceTreeNode {
+  { name, request_id: Some(id), items: [], }
+}
+
+///|
+pub fn SourceTreeNode::to_json(self : SourceTreeNode) -> Json {
+  let m : Map[String, Json] = Map([])
+  m.set("name", Json::string(self.name))
+  match self.request_id {
+    Some(id) => m.set("request_id", Json::string(id))
+    None => ()
+  }
+  if !self.items.is_empty() {
+    m.set("items", Json::array(self.items.map(fn(n) { n.to_json() })))
+  }
+  Json::object(m)
+}
+
+///|
+pub fn SourceTreeNode::from_json(json : Json) -> SourceTreeNode? {
+  match json {
+    Object(m) => {
+      let items : Array[SourceTreeNode] = []
+      for child in array_or(m, "items") {
+        match SourceTreeNode::from_json(child) {
+          Some(node) => items.push(node)
+          None => ()
+        }
+      }
+      Some({
+        name: text_or(m, "name", ""),
+        request_id: field_text(m, "request_id"),
+        items,
+      })
+    }
+    _ => None
   }
 }

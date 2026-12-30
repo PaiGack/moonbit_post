@@ -352,10 +352,11 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 原始脚本行，喂给 runner 前还原成 `listen: test` 的 `event[].script.exec`。
 
 **导入源缓存引用**：`workspace.json` 的 `sources[]` 记
-`{source, hash, imported_at, ids}` —— 源路径、原文 sha256、导入时间、这个源过来的
-请求 id 列表。一次导入落三样东西：原文快照（`imports/<hash>.json`，原文 + 规范化后的
-collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用（旧 id 的
-请求文件随之删掉，不留孤儿）。同源同 hash 且快照还在时幂等，什么都不写。
+`{source, hash, imported_at, ids, tree}` —— 源路径、原文 sha256、导入时间、这个源过来的
+请求 id 列表，以及导入时的目录树 `tree`（文件夹 / 请求叶子的嵌套结构，空文件夹也保留；
+旧工作区没有这个字段时按 ids 平铺）。一次导入落三样东西：原文快照（`imports/<hash>.json`，
+原文 + 规范化后的 collection）、按 collection 重建的 `requests/<id>.json`、`sources` 引用
+（旧 id 的请求文件随之删掉，不留孤儿）。同源同 hash 且快照还在时幂等，什么都不写。
 
 启动时按 `sources` 逐个对账：hash 没变直接信快照（不重解析——YAML / OpenAPI 打起来
 不便宜）；变了重导并换快照；源文件没了只报一条 warning、走快照继续，工作区不瘫；
@@ -402,7 +403,8 @@ TUI 直接换数据源（省得自己维护一份与工作区并行的内存模�
 - 编辑器的数据来源是**未插值原文**（`raw_request_of`）：显示的是插值后的值、写回的是原文，
   不然保存一次就把 `{{var}}` 换成真实地址了
 - 树上的行挂原生请求 id：`i`（编辑）/ `d`（删除）靠它找回 `requests/<id>.json`；换数据源后光标按 id 找回原行
-- 导入的源按 `source` 分组（文件夹名取源文件 basename），原生新建的请求排在最前面
+- 导入的源按 `source` 分组（文件夹名取源文件 basename），原生新建的请求排在最前面；
+  导入源文件夹内按 `sources[].tree` 还原原 collection 的多级目录（顺序、空文件夹都保留）
 - 非工作区的请求（`mpost <file>` 一次性入口的）没有 id，`Ctrl+S` 仍只落内存草稿，
   状态行说明原因，不静默
 - `mpost <file>` **只读**：打开一份文档不碰工作区，不建 `.mpost/`、不写 `imports/`；
