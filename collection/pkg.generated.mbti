@@ -25,7 +25,7 @@ pub fn json_path(@json.Json, String) -> @json.Json?
 
 pub fn max_http_method_len() -> Int32
 
-pub fn merge_variables(Array[Variable], Array[(String, String)]) -> Array[Variable]
+pub fn merge_variables(Array[Variable], Array[(String, String)], baseline? : Array[String]) -> Array[Variable]
 
 pub let native_item_marker : String
 
@@ -246,6 +246,7 @@ pub struct Variable {
 }
 pub fn Variable::new(String, String) -> Self
 pub fn Variable::to_json(Self) -> @json.Json
+pub fn Variable::with_disabled(Self, Bool) -> Self
 pub fn Variable::with_value(Self, String) -> Self
 
 #derive(Eq, @debug.Debug)

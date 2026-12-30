@@ -48,12 +48,38 @@ pub(all) enum Effect {
   ImportFile(String)
   /// 把一段粘贴进来的 curl 命令直接落成原生请求（不写 imports/ 快照）
   ImportCurl(String)
-  /// 写工作区变量（env 编辑器）
-  SaveVariables(Array[(String, String)])
+  /// 写工作区变量（env 编辑器）：pairs + 打开编辑器时的启用 key 基线
+  SaveVariables(Array[(String, String)], Array[String])
+  /// 列环境文件与管理器快照（`V` 打开时）
+  ListEnvs
+  /// 切激活环境（`None` = 清空 `active_env`）
+  ActivateEnv(String?)
+  /// 保存某个环境文件：name, pairs, baseline
+  SaveEnv(String, Array[(String, String)], Array[String])
+  /// 删一个环境文件（删 active 环境时同时清 `active_env`）
+  DeleteEnv(String)
   /// 写 `workspace.json` 的 `settings` 段（设置浮层）
   SaveSettings(SettingsDraft)
   /// 写剪贴板（`y` 复制 curl 命令）：`run_app` 就地消费，不落到后端
   CopyText(String)
+}
+
+///|
+/// 环境类 effect 的种类（回执带上它，失败时也能清 `env_busy`）。
+#derive(Eq, Debug)
+pub(all) enum EnvOp {
+  ListOp
+  ActivateOp
+  SaveOp
+  DeleteOp(String)
+}
+
+///|
+/// 环境类 effect 的回执：`info` 成功时是最新列表，失败为 `None` 沿用旧缓存。
+#derive(Eq, Debug)
+pub(all) struct EnvOutcome {
+  op : EnvOp
+  info : EnvInfo?
 }
 
 ///|
@@ -71,6 +97,8 @@ pub(all) struct EffectOutcome {
   message : String
   error : String?
   focus_id : String?
+  /// 环境类 effect 的回执（含失败，`info == None`）；`None` = 非环境 effect
+  envs : EnvOutcome?
 }
 
 ///|
@@ -78,8 +106,17 @@ pub fn EffectOutcome::done(
   collection~ : @collection.Collection? = None,
   message~ : String = "",
   focus_id~ : String? = None,
+  envs~ : EnvOutcome? = None,
 ) -> EffectOutcome {
-  { collection, files: [], directory: "", message, error: None, focus_id, }
+  {
+    collection,
+    files: [],
+    directory: "",
+    message,
+    error: None,
+    focus_id,
+    envs,
+  }
 }
 
 ///|
@@ -91,6 +128,21 @@ pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
     message: "",
     error: Some(message),
     focus_id: None,
+    envs: None,
+  }
+}
+
+///|
+/// 环境类 effect 的失败回执：带 `EnvOutcome { op, info: None }`，让 TUI 清 `env_busy`。
+pub fn EffectOutcome::env_failed(op : EnvOp, message : String) -> EffectOutcome {
+  {
+    collection: None,
+    files: [],
+    directory: "",
+    message: "",
+    error: Some(message),
+    focus_id: None,
+    envs: Some({ op, info: None, }),
   }
 }
 
@@ -112,6 +164,7 @@ pub fn EffectOutcome::listing_in(
     message: "",
     error: None,
     focus_id: None,
+    envs: None,
   }
 }
 

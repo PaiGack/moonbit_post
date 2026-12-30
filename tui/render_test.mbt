@@ -45,6 +45,8 @@ fn frame_fixture(
       importer: None,
       file_picker: None,
       env_editor: None,
+      env_manager: None,
+      env_busy: false,
       settings_editor: None,
     },
   )
@@ -186,6 +188,8 @@ async test "empty workspace keeps the request pane template with new/import hint
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -253,6 +257,8 @@ async test "narrow terminal drops the detail pane" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   assert_true(rows_text(screen).contains("auth"))
@@ -311,6 +317,8 @@ async test "undefined variables are highlighted" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -413,6 +421,8 @@ async test "editor paints request row and tabs in place" {
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -497,6 +507,8 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   assert_true(screen.row_string(1).contains("── request"))
@@ -573,6 +585,8 @@ async test "single column renders request and response views by focus" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   }
   let screen_req = Screen::new(layout.cols, layout.rows)
@@ -635,6 +649,8 @@ async test "response cursor on last overflowing timeline line stays above bottom
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
@@ -721,6 +737,8 @@ async test "headers group label sticks to the top while scrolling" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let request_pane = layout.pane(PaneId::Request).unwrap()
@@ -764,6 +782,8 @@ async test "headers group label sticks to the top while scrolling" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   assert_true(screen2.row_string(origin + 4).contains("[custom]"))
@@ -830,6 +850,8 @@ async test "unified Tip bar switches by mode and field" {
       importer: None,
       file_picker: None,
       env_editor: None,
+      env_manager: None,
+      env_busy: false,
       settings_editor: None,
     }
   }
@@ -931,6 +953,8 @@ fn empty_frame_fixture(
       importer: None,
       file_picker: None,
       env_editor: None,
+      env_manager: None,
+      env_busy: false,
       settings_editor: None,
     },
   )
@@ -1045,6 +1069,8 @@ async test "list badge widens for custom methods and keeps alignment" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let all = rows_text(screen)

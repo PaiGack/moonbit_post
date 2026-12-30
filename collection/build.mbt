@@ -302,38 +302,70 @@ pub fn Variable::with_value(self : Variable, value : String) -> Variable {
 }
 
 ///|
+///|
+/// 启用 / 禁用变量（`key` / `value` / `type_` / `extra` 原样保留）。
+pub fn Variable::with_disabled(self : Variable, disabled : Bool) -> Variable {
+  { ..self, disabled, }
+}
+
 /// 按 key 合并变量：已有的保留 `type_` / `disabled` / `extra` 只换 value，
-/// 新 key 追加在末尾；`pairs` 里没有的旧变量不删（编辑器只展示启用的）。
+/// 新 key 追加在末尾。
+///
+/// 删除语义由 `baseline` 控制（编辑器打开时展示的启用变量 key）：
+/// - 旧变量是 `disabled`：不在 `pairs` 里原样保留；出现在 `pairs` 里则更新值并启用
+/// - 旧变量启用且不在 `pairs` 里：只有在 `baseline` 中才删除（用户删了这行）；
+///   不在 `baseline` 中的旧变量（磁盘新增 / 未展示）原样保留
+/// - `baseline` 默认空数组时不做任何删除，兼容旧调用
 pub fn merge_variables(
   existing : Array[Variable],
   pairs : Array[(String, String)],
 ) -> Array[Variable] {
+  baseline~ : Array[String] = [],
   let out : Array[Variable] = []
   // 旧变量保持原位置：同 key 只换 value（`type_` / `disabled` / `extra` 留着），
-  // `pairs` 里没提到的旧变量原样带回去
+  // `pairs` 里没提到的旧变量按基线决定删不删
   for variable in existing {
-    let mut next_value : String? = None
-    for (key, value) in pairs {
-      if key == variable.key {
-        next_value = Some(value)
-        break
-      }
-    }
-    match next_value {
-      Some(value) => out.push(variable.with_value(value))
-      None => out.push(variable)
+    match pair_value_last(pairs, variable.key) {
+      Some(value) =>
+        if variable.disabled {
+          out.push(variable.with_value(value).with_disabled(false))
+        } else {
+          out.push(variable.with_value(value))
+        }
+      None =>
+        if !variable.disabled && baseline.contains(variable.key) {
+          // 用户删掉的行
+        } else {
+          out.push(variable)
+        }
     }
   }
-  // 新 key 追加在末尾
-  for (key, value) in pairs {
-    if !existing.any(fn(v) { v.key == key }) {
-      out.push(Variable::new(key, value))
+  // 新 key 追加在末尾（pairs 内同 key 只追加一次，后者胜）
+  for (key, _) in pairs {
+    if !existing.any(fn(v) { v.key == key }) && !out.any(fn(v) { v.key == key }) {
+      match pair_value_last(pairs, key) {
+        Some(value) => out.push(Variable::new(key, value))
+        None => ()
+      }
     }
   }
   out
 }
 
 ///|
+///|
+/// `pairs` 里某个 key 最后一次出现的值（同 key 后写胜）。
+fn pair_value_last(pairs : Array[(String, String)], key : String) -> String? {
+  let mut i = pairs.length() - 1
+  while i >= 0 {
+    if pairs[i].0 == key {
+      return Some(pairs[i].1)
+    }
+    i = i - 1
+  }
+  None
+}
+
 /// 合并参数列表（query / urlencoded / formdata）：保留匹配项的 `description` 与
 /// `extra`（`next.extra` 中的键优先），并将未出现在新列表中的旧 `disabled` 项补回末尾。
 fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {

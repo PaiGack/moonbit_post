@@ -74,6 +74,10 @@ pub(all) struct Frame {
   file_picker : FilePickerState?
   /// env 编辑器
   env_editor : EnvEditorState?
+  /// 环境管理器（`V`）
+  env_manager : EnvManagerState?
+  /// 环境类 effect 是否在途（管理器底部提示 `working…`）
+  env_busy : Bool
   /// 设置浮层（三项请求限制）
   settings_editor : SettingsEditorState?
 }
@@ -116,6 +120,10 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   }
   match frame.env_editor {
     Some(editor) => draw_env_editor(screen, layout, frame, editor)
+    None => ()
+  }
+  match frame.env_manager {
+    Some(manager) => draw_env_manager(screen, layout, frame, manager)
     None => ()
   }
   match frame.settings_editor {
@@ -1072,7 +1080,18 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
 ///|
 /// 状态行左侧的上下文提示（按模式、编辑字段与焦点切换，按键着色，80 列内完整可读）。
 fn status_hint_spans(frame : Frame) -> Array[Span] {
-  let pairs : Array[(String, String)] = if frame.file_picker is Some(_) {
+  let pairs : Array[(String, String)] = if frame.env_manager is Some(manager) {
+    match manager.mode {
+      EnvManagerMode::NewName(_) => [("enter", "create"), ("esc", "cancel")]
+      EnvManagerMode::ConfirmDelete(_) => [("y", "delete"), ("esc", "cancel")]
+      EnvManagerMode::Browse =>
+        if manager.envs.loaded {
+          [("↑↓", "pick"), ("enter", "activate"), ("esc", "close")]
+        } else {
+          [("esc", "close")]
+        }
+    }
+  } else if frame.file_picker is Some(_) {
     [
       ("type", "filter"),
       ("↑↓", "pick"),
@@ -1302,7 +1321,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
     "request  2 focus  i edit  p/b/A/H tab  c curl  W ws  y copy curl  B builtin  ↵/space send",
     "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view  x stop stream/ws",
-    "work     a new  d delete  o import  v env  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
+    "work     a new  d delete  o import  v env  V envs  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
@@ -1710,6 +1729,7 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     frame.importer is Some(_) ||
     frame.file_picker is Some(_) ||
     frame.env_editor is Some(_) ||
+    frame.env_manager is Some(_) ||
     frame.settings_editor is Some(_) ||
     frame.confirm_delete is Some(_) ||
     frame.confirm_quit

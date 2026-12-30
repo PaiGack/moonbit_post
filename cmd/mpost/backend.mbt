@@ -39,9 +39,41 @@ async fn handle_effect(
       import_curl_text(root, text) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::SaveVariables(pairs) =>
-      save_variables(root, pairs) catch {
+    @tui.Effect::SaveVariables(pairs, baseline) =>
+      save_variables(root, pairs, baseline) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    @tui.Effect::ListEnvs =>
+      list_envs(root) catch {
+        err =>
+          @tui.EffectOutcome::env_failed(
+            @tui.EnvOp::ListOp,
+            @workspace.error_text(err),
+          )
+      }
+    @tui.Effect::ActivateEnv(name) =>
+      activate_env(root, name) catch {
+        err =>
+          @tui.EffectOutcome::env_failed(
+            @tui.EnvOp::ActivateOp,
+            @workspace.error_text(err),
+          )
+      }
+    @tui.Effect::SaveEnv(name, pairs, baseline) =>
+      save_env_file(root, name, pairs, baseline) catch {
+        err =>
+          @tui.EffectOutcome::env_failed(
+            @tui.EnvOp::SaveOp,
+            @workspace.error_text(err),
+          )
+      }
+    @tui.Effect::DeleteEnv(name) =>
+      delete_env_file(root, name) catch {
+        err =>
+          @tui.EffectOutcome::env_failed(
+            @tui.EnvOp::DeleteOp(name),
+            @workspace.error_text(err),
+          )
       }
     @tui.Effect::SaveSettings(draft) =>
       save_settings(root, draft) catch {
@@ -237,16 +269,148 @@ fn resolve_input_path(root : String, path : String) -> String {
 async fn save_variables(
   root : String,
   pairs : Array[(String, String)],
+  baseline : Array[String],
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
   let ws = @workspace.ensure_workspace(root)
-  // 按 key 合并：已有条目的 `type_` / `disabled` / `extra` 留着，只换 value；
-  // 编辑器不展示的旧变量原样带回去
-  let variables = @collection.merge_variables(ws.variables, pairs)
+  // 按 key 基线合并：已有条目的 `type_` / `disabled` / `extra` 留着；
+  // 基线里有但本次没提交的启用变量才删除，磁盘新增/未展示的保留
+  let variables = @collection.merge_variables(ws.variables, pairs, baseline~)
   @workspace.save_workspace(root, ws.with_variables(variables))
   let collection = reload_collection(root)
   @tui.EffectOutcome::done(
     collection=Some(collection),
     message="saved \{variables.length()} variables",
+  )
+}
+
+///|
+/// 启用变量 → (key, value) 展示对（disabled 不展示）。
+fn enabled_pairs(
+  values : Array[@collection.Variable],
+) -> Array[(String, String)] {
+  let pairs : Array[(String, String)] = []
+  for variable in values {
+    if variable.disabled {
+      continue
+    }
+    pairs.push((variable.key, variable.value))
+  }
+  pairs
+}
+
+///|
+/// 读环境列表快照：active + 每个环境文件的启用变量 / 读取错误。
+/// 不用 `load_env_opt`（它把错误吞成 None，填不了 load_error 文案）。
+async fn env_info(
+  root : String,
+) -> @tui.EnvInfo raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let names = @workspace.list_env_names(root)
+  let entries : Array[@tui.EnvEntry] = []
+  for name in names {
+    let loaded : @workspace.EnvFile? = try
+      Some(@workspace.load_env(root, name))
+    catch {
+      err => {
+        entries.push(
+          @tui.EnvEntry::new(
+            name,
+            [],
+            load_error=Some(@workspace.error_text(err)),
+          ),
+        )
+        None
+      }
+    } noraise {
+      ok => ok
+    }
+    match loaded {
+      Some(env_file) =>
+        entries.push(@tui.EnvEntry::new(name, enabled_pairs(env_file.values)))
+      None => ()
+    }
+  }
+  @tui.EnvInfo::new(ws.active_env, entries)
+}
+
+///|
+/// `ListEnvs`：列环境文件与 active。
+async fn list_envs(
+  root : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let info = env_info(root)
+  @tui.EffectOutcome::done(
+    envs=Some({ op: @tui.EnvOp::ListOp, info: Some(info), }),
+  )
+}
+
+///|
+/// `ActivateEnv`：校验并写 `workspace.json` 的 `active_env`，再重读 collection。
+async fn activate_env(
+  root : String,
+  name : String?,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let next = match name {
+    Some(name) => {
+      // 激活前确认名字合法且文件可读；缺失/坏文件直接报错
+      ignore(@workspace.load_env(root, name))
+      ws.with_active_env(Some(name))
+    }
+    None => ws.with_active_env(None)
+  }
+  @workspace.save_workspace(root, next)
+  let collection = reload_collection(root)
+  let info = env_info(root)
+  let message = match name {
+    Some(name) => "active env: " + name
+    None => "env: none"
+  }
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    envs=Some({ op: @tui.EnvOp::ActivateOp, info: Some(info), }),
+    message~,
+  )
+}
+
+///|
+/// `SaveEnv`：带 baseline 保存环境文件，返回刷新后的 collection 与列表。
+async fn save_env_file(
+  root : String,
+  name : String,
+  pairs : Array[(String, String)],
+  baseline : Array[String],
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let saved = @workspace.save_env_variables(root, name, pairs, baseline~)
+  let collection = reload_collection(root)
+  let info = env_info(root)
+  let enabled_count = saved.values
+    .filter(fn(variable) { !variable.disabled })
+    .length()
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    envs=Some({ op: @tui.EnvOp::SaveOp, info: Some(info), }),
+    message="saved env \{name} (\{enabled_count} variables)",
+  )
+}
+
+///|
+/// `DeleteEnv`：先删文件；若删的是 active 环境再清 `active_env`，最后重读。
+async fn delete_env_file(
+  root : String,
+  name : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  @workspace.remove_env(root, name)
+  if ws.active_env == Some(name) {
+    @workspace.save_workspace(root, ws.with_active_env(None))
+  }
+  let collection = reload_collection(root)
+  let info = env_info(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    envs=Some({ op: @tui.EnvOp::DeleteOp(name), info: Some(info), }),
+    message="deleted env \{name}",
   )
 }
 

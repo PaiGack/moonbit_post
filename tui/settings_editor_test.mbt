@@ -167,6 +167,8 @@ async test "settings overlay draws three labelled rows and the hint line" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: state.settings_editor,
   })
   let text = rows_text(screen)

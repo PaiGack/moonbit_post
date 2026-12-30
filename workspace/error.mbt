@@ -35,6 +35,6 @@ pub fn error_text(err : WorkspaceError) -> String {
       " (expected " +
       version_current.to_string() +
       ")"
-    InvalidId(id~) => "invalid request id: \"" + id + "\""
+    InvalidId(id~) => "invalid id: \"" + id + "\""
   }
 }

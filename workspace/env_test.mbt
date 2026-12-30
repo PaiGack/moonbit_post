@@ -183,3 +183,142 @@ async test "workspace.json: active_env 往返，缺省不写该字段，非法�
   }
   assert_eq(bad.active_env, None)
 }
+
+///|
+async test "env: save_env_variables baseline 删除、保留字段与磁盘新增" {
+  let root = temp_root("wenvsv")
+  defer @async.protect_from_cancel(() => drop_dir(root))
+  @fs.mkdir(@workspace.env_dir(root), recursive=true, allow_exist=true) catch {
+    err => fail(err.to_string())
+  }
+  let initial : Json = {
+    "name": "dev",
+    "values": [
+      { "key": "baseUrl", "value": "http://old", "type": "default", "x_k": 1 },
+      { "key": "old", "value": "gone" },
+      { "key": "secret", "value": "s", "type": "secret", "disabled": true },
+      { "key": "disk", "value": "d" },
+    ],
+    "x-env-extra": { "a": 1 },
+  }
+  @fs.write_file(
+    @workspace.env_file_path(root, "dev"),
+    initial.stringify(indent=2),
+  ) catch {
+    err => fail(err.to_string())
+  }
+  let saved = @workspace.save_env_variables(
+    root,
+    "dev",
+    [("baseUrl", "http://new"), ("newKey", "v")],
+    baseline=["baseUrl", "old"],
+  ) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let loaded = @workspace.load_env(root, "dev") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  // 保存返回值与磁盘内容一致：old 删除，secret/disk 保留，newKey 追加
+  assert_eq(saved.values.length(), 4)
+  assert_eq(loaded.values.length(), 4)
+  assert_eq(loaded.values[0].key, "baseUrl")
+  assert_eq(loaded.values[0].value, "http://new")
+  assert_eq(loaded.values[0].type_, Some("default"))
+  assert_true(loaded.values[0].extra.get("x_k") is Some(_))
+  assert_eq(loaded.values[1].key, "secret")
+  assert_true(loaded.values[1].disabled)
+  assert_eq(loaded.values[1].type_, Some("secret"))
+  assert_eq(loaded.values[2].key, "disk")
+  assert_eq(loaded.values[3].key, "newKey")
+  assert_eq(loaded.values[3].value, "v")
+  assert_true(loaded.extra.get("x-env-extra") is Some(_))
+  // disabled 同名写入：更新值并启用，元数据保留
+  let enabled = @workspace.save_env_variables(
+    root,
+    "dev",
+    [("baseUrl", "http://new"), ("secret", "s2"), ("newKey", "v")],
+    baseline=["baseUrl", "secret"],
+  ) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(enabled.values.length(), 4)
+  assert_eq(enabled.values[1].key, "secret")
+  assert_eq(enabled.values[1].value, "s2")
+  assert_false(enabled.values[1].disabled)
+  assert_eq(enabled.values[1].type_, Some("secret"))
+  // 不传 baseline 时不删除
+  let kept = @workspace.save_env_variables(root, "dev", [
+    ("baseUrl", "http://third"),
+  ]) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(kept.values.length(), 4)
+}
+
+///|
+async test "env: save_env_variables 不覆盖坏文件" {
+  let root = temp_root("wenvbad")
+  defer @async.protect_from_cancel(() => drop_dir(root))
+  @fs.mkdir(@workspace.env_dir(root), recursive=true, allow_exist=true) catch {
+    err => fail(err.to_string())
+  }
+  @fs.write_file(@workspace.env_file_path(root, "dev"), "{ not json") catch {
+    err => fail(err.to_string())
+  }
+  let code = try {
+    ignore(
+      @workspace.save_env_variables(root, "dev", [("a", "1")], baseline=[]),
+    )
+    "no-error"
+  } catch {
+    @workspace.InvalidJson(..) => "invalid-json"
+    _ => "other"
+  }
+  assert_eq(code, "invalid-json")
+  let text = @fs.read_file(@workspace.env_file_path(root, "dev")).text() catch {
+    _ => ""
+  }
+  assert_eq(text, "{ not json")
+}
+
+///|
+async test "env: 环境名只接受小写，list / active_env 同一规则" {
+  let root = temp_root("wenvname")
+  defer @async.protect_from_cancel(() => drop_dir(root))
+  // 大写 / 路径穿越 / 空名 / 超长都拒绝
+  for bad in ["Dev", "../evil", "", "a".repeat(65), "dev space"] {
+    let code = try {
+      ignore(@workspace.save_env_variables(root, bad, []))
+      "no-error"
+    } catch {
+      @workspace.InvalidId(..) => "invalid-id"
+      _ => "other"
+    }
+    assert_eq(code, "invalid-id")
+  }
+  assert_true(@workspace.is_valid_env_name("dev_1-x"))
+  assert_false(@workspace.is_valid_env_name("Dev"))
+  // list_env_names 只列合法小写 .json
+  @fs.mkdir(@workspace.env_dir(root), recursive=true, allow_exist=true) catch {
+    err => fail(err.to_string())
+  }
+  @fs.write_file(@workspace.env_file_path(root, "dev"), "{}") catch {
+    _ => ()
+  }
+  @fs.write_file(@workspace.env_dir(root) + "/Bad.json", "{}") catch {
+    _ => ()
+  }
+  let names = @workspace.list_env_names(root)
+  assert_eq(names, ["dev"])
+  // workspace.json 的 active_env 拒绝大写
+  @fs.write_file(
+    @workspace.workspace_json_path(root),
+    "{ \"version\": 1, \"name\": \"x\", \"active_env\": \"Dev\" }",
+  ) catch {
+    err => fail(err.to_string())
+  }
+  let ws = @workspace.load_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(ws.active_env, None)
+}

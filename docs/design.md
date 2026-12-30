@@ -364,9 +364,24 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 
 **环境变量文件**：`env/<name>.json` 存 `{ name, values: [Variable] }`（`type_` / `disabled` /
 `extra` 跟着变量走）。`workspace.json` 只记 `active_env`（缺省=没有激活环境，`version` 仍是 1，
-旧文件照读）；文件名走 `check_id` 同一套字符集，堵路径穿越。作用域优先级：
-激活环境 > workspace 变量 > 导入源快照里的 collection 变量。变量编辑（`v`）按 key 合并：
-已有条目的 `type_` / `disabled` / `extra` 只换 value，编辑器不展示的旧变量原样带回去。
+旧文件照读）；环境名走 `check_env_name`（小写 `[a-z0-9_-]`，长度 1..64，比请求 id 更严，
+避免大小写不敏感文件系统同名冲突，也堵路径穿越）。作用域优先级：激活环境 > workspace 变量 >
+导入源快照里的 collection 变量。
+
+**变量基线与合并**：编辑器打开时记录展示的启用 key 作为 `baseline`；保存时调用
+`merge_variables(existing, pairs, baseline~)`：已有条目的 `type_` / `disabled` / `extra` 只换 value；
+旧启用变量不在 pairs 里且属于 baseline 才删除（用户删行），不在 baseline 的旧变量（磁盘新增 /
+未展示）保留；disabled 变量未见保留、同名出现在 pairs 里则更新并启用；`baseline` 缺省不删除。
+`v`（工作区变量）与 `V` 管理器里的环境文件共用这套合并规则。编辑器文本解析 / 格式化支持双引号
+转义（换行 / 制表 / 引号 / 反斜杠），保证 `format → parse` 往返值不丢。
+
+**环境管理器（`V`，`tui/env_manager.mbt`）**：`V` 打开浮层，首次先用缓存并可显示 loading，
+同时发 `Effect::ListEnvs`；同一时刻只允许一个环境类 effect 在途（`env_busy`），回执带
+`EnvOutcome { op, info? }`（失败也带 op 以清 busy）。列表含 `(none)`、环境文件行，以及
+`active_env` 指向缺失文件时的 `[missing]` 行；坏文件行标 `[error]`。支持新建（小写名字校验）、
+编辑（target / baseline）、激活 / 切回 `(none)`、删除确认（`y`）；激活 / 保存 / 删除后只更新
+`collection` 与 `vars` 并刷新详情（`replace_env_collection`），不清响应缓存 / 折叠 / 草稿 /
+滚动位置。删除 active 环境时先删文件、再清 `workspace.json` 的 `active_env`。
 
 **保存不丢字段**：编辑器只覆盖 method / url / headers / query / body / auth，其余以原请求为基底
 原样带走——`description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query 的
@@ -450,7 +465,8 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 导入源快照引用与 `run` 无参见 §4.7），`collection` 包已是内部通用请求模型
 （`Collection` 只是它的容器）。往「完整的类 Postman 终端工具」演进，剩下的方向是：
 
-- **环境变量文件与请求历史**：加载 / 切换环境文件；保存请求与响应，支持回放。
+- **请求历史**：保存请求与响应，支持回放（环境变量文件已落地：`env/<name>.json`、
+  `active_env` 与 `V` 环境管理器见 §4.7）。
 - **更多导入来源**：OpenAPI / Swagger 已落地（含 YAML，见 [import.md](import.md)）；
   下一步是 curl 命令、Insomnia / HAR 等，与 v2.1 / OpenAPI 并列为入口。
   新增来源照 `openapi/` 的路子：只依赖 `collection`，产出同一个模型。

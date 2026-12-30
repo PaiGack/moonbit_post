@@ -322,3 +322,15 @@ async test "large response supports load more (m), wrap toggle (w), and hscroll"
   ignore(apply_action(Action::Collapse, state))
   assert_eq(state.response_hscroll, 0)
 }
+
+///|
+test "is_write_effect classifies env effects" {
+  assert_false(is_write_effect(Effect::ListEnvs))
+  assert_false(is_write_effect(Effect::ListFiles("")))
+  assert_false(is_write_effect(Effect::CopyText("x")))
+  assert_true(is_write_effect(Effect::ActivateEnv(None)))
+  assert_true(is_write_effect(Effect::ActivateEnv(Some("dev"))))
+  assert_true(is_write_effect(Effect::SaveEnv("dev", [], [])))
+  assert_true(is_write_effect(Effect::DeleteEnv("dev")))
+  assert_true(is_write_effect(Effect::SaveVariables([], [])))
+}

@@ -207,7 +207,11 @@ fn draw_env_editor(
   frame : Frame,
   editor : EnvEditorState,
 ) -> Unit {
-  let pane = match popup_pane(layout, "env / workspace variables") {
+  let title = match editor.target {
+    EnvTarget::Workspace => "env / workspace variables"
+    EnvTarget::EnvFile(name) => "env / " + name
+  }
+  let pane = match popup_pane(layout, title) {
     Some(pane) => pane
     None => return
   }
@@ -260,6 +264,159 @@ fn draw_env_editor(
       truncate_to_width("KEY=VALUE  ctrl+s save  esc cancel", width),
       style_dim,
     )
+  }
+  let _ = frame
+}
+
+///|
+/// 环境管理器（`V`）：列表 / 新建名字输入 / 删除确认三种模式。
+fn draw_env_manager(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  manager : EnvManagerState,
+) -> Unit {
+  let pane = match popup_pane(layout, "env") {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  match manager.mode {
+    EnvManagerMode::NewName(buf) => {
+      screen.write_styled(
+        left,
+        top,
+        truncate_to_width("name: " + buf.text() + "_", width),
+        style_active,
+      )
+      if top + 1 <= bottom {
+        match manager.error {
+          Some(message) =>
+            screen.write_styled(
+              left,
+              top + 1,
+              truncate_to_width(message, width),
+              style_removed,
+            )
+          None => ()
+        }
+      }
+      if bottom > top {
+        screen.write_styled(
+          left,
+          bottom,
+          truncate_to_width("enter create  esc cancel", width),
+          style_dim,
+        )
+      }
+    }
+    EnvManagerMode::ConfirmDelete(name) => {
+      screen.write_text(
+        left,
+        top,
+        truncate_to_width("delete env \{name}?", width),
+      )
+      if top + 1 <= bottom {
+        screen.write_styled(
+          left,
+          top + 1,
+          truncate_to_width("y delete  esc cancel", width),
+          style_dim,
+        )
+      }
+    }
+    EnvManagerMode::Browse =>
+      if !manager.envs.loaded {
+        screen.write_styled(
+          left,
+          top,
+          truncate_to_width("loading environments…", width),
+          style_dim,
+        )
+        if bottom > top {
+          screen.write_styled(
+            left,
+            bottom,
+            truncate_to_width("esc close", width),
+            style_dim,
+          )
+        }
+      } else {
+        let rows = manager.rows()
+        let footer = if manager.error is Some(_) { 2 } else { 1 }
+        let last = max(bottom - footer, top)
+        let visible_h = max(last - top + 1, 1)
+        let start = manager.visible_start(visible_h)
+        let mut row = top
+        let mut index = start
+        while row <= last && index < rows.length() {
+          let selected = index == manager.cursor
+          let mark = if selected { ">" } else { " " }
+          let (label, suffix) = match rows[index] {
+            EnvRow::NoEnv => ("(none)", "")
+            EnvRow::MissingEnv(name) => (name, "  [active] [missing]")
+            EnvRow::Env(name) => {
+              let active = if manager.envs.active == Some(name) {
+                "  [active]"
+              } else {
+                ""
+              }
+              let bad = match manager.envs.entry_for(name) {
+                Some(entry) =>
+                  match entry.load_error {
+                    Some(_) => "  [error]"
+                    None => ""
+                  }
+                None => ""
+              }
+              (name, active + bad)
+            }
+          }
+          let text = "\{mark} \{label}\{suffix}"
+          screen.write_styled(
+            left,
+            row,
+            truncate_to_width(text, width),
+            if selected {
+              style_title
+            } else {
+              style_default
+            },
+          )
+          row = row + 1
+          index = index + 1
+        }
+        match manager.error {
+          Some(message) =>
+            if bottom > top {
+              screen.write_styled(
+                left,
+                bottom - 1,
+                truncate_to_width(message, width),
+                style_removed,
+              )
+            }
+          None => ()
+        }
+        if bottom >= top {
+          let hint = if frame.env_busy {
+            "working…"
+          } else {
+            "↑↓ pick  enter activate  e edit  a new  d delete  esc close"
+          }
+          screen.write_styled(
+            left,
+            bottom,
+            truncate_to_width(hint, width),
+            style_dim,
+          )
+        }
+      }
   }
   let _ = frame
 }

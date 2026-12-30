@@ -347,6 +347,8 @@ async test "editor is painted in place in the right pane" {
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -545,6 +547,8 @@ async test "method dropdown renders and handles mouse click selection" {
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -659,6 +663,8 @@ async test "in-place editor keeps the fixed response divider" {
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: None,
+    env_busy: false,
     settings_editor: None,
   })
   let text = rows_text(screen)

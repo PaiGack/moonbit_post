@@ -1225,3 +1225,191 @@ async test "ws: active_env 在 TUI 里覆盖工作区变量并插值" {
     )
   })
 }
+
+///|
+/// `V` 环境管理器端到端：新建 dev → 激活 → 插值生效 → 切回 (none) → 再激活 →
+/// 新建并删除 prod → 删除 active 的 dev 清空 `active_env`。
+async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostwsenvmgr")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  ws_mkdir("\{root}/.mpost/requests")
+  let ws : Json = {
+    "version": Json::number(1),
+    "name": Json::string("envmgr"),
+    "variables": Json::array([
+      {
+        "key": Json::string("baseUrl"),
+        "value": Json::string("http://127.0.0.1:1111"),
+      },
+    ]),
+    "sources": Json::array([]),
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2))
+  let req : Json = {
+    "id": Json::string("req-envmgr000000001"),
+    "name": Json::string("ping"),
+    "request": {
+      "method": Json::string("GET"),
+      "url": { "raw": Json::string("{{baseUrl}}/ping") },
+    },
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-envmgr000000001.json",
+    req.stringify(indent=2),
+  )
+  @async.with_timeout(40000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_plain(pty, "1111/ping")
+        if !first.contains("1111/ping") {
+          fail("initial workspace var interpolation missing: \{first}")
+        }
+        ignore(ws_drain(pty))
+        // 1. V 打开管理器（首次加载显示列表后才有 (none)），a 新建 dev
+        ws_send(pty, "V")
+        let manager = ws_read_plain(pty, "(none)")
+        if !manager.contains("(none)") {
+          fail("env manager did not open: \{manager}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "a")
+        let prompt = ws_read_plain(pty, "name: ")
+        if !prompt.contains("name: ") {
+          fail("new env prompt missing: \{prompt}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "dev\r")
+        let title = ws_read_plain(pty, "KEY=VALUE")
+        if !title.contains("KEY=VALUE") {
+          fail("env editor did not open: \{title}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "baseUrl=http://127.0.0.1:4321")
+        ws_send(pty, "\u{13}")
+        if !wait_until(async fn() {
+            let path = "\{root}/.mpost/env/dev.json"
+            @fs.exists(path) &&
+            @fs.read_file(path).text().contains("http://127.0.0.1:4321")
+          }) {
+          fail("dev.json was not written")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        // 2. 激活 dev：workspace.json 写 active_env，详情立即按 4321 插值
+        ws_send(pty, "V")
+        let list = ws_read_plain(pty, "↑↓ pick")
+        if !list.contains("↑↓ pick") {
+          fail("env manager list not ready: \{list}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "j")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\r")
+        if !wait_until(async fn() {
+            let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+            text.contains("\"active_env\"") && text.contains("\"dev\"")
+          }) {
+          fail("workspace.json active_env not written")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        // 3. 切回 (none)：清除 active_env
+        ws_send(pty, "V")
+        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "k")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\r")
+        if !wait_until(async fn() {
+            let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+            !text.contains("\"active_env\"")
+          }) {
+          fail("active_env was not cleared")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        // 4. 再激活 dev，新建 prod，删掉非 active 的 prod
+        ws_send(pty, "V")
+        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "j")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\r")
+        if !wait_until(async fn() {
+            let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+            text.contains("\"active_env\"") && text.contains("\"dev\"")
+          }) {
+          fail("active_env not restored")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        ws_send(pty, "V")
+        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "a")
+        ignore(ws_read_plain(pty, "name: "))
+        ignore(ws_drain(pty))
+        ws_send(pty, "prod\r")
+        ignore(ws_read_plain(pty, "KEY=VALUE"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "x=1")
+        ws_send(pty, "\u{13}")
+        if !wait_until(async fn() { @fs.exists("\{root}/.mpost/env/prod.json") }) {
+          fail("prod.json was not written")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        ws_send(pty, "V")
+        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ignore(ws_drain(pty))
+        // 缓存里 active dev 在第 1 行，光标默认在 active 行；下移到 prod
+        ws_send(pty, "j")
+        ignore(ws_drain(pty))
+        ws_send(pty, "d")
+        let confirm = ws_read_plain(pty, "y delete")
+        if !confirm.contains("delete env") {
+          fail("delete confirm for prod missing: \{confirm}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "y")
+        if !wait_until(async fn() {
+            !@fs.exists("\{root}/.mpost/env/prod.json")
+          }) {
+          fail("prod.json was not deleted")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        // 5. 删除 active 的 dev：文件消失且 active_env 被清空
+        ws_send(pty, "V")
+        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ignore(ws_drain(pty))
+        ws_send(pty, "d")
+        let confirm_dev = ws_read_plain(pty, "y delete")
+        if !confirm_dev.contains("delete env") {
+          fail("delete confirm for dev missing: \{confirm_dev}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "y")
+        if !wait_until(async fn() {
+            !@fs.exists("\{root}/.mpost/env/dev.json") &&
+            !@fs.read_file("\{root}/.mpost/workspace.json")
+            .text()
+            .contains("\"active_env\"")
+          }) {
+          fail("dev.json or active_env was not cleared")
+        }
+        @async.sleep(150)
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+}

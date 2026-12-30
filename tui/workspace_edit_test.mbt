@@ -300,9 +300,10 @@ async test "v opens the env editor and ctrl+s queues SaveVariables" {
   editor.buf.insert_text("\npage=2")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
-  guard state.pending_effect is Some(Effect::SaveVariables(pairs)) else {
+  guard state.pending_effect is Some(Effect::SaveVariables(pairs, baseline)) else {
     fail("expected SaveVariables effect")
   }
+  assert_eq(baseline, ["baseUrl", "token"])
   assert_eq(pairs, [
     ("baseUrl", "http://127.0.0.1:8080"),
     ("token", "t0ken"),
@@ -407,6 +408,8 @@ async test "empty workspace paints the new/import hint" {
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: state.env_manager,
+    env_busy: state.env_busy,
     settings_editor: None,
   })
   let text = rows_text(screen)
@@ -516,6 +519,8 @@ fn draw_text_of(state : AppState) -> String {
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
+    env_manager: state.env_manager,
+    env_busy: state.env_busy,
     settings_editor: None,
   })
   rows_text(screen)

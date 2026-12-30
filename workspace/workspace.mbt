@@ -164,7 +164,7 @@ pub fn Workspace::from_json(
     SourceRef::from_json(s)
   })
   let active_env = match field_text(m, "active_env") {
-    Some(name) if is_valid_id(name) => Some(name)
+    Some(name) if is_valid_env_name(name) => Some(name)
     _ => None
   }
   let settings = match m.get("settings") {

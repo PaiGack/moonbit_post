@@ -327,6 +327,8 @@ pub fn url_caret_at_col(EditorState, Int32, Int32) -> Int32
 
 pub fn utf8_safe_prefix_len(Bytes, Int32) -> Int32
 
+pub fn valid_env_name(String) -> Bool
+
 pub fn validate_json_cell(JsonKind, String) -> String?
 
 pub fn window_size(@tty.Tty) -> WindowSize
@@ -392,6 +394,7 @@ pub(all) enum Action {
   ToggleWrap
   LoadMoreResponse
   EditEnv
+  ManageEnvs
   EditSettings
   SwitchView
   StartFilter
@@ -475,16 +478,21 @@ pub(all) struct AppState {
   mut importer : ImportState?
   mut file_picker : FilePickerState?
   mut env_editor : EnvEditorState?
+  mut env_manager : EnvManagerState?
+  mut env_info : EnvInfo
+  mut env_busy : Bool
   mut settings_editor : SettingsEditorState?
   mut limits : RequestLimits
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
+pub fn AppState::activate_env_selected(Self) -> Unit
 pub fn AppState::active_stream_path(Self) -> String?
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
+pub fn AppState::confirm_env_delete(Self, String) -> Unit
 pub fn AppState::confirm_file_picker(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::confirm_settings(Self) -> Unit
@@ -503,6 +511,7 @@ pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits) -> Self
+pub fn AppState::new_env_editor(Self, String) -> Unit
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
@@ -513,8 +522,10 @@ pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_editor_on_param(Self, Int32, EditField) -> Unit
 pub fn AppState::open_editor_on_ws(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
+pub fn AppState::open_env_manager(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
+pub fn AppState::open_named_env_editor(Self, String) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::open_settings_editor(Self) -> Unit
 pub fn AppState::pane_content_length(Self, PaneId) -> Int32
@@ -524,6 +535,7 @@ pub fn AppState::pending_request(Self) -> SendRequest?
 pub fn AppState::refresh_details(Self) -> Unit
 pub fn AppState::refresh_details_after_action(Self) -> Unit
 pub fn AppState::replace_collection(Self, @collection.Collection, focus_id? : String?) -> Unit
+pub fn AppState::replace_env_collection(Self, @collection.Collection) -> Unit
 pub fn AppState::request_builtin_toggle_row(Self) -> Int32?
 pub fn AppState::request_content_index_at(Self, Int32) -> Int32?
 pub fn AppState::request_cursor_has_fold(Self) -> Bool
@@ -947,7 +959,11 @@ pub(all) enum Effect {
   DeleteRequest(String)
   ImportFile(String)
   ImportCurl(String)
-  SaveVariables(Array[(String, String)])
+  SaveVariables(Array[(String, String)], Array[String])
+  ListEnvs
+  ActivateEnv(String?)
+  SaveEnv(String, Array[(String, String)], Array[String])
+  DeleteEnv(String)
   SaveSettings(SettingsDraft)
   CopyText(String)
 }
@@ -959,17 +975,92 @@ pub(all) struct EffectOutcome {
   message : String
   error : String?
   focus_id : String?
+  envs : EnvOutcome?
 }
-pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?) -> Self
+pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?, envs? : EnvOutcome?) -> Self
+pub fn EffectOutcome::env_failed(EnvOp, String) -> Self
 pub fn EffectOutcome::failed(String) -> Self
 pub fn EffectOutcome::listing(Array[String]) -> Self
 pub fn EffectOutcome::listing_in(String, Array[String]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EnvEditorState {
+  target : EnvTarget
+  baseline : Array[String]
   buf : TextBuffer
 }
+pub fn EnvEditorState::from_env_pairs(String, Array[(String, String)]) -> Self
 pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvEntry {
+  name : String
+  values : Array[(String, String)]
+  load_error : String?
+}
+pub fn EnvEntry::new(String, Array[(String, String)], load_error? : String?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvInfo {
+  active : String?
+  entries : Array[EnvEntry]
+  loaded : Bool
+}
+pub fn EnvInfo::empty() -> Self
+pub fn EnvInfo::entry_for(Self, String) -> EnvEntry?
+pub fn EnvInfo::new(String?, Array[EnvEntry], loaded? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EnvManagerMode {
+  Browse
+  NewName(TextBuffer)
+  ConfirmDelete(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvManagerState {
+  mut envs : EnvInfo
+  mut cursor : Int32
+  mut mode : EnvManagerMode
+  mut error : String?
+}
+pub fn EnvManagerState::apply_info(Self, EnvInfo) -> Unit
+pub fn EnvManagerState::begin_delete(Self, String) -> Unit
+pub fn EnvManagerState::begin_new(Self) -> Unit
+pub fn EnvManagerState::cancel_mode(Self) -> Unit
+pub fn EnvManagerState::env_name_error(Self, String) -> String?
+pub fn EnvManagerState::from_info(EnvInfo) -> Self
+pub fn EnvManagerState::move_by(Self, Int32) -> Unit
+pub fn EnvManagerState::rows(Self) -> Array[EnvRow]
+pub fn EnvManagerState::selected_row(Self) -> EnvRow
+pub fn EnvManagerState::visible_start(Self, Int32) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EnvOp {
+  ListOp
+  ActivateOp
+  SaveOp
+  DeleteOp(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvOutcome {
+  op : EnvOp
+  info : EnvInfo?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EnvRow {
+  NoEnv
+  Env(String)
+  MissingEnv(String)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EnvTarget {
+  Workspace
+  EnvFile(String)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct FilePickerState {
@@ -1074,6 +1165,8 @@ pub(all) struct Frame {
   importer : ImportState?
   file_picker : FilePickerState?
   env_editor : EnvEditorState?
+  env_manager : EnvManagerState?
+  env_busy : Bool
   settings_editor : SettingsEditorState?
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr

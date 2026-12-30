@@ -135,8 +135,14 @@ pub(all) struct AppState {
   mut importer : ImportState?
   /// `file` / `formdata` 文件路径选择器
   mut file_picker : FilePickerState?
-  /// env 编辑器（`v` 打开）
+  /// env 编辑器（`v` 打开工作区变量，`V` 管理器里 `e` 打开环境文件）
   mut env_editor : EnvEditorState?
+  /// 环境管理器（`V` 打开）
+  mut env_manager : EnvManagerState?
+  /// 环境列表缓存（打开管理器时先用它展示）
+  mut env_info : EnvInfo
+  /// 环境类 effect 在途（同一时刻只允许一个）
+  mut env_busy : Bool
   /// 设置浮层（`s` 打开）：三项请求限制
   mut settings_editor : SettingsEditorState?
   /// 当前生效的三项限制（后端回执 / 浮层保存都会更新）
@@ -225,6 +231,9 @@ pub fn AppState::new(
     importer: None,
     file_picker: None,
     env_editor: None,
+    env_manager: None,
+    env_info: EnvInfo::empty(),
+    env_busy: false,
     settings_editor: None,
     limits,
     collection,
@@ -1275,9 +1284,34 @@ pub fn AppState::apply_effect_outcome(
   outcome : EffectOutcome,
 ) -> Unit {
   self.pending_effect = None
+  let is_env = outcome.envs is Some(_)
+  match outcome.envs {
+    Some(result) => {
+      self.env_busy = false
+      match result.info {
+        Some(info) => {
+          self.env_info = info
+          match self.env_manager {
+            Some(manager) => manager.apply_info(info)
+            None => ()
+          }
+        }
+        None =>
+          if result.op is EnvOp::ListOp && !self.env_info.loaded {
+            // 首次加载失败：别停在永远 loading 的界面
+            self.env_manager = None
+          }
+      }
+    }
+    None => ()
+  }
   match outcome.collection {
     Some(collection) =>
-      self.replace_collection(collection, focus_id=outcome.focus_id)
+      if is_env {
+        self.replace_env_collection(collection)
+      } else {
+        self.replace_collection(collection, focus_id=outcome.focus_id)
+      }
     None => ()
   }
   // 候选文件是 `o` / 文件选择器要的：浮层还开着就填进去
@@ -1353,6 +1387,18 @@ pub fn AppState::replace_collection(
       }
     None => ()
   }
+  self.refresh_details()
+}
+
+///|
+/// 环境切换 / 保存 / 删除后的数据源更新：只换 `collection` 与变量作用域并
+/// 刷新当前详情，不清响应缓存、折叠状态、草稿和滚动位置。
+pub fn AppState::replace_env_collection(
+  self : AppState,
+  collection : @collection.Collection,
+) -> Unit {
+  self.collection = collection
+  self.vars = @collection.VarScope::from_collection(collection)
   self.refresh_details()
 }
 
@@ -1652,6 +1698,20 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     return
   }
   match self.importer {
+  // 环境管理器模态：只有 NewName 输入框接受粘贴（去掉换行），其余模式吞掉，
+  // 不能落到后面的“粘贴 curl 开导入选择器”分支。
+  match self.env_manager {
+    Some(manager) =>
+      match manager.mode {
+        EnvManagerMode::NewName(buf) => {
+          let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join("")
+          buf.insert_text(flat)
+          return
+        }
+        _ => return
+      }
+    None => ()
+  }
     Some(importer) => {
       importer.query.insert_text(text)
       return
@@ -1735,6 +1795,103 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
 }
 
 ///|
+///|
+/// `V` 打开环境管理器：先用缓存展示，发 `ListEnvs` 刷新；在途期间 `env_busy`。
+pub fn AppState::open_env_manager(self : AppState) -> Unit {
+  if !self.has_workspace() {
+    self.refuse_no_workspace("env")
+    return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("env")
+    return
+  }
+  if self.env_busy {
+    self.set_status_now("env operation in progress")
+    return
+  }
+  self.env_manager = Some(EnvManagerState::from_info(self.env_info))
+  self.env_busy = true
+  self.pending_effect = Some(Effect::ListEnvs)
+}
+
+///|
+/// 管理器里按 `e` 打开已有环境文件的编辑器；缺失 / 坏文件只在状态行报错。
+pub fn AppState::open_named_env_editor(self : AppState, name : String) -> Unit {
+  match self.env_manager {
+    Some(manager) =>
+      match manager.envs.entry_for(name) {
+        Some(entry) =>
+          match entry.load_error {
+            Some(message) => self.set_status(message, error=true)
+            None => {
+              self.env_manager = None
+              self.env_editor = Some(
+                EnvEditorState::from_env_pairs(name, entry.values),
+              )
+            }
+          }
+        None => self.set_status("env \{name} is missing", error=true)
+      }
+    None => ()
+  }
+}
+
+///|
+/// `a` 校验通过后开一个空的新环境编辑器。
+pub fn AppState::new_env_editor(self : AppState, name : String) -> Unit {
+  self.env_manager = None
+  self.env_editor = Some(EnvEditorState::from_env_pairs(name, []))
+}
+
+///|
+/// 管理器中激活当前选中行（`NoEnv` / `Env(name)` / `MissingEnv` 分行处理）。
+pub fn AppState::activate_env_selected(self : AppState) -> Unit {
+  guard self.env_manager is Some(manager) else { return }
+  if !manager.envs.loaded {
+    return
+  }
+  if self.env_busy {
+    self.set_status_now("env operation in progress")
+    return
+  }
+  match manager.selected_row() {
+    EnvRow::NoEnv => {
+      self.env_busy = true
+      self.env_manager = None
+      self.pending_effect = Some(Effect::ActivateEnv(None))
+      self.set_status_now("activating env...")
+    }
+    EnvRow::Env(name) => {
+      self.env_busy = true
+      self.env_manager = None
+      self.pending_effect = Some(Effect::ActivateEnv(Some(name)))
+      self.set_status_now("activating env...")
+    }
+    EnvRow::MissingEnv(name) =>
+      self.set_status(
+        "env \{name} is missing; choose (none) to clear",
+        error=true,
+      )
+  }
+}
+
+///|
+/// 删除确认按 `y`：回到 Browse、挂 DeleteEnv、置 `env_busy`。
+pub fn AppState::confirm_env_delete(self : AppState, name : String) -> Unit {
+  if self.env_busy {
+    self.set_status_now("env operation in progress")
+    return
+  }
+  match self.env_manager {
+    Some(manager) => manager.cancel_mode()
+    None => ()
+  }
+  self.env_busy = true
+  self.pending_effect = Some(Effect::DeleteEnv(name))
+  self.set_status_now("deleting env...")
+}
+
 /// `v` 打开 env 编辑器：把工作区变量铺成 `KEY=VALUE` 多行文本。
 pub fn AppState::open_env_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
@@ -1751,14 +1908,22 @@ pub fn AppState::open_env_editor(self : AppState) -> Unit {
 }
 
 ///|
-/// env 编辑器保存：解析成键值对交给后端。
+/// env 编辑器保存：解析成键值对交给后端（带打开时的 baseline）。
 pub fn AppState::confirm_env(self : AppState) -> Unit {
   guard self.env_editor is Some(editor) else { return }
   self.env_editor = None
-  self.pending_effect = Some(
-    Effect::SaveVariables(parse_env_lines(editor.buf.text())),
-  )
-  self.set_status_now("saving env...")
+  let pairs = parse_env_lines(editor.buf.text())
+  match editor.target {
+    EnvTarget::Workspace => {
+      self.pending_effect = Some(Effect::SaveVariables(pairs, editor.baseline))
+      self.set_status_now("saving env...")
+    }
+    EnvTarget::EnvFile(name) => {
+      self.env_busy = true
+      self.pending_effect = Some(Effect::SaveEnv(name, pairs, editor.baseline))
+      self.set_status_now("saving env...")
+    }
+  }
 }
 
 ///|
@@ -2322,17 +2487,32 @@ fn spawn_send(
 ///|
 fn is_write_effect(effect : Effect) -> Bool {
   match effect {
-    ListFiles(_) | ListBodyFiles(_) | CopyText(_) => false
+    ListFiles(_) | ListBodyFiles(_) | CopyText(_) | ListEnvs => false
     SaveRequest(_)
     | DeleteRequest(_)
     | ImportFile(_)
     | ImportCurl(_)
-    | SaveVariables(_)
+    | SaveVariables(_, _)
+    | ActivateEnv(_)
+    | SaveEnv(_, _, _)
+    | DeleteEnv(_)
     | SaveSettings(_) => true
   }
 }
 
 ///|
+///|
+/// 环境类 effect 的失败回执也要带 `EnvOp`，保证异常路径也能清 `env_busy`。
+fn env_op_of(effect : Effect) -> EnvOp? {
+  match effect {
+    ListEnvs => Some(EnvOp::ListOp)
+    ActivateEnv(_) => Some(EnvOp::ActivateOp)
+    SaveEnv(_, _, _) => Some(EnvOp::SaveOp)
+    DeleteEnv(name) => Some(EnvOp::DeleteOp(name))
+    _ => None
+  }
+}
+
 /// 工作区副作用任务：在独立 task 里跑后端，回执送回 `EventQueue`。
 /// 写盘动作受取消保护，避免 `Ctrl+S` 后立即 `q` 退出时把写盘掐断。
 fn spawn_effect(
@@ -2342,6 +2522,7 @@ fn spawn_effect(
   events : @aqueue.Queue[AppEvent],
 ) -> Unit {
   group.spawn_bg(no_wait=true, allow_failure=true, () => {
+  let env_op = env_op_of(effect)
     let outcome = try {
       if is_write_effect(effect) {
         @async.protect_from_cancel(() => backend(effect))
@@ -2350,9 +2531,11 @@ fn spawn_effect(
       }
     } catch {
       error => {
-        events.put(
-          AppEvent::EffectDone(EffectOutcome::failed(error.to_string())),
-        ) catch {
+        let failed = match env_op {
+          Some(op) => EffectOutcome::env_failed(op, error.to_string())
+          None => EffectOutcome::failed(error.to_string())
+        }
+        events.put(AppEvent::EffectDone(failed)) catch {
           _ => ()
         }
         return
@@ -2509,6 +2692,8 @@ async fn draw_frame(
     env_editor: state.env_editor,
     settings_editor: state.settings_editor,
   }
+    env_manager: state.env_manager,
+    env_busy: state.env_busy,
   draw(screen, frame)
   let cursor = cursor_cell_for(layout, frame)
   painter.paint(tty, screen, cursor=Some(cursor))
@@ -2841,6 +3026,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     state.env_editor is Some(_) ||
     state.settings_editor is Some(_) ||
     state.confirm_delete is Some(_) ||
+    state.env_manager is Some(_) ||
     state.confirm_quit {
     return false
   }

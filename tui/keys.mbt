@@ -54,6 +54,8 @@ pub(all) enum Action {
   LoadMoreResponse
   /// 编辑 env / 工作区变量（`v`）
   EditEnv
+  /// 打开环境管理器（`V`）
+  ManageEnvs
   /// 打开设置浮层，改请求的三项限制（`s`）
   EditSettings
   /// 切换响应视图 body / headers / raw（`r`）
@@ -131,6 +133,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('i') => Action::Edit
     @input.KeyCode::Char('o') => Action::ImportFile
     @input.KeyCode::Char('v') => Action::EditEnv
+    @input.KeyCode::Char('V') => Action::ManageEnvs
     @input.KeyCode::Char('s') => Action::EditSettings
     @input.KeyCode::Char('1') => Action::FocusList
     @input.KeyCode::Char('2') => Action::FocusDetail
@@ -214,6 +217,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     Action::EditEnv => {
       state.open_env_editor()
+      return false
+    }
+    Action::ManageEnvs => {
+      state.open_env_manager()
       return false
     }
     Action::EditSettings => {
@@ -553,6 +560,97 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     let confirmed = event.code == @input.KeyCode::Char('y') &&
       !event.modifiers.ctrl()
     state.resolve_delete_confirm(confirmed)
+    return Some(false)
+  }
+  // 环境管理器（`V`）：在 env 编辑器之前处理
+  if state.env_manager is Some(manager) {
+    match manager.mode {
+      EnvManagerMode::NewName(buf) => {
+        if event.modifiers.ctrl() {
+          return Some(false)
+        }
+        match event.code {
+          @input.KeyCode::Escape => manager.cancel_mode()
+          @input.KeyCode::Enter =>
+            if state.env_busy {
+              state.set_status_now("env operation in progress")
+            } else {
+              let name = buf.text()
+              match manager.env_name_error(name) {
+                Some(message) => manager.error = Some(message)
+                None => state.new_env_editor(name)
+              }
+            }
+          @input.KeyCode::Backspace => {
+            buf.backspace()
+            manager.error = None
+          }
+          @input.KeyCode::Delete => buf.delete()
+          @input.KeyCode::Left => buf.move_left()
+          @input.KeyCode::Right => buf.move_right()
+          @input.KeyCode::Home => buf.move_home()
+          @input.KeyCode::End => buf.move_end()
+          @input.KeyCode::Char(ch) => {
+            buf.insert(ch)
+            manager.error = None
+          }
+          _ => ()
+        }
+      }
+      EnvManagerMode::ConfirmDelete(name) => {
+        let confirmed = event.code == @input.KeyCode::Char('y') &&
+          !event.modifiers.ctrl()
+        if confirmed {
+          state.confirm_env_delete(name)
+        } else {
+          manager.cancel_mode()
+        }
+      }
+      EnvManagerMode::Browse => {
+        let loaded = manager.envs.loaded
+        match event.code {
+          @input.KeyCode::Escape => state.env_manager = None
+          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+            if loaded {
+              manager.move_by(-1)
+            }
+          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+            if loaded {
+              manager.move_by(1)
+            }
+          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+            state.activate_env_selected()
+          @input.KeyCode::Char('e') =>
+            if state.env_busy {
+              state.set_status_now("env operation in progress")
+            } else if loaded {
+              match manager.selected_row() {
+                EnvRow::Env(name) => state.open_named_env_editor(name)
+                EnvRow::MissingEnv(name) =>
+                  state.set_status("env \{name} is missing", error=true)
+                EnvRow::NoEnv => ()
+              }
+            }
+          @input.KeyCode::Char('a') =>
+            if state.env_busy {
+              state.set_status_now("env operation in progress")
+            } else if loaded {
+              manager.begin_new()
+            }
+          @input.KeyCode::Char('d') =>
+            if state.env_busy {
+              state.set_status_now("env operation in progress")
+            } else if loaded {
+              match manager.selected_row() {
+                EnvRow::Env(name) | EnvRow::MissingEnv(name) =>
+                  manager.begin_delete(name)
+                EnvRow::NoEnv => ()
+              }
+            }
+          _ => ()
+        }
+      }
+    }
     return Some(false)
   }
   // env 编辑器

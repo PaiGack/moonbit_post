@@ -305,3 +305,64 @@ test "persist: with_editor_fields 保留未知 body mode" {
   )
   assert_eq(updated.body.unwrap().mode, "protobuf2")
 }
+
+///|
+test "persist: merge_variables baseline 删除、disabled 重新启用、磁盘新增保留" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [],
+    "variable": [
+      { "key": "a", "value": "1", "type": "default" },
+      { "key": "b", "value": "2" },
+      { "key": "off", "value": "o", "disabled": true, "x_note": "keep" },
+      { "key": "disk", "value": "d" },
+    ],
+  }
+  let c = rt_collection(json)
+  let merged = @collection.merge_variables(
+    c.variables,
+    [("a", "10"), ("off", "on"), ("new", "n"), ("new", "n2")],
+    baseline=["a", "b"],
+  )
+  // b 在 baseline 里但没提交 → 删除；disk 不在 baseline → 保留
+  assert_eq(merged.length(), 4)
+  assert_eq(merged[0].key, "a")
+  assert_eq(merged[0].value, "10")
+  assert_eq(merged[0].type_, Some("default"))
+  assert_eq(merged[1].key, "off")
+  assert_eq(merged[1].value, "on")
+  assert_false(merged[1].disabled)
+  assert_true(merged[1].extra.get("x_note") is Some(_))
+  assert_eq(merged[2].key, "disk")
+  assert_eq(merged[2].value, "d")
+  // 新 key 只追加一次，同 key 后者胜
+  assert_eq(merged[3].key, "new")
+  assert_eq(merged[3].value, "n2")
+}
+
+///|
+test "persist: merge_variables disabled 未提交保留、不传 baseline 不删除" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [],
+    "variable": [
+      { "key": "keep", "value": "1" },
+      { "key": "off", "value": "o", "disabled": true },
+    ],
+  }
+  let c = rt_collection(json)
+  let merged = @collection.merge_variables(c.variables, [("keep", "2")])
+  assert_eq(merged.length(), 2)
+  assert_eq(merged[0].value, "2")
+  assert_eq(merged[1].key, "off")
+  assert_true(merged[1].disabled)
+  // 显式 baseline 只传 keep 时 disabled 的 off 仍保留
+  let with_baseline = @collection.merge_variables(
+    c.variables,
+    [("keep", "3")],
+    baseline=["keep"],
+  )
+  assert_eq(with_baseline.length(), 2)
+  assert_eq(with_baseline[1].key, "off")
+  assert_true(with_baseline[1].disabled)
+}
