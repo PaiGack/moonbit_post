@@ -61,7 +61,7 @@ test "response: chunked 中途断掉要报 BadChunked" {
     ignore(@http_client.parse_response_bytes(raw))
     "no-error"
   } catch {
-    @http_client.BadChunked(_) => "bad-chunked"
+    BadChunked(_) => "bad-chunked"
     _ => "other"
   }
   assert_eq(err, "bad-chunked")
@@ -147,7 +147,7 @@ test "response: 坏的 gzip 报 Decompress" {
     ignore(@http_client.parse_response_bytes(raw))
     "no-error"
   } catch {
-    @http_client.Decompress(_) => "decompress"
+    Decompress(_) => "decompress"
     _ => "other"
   }
   assert_eq(err, "decompress")

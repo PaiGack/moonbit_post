@@ -14,11 +14,11 @@ fn plain_state() -> AppState {
 /// `a` 打开空编辑器：光标在 name、方法 GET、url 留 `http://`。
 async test "a opens a blank editor for a new request" {
   let state = workspace_state()
-  assert_false(apply_action(Action::NewRequest, state))
+  assert_false(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
   assert_true(editor.id is None)
-  assert_eq(editor.active, EditField::Name)
+  assert_eq(editor.active, Name)
   assert_eq(editor.verb(), "GET")
   assert_eq(editor.url.text(), "https://")
   assert_eq(editor.url_text(), "https://")
@@ -31,18 +31,18 @@ async test "ctrl+s without a backend still saves a memory draft" {
   let state = plain_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("?x=1")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_false(editor.is_dirty())
   assert_true(state.pending_effect is None)
   assert_true(state.draft is Some(_))
   assert_true(state.details.unwrap().request.unwrap().url.contains("?x=1"))
   assert_true(state.status.unwrap().contains("memory"))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.editor is None)
 }
 
@@ -53,13 +53,13 @@ async test "reopening the editor keeps the memory draft" {
   let state = plain_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("/first")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.draft is Some(_))
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let again = state.editor.unwrap()
   assert_eq(again.url_text(), "{{baseUrl}}/auth/login/first")
   assert_false(again.is_dirty())
@@ -73,15 +73,15 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
   state.view.move_to(0)
   state.refresh_details_after_action()
   assert_eq(state.details.unwrap().id, Some("req-1"))
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   assert_eq(editor.url.text(), "http://127.0.0.1:1/one")
   editor.url.move_end()
   editor.url.insert_text("/v2")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_false(editor.is_dirty())
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.id, Some("req-1"))
@@ -104,17 +104,17 @@ async test "renaming a workspace request queues SaveRequest and shows it at once
   state.view.move_to(0)
   state.refresh_details_after_action()
   assert_eq(state.details.unwrap().name, "one")
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
-  editor.active = EditField::Name
+  editor.active = Name
   editor.name.move_end()
   editor.name.kill_to_start()
   editor.name.insert_text("renamed one")
   assert_true(editor.is_dirty())
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_false(editor.is_dirty())
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.id, Some("req-1"))
@@ -124,14 +124,14 @@ async test "renaming a workspace request queues SaveRequest and shows it at once
   assert_eq(memory.name, "renamed one")
   assert_eq(state.details.unwrap().name, "renamed one")
   // 名字清空 → Ctrl+S 保存时回退 URI 末段，不会写出空名字
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(apply_action(Action::Edit, state))
+  ignore(handle_text_mode(key(Escape), state))
+  ignore(apply_action(Edit, state))
   let again = state.editor.unwrap()
-  again.active = EditField::Name
+  again.active = Name
   again.name.move_end()
   again.name.kill_to_start()
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveRequest(second)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveRequest(second)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(second.name, "one")
@@ -141,13 +141,13 @@ async test "renaming a workspace request queues SaveRequest and shows it at once
 /// `a` 新建 + `Ctrl+S`：`SaveRequest` 的 `id` 为空（后端新建一条）。
 async test "new request save queues SaveRequest with no id" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   name_into(editor, "fresh")
   editor.url.move_end()
   editor.url.insert_text("127.0.0.1:1/fresh")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_true(draft.id is None)
@@ -160,9 +160,9 @@ async test "new request save queues SaveRequest with no id" {
 /// 留一条空请求）。
 async test "escape on an untouched new editor writes nothing" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   assert_true(state.editor is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.editor is None)
   assert_true(state.pending_effect is None)
   assert_true(state.draft is None)
@@ -184,18 +184,18 @@ async test "d asks for confirmation before deleting" {
   let state = workspace_state()
   state.view.move_to(0)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(apply_action(DeleteRequest, state))
   assert_eq(state.confirm_delete, Some("req-1"))
   assert_true(state.pending_effect is None)
   // 按 Esc 取消，其它非 y/n/Enter 键被确认框吞掉不取消/不穿透
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_delete is None)
   assert_true(state.pending_effect is None)
   // 再来一次，`y` 确认
-  ignore(apply_action(Action::DeleteRequest, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('y')), state))
+  ignore(apply_action(DeleteRequest, state))
+  ignore(handle_text_mode(key(Char('y')), state))
   assert_true(state.confirm_delete is None)
-  guard state.pending_effect is Some(Effect::DeleteRequest(id)) else {
+  guard state.pending_effect is Some(DeleteRequest(id)) else {
     fail("expected DeleteRequest effect")
   }
   assert_eq(id, "req-1")
@@ -208,9 +208,9 @@ async test "workspace keys refuse to run without a workspace" {
   for
     (action, hint) in [
       (Action::NewRequest, "new request"),
-      (Action::DeleteRequest, "delete"),
-      (Action::ImportFile, "import"),
-      (Action::ManageEnvs, "env"),
+      (DeleteRequest, "delete"),
+      (ImportFile, "import"),
+      (ManageEnvs, "env"),
     ] {
     let state = plain_state()
     ignore(apply_action(action, state))
@@ -235,7 +235,7 @@ async test "d on a non-workspace row only reports a message" {
   )
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(apply_action(DeleteRequest, state))
   assert_true(state.confirm_delete is None)
   assert_true(state.status.unwrap().contains("only workspace requests"))
   assert_true(state.status_error)
@@ -245,18 +245,18 @@ async test "d on a non-workspace row only reports a message" {
 /// `i` 打开选择器并让后端列候选文件；候选到了能 `↑↓` 挑。
 async test "i opens the importer and lists candidates" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   assert_true(state.importer is Some(_))
-  assert_true(state.pending_effect is Some(Effect::ListFiles("")))
+  assert_true(state.pending_effect is Some(ListFiles("")))
   state.apply_effect_outcome(EffectOutcome::listing(["a.json", "b.yaml"]))
   let importer = state.importer.unwrap()
   assert_eq(importer.files, ["a.json", "b.yaml"])
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(state.importer.unwrap().selected(), "b.yaml")
   // 回车：用高亮的那条挂 ImportFile
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is None)
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "b.yaml")
@@ -266,18 +266,18 @@ async test "i opens the importer and lists candidates" {
 /// 选择器里手敲路径优先于高亮候选；空输入 + 没候选时给一句错误、不关选择器。
 async test "importer prefers typed path and reports an empty confirm" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   // 后端回执（一个候选都没有）把 ListFiles 待办清掉
   state.apply_effect_outcome(EffectOutcome::listing([]))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is Some(_))
   assert_true(state.importer.unwrap().error is Some(_))
   assert_true(state.pending_effect is None)
   for ch in "docs/api.yaml" {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+    ignore(handle_text_mode(key(Char(ch)), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  ignore(handle_text_mode(key(Enter), state))
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "docs/api.yaml")
@@ -287,9 +287,9 @@ async test "importer prefers typed path and reports an empty confirm" {
 /// `Esc` 关掉导入选择器，什么都不做。
 async test "esc closes the importer without importing" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.apply_effect_outcome(EffectOutcome::listing(["a.json"]))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.importer is None)
   assert_true(state.pending_effect is None)
 }
@@ -303,18 +303,17 @@ async test "env editor ctrl+s queues SaveVariableEntries" {
   assert_eq(editor.buf.text(), "baseUrl=http://127.0.0.1:8080\ntoken=t0ken")
   // 追加一行变量
   editor.add_row()
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('p')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
+  ignore(handle_text_mode(key(Char('g')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
+  ignore(handle_text_mode(key(Tab), state))
+  ignore(handle_text_mode(key(Enter), state))
+  ignore(handle_text_mode(key(Char('2')), state))
+  ignore(handle_text_mode(key(Enter), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
-  guard state.pending_effect
-    is Some(Effect::SaveVariableEntries(items, baseline)) else {
+  guard state.pending_effect is Some(SaveVariableEntries(items, baseline)) else {
     fail("expected SaveVariableEntries effect")
   }
   assert_eq(baseline, ["baseUrl", "token"])
@@ -435,12 +434,13 @@ async test "empty workspace paints the new/import hint" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let text = rows_text(screen)
@@ -456,7 +456,7 @@ async test "empty workspace paints the new/import hint" {
 async test "importer, env editor and delete confirm overlays are painted" {
   let state = workspace_state()
   // 导入选择器
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.apply_effect_outcome(
     EffectOutcome::listing(["api.json", "swagger.yaml"]),
   )
@@ -464,17 +464,17 @@ async test "importer, env editor and delete confirm overlays are painted" {
   assert_true(text.contains("import file"))
   assert_true(text.contains("api.json"))
   assert_true(text.contains("swagger.yaml"))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   // env 编辑器
   state.open_env_editor()
   let env_text = draw_text_of(state)
   assert_true(env_text.contains("Workspace Globals"))
   assert_true(env_text.contains("baseUrl"))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   // 删除确认
   state.view.move_to(0)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(apply_action(DeleteRequest, state))
   let confirm_text = draw_text_of(state)
   assert_true(confirm_text.contains("Delete Request"))
   assert_true(confirm_text.contains("[ Cancel ]"))
@@ -486,7 +486,7 @@ async test "importer, env editor and delete confirm overlays are painted" {
 async test "esc cancels the env editor" {
   let state = workspace_state()
   state.open_env_editor()
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.env_editor is None)
   assert_true(state.pending_effect is None)
 }
@@ -495,20 +495,16 @@ async test "esc cancels the env editor" {
 /// 模态态下鼠标与常规键位不穿透（编辑器 / 选择器 / env / 删除确认）。
 async test "modal states swallow the mouse" {
   let state = workspace_state()
-  let click = @input.MouseEvent::MouseEvent(
-    @input.MouseEventKind::Press(@input.MouseButton::Left),
-    4,
-    4,
-  )
-  ignore(apply_action(Action::ImportFile, state))
+  let click = @input.MouseEvent::MouseEvent(Press(Left), 4, 4)
+  ignore(apply_action(ImportFile, state))
   assert_false(handle_mouse(click, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   state.open_env_editor()
   assert_false(handle_mouse(click, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   state.view.move_to(0)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(apply_action(DeleteRequest, state))
   assert_false(handle_mouse(click, state))
 }
 
@@ -562,12 +558,13 @@ fn draw_text_of(state : AppState) -> String {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   rows_text(screen)
@@ -581,13 +578,13 @@ async test "save outcome focuses the newly created request" {
   state.view.move_to(0)
   state.refresh_details_after_action()
   assert_eq(state.details.unwrap().name, "one")
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   name_into(editor, "fresh")
   editor.url.move_end()
   editor.url.insert_text("127.0.0.1:1/fresh")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveRequest(_)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveRequest(_)) else {
     fail("expected SaveRequest effect")
   }
   // 后端落盘回来：新 collection 里多了 req-3，回执点名落到它上面
@@ -610,7 +607,7 @@ async test "save outcome focuses the newly created request" {
   assert_eq(state.details.unwrap().name, "fresh")
   assert_eq(state.details.unwrap().id, Some("req-3"))
   // 按 Enter：发出去的就是这条新请求
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   let request = state.pending_request().unwrap()
   assert_eq(request.url, "https://127.0.0.1:1/fresh")
 }
@@ -635,10 +632,10 @@ async test "unknown focus id falls back to the previous selection" {
 ///|
 /// 新增只有 `a` 一个键：`n` 不再作同义别名。
 async test "a opens the new-request editor, n is unbound" {
-  assert_eq(action_of_key(key(@input.KeyCode::Char('a'))), Action::NewRequest)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('n'))), Action::None)
+  assert_eq(action_of_key(key(Char('a'))), NewRequest)
+  assert_eq(action_of_key(key(Char('n'))), None)
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
   assert_eq(editor.url.text(), "https://")
@@ -648,8 +645,8 @@ async test "a opens the new-request editor, n is unbound" {
 /// 导入选择器支持目录切换：目录行回车只导航，最终文件挂带目录前缀的 ImportFile。
 async test "importer navigates directories and imports file with dir prefix" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
-  assert_true(state.pending_effect is Some(Effect::ListFiles("")))
+  ignore(apply_action(ImportFile, state))
+  assert_true(state.pending_effect is Some(ListFiles("")))
   state.apply_effect_outcome(
     EffectOutcome::listing_in("/work", ["../", "docs/", "a.json"]),
   )
@@ -657,13 +654,13 @@ async test "importer navigates directories and imports file with dir prefix" {
   assert_eq(importer.dir, "")
   assert_true(draw_text_of(state).contains("import file · /work"))
   // 光标 0 是 `../`，下移到 `docs/` 回车进入目录
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected(), "docs/")
   assert_eq(importer.selected_path(), "")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is Some(_))
   assert_eq(importer.dir, "docs")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("docs")))
+  assert_true(state.pending_effect is Some(ListFiles("docs")))
   assert_eq(importer.files, [])
   state.apply_effect_outcome(
     EffectOutcome::listing_in("/work/docs", ["../", "api.yaml"]),
@@ -673,12 +670,12 @@ async test "importer navigates directories and imports file with dir prefix" {
   assert_true(overlay_text.contains("../"))
   assert_true(overlay_text.contains("api.yaml"))
   // 光标回到 0 (`../`)，下移到 api.yaml
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected(), "api.yaml")
   assert_eq(importer.selected_path(), "docs/api.yaml")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is None)
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "docs/api.yaml")
@@ -688,26 +685,26 @@ async test "importer navigates directories and imports file with dir prefix" {
 /// 导入选择器可以返回上一级目录，且目录行不会触发 ImportFile。
 async test "importer goes to parent directory without importing a directory row" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
   let importer = state.importer.unwrap()
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is Some(_))
   assert_eq(importer.dir, "..")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("..")))
+  assert_true(state.pending_effect is Some(ListFiles("..")))
   state.apply_effect_outcome(
     EffectOutcome::listing(["../", "shared/", "outer.json"]),
   )
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_eq(importer.dir, "../..")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("../..")))
+  assert_true(state.pending_effect is Some(ListFiles("../..")))
   assert_true(state.importer is Some(_))
   state.apply_effect_outcome(EffectOutcome::listing(["../", "shared/"]))
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected(), "shared/")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_eq(importer.dir, "../../shared")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("../../shared")))
+  assert_true(state.pending_effect is Some(ListFiles("../../shared")))
   assert_true(state.importer is Some(_))
 }
 
@@ -715,19 +712,19 @@ async test "importer goes to parent directory without importing a directory row"
 /// 导入选择器里手输路径仍然优先于目录高亮，也不拼当前目录前缀。
 async test "importer keeps typed path priority inside a navigated directory" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.apply_effect_outcome(EffectOutcome::listing(["../", "docs/"]))
   let importer = state.importer.unwrap()
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Down), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_eq(importer.dir, "docs")
   state.apply_effect_outcome(EffectOutcome::listing(["../", "api.yaml"]))
   for ch in "other.json" {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+    ignore(handle_text_mode(key(Char(ch)), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is None)
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "other.json")
@@ -737,33 +734,33 @@ async test "importer keeps typed path priority inside a navigated directory" {
 /// 导入选择器在 Windows 盘符根上也能切换到其它磁盘并选文件。
 async test "importer switches Windows drives from a drive root" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.apply_effect_outcome(
     EffectOutcome::listing_in("D:\\", ["../", "C:/", "D:/"]),
   )
   let importer = state.importer.unwrap()
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected(), "C:/")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is Some(_))
   assert_eq(importer.dir, "C:/")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("C:/")))
+  assert_true(state.pending_effect is Some(ListFiles("C:/")))
   state.apply_effect_outcome(
     EffectOutcome::listing_in("C:/", ["../", "Users/"]),
   )
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected(), "Users/")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_eq(importer.dir, "C:/Users")
-  assert_true(state.pending_effect is Some(Effect::ListFiles("C:/Users")))
+  assert_true(state.pending_effect is Some(ListFiles("C:/Users")))
   state.apply_effect_outcome(
     EffectOutcome::listing_in("C:/Users", ["../", "api.json"]),
   )
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  ignore(handle_text_mode(key(Down), state))
   assert_eq(importer.selected_path(), "C:/Users/api.json")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.importer is None)
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "C:/Users/api.json")
@@ -801,11 +798,11 @@ fn nested_native_collection() -> @collection.Collection {
 ///|
 async test "new request name path splits into folder and name" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   name_into(editor, "auth/admin/login")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.folder, ["auth", "admin"])
@@ -815,13 +812,13 @@ async test "new request name path splits into folder and name" {
 ///|
 async test "new request trailing slash keeps folder and derives name from url" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   name_into(editor, "auth/admin/")
   editor.url.move_end()
   editor.url.insert_text("127.0.0.1:1/fresh")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.folder, ["auth", "admin"])

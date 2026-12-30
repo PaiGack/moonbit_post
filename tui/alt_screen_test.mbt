@@ -20,18 +20,18 @@ async test "alt screen enter and leave are idempotent" {
 /// 会作用到用户的主屏上（把样式复位当成日常，把光标藏了就找不回来）。
 async test "teardown restores style, cursor and then leaves the alt screen" {
   let commands = teardown_commands()
-  assert_eq(commands[0], @tty.Command::ResetStyle)
-  assert_eq(commands[1], @tty.Command::ShowCursor)
-  assert_eq(commands[2], @tty.Command::LeaveAltScreen)
+  assert_eq(commands[0], ResetStyle)
+  assert_eq(commands[1], ShowCursor)
+  assert_eq(commands[2], LeaveAltScreen)
 }
 
 ///|
 /// 进入序列：先进 alternate screen（后续的清屏作用在新缓冲区），再清屏、藏光标。
 async test "enter switches to the alt screen before clearing it" {
   let commands = enter_commands()
-  assert_eq(commands[0], @tty.Command::EnterAltScreen)
-  assert_eq(commands[1], @tty.Command::EraseDisplay)
-  assert_eq(commands[2], @tty.Command::HideCursor)
+  assert_eq(commands[0], EnterAltScreen)
+  assert_eq(commands[1], EraseDisplay)
+  assert_eq(commands[2], HideCursor)
 }
 
 ///|

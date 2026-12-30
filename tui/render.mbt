@@ -100,6 +100,8 @@ pub(all) struct Frame {
   active_streams : Array[String]
   /// 响应区自动折行开关
   response_wrap : Bool
+  /// 请求区自动折行开关
+  request_wrap : Bool
   /// 响应区 `/` 搜索输入态
   response_search_input : Bool
   /// 响应区 `/` 搜索词
@@ -137,9 +139,9 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   draw_header(screen, layout, frame)
   if layout.single_column {
     match frame.focus.canonical() {
-      Focus::Request | Focus::Detail => draw_request_pane(screen, layout, frame)
-      Focus::Response => draw_response_pane(screen, layout, frame)
-      Focus::List => draw_list_pane(screen, layout, frame)
+      Request | Detail => draw_request_pane(screen, layout, frame)
+      Response => draw_response_pane(screen, layout, frame)
+      List => draw_list_pane(screen, layout, frame)
     }
   } else {
     draw_list_pane(screen, layout, frame)
@@ -222,7 +224,7 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
 /// 该面板是不是当前焦点所在。编辑态（`i`）下键盘归请求表单，所以请求区算聚焦。
 fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
   match frame.editor {
-    Some(_) => id == PaneId::Request
+    Some(_) => id == Request
     None => id == focus_pane_id(frame.focus)
   }
 }
@@ -277,7 +279,7 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 ///|
 /// 左栏：Workspace 请求树（圆角独立面板 + 右边框滚动条，无底部设置条目）。
 fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane = match layout.pane(PaneId::List) {
+  let pane = match layout.pane(List) {
     Some(pane) => pane
     None => return
   }
@@ -288,7 +290,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let focused = if layout.single_column {
     true
   } else {
-    frame.focus.canonical() == Focus::List && frame.editor is None
+    frame.focus.canonical() == List && frame.editor is None
   }
   let filter_rows = if view.has_query() || frame.filter_input { 1 } else { 0 }
   let tree_height = max(height - filter_rows, 0)
@@ -501,11 +503,11 @@ fn request_title_name_col(pane : Pane, focused : Bool, ascii : Bool) -> Int32 {
 /// 内行 2+ 为正文；编辑态边框高亮黄色并附 `* (editing)`。
 fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = if layout.single_column {
-    match layout.pane(PaneId::List) {
+    match layout.pane(List) {
       Some(pane) =>
         Pane::{
           title: "Request",
-          id: PaneId::Request,
+          id: Request,
           rect: pane.rect,
           bordered: pane.bordered,
           focusable: true,
@@ -513,7 +515,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       None => return
     }
   } else {
-    match layout.pane(PaneId::Request) {
+    match layout.pane(Request) {
       Some(pane) => pane
       None => return
     }
@@ -525,7 +527,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let focused = if layout.single_column {
     true
   } else {
-    is_focused_pane(frame, PaneId::Request)
+    is_focused_pane(frame, Request)
   }
   let editing = frame.editor is Some(_)
   let lines = match frame.editor {
@@ -549,6 +551,11 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             show_secrets=frame.show_auth_secrets,
             tab_hscroll=frame.request_tab_hscroll,
             send_reserve=7,
+            wrap_width=if frame.request_wrap {
+              req_wrap_width(width)
+            } else {
+              0
+            },
           )
         None =>
           request_placeholder_lines(
@@ -613,7 +620,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   )
   frame.request_scroll.clamp()
   let editing_name = match frame.editor {
-    Some(editor) => editor.active == EditField::Name
+    Some(editor) => editor.active == Name
     None => false
   }
   let title_suffix = match frame.editor {
@@ -642,10 +649,30 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         None => ""
       }
   }
-  let (right_sum, right_sum_style) = match frame.details {
-    Some(details) if !details.undefined_vars.is_empty() && frame.editor is None =>
-      ("! \{details.undefined_vars.length()} undef", style_warn)
-    _ => ("", style_default)
+  let undef_count = match frame.details {
+    Some(details) if frame.editor is None => details.undefined_vars.length()
+    _ => 0
+  }
+  let has_request_pane = match frame.details {
+    Some(details) => details.request is Some(_)
+    None => false
+  }
+  let (right_sum, right_sum_style) = if frame.editor is Some(_) ||
+    has_request_pane {
+    (
+      request_pane_summary(undef_count, frame.request_wrap, width),
+      if undef_count > 0 {
+        style_warn
+      } else if frame.request_wrap {
+        style_title
+      } else {
+        style_dim
+      },
+    )
+  } else if undef_count > 0 {
+    ("! \{undef_count} undef", style_warn)
+  } else {
+    ("", style_default)
   }
   paint_pane_styled(
     screen,
@@ -661,7 +688,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     ascii=frame.accessible,
   )
   match frame.editor {
-    Some(editor) if editor.active == EditField::Name => {
+    Some(editor) if editor.active == Name => {
       let name_col = request_title_name_col(pane, focused, frame.accessible)
       let right_limit = pane.rect.right - 1
       if name_col < right_limit {
@@ -724,6 +751,32 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 }
 
 ///|
+/// 标签行右上角的折行徽标（`wrap:on` / `wrap:off`）：Request / Response 面板共用同一份画法。
+fn draw_wrap_badge(
+  screen : Screen,
+  origin_col : Int32,
+  row : Int32,
+  width : Int32,
+  on : Bool,
+) -> Unit {
+  if wrap_badge_reserve(width) <= 0 {
+    return
+  }
+  let badge = wrap_badge_label(on, width)
+  let bw = display_width(badge)
+  screen.write_styled(
+    origin_col + width - bw,
+    row,
+    badge,
+    if on {
+      style_title
+    } else {
+      style_dim
+    },
+  )
+}
+
+///|
 /// 把一组请求行画到指定区域（浏览态与编辑态共用）。
 /// 前 `header_rows` 行（请求行、URI 行、标签行、展开时的横线）固定不滚，其后按 `scroll_offset` 滚动。
 fn draw_request_section(
@@ -783,6 +836,12 @@ fn draw_request_section(
       None => ()
     }
   }
+}
+
+///|
+/// 请求区软折行宽度：为选中行前缀 `> ` 留 2 列。
+fn req_wrap_width(width : Int32) -> Int32 {
+  max(width - 2, 1)
 }
 
 ///|
@@ -850,11 +909,11 @@ fn response_border_summary(frame : Frame) -> (String, Style) {
 /// `Idle` 时紧凑单行显示 `Idle`。
 fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let pane = if layout.single_column {
-    match layout.pane(PaneId::List) {
+    match layout.pane(List) {
       Some(pane) =>
         Pane::{
           title: "Response",
-          id: PaneId::Response,
+          id: Response,
           rect: pane.rect,
           bordered: pane.bordered,
           focusable: true,
@@ -862,7 +921,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       None => return
     }
   } else {
-    match layout.pane(PaneId::Response) {
+    match layout.pane(Response) {
       Some(pane) => pane
       None => return
     }
@@ -874,7 +933,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let focused = if layout.single_column {
     true
   } else {
-    frame.focus.canonical() == Focus::Response && frame.editor is None
+    frame.focus.canonical() == Response && frame.editor is None
   }
   let base_lines = match frame.response_lines {
     Some(cached) => cached
@@ -889,7 +948,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     view=frame.response_view,
   )
   let lines : Array[DetailLine] = if frame.response_search_query != "" &&
-    frame.response != ResponseState::Idle &&
+    frame.response != Idle &&
     base_lines.length() > header_rows {
     let filtered : Array[DetailLine] = []
     for i = 0; i < header_rows && i < base_lines.length(); i = i + 1 {
@@ -908,7 +967,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   } else {
     base_lines
   }
-  let tab_row_index = if frame.response == ResponseState::Idle {
+  let tab_row_index = if frame.response == Idle {
     -1
   } else {
     match frame.response_view {
@@ -943,34 +1002,17 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     }
     if line_index < lines.length() {
       if line_index == tab_row_index {
-        let reserve = response_wrap_badge_reserve(width)
+        let reserve = wrap_badge_reserve(width)
         let tab_w = max(width - reserve, 1)
         let tab_line = response_tab_row(frame, tab_w)
         write_spans(screen, origin_col, origin_row + row, tab_w, tab_line.spans)
-        if reserve > 0 {
-          let badge = if width >= 52 {
-            if frame.response_wrap {
-              "wrap:on"
-            } else {
-              "wrap:off"
-            }
-          } else if frame.response_wrap {
-            "w:on"
-          } else {
-            "w:off"
-          }
-          let bw = display_width(badge)
-          screen.write_styled(
-            origin_col + width - bw,
-            origin_row + row,
-            badge,
-            if frame.response_wrap {
-              style_title
-            } else {
-              style_dim
-            },
-          )
-        }
+        draw_wrap_badge(
+          screen,
+          origin_col,
+          origin_row + row,
+          width,
+          frame.response_wrap,
+        )
       } else {
         let line = lines[line_index]
         let selected = focused &&
@@ -1098,7 +1140,7 @@ fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
       spans.push(Span::new("  ", style_default))
     }
     if key != "" {
-      spans.push(Span::new(key, style_key))
+      spans.push(Span::new(keycap_label(key), style_key))
       if desc != "" {
         spans.push(Span::new(" ", style_default))
       }
@@ -1134,7 +1176,7 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
   }
   if editor.cell_editing {
     match editor.tab {
-      Some(RequestTab::Headers) | Some(RequestTab::Params) =>
+      Some(Headers) | Some(Params) =>
         return [
           ("tab", "next"),
           ("ctrl+d", "del"),
@@ -1152,14 +1194,14 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
     }
   }
   match editor.tab {
-    Some(RequestTab::Settings) =>
+    Some(Settings) =>
       [
         ("space", "toggle"),
         ("ctrl+d", "reset"),
         ("ctrl+s", "save"),
         ("esc", "exit"),
       ]
-    Some(RequestTab::Headers) | Some(RequestTab::Params) =>
+    Some(Headers) | Some(Params) =>
       [
         ("tab", "move"),
         ("enter", "edit/add"),
@@ -1201,9 +1243,9 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
     [("tab", "switch"), ("enter", "confirm"), ("esc/q", "close")]
   } else if frame.env_manager is Some(manager) {
     match manager.mode {
-      EnvManagerMode::NewName(_) => [("enter", "create"), ("esc", "cancel")]
-      EnvManagerMode::ConfirmDelete(_) => [("y", "delete"), ("esc", "cancel")]
-      EnvManagerMode::Browse =>
+      NewName(_) => [("enter", "create"), ("esc", "cancel")]
+      ConfirmDelete(_) => [("y", "delete"), ("esc", "cancel")]
+      Browse =>
         if frame.env_busy {
           [("", "working...")]
         } else {
@@ -1284,7 +1326,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
           ]
         } else {
           match frame.focus.canonical() {
-            Focus::List =>
+            List =>
               [
                 ("enter/space", "send/fold"),
                 ("/", "search"),
@@ -1292,7 +1334,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                 ("ctrl+p", "palette"),
                 ("?", "help"),
               ]
-            Focus::Request | Focus::Detail =>
+            Request | Detail =>
               [
                 ("tab", "pane"),
                 ("[ ]", "tab"),
@@ -1301,7 +1343,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                 ("enter", "send"),
                 ("?", "help"),
               ]
-            Focus::Response =>
+            Response =>
               if frame.response is Streaming(outcome) && outcome.running {
                 [
                   ("tab", "pane"),
@@ -1347,19 +1389,19 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
 ///|
 fn status_position(frame : Frame) -> String {
   let length = match frame.focus.canonical() {
-    Focus::List =>
+    List =>
       if frame.view.visible.is_empty() {
         0
       } else {
         frame.view.cursor + 1
       }
-    Focus::Request | Focus::Detail => frame.request_cursor + 1
-    Focus::Response => frame.response_cursor + 1
+    Request | Detail => frame.request_cursor + 1
+    Response => frame.response_cursor + 1
   }
   let total = match frame.focus.canonical() {
-    Focus::List => frame.view.visible.length()
-    Focus::Request | Focus::Detail => frame.pane_content_len(PaneId::Request)
-    Focus::Response => frame.pane_content_len(PaneId::Response)
+    List => frame.view.visible.length()
+    Request | Detail => frame.pane_content_len(Request)
+    Response => frame.pane_content_len(Response)
   }
   "\{length}/\{total}"
 }
@@ -1367,7 +1409,7 @@ fn status_position(frame : Frame) -> String {
 ///|
 fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
   match pane {
-    PaneId::Request => {
+    Request => {
       let header_rows = request_header_rows(
         match self.editor {
           Some(editor) => editor.tab
@@ -1393,7 +1435,7 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
       }
       max(total - header_rows, 0)
     }
-    PaneId::Response => {
+    Response => {
       let total = response_lines_for(self.details, self.response, {
         view: self.response_view,
         folds: self.folds,
@@ -1411,12 +1453,12 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
 ///|
 /// 帮助浮层：全小写快捷键分组对照（70×15 自适应钳位）。
 fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let pane : Pane = match layout.pane(PaneId::Help) {
+  let pane : Pane = match layout.pane(Help) {
     Some(p) => p
     None =>
-      Pane::{
+      {
         title: "Help",
-        id: PaneId::Help,
+        id: Help,
         rect: clamp_overlay_rect(layout.cols, layout.rows, 70, 15),
         bordered: true,
         focusable: false,
@@ -1425,11 +1467,11 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   clear_pane(screen, pane)
   let lines = [
-    "global       tab/shift+tab pane   ctrl+p palette   o import", "             v env & globals   s settings   c curl preview",
-    "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search", "             a new   d delete   i edit   enter/space send/fold",
-    "request      [ ] switch tab   y copy curl   ctrl+r retry", "response     [ ] switch tab   r cycle view   w wrap   m more",
-    "             / search body   y copy view   x stop stream/ws", "edit         tab cell   enter edit/add   space toggle   ctrl+d del",
-    "             ctrl+s save (stay)   ctrl+enter save & send   esc back", "mouse        click tab/row   wheel scroll   ctrl+click focus",
+    "global       Tab/Shift+Tab pane   Ctrl+p palette   o import", "             v env & globals   s settings   c curl preview",
+    "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search", "             a new   d delete   i edit   Enter/Space send/fold",
+    "request      [ ] switch tab   y copy curl   Ctrl+r retry", "response     [ ] switch tab   r cycle view   w wrap   m more",
+    "             / search body   y copy view   x stop stream/ws", "edit         Tab cell   Enter edit/add   Space toggle   Ctrl+d del",
+    "             Ctrl+s save (stay)   Ctrl+Enter save & send   Esc back", "mouse        click tab/row   wheel scroll   Ctrl+click focus",
   ]
   let height = pane.inner_height()
   let width = pane.inner_width()
@@ -1552,9 +1594,9 @@ fn draw_dropdown_box(
 /// 请求方法下拉框在屏幕上的矩形区域（0-based）。
 pub fn method_dropdown_rect(layout : Layout) -> Rect? {
   let pane = if layout.single_column {
-    layout.pane(PaneId::List)
+    layout.pane(List)
   } else {
-    layout.pane(PaneId::Request)
+    layout.pane(Request)
   }
   let pane = match pane {
     Some(p) => p
@@ -1595,9 +1637,9 @@ fn draw_method_dropdown(
 /// auth 类型下拉框在屏幕上的矩形区域（0-based）。
 pub fn auth_dropdown_rect(layout : Layout) -> Rect? {
   let pane = if layout.single_column {
-    layout.pane(PaneId::List)
+    layout.pane(List)
   } else {
-    layout.pane(PaneId::Request)
+    layout.pane(Request)
   }
   let pane = match pane {
     Some(p) => p
@@ -1638,9 +1680,9 @@ fn draw_auth_dropdown(
 /// body 模式下拉框在屏幕上的矩形区域（0-based）。
 pub fn body_dropdown_rect(layout : Layout) -> Rect? {
   let pane = if layout.single_column {
-    layout.pane(PaneId::List)
+    layout.pane(List)
   } else {
-    layout.pane(PaneId::Request)
+    layout.pane(Request)
   }
   let pane = match pane {
     Some(p) => p
@@ -1690,13 +1732,7 @@ pub fn kind_dropdown_rect(
     _ => return None
   }
   let pane = match
-    layout.pane(
-      if layout.single_column {
-        PaneId::List
-      } else {
-        PaneId::Request
-      },
-    ) {
+    layout.pane(if layout.single_column { List } else { Request }) {
     Some(pane) => pane
     None => return None
   }
@@ -1915,13 +1951,13 @@ fn header_buttons(frame : Frame) -> String {
 ///|
 /// 请求 URL 行末尾 `[Send]` 按钮矩形（0-based，内行 0 右侧）。
 pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
-  if layout.single_column && focus.canonical() != Focus::Request {
+  if layout.single_column && focus.canonical() != Request {
     return None
   }
   let pane = if layout.single_column {
-    layout.pane(PaneId::List)
+    layout.pane(List)
   } else {
-    layout.pane(PaneId::Request)
+    layout.pane(Request)
   }
   let pane = match pane {
     Some(pane) => pane
@@ -1960,7 +1996,7 @@ pub fn should_show_cursor(frame : Frame) -> Bool {
     _ => ()
   }
   match frame.editor {
-    Some(editor) if editor.active == EditField::Name => return true
+    Some(editor) if editor.active == Name => return true
     _ => ()
   }
   false
@@ -2006,8 +2042,8 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
       match editor.active_cell_buffer() {
         Some(buf) => {
           let title = match editor.target {
-            EnvTarget::Workspace => "Workspace Globals"
-            EnvTarget::EnvFile(name) => "Variables · " + name
+            Workspace => "Workspace Globals"
+            EnvFile(name) => "Variables · " + name
           }
           match centered_popup_pane(layout, title, 70, 14) {
             Some(pane) => {
@@ -2043,7 +2079,7 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     _ => ()
   }
   if frame.filter_input {
-    match layout.pane(PaneId::List) {
+    match layout.pane(List) {
       Some(pane) =>
         return (
           clamp(pane.inner_top(), 0, max_r),
@@ -2058,9 +2094,9 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
   }
   if frame.response_search_input {
     let pane = if layout.single_column {
-      layout.pane(PaneId::List)
+      layout.pane(List)
     } else {
-      layout.pane(PaneId::Response)
+      layout.pane(Response)
     }
     match pane {
       Some(p) =>
@@ -2076,18 +2112,18 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     }
   }
   match frame.editor {
-    Some(editor) if editor.active == EditField::Name => {
+    Some(editor) if editor.active == Name => {
       let pane = if layout.single_column {
-        layout.pane(PaneId::List)
+        layout.pane(List)
       } else {
-        layout.pane(PaneId::Request)
+        layout.pane(Request)
       }
       match pane {
         Some(p) => {
           let focused = if layout.single_column {
             true
           } else {
-            is_focused_pane(frame, PaneId::Request)
+            is_focused_pane(frame, Request)
           }
           let name_col = request_title_name_col(p, focused, frame.accessible)
           let right_limit = p.rect.right - 1
@@ -2112,8 +2148,8 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
   }
   if frame.accessible {
     match frame.focus.canonical() {
-      Focus::List =>
-        match layout.pane(PaneId::List) {
+      List =>
+        match layout.pane(List) {
           Some(p) => {
             let rel = frame.view.cursor - frame.view.offset
             let filter_off = if frame.view.has_query() || frame.filter_input {
@@ -2128,8 +2164,8 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
           }
           None => ()
         }
-      Focus::Request | Focus::Detail =>
-        match layout.pane(PaneId::Request) {
+      Request | Detail =>
+        match layout.pane(Request) {
           Some(p) =>
             return (
               clamp(p.inner_top() + 2, 0, max_r),
@@ -2137,8 +2173,8 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
             )
           None => ()
         }
-      Focus::Response =>
-        match layout.pane(PaneId::Response) {
+      Response =>
+        match layout.pane(Response) {
           Some(p) =>
             return (
               clamp(p.inner_top() + 1, 0, max_r),

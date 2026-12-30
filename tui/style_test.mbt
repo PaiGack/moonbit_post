@@ -17,8 +17,8 @@ async test "basic colors map to foreground and background sgr" {
   assert_eq(style_modified.sgr(), "\u{1b}[93m")
   // 亮黑做前景是 90，做背景是 100
   let on_black : Style = {
-    fg: @tty_color.Default,
-    bg: @tty_color.Basic(@tty_color.Black),
+    fg: Default,
+    bg: Basic(Black),
     bold: false,
     dim: false,
     underline: false,
@@ -31,8 +31,8 @@ async test "basic colors map to foreground and background sgr" {
 /// 加粗与颜色可以叠在一起，复位是一条 `\e[0m` 收尾。
 async test "style sgr combines color and bold" {
   let style : Style = {
-    fg: @tty_color.Basic(@tty_color.Red),
-    bg: @tty_color.Default,
+    fg: Basic(Red),
+    bg: Default,
     bold: true,
     dim: false,
     underline: false,
@@ -47,8 +47,5 @@ async test "style sgr combines color and bold" {
 async test "style commands use tty color commands" {
   let commands = style_added.commands()
   assert_eq(commands.length(), 1)
-  assert_true(
-    commands[0]
-    is @tty.Command::SetForeground(@tty_color.Basic(@tty_color.BrightGreen)),
-  )
+  assert_true(commands[0] is SetForeground(Basic(BrightGreen)))
 }

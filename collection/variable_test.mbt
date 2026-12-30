@@ -29,7 +29,7 @@ test "interpolate: cycle detection raises Circular" {
     ignore(@collection.interpolate("{{a}}", s))
     ""
   } catch {
-    @collection.Circular(chain) => chain.join("->")
+    Circular(chain) => chain.join("->")
     _ => "wrong error"
   }
   assert_eq(chain, "a->b->a")
@@ -50,7 +50,7 @@ test "interpolate: strict mode raises Undefined" {
     ignore(@collection.interpolate_strict("{{token}}", s))
     false
   } catch {
-    @collection.Undefined(names) => names == ["token"]
+    Undefined(names) => names == ["token"]
     _ => false
   }
   assert_true(ok)
@@ -124,7 +124,7 @@ test "interpolate: 超过最大展开深度报 Circular 防栈溢出" {
     ignore(@collection.interpolate("{{v0}}", s))
     "no-error"
   } catch {
-    @collection.Circular(_) => "circular"
+    Circular(_) => "circular"
     _ => "other"
   }
   assert_eq(outcome, "circular")
@@ -143,7 +143,7 @@ test "interpolate: 指数级膨胀被输出预算拦截报 Circular" {
     ignore(@collection.interpolate("{{b0}}", s))
     "no-error"
   } catch {
-    @collection.Circular(_) => "circular"
+    Circular(_) => "circular"
     _ => "other"
   }
   assert_eq(outcome, "circular")

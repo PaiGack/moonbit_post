@@ -69,7 +69,7 @@ fn Loader::charge(self : Loader, nodes : Int32) -> Bool {
 /// 引号 / 块标量一律当字符串。
 fn scalar_of(value : String, style : @yaml.TScalarStyle) -> Json {
   match style {
-    @yaml.TScalarStyle::Plain => ()
+    Plain => ()
     _ => return Json::string(value)
   }
   match value {
@@ -202,15 +202,12 @@ impl @yaml.MarkedEventReceiver for Loader with fn on_event(self, ev, _mark) {
     return
   }
   match ev {
-    @yaml.Event::StreamStart
-    | @yaml.Event::StreamEnd
-    | @yaml.Event::DocumentStart
-    | @yaml.Event::DocumentEnd => ()
-    @yaml.Event::MappingStart(id~, ..) => self.push(Json::object(Map([])), id)
-    @yaml.Event::MappingEnd => self.pop()
-    @yaml.Event::SequenceStart(id~, ..) => self.push(Json::array([]), id)
-    @yaml.Event::SequenceEnd => self.pop()
-    @yaml.Event::Scalar(value~, style~, id~, ..) => {
+    StreamStart | StreamEnd | DocumentStart | DocumentEnd => ()
+    MappingStart(id~, ..) => self.push(Json::object(Map([])), id)
+    MappingEnd => self.pop()
+    SequenceStart(id~, ..) => self.push(Json::array([]), id)
+    SequenceEnd => self.pop()
+    Scalar(value~, style~, id~, ..) => {
       let pending : String? = match self.keys.last() {
         Some(k) => k
         None => None
@@ -233,7 +230,7 @@ impl @yaml.MarkedEventReceiver for Loader with fn on_event(self, ev, _mark) {
         }
       }
     }
-    @yaml.Event::Alias(id~) =>
+    Alias(id~) =>
       match self.anchors.get(id) {
         Some(v) => {
           let w = self.anchor_weights.get(id).unwrap_or(1)

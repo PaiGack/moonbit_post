@@ -13,30 +13,30 @@ pub(all) enum PathDisplayMode {
 /// 浮层与测试里用的短标签。
 pub fn PathDisplayMode::label(self : PathDisplayMode) -> String {
   match self {
-    PathDisplayMode::Auto => "auto"
-    PathDisplayMode::Cwd => "cwd"
-    PathDisplayMode::Home => "home"
-    PathDisplayMode::Absolute => "abs"
+    Auto => "auto"
+    Cwd => "cwd"
+    Home => "home"
+    Absolute => "abs"
   }
 }
 
 ///|
 pub fn PathDisplayMode::next(self : PathDisplayMode) -> PathDisplayMode {
   match self {
-    PathDisplayMode::Auto => PathDisplayMode::Cwd
-    PathDisplayMode::Cwd => PathDisplayMode::Home
-    PathDisplayMode::Home => PathDisplayMode::Absolute
-    PathDisplayMode::Absolute => PathDisplayMode::Auto
+    Auto => Cwd
+    Cwd => Home
+    Home => Absolute
+    Absolute => Auto
   }
 }
 
 ///|
 pub fn PathDisplayMode::prev(self : PathDisplayMode) -> PathDisplayMode {
   match self {
-    PathDisplayMode::Auto => PathDisplayMode::Absolute
-    PathDisplayMode::Cwd => PathDisplayMode::Auto
-    PathDisplayMode::Home => PathDisplayMode::Cwd
-    PathDisplayMode::Absolute => PathDisplayMode::Home
+    Auto => Absolute
+    Cwd => Auto
+    Home => Cwd
+    Absolute => Home
   }
 }
 
@@ -134,22 +134,22 @@ pub fn display_path(
   path : String,
   cwd~ : String? = None,
   home~ : String? = None,
-  mode~ : PathDisplayMode = PathDisplayMode::Auto,
+  mode~ : PathDisplayMode = Auto,
 ) -> String {
   let abs = absolute_display(path)
   match mode {
-    PathDisplayMode::Absolute => abs
-    PathDisplayMode::Cwd =>
+    Absolute => abs
+    Cwd =>
       match cwd {
         Some(base) => cwd_relative_display(path, base).unwrap_or(abs)
         None => abs
       }
-    PathDisplayMode::Home =>
+    Home =>
       match home {
         Some(base) => home_relative_display(path, base).unwrap_or(abs)
         None => abs
       }
-    PathDisplayMode::Auto => {
+    Auto => {
       let mut best = abs
       let mut best_w = display_width(best)
       let mut best_rank = 2

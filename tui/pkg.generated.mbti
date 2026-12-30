@@ -161,6 +161,8 @@ pub fn json_replace_at(JsonNode, String, JsonNode) -> JsonNode
 
 pub fn json_unique_key(JsonNode, String) -> String
 
+pub fn keycap_label(String) -> String
+
 pub fn kind_dropdown_rect(Layout, EditorState, scroll_offset? : Int32) -> Rect?
 
 pub fn kv_table_pad_width(Array[HeaderRow], min_key_width? : Int32) -> Int32
@@ -237,11 +239,15 @@ pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style, max_width? : Int32?) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, show_secrets? : Bool, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, show_secrets? : Bool, tab_hscroll? : Int32, send_reserve? : Int32, wrap_width? : Int32) -> Array[DetailLine]
+
+pub fn request_pane_summary(Int32, Bool, Int32) -> String
 
 pub fn request_placeholder_lines(filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
 
 pub fn request_scroll_window(Array[DetailLine], Int32, Int32, Int32) -> Int32
+
+pub fn request_summary_wrap_offset(Int32) -> Int32
 
 pub fn request_tab_labels(PreparedRequest, RequestTab?) -> Array[(RequestTab, String)]
 
@@ -266,8 +272,6 @@ pub fn response_tab_labels(ResponseState, ResponseView?) -> Array[(ResponseView,
 pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview_bytes? : Int32) -> Array[DetailLine]
 
 pub fn response_view_tabs() -> Array[ResponseView]
-
-pub fn response_wrap_badge_reserve(Int32) -> Int32
 
 pub fn row_request_key(Row) -> String
 
@@ -389,11 +393,17 @@ pub fn validate_json_cell(JsonKind, String) -> String?
 
 pub fn window_size(@tty.Tty) -> WindowSize
 
+pub fn wrap_badge_label(Bool, Int32) -> String
+
+pub fn wrap_badge_reserve(Int32) -> Int32
+
 pub fn wrap_detail_line(DetailLine, Int32) -> Array[DetailLine]
 
 pub fn write_spans(Screen, Int32, Int32, Int32, Array[Span]) -> Unit
 
 pub fn write_spans_offset(Screen, Int32, Int32, Int32, Int32, Array[Span]) -> Unit
+
+pub async fn write_system_clipboard(String) -> Bool
 
 pub fn ws_tab_label(Bool, Int32) -> String
 
@@ -512,6 +522,7 @@ pub(all) struct AppState {
   mut folds_version : Int32
   mut response_preview_bytes : Int32
   mut response_wrap : Bool
+  mut request_wrap : Bool
   mut response_hscroll : Int32
   mut request_tab_hscroll : Int32
   mut response_tab_hscroll : Int32
@@ -632,14 +643,18 @@ pub fn AppState::request_header_target_at_cursor(Self) -> RequestHeaderRowTarget
 pub fn AppState::request_revision_for(Self, String) -> Int32
 pub fn AppState::request_scroll_window(Self, Int32) -> Int32
 pub fn AppState::request_send(Self) -> Unit
+pub fn AppState::request_summary_text(Self, Int32) -> String
 pub fn AppState::request_tab_row_width(Self) -> Int32
 pub fn AppState::request_tab_strip(Self, Int32) -> TabStrip
+pub fn AppState::request_undefined_count(Self) -> Int32
 pub fn AppState::request_view_lines(Self) -> Array[DetailLine]
+pub fn AppState::request_wrap_badge_hit(Self, Layout, Int32, Int32) -> Bool
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::resolve_unsaved_confirm(Self, Int32) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
 pub fn AppState::response_tab_row_width(Self) -> Int32
 pub fn AppState::response_tab_strip(Self, Int32) -> TabStrip
+pub fn AppState::response_wrap_badge_hit(Self, Layout, Int32) -> Bool
 pub fn AppState::response_wrap_width(Self) -> Int32
 pub fn AppState::retry_request(Self) -> Unit
 pub fn AppState::save_editor_stay(Self, EditorState) -> Bool
@@ -657,6 +672,7 @@ pub fn AppState::step_active_panel_tab(Self, Int32) -> Unit
 pub fn AppState::stop_stream(Self) -> Unit
 pub fn AppState::stream_is_running(Self) -> Bool
 pub fn AppState::sync_response(Self) -> Unit
+pub fn AppState::toggle_active_wrap(Self) -> Bool
 pub fn AppState::toggle_auth_secrets(Self) -> Unit
 pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
 pub fn AppState::toggle_builtin_headers(Self) -> Unit
@@ -666,6 +682,7 @@ pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::toggle_request_fold_at_cursor(Self) -> Bool
+pub fn AppState::toggle_request_wrap(Self) -> Unit
 pub fn AppState::toggle_response_wrap(Self) -> Unit
 pub fn AppState::try_close_editor(Self, target? : UnsavedTarget) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
@@ -1358,6 +1375,7 @@ pub(all) struct Frame {
   active_env : String?
   active_streams : Array[String]
   response_wrap : Bool
+  request_wrap : Bool
   response_search_input : Bool
   response_search_query : String
   show_welcome : Bool

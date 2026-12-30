@@ -49,7 +49,7 @@ async fn connect_once(
   let trust = if verify_tls {
     @tls.TrustedRoot::SystemRoot
   } else {
-    @tls.TrustedRoot::NoVerification
+    NoVerification
   }
   let tls = @tls.Tls::client(tcp, host=url.host, require_shutdown=false, trust~) catch {
     e => {
@@ -493,7 +493,7 @@ async fn open_once(
   let transport = connect(req.url, opts.verify_tls, opts.connect_timeout_ms)
   errdefer transport.close()
   transport.write_all(payload)
-  let conn : Conn = { transport, buf: @buffer.Buffer(), }
+  let conn : Conn = { transport, buf: Buffer(), }
   errdefer conn.transport.close()
   let (head, body_start) = process_head(conn, opts, timeline)
   (conn, head, body_start)

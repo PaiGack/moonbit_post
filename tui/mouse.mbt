@@ -51,28 +51,19 @@ pub(all) enum MouseAction {
 /// 落到哪一行由 `AppState::handle_mouse` 用 `Layout` + 坐标反查决定。
 pub fn action_of_mouse(event : @input.MouseEvent) -> MouseAction {
   match event.kind {
-    @input.MouseEventKind::Press(@input.MouseButton::Left) =>
+    Press(Left) => if event.modifiers.ctrl() { SetFocus } else { Select }
+    Press(Right) =>
       if event.modifiers.ctrl() {
-        MouseAction::SetFocus
+        SetFocusBack
       } else {
-        MouseAction::Select
+        ToggleFold
       }
-    @input.MouseEventKind::Press(@input.MouseButton::Right) =>
-      if event.modifiers.ctrl() {
-        MouseAction::SetFocusBack
-      } else {
-        MouseAction::ToggleFold
-      }
-    @input.MouseEventKind::Scroll(@input.MouseScroll::Up) =>
-      MouseAction::ScrollUp
-    @input.MouseEventKind::Scroll(@input.MouseScroll::Down) =>
-      MouseAction::ScrollDown
-    @input.MouseEventKind::Scroll(@input.MouseScroll::Left) =>
-      MouseAction::ScrollLeft
-    @input.MouseEventKind::Scroll(@input.MouseScroll::Right) =>
-      MouseAction::ScrollRight
+    Scroll(Up) => ScrollUp
+    Scroll(Down) => ScrollDown
+    Scroll(Left) => ScrollLeft
+    Scroll(Right) => ScrollRight
     // 中键、拖拽与移动：不接（拖拽/框选在 #51 的非目标里）
-    _ => MouseAction::None
+    _ => None
   }
 }
 
@@ -88,9 +79,9 @@ pub fn action_of_mouse(event : @input.MouseEvent) -> MouseAction {
 /// 「像素坐标」那一套要 any-event 跟踪才说话，沿用 `1002h` 收不到。
 pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode {
   if pixel_mouse {
-    @tty.MouseTrackingMode::Motion
+    Motion
   } else {
-    @tty.MouseTrackingMode::Drag
+    Drag
   }
 }
 
@@ -124,7 +115,7 @@ pub fn resolve_mouse(
   }
   let cell_width = max(col / viewport_cols, 1)
   let cell_height = max(row / viewport_rows, 1)
-  @input.MouseEvent::MouseEvent(
+  MouseEvent(
     event.kind,
     clamp(pixel_to_cell(row, cell_height), 1, viewport_rows),
     clamp(pixel_to_cell(col, cell_width), 1, viewport_cols),

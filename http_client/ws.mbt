@@ -75,7 +75,7 @@ pub async fn ws_connect(
     if is_reserved_ws_header(h.name) {
       continue
     }
-    headers.set(@http.CaseInsensitiveString(h.name), h.value)
+    headers.set(CaseInsensitiveString(h.name), h.value)
   }
   let origin = (if url.scheme == "wss" { "https://" } else { "http://" }) +
     url.host_header()
@@ -83,7 +83,7 @@ pub async fn ws_connect(
   let trust = if opts.verify_tls {
     @tls.TrustedRoot::SystemRoot
   } else {
-    @tls.TrustedRoot::NoVerification
+    NoVerification
   }
   let timeline = options_timeline(opts)
   timeline.push({
@@ -142,7 +142,7 @@ async fn ws_handshake(
     connect_timeout_ms,
     () => {
       async fn attempt() -> Result[@http.ClientConnection, HttpError] {
-        Ok(@http.ClientConnection(origin, headers~, trust~)) catch {
+        Ok(ClientConnection(origin, headers~, trust~)) catch {
           e => Err(ws_connect_error(url, e))
         }
       }
@@ -213,17 +213,17 @@ fn ws_handshake_error(url : HttpUrl, err : Error) -> HttpError {
 /// close code → 数字（1000 / 1001 / …）。
 pub fn close_code_number(code : @websocket.CloseCode) -> Int32 {
   match code {
-    @websocket.CloseCode::Normal => 1000
-    @websocket.CloseCode::GoingAway => 1001
-    @websocket.CloseCode::ProtocolError => 1002
-    @websocket.CloseCode::UnsupportedData => 1003
-    @websocket.CloseCode::Abnormal => 1006
-    @websocket.CloseCode::InvalidFramePayload => 1007
-    @websocket.CloseCode::PolicyViolation => 1008
-    @websocket.CloseCode::MessageTooBig => 1009
-    @websocket.CloseCode::MissingExtension => 1010
-    @websocket.CloseCode::InternalError => 1011
-    @websocket.CloseCode::Other(n) => n.to_int()
+    Normal => 1000
+    GoingAway => 1001
+    ProtocolError => 1002
+    UnsupportedData => 1003
+    Abnormal => 1006
+    InvalidFramePayload => 1007
+    PolicyViolation => 1008
+    MessageTooBig => 1009
+    MissingExtension => 1010
+    InternalError => 1011
+    Other(n) => n.to_int()
   }
 }
 
@@ -266,11 +266,11 @@ async fn ws_recv_once(
   let limit = if max_body_bytes < 0 { 0 } else { max_body_bytes }
   let msg = conn.recv() catch {
     @websocket.WebSocketError::ConnectionClosed(code, _) =>
-      return WsMessage::Closed(Some(close_code_number(code)))
+      return Closed(Some(close_code_number(code)))
     // 对端没发 close 帧就断流：按「对方关连接」算，不当成读失败
     e =>
       if is_eof_error(e) {
-        return WsMessage::Closed(None)
+        return Closed(None)
       } else {
         raise ws_io_error(e)
       }
@@ -293,8 +293,8 @@ async fn ws_recv_once(
   }
   let data = buf.to_bytes()
   match msg.kind {
-    @websocket.MessageKind::Text => WsMessage::Text(@utf8.decode_lossy(data))
-    @websocket.MessageKind::Binary => WsMessage::Binary(data)
+    Text => Text(@utf8.decode_lossy(data))
+    Binary => Binary(data)
   }
 }
 

@@ -17,15 +17,15 @@ test "script: 声明式断言解析" {
   ])
   assert_eq(parsed.warnings, [])
   assert_eq(parsed.assertions.length(), 8)
-  assert_eq(parsed.assertions[0].target, @collection.Status)
-  assert_eq(parsed.assertions[0].op, @collection.Equal)
+  assert_eq(parsed.assertions[0].target, Status)
+  assert_eq(parsed.assertions[0].op, Equal)
   assert_eq(parsed.assertions[0].value, Some("200"))
-  assert_eq(parsed.assertions[1].target, @collection.Header("Content-Type"))
-  assert_eq(parsed.assertions[1].op, @collection.Exists)
-  assert_eq(parsed.assertions[3].target, @collection.Header("X-Trace-Id"))
-  assert_eq(parsed.assertions[4].target, @collection.JsonPath("$.token"))
-  assert_eq(parsed.assertions[7].target, @collection.ResponseTime)
-  assert_eq(parsed.assertions[7].op, @collection.LessThan)
+  assert_eq(parsed.assertions[1].target, Header("Content-Type"))
+  assert_eq(parsed.assertions[1].op, Exists)
+  assert_eq(parsed.assertions[3].target, Header("X-Trace-Id"))
+  assert_eq(parsed.assertions[4].target, JsonPath("$.token"))
+  assert_eq(parsed.assertions[7].target, ResponseTime)
+  assert_eq(parsed.assertions[7].op, LessThan)
 }
 
 ///|
@@ -39,7 +39,7 @@ test "script: 求值通过" {
     "response_time < 500",
   ])
   for a in parsed.assertions {
-    assert_eq(a.evaluate(facts), @collection.Pass)
+    assert_eq(a.evaluate(facts), Pass)
   }
 }
 
@@ -52,8 +52,8 @@ test "script: 求值失败并给出原因" {
   ])
   let reasons = parsed.assertions.map(fn(a) {
     match a.evaluate(facts) {
-      @collection.Pass => "PASS"
-      @collection.Fail(msg) => msg
+      Pass => "PASS"
+      Fail(msg) => msg
     }
   })
   assert_true(reasons[0].contains("expected 201, got 200"))
@@ -68,8 +68,8 @@ test "script: body 不是 JSON 时 json_path 断言失败而不是崩" {
   let facts = facts_of("not json")
   let parsed = @collection.parse_script(["json_path $.token exists"])
   match parsed.assertions[0].evaluate(facts) {
-    @collection.Pass => fail("should fail")
-    @collection.Fail(msg) => assert_true(msg.contains("not JSON"))
+    Pass => fail("should fail")
+    Fail(msg) => assert_true(msg.contains("not JSON"))
   }
 }
 
@@ -82,14 +82,14 @@ test "script: pm.* 糖翻成断言" {
   ])
   assert_eq(parsed.warnings, [])
   assert_eq(parsed.assertions.length(), 4)
-  assert_eq(parsed.assertions[0].target, @collection.Status)
+  assert_eq(parsed.assertions[0].target, Status)
   assert_eq(parsed.assertions[0].value, Some("200"))
-  assert_eq(parsed.assertions[1].target, @collection.Header("X-Trace-Id"))
-  assert_eq(parsed.assertions[2].target, @collection.ResponseTime)
-  assert_eq(parsed.assertions[3].target, @collection.JsonPath("$.user.id"))
+  assert_eq(parsed.assertions[1].target, Header("X-Trace-Id"))
+  assert_eq(parsed.assertions[2].target, ResponseTime)
+  assert_eq(parsed.assertions[3].target, JsonPath("$.user.id"))
   let facts = facts_of("{\"user\":{\"id\":42}}")
   for a in parsed.assertions {
-    assert_eq(a.evaluate(facts), @collection.Pass)
+    assert_eq(a.evaluate(facts), Pass)
   }
 }
 

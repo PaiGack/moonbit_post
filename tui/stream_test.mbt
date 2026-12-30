@@ -1,8 +1,8 @@
 ///|
 /// 流式响应状态机 + 渲染：假发送器（不碰 IO）驱动 `on_stream_update`。
 fn stream_open_update() -> StreamUpdate {
-  StreamUpdate::Opened(200, "OK", [("Content-Type", "text/event-stream")], [
-    { kind: TimelineKind::Response, text: "HTTP/1.1 200 OK", },
+  Opened(200, "OK", [("Content-Type", "text/event-stream")], [
+    { kind: Response, text: "HTTP/1.1 200 OK", },
   ])
 }
 
@@ -26,7 +26,7 @@ async test "stream: Opened + Event 累积成 Streaming 状态" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   let path = stream_path(state)
-  state.response = ResponseState::Sending
+  state.response = Sending
   state.on_stream_update(path, stream_open_update())
   match state.response {
     Streaming(outcome) => {
@@ -36,14 +36,8 @@ async test "stream: Opened + Event 累积成 Streaming 状态" {
     }
     _ => fail("expected Streaming")
   }
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("message", "hello", 12)),
-  )
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("delta", "{\"a\":1}", 40)),
-  )
+  state.on_stream_update(path, Event(stream_event("message", "hello", 12)))
+  state.on_stream_update(path, Event(stream_event("delta", "{\"a\":1}", 40)))
   match state.response {
     Streaming(outcome) => {
       assert_eq(outcome.events.length(), 2)
@@ -64,11 +58,8 @@ async test "stream: 结束后事件保留、running=false" {
   state.refresh_details_after_action()
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("message", "one", 5)),
-  )
-  state.on_stream_end(path, StreamEnd::Closed)
+  state.on_stream_update(path, Event(stream_event("message", "one", 5)))
+  state.on_stream_end(path, Closed)
   match state.response {
     Streaming(outcome) => {
       assert_false(outcome.running)
@@ -86,8 +77,8 @@ async test "stream: Completed 走回 Received" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   let path = stream_path(state)
-  state.response = ResponseState::Sending
-  state.on_stream_update(path, StreamUpdate::Completed(test_outcome()))
+  state.response = Sending
+  state.on_stream_update(path, Completed(test_outcome()))
   match state.response {
     Received(outcome) => assert_eq(outcome.status, 200)
     _ => fail("expected Received")
@@ -101,9 +92,9 @@ async test "stream: 未 Open 就 Failed 落到 Failed 状态" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   let path = stream_path(state)
-  state.response = ResponseState::Sending
-  state.on_stream_end(path, StreamEnd::Failed("connect refused"))
-  assert_eq(state.response, ResponseState::Failed("connect refused"))
+  state.response = Sending
+  state.on_stream_end(path, Failed("connect refused"))
+  assert_eq(state.response, Failed("connect refused"))
 }
 
 ///|
@@ -116,7 +107,7 @@ async test "stream: x 停流后状态是 stopped 且可重新发送" {
   state.on_stream_update(path, stream_open_update())
   state.stream_path = Some(path)
   assert_true(state.stream_is_running())
-  ignore(apply_action(Action::StopStream, state))
+  ignore(apply_action(StopStream, state))
   match state.response {
     Streaming(outcome) => {
       assert_false(outcome.running)
@@ -137,7 +128,7 @@ async test "stream: 流在跑时 Enter 改成停流" {
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
   state.stream_path = Some(path)
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   assert_true(state.pending_request() is None)
   match state.response {
     Streaming(outcome) => assert_false(outcome.running)
@@ -149,9 +140,9 @@ async test "stream: 流在跑时 Enter 改成停流" {
 /// `x` 在没有流的时候只给一句提示，不动状态。
 async test "stream: 没有流时按 x 只提示" {
   let state = test_state()
-  ignore(apply_action(Action::StopStream, state))
+  ignore(apply_action(StopStream, state))
   assert_eq(state.status, Some("no running stream"))
-  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.response, Idle)
 }
 
 ///|
@@ -163,10 +154,7 @@ async test "stream: 事件数超上限丢老事件并计数" {
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
   for i = 0; i < max_stream_events + 2; i = i + 1 {
-    state.on_stream_update(
-      path,
-      StreamUpdate::Event(stream_event("message", "\{i}", 1)),
-    )
+    state.on_stream_update(path, Event(stream_event("message", "\{i}", 1)))
   }
   match state.response {
     Streaming(outcome) => {
@@ -186,14 +174,8 @@ async test "stream: 渲染出事件列表" {
   state.refresh_details_after_action()
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("message", "hello", 12)),
-  )
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("delta", "{\"a\":1}", 1400)),
-  )
+  state.on_stream_update(path, Event(stream_event("message", "hello", 12)))
+  state.on_stream_update(path, Event(stream_event("delta", "{\"a\":1}", 1400)))
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
@@ -213,7 +195,7 @@ async test "stream: 结束后渲染出 ending" {
   state.refresh_details_after_action()
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
-  state.on_stream_end(path, StreamEnd::Closed)
+  state.on_stream_end(path, Closed)
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
@@ -229,11 +211,8 @@ async test "stream: raw 视图铺 data: 行" {
   state.refresh_details_after_action()
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::Event(stream_event("delta", "line1", 3)),
-  )
-  state.response_view = Some(ResponseView::Raw)
+  state.on_stream_update(path, Event(stream_event("delta", "line1", 3)))
+  state.response_view = Some(Raw)
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
@@ -250,7 +229,7 @@ async test "stream: headers 视图出响应头" {
   state.refresh_details_after_action()
   let path = stream_path(state)
   state.on_stream_update(path, stream_open_update())
-  state.response_view = Some(ResponseView::Headers)
+  state.response_view = Some(Headers)
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })

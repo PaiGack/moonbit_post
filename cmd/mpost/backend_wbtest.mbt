@@ -377,7 +377,7 @@ async test "save_settings writes verify_tls and follow_redirects, keeping unknow
     max_body_bytes: 4321,
     verify_tls: false,
     follow_redirects: false,
-    path_mode: @tui.PathDisplayMode::Auto,
+    path_mode: Auto,
   }
   let outcome = save_settings(root, draft) catch {
     err => fail("save_settings failed: \{@workspace.error_text(err)}")

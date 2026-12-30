@@ -61,7 +61,7 @@ pub struct SseParser {
 ///|
 pub fn SseParser::new() -> SseParser {
   {
-    line: @buffer.Buffer(),
+    line: Buffer(),
     data: [],
     data_bytes: 0,
     event: None,

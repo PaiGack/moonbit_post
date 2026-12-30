@@ -32,12 +32,7 @@ async test "display_path auto picks shortest form with cwd tie-break" {
 async test "display_path manual modes fall back to absolute" {
   let path = "/home/dev/proj/demo/.mpost"
   assert_eq(
-    display_path(
-      path,
-      cwd=Some("/tmp"),
-      home=Some("/home/dev"),
-      mode=PathDisplayMode::Cwd,
-    ),
+    display_path(path, cwd=Some("/tmp"), home=Some("/home/dev"), mode=Cwd),
     path,
   )
   assert_eq(
@@ -45,16 +40,20 @@ async test "display_path manual modes fall back to absolute" {
       path,
       cwd=Some("/home/dev/proj"),
       home=Some("/home/dev"),
-      mode=PathDisplayMode::Cwd,
+      mode=Cwd,
     ),
     "demo/.mpost",
   )
   assert_eq(
+    display_path(path, cwd=Some("/tmp"), home=Some("/home/dev"), mode=Home),
+    "~/proj/demo/.mpost",
+  )
+  assert_eq(
     display_path(
       path,
-      cwd=Some("/tmp"),
+      cwd=Some("/home/dev/proj"),
       home=Some("/home/dev"),
-      mode=PathDisplayMode::Home,
+      mode=Home,
     ),
     "~/proj/demo/.mpost",
   )
@@ -63,26 +62,13 @@ async test "display_path manual modes fall back to absolute" {
       path,
       cwd=Some("/home/dev/proj"),
       home=Some("/home/dev"),
-      mode=PathDisplayMode::Home,
-    ),
-    "~/proj/demo/.mpost",
-  )
-  assert_eq(
-    display_path(
-      path,
-      cwd=Some("/home/dev/proj"),
-      home=Some("/home/dev"),
-      mode=PathDisplayMode::Absolute,
+      mode=Absolute,
     ),
     path,
   )
   // 不在 home 下的路径在 home 模式下也回退绝对
   assert_eq(
-    display_path(
-      "/srv/app/.mpost",
-      home=Some("/home/dev"),
-      mode=PathDisplayMode::Home,
-    ),
+    display_path("/srv/app/.mpost", home=Some("/home/dev"), mode=Home),
     "/srv/app/.mpost",
   )
 }
@@ -94,12 +80,7 @@ async test "display_path handles windows drive paths" {
   let home = Some("C:\\Users\\dev")
   assert_eq(display_path("C:\\Users\\dev\\proj\\.mpost", cwd~, home~), ".mpost")
   assert_eq(
-    display_path(
-      "C:\\Users\\dev\\proj\\.mpost",
-      cwd~,
-      home~,
-      mode=PathDisplayMode::Home,
-    ),
+    display_path("C:\\Users\\dev\\proj\\.mpost", cwd~, home~, mode=Home),
     "~/proj/.mpost",
   )
   assert_eq(display_path("c:\\Users\\dev\\proj\\.mpost", cwd~, home~), ".mpost")
@@ -130,7 +111,7 @@ async test "header uses path display modes and env shows active name only" {
       config=Some("/home/dev/proj/demo/.mpost"),
       cwd=Some("/home/dev/proj"),
       home=Some("/home/dev"),
-      mode=PathDisplayMode::Home,
+      mode=Home,
     ),
   })
   assert_true(screen_home.row_string(0).contains("~/proj/demo/.mpost"))
@@ -141,7 +122,7 @@ async test "header uses path display modes and env shows active name only" {
       config=Some("/home/dev/proj/demo/.mpost"),
       cwd=Some("/home/dev/proj"),
       home=Some("/home/dev"),
-      mode=PathDisplayMode::Absolute,
+      mode=Absolute,
     ),
   })
   assert_true(screen_abs.row_string(0).contains("/home/dev/proj/demo/.mpost"))
@@ -151,10 +132,7 @@ async test "header uses path display modes and env shows active name only" {
 /// `s` 打开设置浮层（含 Path Display 模式与完整 workspace 路径），
 /// 切模式后会同步命令带路径显示。
 async test "s settings popup includes path display modes and workspace path" {
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('s'))),
-    Action::EditWorkspaceSettings,
-  )
+  assert_eq(action_of_key(key(Char('s'))), EditWorkspaceSettings)
   let state = AppState::new(
     workspace_collection(),
     start=StartConfig::new(),
@@ -167,18 +145,18 @@ async test "s settings popup includes path display modes and workspace path" {
     ),
   )
   state.last_layout = Some(Layout::compute(80, 24))
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   let editor = state.settings_editor.unwrap()
   for _ in 0..<5 {
     editor.move_field(1)
   }
   assert_true(editor.active_is_path_mode())
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.path_mode, PathDisplayMode::Cwd)
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.path_mode, Cwd)
   let text = draw_text_of(state)
   assert_true(text.contains("Workspace Settings"))
   assert_true(text.contains("[cwd]"))
   assert_true(text.contains("/home/dev/proj/demo/.mpost"))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  assert_eq(state.workspace_paths.mode, PathDisplayMode::Cwd)
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  assert_eq(state.workspace_paths.mode, Cwd)
 }

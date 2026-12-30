@@ -75,13 +75,13 @@ pub fn EditorState::body_content_field(self : EditorState) -> EditField {
   match self.body_mode {
     Json | Xml =>
       match self.body_tree {
-        Some(_) => EditField::BodyTree
-        None => EditField::Body
+        Some(_) => BodyTree
+        None => Body
       }
-    File => EditField::BodyFile
-    UrlEncoded | FormData => EditField::FormKey
-    GraphQL => EditField::GraphQLQuery
-    Raw | None => EditField::Body
+    File => BodyFile
+    UrlEncoded | FormData => FormKey
+    GraphQL => GraphQLQuery
+    Raw | None => Body
   }
 }
 
@@ -271,11 +271,11 @@ pub fn EditorState::tree_reparse(self : EditorState) -> Bool {
       self.init_body_tree_for_mode()
       match self.body_tree {
         Some(_) => {
-          self.active = EditField::BodyTree
+          self.active = BodyTree
           true
         }
         None => {
-          self.active = EditField::Body
+          self.active = Body
           false
         }
       }

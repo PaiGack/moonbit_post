@@ -76,8 +76,8 @@ pub fn RunReport::to_text(self : RunReport) -> String {
     )
     for assertion in c.asserts.results {
       match assertion.verdict {
-        @collection.Pass => ()
-        @collection.Fail(msg) => {
+        Pass => ()
+        Fail(msg) => {
           buf.write_char('\n')
           buf.write_string("       " + sanitize_report_text(msg))
         }
@@ -113,8 +113,8 @@ pub fn RunReport::to_json(self : RunReport) -> Json {
       let v : Map[String, Json] = Map([])
       v.set("assert", Json::string(assertion.source))
       match assertion.verdict {
-        @collection.Pass => v.set("status", Json::string("pass"))
-        @collection.Fail(msg) => {
+        Pass => v.set("status", Json::string("pass"))
+        Fail(msg) => {
           v.set("status", Json::string("fail"))
           v.set("message", Json::string(msg))
         }

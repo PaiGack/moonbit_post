@@ -264,7 +264,7 @@ fn split_right_heights(
     return (max(body_h - resp_h, 1), resp_h)
   }
   match focus.canonical() {
-    Focus::Response => {
+    Response => {
       let req_h = clamp(body_h - 7, 3, 9)
       (req_h, max(body_h - req_h, 1))
     }
@@ -287,7 +287,7 @@ pub fn Layout::compute(
   show_response~ : Bool = true,
   list_title~ : String = "Workspace",
   editing~ : Bool = false,
-  focus~ : Focus = Focus::List,
+  focus~ : Focus = List,
   request_title~ : String = "Request",
   response_title~ : String = "Response",
 ) -> Layout {
@@ -356,7 +356,7 @@ pub fn Layout::compute(
   }
   let panes : Array[Pane] = [
     {
-      id: PaneId::List,
+      id: List,
       rect: list_rect,
       bordered: effective_border,
       title: list_title,
@@ -365,14 +365,14 @@ pub fn Layout::compute(
   ]
   if has_right {
     panes.push({
-      id: PaneId::Request,
+      id: Request,
       rect: request_rect,
       bordered: effective_border,
       title: request_title,
       focusable: true,
     })
     panes.push({
-      id: PaneId::Response,
+      id: Response,
       rect: response_rect,
       bordered: effective_border,
       title: response_title,
@@ -380,7 +380,7 @@ pub fn Layout::compute(
     })
   }
   panes.push({
-    id: PaneId::Status,
+    id: Status,
     rect: { left: 0, top: status_row, right: cols - 1, bottom: status_row, },
     bordered: false,
     title: "",
@@ -388,7 +388,7 @@ pub fn Layout::compute(
   })
   if help_pane.height() > 0 {
     panes.push({
-      id: PaneId::Help,
+      id: Help,
       rect: help_pane,
       bordered: effective_border,
       title: overlay_title,
@@ -426,7 +426,7 @@ pub fn Layout::compute(
 /// `Detail` 是 `Request` 的兼容别名。
 pub fn Layout::pane(self : Layout, id : PaneId) -> Pane? {
   let wanted = match id {
-    PaneId::Detail => PaneId::Request
+    Detail => PaneId::Request
     other => other
   }
   for pane in self.panes {
@@ -443,7 +443,7 @@ pub fn Layout::left_width(self : Layout) -> Int32 {
   if self.list_pane.width() == 0 {
     return 1
   }
-  match self.pane(PaneId::List) {
+  match self.pane(List) {
     Some(pane) => pane.inner_width()
     None => 1
   }
@@ -455,7 +455,7 @@ pub fn Layout::right_width(self : Layout) -> Int32 {
   if self.right_start < 0 {
     return 0
   }
-  match self.pane(PaneId::Request) {
+  match self.pane(Request) {
     Some(pane) => pane.inner_width()
     None => 0
   }
@@ -464,7 +464,7 @@ pub fn Layout::right_width(self : Layout) -> Int32 {
 ///|
 /// 主体可视行数（不含边框）。
 pub fn Layout::body_height(self : Layout) -> Int32 {
-  match self.pane(PaneId::List) {
+  match self.pane(List) {
     Some(pane) => pane.inner_height()
     None => max(self.body_bottom - self.body_top + 1, 1)
   }
@@ -473,7 +473,7 @@ pub fn Layout::body_height(self : Layout) -> Int32 {
 ///|
 /// 树内容区的首行 / 首列：渲染直接从这个坐标起笔。
 pub fn Layout::list_inner_origin(self : Layout) -> (Int32, Int32) {
-  match self.pane(PaneId::List) {
+  match self.pane(List) {
     Some(pane) => (pane.inner_left(), pane.inner_top())
     None => (0, self.body_top)
   }
@@ -482,7 +482,7 @@ pub fn Layout::list_inner_origin(self : Layout) -> (Int32, Int32) {
 ///|
 /// 请求区内容区的首行 / 首列。
 pub fn Layout::request_inner_origin(self : Layout) -> (Int32, Int32) {
-  match self.pane(PaneId::Request) {
+  match self.pane(Request) {
     Some(pane) => (pane.inner_left(), pane.inner_top())
     None => (self.right_start, self.body_top)
   }
@@ -491,7 +491,7 @@ pub fn Layout::request_inner_origin(self : Layout) -> (Int32, Int32) {
 ///|
 /// 响应区内容区的首行 / 首列。
 pub fn Layout::response_inner_origin(self : Layout) -> (Int32, Int32) {
-  match self.pane(PaneId::Response) {
+  match self.pane(Response) {
     Some(pane) => (pane.inner_left(), pane.inner_top())
     None => (self.right_start, self.body_top)
   }
@@ -509,7 +509,7 @@ pub fn Layout::help_inner_origin(self : Layout) -> (Int32, Int32)? {
   if !self.help_visible {
     return None
   }
-  match self.pane(PaneId::Help) {
+  match self.pane(Help) {
     Some(pane) => Some((pane.inner_left(), pane.inner_top()))
     None => None
   }
@@ -519,9 +519,9 @@ pub fn Layout::help_inner_origin(self : Layout) -> (Int32, Int32)? {
 /// 单栏下当前视图对应的面板 id（`1` 树 / `2` 请求 / `3` 响应）。
 pub fn single_view_pane_id(view : SingleView) -> PaneId {
   match view {
-    Tree => PaneId::List
-    Request => PaneId::Request
-    Response => PaneId::Response
+    Tree => List
+    Request => Request
+    Response => Response
   }
 }
 
@@ -529,9 +529,9 @@ pub fn single_view_pane_id(view : SingleView) -> PaneId {
 /// 单栏下视图对应的焦点。
 pub fn single_view_focus(view : SingleView) -> Focus {
   match view {
-    Tree => Focus::List
-    Request => Focus::Request
-    Response => Focus::Response
+    Tree => List
+    Request => Request
+    Response => Response
   }
 }
 
@@ -539,9 +539,9 @@ pub fn single_view_focus(view : SingleView) -> Focus {
 /// 焦点对应的单栏视图。
 pub fn single_view_of_focus(focus : Focus) -> SingleView {
   match focus.canonical() {
-    Focus::List => Tree
-    Focus::Request | Focus::Detail => Request
-    Focus::Response => Response
+    List => Tree
+    Request | Detail => Request
+    Response => Response
   }
 }
 

@@ -295,7 +295,7 @@
    - 失败：顶框显示 `✗ Failed: Connection refused`，**正文区提供结构化错因与一键恢复动作**（如可能原因 + `[ctrl+r] 重试`、`[i] 编辑请求`、`[v] 检查环境`、`[r] 切视图排查 Timeline/Raw`），不再占用 `r` 键；
    - 流式：`SSE · 14 ev · 1.2 KB (streaming)` / `WS · 6 msg · 310 B (connected)`。
 3. **视图、折行、加载更多与搜索**：
-   - Tab 固定 `Body   Headers (5)   Raw   Timeline`，右侧放 `wrap:on` / `wrap:off` 状态开关（`w` 切换），右边框绘制滚动条 `┃`/`│`；
+   - Tab 固定 `Body   Headers (5)   Raw   Timeline`，右侧放 `wrap:on` / `wrap:off` 状态开关（`w` 或点击徽标切换；Request 面板顶边右侧同样有该徽标），右边框绘制滚动条 `┃`/`│`；
    - 响应体超过默认预览上限（64KB）时显示截断提示，支持 **`m`** 分批加载更多字节；
    - 焦点在 Response 时，`/` 支持响应正文实时搜索，`y` 支持复制当前视图内容/选中字段，`r` 始终用于循环切换视图（包括失败态）。
 4. **按请求缓存与过期跟踪（目标重构模型）**：
@@ -373,7 +373,7 @@ overlay_height = min(preferred_height, max(6,  terminal_height - 4))
   * `c`：打开居中只读 cURL 预览浮层（默认脱敏，支持 `[show secrets]` 切换与所见即所得复制）。
   * `r`：循环切换响应视图 `Body → Headers → Raw → Timeline`（**全状态生效，含失败态**）。
   * `ctrl+r`：重试/重新发送当前请求（浏览态与失败态生效；JSON/XML 文本回退编辑态仍优先保留重新解析语义）。
-  * `w`：切换响应正文软折行（`wrap:on` / `wrap:off`）。
+  * `w`：切换当前焦点面板的软折行（Response 焦点折响应区、其余焦点折请求区）；Request 面板顶边右侧与 Response 标签行右侧各有 `wrap:on` / `wrap:off` 徽标，点击即可切换。
   * `m`：响应体被截断（>64KB）时加载更多字节。
   * `x`：停止当前 SSE 流或断开当前 WebSocket 连接。
 

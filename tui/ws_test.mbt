@@ -22,8 +22,8 @@ fn ws_state() -> AppState {
 
 ///|
 fn ws_open_update() -> StreamUpdate {
-  StreamUpdate::WsOpened(101, "Switching Protocols", [], [
-    { kind: TimelineKind::Response, text: "HTTP/1.1 101 Switching Protocols", },
+  WsOpened(101, "Switching Protocols", [], [
+    { kind: Response, text: "HTTP/1.1 101 Switching Protocols", },
   ])
 }
 
@@ -44,7 +44,7 @@ fn ws_path(state : AppState) -> String {
 async test "ws: WsOpened + WsFrame 累积成 Ws 状态" {
   let state = ws_state()
   let path = ws_path(state)
-  state.response = ResponseState::Sending
+  state.response = Sending
   state.on_stream_update(path, ws_open_update())
   match state.response {
     Ws(outcome) => {
@@ -54,19 +54,13 @@ async test "ws: WsOpened + WsFrame 累积成 Ws 状态" {
     }
     _ => fail("expected Ws")
   }
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::InText, "hello", 12)),
-  )
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::OutText, "ping", 40)),
-  )
+  state.on_stream_update(path, WsFrame(ws_frame(InText, "hello", 12)))
+  state.on_stream_update(path, WsFrame(ws_frame(OutText, "ping", 40)))
   match state.response {
     Ws(outcome) => {
       assert_eq(outcome.frames.length(), 2)
-      assert_eq(outcome.frames[0].kind, WsFrameKind::InText)
-      assert_eq(outcome.frames[1].kind, WsFrameKind::OutText)
+      assert_eq(outcome.frames[0].kind, InText)
+      assert_eq(outcome.frames[1].kind, OutText)
       assert_eq(outcome.bytes, 5 + 4)
       assert_eq(outcome.elapsed_ms, 40)
     }
@@ -79,11 +73,8 @@ async test "ws: 结束后日志保留、running=false、ending 有说明" {
   let state = ws_state()
   let path = ws_path(state)
   state.on_stream_update(path, ws_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::InText, "one", 5)),
-  )
-  state.on_stream_end(path, StreamEnd::Closed)
+  state.on_stream_update(path, WsFrame(ws_frame(InText, "one", 5)))
+  state.on_stream_end(path, Closed)
   match state.response {
     Ws(outcome) => {
       assert_false(outcome.running)
@@ -101,7 +92,7 @@ async test "ws: x 停连后标 stopped，且可以重新发送" {
   state.on_stream_update(path, ws_open_update())
   state.stream_path = Some(path)
   assert_true(state.ws_is_connected())
-  ignore(apply_action(Action::StopStream, state))
+  ignore(apply_action(StopStream, state))
   match state.response {
     Ws(outcome) => {
       assert_false(outcome.running)
@@ -119,7 +110,7 @@ async test "ws: 连接还在时 Enter 发一帧而不是停连" {
   let path = ws_path(state)
   state.on_stream_update(path, ws_open_update())
   state.stream_path = Some(path)
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   match state.response {
     Ws(outcome) => assert_true(outcome.running)
     _ => fail("expected Ws")
@@ -134,14 +125,8 @@ async test "ws: 渲染出消息日志（收发两个方向 + 序号 + 时刻）"
   let state = ws_state()
   let path = ws_path(state)
   state.on_stream_update(path, ws_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::InText, "hello", 12)),
-  )
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::OutText, "ping", 1400)),
-  )
+  state.on_stream_update(path, WsFrame(ws_frame(InText, "hello", 12)))
+  state.on_stream_update(path, WsFrame(ws_frame(OutText, "ping", 1400)))
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
@@ -198,12 +183,13 @@ async test "ws: 渲染出消息日志（收发两个方向 + 序号 + 时刻）"
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let screen_text = rows_text(screen)
@@ -218,12 +204,7 @@ async test "ws: 二进制帧渲染出字节数" {
   state.on_stream_update(path, ws_open_update())
   state.on_stream_update(
     path,
-    StreamUpdate::WsFrame({
-      kind: WsFrameKind::InBinary,
-      data: "0000  6162",
-      size: 1024,
-      at_ms: 30,
-    }),
+    WsFrame({ kind: InBinary, data: "0000  6162", size: 1024, at_ms: 30, }),
   )
   let lines = state
     .cached_response_lines(wrap_width=0)
@@ -238,15 +219,9 @@ async test "ws: raw 视图铺收发报文" {
   let state = ws_state()
   let path = ws_path(state)
   state.on_stream_update(path, ws_open_update())
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::InText, "hi", 3)),
-  )
-  state.on_stream_update(
-    path,
-    StreamUpdate::WsFrame(ws_frame(WsFrameKind::OutText, "yo", 6)),
-  )
-  state.response_view = Some(ResponseView::Raw)
+  state.on_stream_update(path, WsFrame(ws_frame(InText, "hi", 3)))
+  state.on_stream_update(path, WsFrame(ws_frame(OutText, "yo", 6)))
+  state.response_view = Some(Raw)
   let lines = state
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
@@ -263,10 +238,7 @@ async test "ws: 日志条数超上限丢老的并计数" {
   let path = ws_path(state)
   state.on_stream_update(path, ws_open_update())
   for i = 0; i < max_stream_events + 2; i = i + 1 {
-    state.on_stream_update(
-      path,
-      StreamUpdate::WsFrame(ws_frame(WsFrameKind::InText, "\{i}", 1)),
-    )
+    state.on_stream_update(path, WsFrame(ws_frame(InText, "\{i}", 1)))
   }
   match state.response {
     Ws(outcome) => {
@@ -308,7 +280,7 @@ async test "ws: ws 请求多一个 ws 标签并带发送内容字节数" {
 /// 浏览态 `]` 可切到 `WS` 标签，显示发送消息与预设消息。
 async test "ws: 浏览态切到 ws 标签看到消息与预设" {
   let state = ws_state()
-  state.request_tab = Some(RequestTab::Ws)
+  state.request_tab = Some(Ws)
   let text = state.request_view_lines().map(fn(l) { l.text() }).join("\n")
   assert_true(text.contains("send message"))
   assert_true(text.contains("{\"hello\":1}"))
@@ -323,13 +295,13 @@ async test "ws: 编辑态改发送内容并存成预设" {
   let state = ws_state()
   state.open_editor()
   let editor = state.editor.unwrap()
-  editor.tab = Some(RequestTab::Ws)
-  editor.active = EditField::WsMessage
+  editor.tab = Some(Ws)
+  editor.active = WsMessage
   editor.ws_message.set_text("{\"new\":1}")
   // 存成预设（光标先到预设行再按 Enter 走末行 `[+ save as preset]`）
   editor.ws_preset_index = editor.ws_presets.length()
-  editor.active = EditField::WsPreset
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  editor.active = WsPreset
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(editor.ws_presets.contains("{\"new\":1}"))
   assert_eq(editor.ws_presets.length(), 3)
   // 渲染里能看到输入行与预设
@@ -345,11 +317,11 @@ async test "ws: 编辑态选中预设回车载入发送输入行" {
   let state = ws_state()
   state.open_editor()
   let editor = state.editor.unwrap()
-  editor.tab = Some(RequestTab::Ws)
+  editor.tab = Some(Ws)
   editor.ws_message.set_text("")
   editor.ws_preset_index = 0
-  editor.active = EditField::WsPreset
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  editor.active = WsPreset
+  ignore(handle_text_mode(key(Enter), state))
   assert_eq(editor.ws_message.text(), "ping")
 }
 
@@ -359,10 +331,10 @@ async test "ws: 编辑态 Ctrl+D 删预设" {
   let state = ws_state()
   state.open_editor()
   let editor = state.editor.unwrap()
-  editor.tab = Some(RequestTab::Ws)
+  editor.tab = Some(Ws)
   editor.ws_preset_index = 0
-  editor.active = EditField::WsPreset
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  editor.active = WsPreset
+  ignore(handle_text_mode(key(Char('d'), ctrl=true), state))
   assert_eq(editor.ws_presets, ["{\"hello\":1}"])
 }
 
@@ -372,11 +344,11 @@ async test "ws: 编辑态改动走草稿并套回" {
   let state = ws_state()
   state.open_editor()
   let editor = state.editor.unwrap()
-  editor.tab = Some(RequestTab::Ws)
+  editor.tab = Some(Ws)
   editor.ws_message.set_text("changed")
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
+  ignore(handle_text_mode(key(Char('s')), state))
   match state.draft {
     Some(draft) => {
       assert_eq(draft.ws_message, "changed")
@@ -404,7 +376,7 @@ async test "ws: 非 ws 请求无 ws 标签" {
   let req = state.details.unwrap().request.unwrap()
   let labels = request_tab_labels(req, None).map(fn(t) { t.1 })
   assert_false(labels.any(fn(l) { l.contains("WS") }))
-  assert_false(state.request_tab == Some(RequestTab::Ws))
+  assert_false(state.request_tab == Some(Ws))
 }
 
 ///|
@@ -429,11 +401,11 @@ async test "ws: 请求标签条里有 ws 标签" {
 /// 浏览态双击 ws 标签内容进编辑态并聚焦发送输入行。
 async test "ws: 浏览态点 ws 内容直接进编辑态" {
   let state = ws_state()
-  state.request_tab = Some(RequestTab::Ws)
+  state.request_tab = Some(Ws)
   state.open_editor_on_ws()
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Ws))
-  assert_eq(editor.active, EditField::WsMessage)
+  assert_eq(editor.tab, Some(Ws))
+  assert_eq(editor.active, WsMessage)
 }
 
 ///|
@@ -452,8 +424,8 @@ async test "ws: 空消息按 Enter 只提示" {
 /// 连接不在时按 Enter 进 Sending（重新建连），并把 outbox 换成新的。
 async test "ws: 连接不在时 Enter 重新建连" {
   let state = ws_state()
-  ignore(apply_action(Action::Send, state))
-  assert_eq(state.response, ResponseState::Sending)
+  ignore(apply_action(Send, state))
+  assert_eq(state.response, Sending)
   let request = state.pending_request().unwrap()
   assert_eq(request.url, "ws://127.0.0.1:8080/socket")
 }

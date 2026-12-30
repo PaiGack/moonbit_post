@@ -496,8 +496,8 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         pty_write(pty, "\u{13}")
         ignore(pty_drain(pty))
         pty_write(pty, "\u{1b}\u{1b}")
-        let saved = ws_read_plain(pty, "esc clear")
-        if !saved.contains("esc clear") {
+        let saved = ws_read_plain(pty, "Esc clear")
+        if !saved.contains("Esc clear") {
           fail("esc did not commit the edit: \{saved}")
         }
         // `rrr` 转一圈回到 body 视图（Body → Headers → Raw → Timeline → Body，此时在 Headers 上）

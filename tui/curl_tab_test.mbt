@@ -10,21 +10,13 @@ async test "request tabs include inline cURL after Settings and preview modal wo
   state.view.move_to(1)
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let body_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Body),
-    max_width=80,
-  )
+  let body_lines = request_lines_for(details, tab=Some(Body), max_width=80)
   let tab_row = body_lines[1].text()
   let settings_pos = tab_row.find("Settings").unwrap()
   let curl_pos = tab_row.find("cURL").unwrap()
   assert_true(curl_pos > settings_pos)
   assert_true(tab_row.has_suffix("Settings   cURL"))
-  let curl_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Curl),
-    max_width=80,
-  )
+  let curl_lines = request_lines_for(details, tab=Some(Curl), max_width=80)
   assert_true(curl_lines[1].text().has_suffix("Settings   ▸ cURL"))
   assert_true(
     details.curl_text
@@ -37,7 +29,7 @@ async test "request tabs include inline cURL after Settings and preview modal wo
     .join("\n")
     .contains("curl -X POST '{{baseUrl}}/auth/login'"),
   )
-  ignore(apply_action(Action::OpenCurlPreview, state))
+  ignore(apply_action(OpenCurlPreview, state))
   assert_true(state.curl_preview is Some(_))
 }
 
@@ -50,7 +42,7 @@ async test "curl tab on a folder shows (none)" {
   let details = state.details.unwrap()
   assert_true(details.curl_text is None)
   // 文件夹走另一条渲染路径：只有名字 + message
-  let lines = request_lines_for(details, tab=Some(RequestTab::Curl))
+  let lines = request_lines_for(details, tab=Some(Curl))
   assert_true(lines.map(fn(l) { l.text() }).join("\n").contains("folder"))
 }
 
@@ -60,9 +52,9 @@ async test "y copies the curl command as CopyText effect" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_eq(action_of_key(key(@input.KeyCode::Char('y'))), Action::CopyContext)
-  ignore(apply_action(Action::CopyContext, state))
-  guard state.pending_effect is Some(Effect::CopyText(text)) else {
+  assert_eq(action_of_key(key(Char('y'))), CopyContext)
+  ignore(apply_action(CopyContext, state))
+  guard state.pending_effect is Some(CopyText(text)) else {
     fail("expected CopyText effect")
   }
   assert_true(text.has_prefix("curl -X POST "))
@@ -76,13 +68,10 @@ async test "c opens curl preview overlay in browse mode" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('c'))),
-    Action::OpenCurlPreview,
-  )
-  ignore(apply_action(Action::OpenCurlPreview, state))
+  assert_eq(action_of_key(key(Char('c'))), OpenCurlPreview)
+  ignore(apply_action(OpenCurlPreview, state))
   assert_true(state.curl_preview is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.curl_preview is None)
 }
 
@@ -92,14 +81,11 @@ async test "editor has no curl tab" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   let texts = editor_lines(editor).map(fn(line) { line.text() })
   assert_false(texts.join("\n").contains("curl"))
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('c'), ctrl=true)),
-    Action::Quit,
-  )
+  assert_eq(action_of_key(key(Char('c'), ctrl=true)), Quit)
 }
 
 ///|
@@ -119,7 +105,7 @@ async test "paste curl command opens importer and confirms as ImportCurl" {
   assert_eq(importer.query.text(), text)
   // 回车确认
   state.confirm_import()
-  guard state.pending_effect is Some(Effect::ImportCurl(pasted)) else {
+  guard state.pending_effect is Some(ImportCurl(pasted)) else {
     fail("expected ImportCurl effect")
   }
   assert_eq(pasted, text)
@@ -129,7 +115,7 @@ async test "paste curl command opens importer and confirms as ImportCurl" {
 /// 导入选择器开着时粘贴：进输入框；普通路径仍然是 `ImportFile`。
 async test "importer paste fills query; plain path still imports file" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.handle_paste("curl http://127.0.0.1:1/x")
   guard state.importer is Some(importer) else { fail("importer closed") }
   assert_eq(importer.query.text(), "curl http://127.0.0.1:1/x")
@@ -140,7 +126,7 @@ async test "importer paste fills query; plain path still imports file" {
     None => ()
   }
   state.confirm_import()
-  guard state.pending_effect is Some(Effect::ImportFile(path)) else {
+  guard state.pending_effect is Some(ImportFile(path)) else {
     fail("expected ImportFile effect")
   }
   assert_eq(path, "api.json")
@@ -150,7 +136,7 @@ async test "importer paste fills query; plain path still imports file" {
 /// 多行粘贴的输入框预览折成一行并标出行数。
 async test "importer preview folds multi-line curl input" {
   let state = workspace_state()
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   state.handle_paste("curl 'http://a/x' \\\n  -H 'a: b'")
   let importer = state.importer.unwrap()
   let preview = importer.query_preview()
@@ -163,10 +149,10 @@ async test "importer preview folds multi-line curl input" {
 /// 不把整段命令当 URL 文本塞进去（issue #64）。
 async test "paste curl into editor url fills the form" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.active, EditField::Name)
-  editor.active = EditField::Url
+  assert_eq(editor.active, Name)
+  editor.active = Url
   let text =
     #|curl -X POST 'https://12306.cn?1232344=1232333444' \
     #|  --header 'User-Agent: yaak' \
@@ -185,20 +171,20 @@ async test "paste curl into editor url fills the form" {
   assert_eq(headers[0].0, "User-Agent")
   assert_eq(headers[0].1, "yaak")
   assert_eq(headers[2].0, "Content-Type")
-  assert_eq(editor.body_mode, BodyMode::FormData)
+  assert_eq(editor.body_mode, FormData)
   assert_eq(editor.formdata.length(), 1)
   assert_eq(editor.formdata[0].key.text(), "122111")
   assert_eq(editor.formdata[0].value.text(), "232324")
-  assert_eq(editor.tab, Some(RequestTab::Body))
+  assert_eq(editor.tab, Some(Body))
 }
 
 ///|
 /// 编辑态里粘的普通文本（不是 curl 命令）仍走原来的文本粘贴。
 async test "paste plain text into editor url still inserts text" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
-  editor.active = EditField::Url
+  editor.active = Url
   state.handle_paste("curl-free.example.com/x")
   assert_eq(editor.url_text(), "https://curl-free.example.com/x")
   assert_eq(editor.verb(), "GET")
@@ -209,9 +195,9 @@ async test "paste plain text into editor url still inserts text" {
 /// 粘贴解析失败（引号没闭合）时退回普通文本粘贴，不炸、不清空表单。
 async test "broken curl paste falls back to plain text" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
-  editor.active = EditField::Url
+  editor.active = Url
   state.handle_paste("curl -X POST 'https://a.example.com/x")
   assert_eq(editor.verb(), "GET")
   assert_true(editor.url_text().contains("https://a.example.com/x"))
@@ -222,20 +208,20 @@ async test "broken curl paste falls back to plain text" {
 /// 退出编辑时兜底识别成 curl，转成表单字段。
 async test "char-by-char pasted curl in url is absorbed on commit" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   editor.url.insert_text(
     "curl -X POST 'https://12306.cn?1232344=1232333444' \\\n  -H 'User-Agent: yaak' \\\n  -F '122111=232324'",
   )
   state.commit_editor(editor)
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.http_method, "POST")
   assert_eq(draft.url, "https://12306.cn?1232344=1232333444")
   assert_eq(draft.query_params, [("1232344", "1232333444")])
   assert_eq(draft.header_items[0].key, "User-Agent")
-  assert_eq(draft.body_config.mode, BodyMode::FormData)
+  assert_eq(draft.body_config.mode, FormData)
   assert_eq(draft.body_config.formdata[0].key, "122111")
 }
 
@@ -243,7 +229,7 @@ async test "char-by-char pasted curl in url is absorbed on commit" {
 /// 正常 URL 不会被误判成 curl。
 async test "plain url in editor is not treated as curl" {
   let state = workspace_state()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let editor = state.editor.unwrap()
   editor.url.set_text("https://curl.example.com/x")
   assert_false(editor.absorb_curl_in_url())
@@ -257,9 +243,34 @@ async test "open_editor works for request names containing slash" {
   let state = AppState::new(collection, start=StartConfig::new())
   state.view.move_to(0)
   state.refresh_details()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   guard state.editor is Some(editor) else {
     fail("expected editor to open for '/echo'")
   }
   assert_eq(editor.url_text(), "http://127.0.0.1:9/echo")
+}
+
+///|
+/// 点击 req 面板的 `cURL` 标签 = 打开独立 cURL 预览浮层（与 `c` 同一窗口），
+/// 不切内联标签；`[` / `]` 挪到 cURL 也一样。
+async test "clicking curl tab opens the preview overlay instead of switching tab" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  state.request_tab = Some(Body)
+  let pane = layout.pane(Request).unwrap()
+  let strip = state.request_tab_strip(pane.inner_width())
+  let curl_col = layout.request_inner_origin().0 + strip.items[5].0 + 2
+  assert_true(state.select_request_tab_at_col(curl_col))
+  assert_true(state.curl_preview is Some(_))
+  assert_eq(state.request_tab, Some(Body))
+  // 关掉浮层后按 `]` 走一圈也不会停在内联 cURL 标签上
+  state.curl_preview = None
+  state.focus_detail_pane()
+  for _i = 0; _i < 8; _i = _i + 1 {
+    ignore(apply_action(NextTab, state))
+    assert_false(state.request_tab == Some(Curl))
+  }
 }

@@ -167,7 +167,7 @@ pub async fn open_stream(
             timeline,
             started,
           }
-          return StreamOpen::Sse(stream)
+          return Sse(stream)
         }
         defer conn.transport.close()
         let resp = read_response_from_head(
@@ -179,7 +179,7 @@ pub async fn open_stream(
           opts,
           timeline,
         )
-        return StreamOpen::Full(resp)
+        return Full(resp)
       }
       abort("unreachable")
     }

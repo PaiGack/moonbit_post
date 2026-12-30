@@ -94,7 +94,7 @@ test "sse: 单事件 data 超限报 BadResponse" {
   let mut outcome = "ok"
   for _ in 0..<80 {
     ignore(p.feed(sse_bytes("data: " + big + "\n"))) catch {
-      @http_client.BadResponse(msg) => outcome = msg
+      BadResponse(msg) => outcome = msg
       _ => outcome = "other"
     }
   }
@@ -116,7 +116,7 @@ test "sse: 大量空 data: 行计入换行预算，超 max_sse_event_bytes 报 B
   let mut outcome = "ok"
   for _ in 0..<1100 {
     ignore(p.feed(batch)) catch {
-      @http_client.BadResponse(msg) => {
+      BadResponse(msg) => {
         outcome = msg
         break
       }

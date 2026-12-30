@@ -4,10 +4,7 @@
 
 ///|
 async test "s maps to EditWorkspaceSettings" {
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('s'))),
-    Action::EditWorkspaceSettings,
-  )
+  assert_eq(action_of_key(key(Char('s'))), EditWorkspaceSettings)
 }
 
 ///|
@@ -27,8 +24,8 @@ async test "open_request_settings_editor enters inline request settings editor p
   state.open_request_settings_editor()
   assert_true(state.settings_editor is None)
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Settings))
-  assert_eq(editor.active, EditField::SettingTimeout)
+  assert_eq(editor.tab, Some(Settings))
+  assert_eq(editor.active, SettingTimeout)
   assert_eq(editor.settings_timeout.text(), "1234")
   assert_eq(editor.settings_connect_timeout.text(), "567")
   assert_eq(editor.settings_max_body.text(), "4321")
@@ -51,7 +48,7 @@ async test "inline settings stays closed when no request is selected" {
 ///|
 async test "s without a workspace only reports a message" {
   let state = AppState::new(test_collection(), start=StartConfig::new())
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   assert_true(state.settings_editor is None)
   assert_true(state.status.unwrap().contains("no workspace"))
   assert_true(state.status_error)
@@ -60,13 +57,13 @@ async test "s without a workspace only reports a message" {
 ///|
 async test "s opens workspace settings and saving updates workspace limits" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   let editor = state.settings_editor.unwrap()
   assert_eq(editor.title(), "Workspace Settings")
   editor.fields[0].set_text("2500")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
+  guard state.pending_effect is Some(SaveSettings(draft)) else {
     fail("expected SaveSettings effect")
   }
   assert_eq(draft.timeout_ms, 2500)
@@ -74,32 +71,32 @@ async test "s opens workspace settings and saving updates workspace limits" {
 }
 
 ///|
-async test "inline settings: arrows pick a field, digits only, ctrl+s saves and stays in editor" {
+async test "inline settings: arrows pick a field, digits only, Ctrl+s saves and stays in editor" {
   let state = workspace_state()
   state.open_request_settings_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.settings_timeout.text(), "30000")
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  assert_eq(editor.active, EditField::SettingConnectTimeout)
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(editor.active, SettingConnectTimeout)
   editor.settings_connect_timeout.set_text("")
   for ch in "2500" {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+    ignore(handle_text_mode(key(Char(ch)), state))
   }
   assert_eq(editor.settings_connect_timeout.text(), "2500")
   for ch in "abc" {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+    ignore(handle_text_mode(key(Char(ch)), state))
   }
   assert_eq(editor.settings_connect_timeout.text(), "2500")
-  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(editor.active, EditField::SettingTimeout)
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(editor.active, SettingTimeout)
   editor.settings_timeout.move_end()
-  ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('5')), state))
+  ignore(handle_text_mode(key(Backspace), state))
+  ignore(handle_text_mode(key(Char('5')), state))
   assert_eq(editor.settings_timeout.text(), "30005")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_false(editor.is_dirty())
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.id, Some("req-1"))
@@ -121,22 +118,22 @@ async test "inline settings: an invalid value keeps the editor open" {
   state.open_request_settings_editor()
   let editor = state.editor.unwrap()
   editor.settings_timeout.set_text("0")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_true(state.pending_effect is None)
-  assert_eq(editor.tab, Some(RequestTab::Settings))
-  assert_eq(editor.active, EditField::SettingTimeout)
+  assert_eq(editor.tab, Some(Settings))
+  assert_eq(editor.active, SettingTimeout)
   assert_true(state.status.unwrap().contains("timeout_ms"))
   assert_true(state.status_error)
   assert_eq(state.limits.timeout_ms, 30_000)
   editor.settings_timeout.set_text("")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_true(state.status.unwrap().contains("timeout_ms"))
   editor.settings_timeout.set_text("15")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.request_settings.timeout_ms, Some(15))
@@ -151,18 +148,18 @@ async test "inline settings: an invalid value keeps the editor open" {
 async test "inline settings: esc clean exits, dirty esc prompts Unsaved Changes" {
   let state = workspace_state()
   state.open_request_settings_editor()
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.editor is None)
   assert_true(state.pending_effect is None)
   assert_eq(state.limits.max_body_bytes, 4 * 1024 * 1024)
   state.open_request_settings_editor()
   let editor = state.editor.unwrap()
   editor.settings_max_body.set_text("8")
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
+  ignore(handle_text_mode(key(Char('s')), state))
   assert_true(state.editor is None)
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.request_settings.max_body_bytes, Some(8))
@@ -188,9 +185,9 @@ async test "paste into inline settings keeps digits only and ignores bool fields
   state.handle_paste("12a3\n4")
   assert_eq(editor.settings_timeout.text(), "1234")
   for _ in 0..<3 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
-  assert_eq(editor.active, EditField::SettingVerifyTls)
+  assert_eq(editor.active, SettingVerifyTls)
   assert_true(editor.settings_verify_tls)
   state.handle_paste("false")
   assert_true(editor.settings_verify_tls)
@@ -199,7 +196,7 @@ async test "paste into inline settings keeps digits only and ignores bool fields
 ///|
 async test "workspace settings overlay draws five labelled rows and the hint line" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
   let screen = Screen::new(layout.cols, layout.rows)
@@ -248,12 +245,13 @@ async test "workspace settings overlay draws five labelled rows and the hint lin
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let text = rows_text(screen)
@@ -266,17 +264,17 @@ async test "workspace settings overlay draws five labelled rows and the hint lin
   assert_true(text.contains("4194304"))
   assert_true(text.contains("verify_tls"))
   assert_true(text.contains("follow_redirects"))
-  assert_true(text.contains("ctrl+s save"))
+  assert_true(text.contains("Ctrl+s save"))
 }
 
 ///|
 async test "inline settings tab renders editable rows and the settings tab label" {
   let state = workspace_state()
-  state.request_tab = Some(RequestTab::Settings)
-  ignore(apply_action(Action::Edit, state))
+  state.request_tab = Some(Settings)
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Settings))
-  assert_eq(editor.active, EditField::SettingTimeout)
+  assert_eq(editor.tab, Some(Settings))
+  assert_eq(editor.active, SettingTimeout)
   let text = editor_lines(editor, max_width=100)
     .map(fn(line) { line.text() })
     .join("\n")
@@ -294,30 +292,30 @@ async test "inline settings: bool fields toggle with space/enter/arrows and save
   state.open_request_settings_editor()
   let editor = state.editor.unwrap()
   for _ in 0..<3 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
-  assert_eq(editor.active, EditField::SettingVerifyTls)
+  assert_eq(editor.active, SettingVerifyTls)
   assert_true(editor.active.is_bool_setting())
   assert_true(editor.settings_verify_tls)
   // Space 切换 verify_tls true -> false
-  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  ignore(handle_text_mode(key(Char(' ')), state))
   assert_false(editor.settings_verify_tls)
   // 数字键在布尔字段上被忽略
-  ignore(handle_text_mode(key(@input.KeyCode::Char('9')), state))
+  ignore(handle_text_mode(key(Char('9')), state))
   assert_false(editor.settings_verify_tls)
   // ↓ 到 follow_redirects，Enter 切换
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  assert_eq(editor.active, EditField::SettingFollowRedirects)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(editor.active, SettingFollowRedirects)
+  ignore(handle_text_mode(key(Enter), state))
   assert_false(editor.settings_follow_redirects)
   // Left/Right 也能切换
-  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  ignore(handle_text_mode(key(Left), state))
   assert_true(editor.settings_follow_redirects)
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  ignore(handle_text_mode(key(Right), state))
   assert_false(editor.settings_follow_redirects)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.request_settings.verify_tls, Some(false))
@@ -334,18 +332,18 @@ async test "inline settings: bool fields toggle with space/enter/arrows and save
 ///|
 async test "workspace settings overlay: invalid bool keeps overlay open and reports field" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   let editor = state.settings_editor.unwrap()
   editor.fields[3].set_text("maybe")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is Some(_))
   assert_true(state.pending_effect is None)
   assert_true(editor.error.unwrap().contains("verify_tls"))
   assert_true(state.limits.verify_tls)
   editor.fields[3].set_text("false")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
+  guard state.pending_effect is Some(SaveSettings(draft)) else {
     fail("expected SaveSettings effect")
   }
   assert_false(draft.verify_tls)
@@ -355,10 +353,10 @@ async test "workspace settings overlay: invalid bool keeps overlay open and repo
 ///|
 async test "workspace settings overlay: paste into bool field accepts true/false spellings" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  ignore(apply_action(EditWorkspaceSettings, state))
   let editor = state.settings_editor.unwrap()
   for _ in 0..<3 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
   state.handle_paste("FALSE")
   assert_eq(editor.fields[3].text(), "false")
@@ -375,16 +373,16 @@ async test "req settings tab renders per-request overrides and defaults" {
   let editor = state.editor.unwrap()
   editor.settings_timeout.set_text("1500")
   for _ in 0..<3 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char(' ')), state))
+  ignore(handle_text_mode(key(Down), state))
+  ignore(handle_text_mode(key(Char(' ')), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   let text = request_lines_for(
       state.details.unwrap(),
-      tab=Some(RequestTab::Settings),
+      tab=Some(Settings),
       max_width=80,
     )
     .map(fn(line) { line.text() })
@@ -402,12 +400,12 @@ async test "req settings tab renders per-request overrides and defaults" {
 ///|
 async test "req settings tab i enters inline settings editor" {
   let state = workspace_state()
-  state.request_tab = Some(RequestTab::Settings)
-  ignore(apply_action(Action::Edit, state))
+  state.request_tab = Some(Settings)
+  ignore(apply_action(Edit, state))
   assert_true(state.settings_editor is None)
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Settings))
-  assert_eq(editor.active, EditField::SettingTimeout)
+  assert_eq(editor.tab, Some(Settings))
+  assert_eq(editor.active, SettingTimeout)
   assert_eq(editor.settings_timeout.text(), "30000")
 }
 
@@ -418,19 +416,19 @@ async test "request settings stay per request and do not leak to others" {
   let editor = state.editor.unwrap()
   editor.settings_timeout.set_text("1111")
   for _ in 0..<3 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char(' ')), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
-  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+  guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.id, Some("req-1"))
   assert_eq(draft.request_settings.timeout_ms, Some(1111))
   assert_eq(draft.request_settings.verify_tls, Some(false))
   state.pending_effect = None
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   // 切到另一条请求：没有覆盖，回落到 workspace 默认
   state.view.move_to(1)
   state.refresh_details()
@@ -440,10 +438,10 @@ async test "request settings stay per request and do not leak to others" {
   state.open_request_settings_editor()
   let other_editor = state.editor.unwrap()
   assert_eq(other_editor.path, "two")
-  assert_eq(other_editor.tab, Some(RequestTab::Settings))
+  assert_eq(other_editor.tab, Some(Settings))
   assert_eq(other_editor.settings_timeout.text(), "30000")
   assert_true(other_editor.settings_verify_tls)
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.editor is None)
   assert_true(state.pending_effect is None)
   // 切回第一条：之前的单请求设置还在
@@ -466,8 +464,8 @@ async test "open_editor_on_setting focuses the clicked settings row" {
   let state = workspace_state()
   state.open_editor_on_setting(3)
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Settings))
-  assert_eq(editor.active, EditField::SettingVerifyTls)
+  assert_eq(editor.tab, Some(Settings))
+  assert_eq(editor.active, SettingVerifyTls)
   state.open_editor_on_setting(4)
-  assert_eq(state.editor.unwrap().active, EditField::SettingFollowRedirects)
+  assert_eq(state.editor.unwrap().active, SettingFollowRedirects)
 }

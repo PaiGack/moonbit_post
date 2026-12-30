@@ -104,149 +104,144 @@ pub fn palette_entries_for(
     {
       category: "Request",
       label: "Send Request",
-      shortcut: "enter",
-      action: PaletteAction::RunAction(Action::Send),
+      shortcut: keycap_label("enter"),
+      action: RunAction(Send),
     },
     {
       category: "Request",
       label: "Edit Request",
       shortcut: "i",
-      action: PaletteAction::RunAction(Action::Edit),
+      action: RunAction(Edit),
     },
     {
       category: "Request",
       label: "New Request",
       shortcut: "a",
-      action: PaletteAction::RunAction(Action::NewRequest),
+      action: RunAction(NewRequest),
     },
     {
       category: "Request",
       label: "Rename Request",
       shortcut: "",
-      action: PaletteAction::RenameRequest,
+      action: RenameRequest,
     },
     {
       category: "Request",
       label: "Duplicate Request",
       shortcut: "",
-      action: PaletteAction::DuplicateRequest,
+      action: DuplicateRequest,
     },
     {
       category: "Request",
       label: "Delete Request",
       shortcut: "d",
-      action: PaletteAction::RunAction(Action::DeleteRequest),
+      action: RunAction(DeleteRequest),
     },
     {
       category: "Request",
       label: "Toggle http/https",
       shortcut: "",
-      action: PaletteAction::ToggleHttpHttps,
+      action: ToggleHttpHttps,
     },
     {
       category: "cURL",
       label: "Preview cURL",
       shortcut: "c",
-      action: PaletteAction::RunAction(Action::OpenCurlPreview),
+      action: RunAction(OpenCurlPreview),
     },
     {
       category: "cURL",
       label: "Copy cURL (secrets redacted)",
       shortcut: "y",
-      action: PaletteAction::RunAction(Action::CopyContext),
+      action: RunAction(CopyContext),
     },
     {
       category: "cURL",
       label: "Copy cURL (include secrets)",
       shortcut: "",
-      action: PaletteAction::CopyCurlIncludeSecrets,
+      action: CopyCurlIncludeSecrets,
     },
     {
       category: "Workspace",
       label: "Import File / cURL",
       shortcut: "o",
-      action: PaletteAction::RunAction(Action::ImportFile),
+      action: RunAction(ImportFile),
     },
     {
       category: "Workspace",
       label: "Environments & Globals",
       shortcut: "v",
-      action: PaletteAction::RunAction(Action::ManageEnvs),
+      action: RunAction(ManageEnvs),
     },
     {
       category: "Workspace",
       label: "Workspace Settings",
       shortcut: "s",
-      action: PaletteAction::RunAction(Action::EditWorkspaceSettings),
+      action: RunAction(EditWorkspaceSettings),
     },
     {
       category: "Response",
       label: "Switch Response View",
       shortcut: "r",
-      action: PaletteAction::RunAction(Action::SwitchView),
+      action: RunAction(SwitchView),
     },
     {
       category: "Response",
       label: "Toggle Soft Wrap",
       shortcut: "w",
-      action: PaletteAction::RunAction(Action::ToggleWrap),
+      action: RunAction(ToggleWrap),
     },
     {
       category: "Response",
       label: "Stop Stream / Disconnect WS",
       shortcut: "x",
-      action: PaletteAction::RunAction(Action::StopStream),
+      action: RunAction(StopStream),
     },
     {
       category: "Theme",
       label: "Theme: Dark",
       shortcut: "",
-      action: PaletteAction::SetTheme(ThemeMode::Dark),
+      action: SetTheme(Dark),
     },
     {
       category: "Theme",
       label: "Theme: Light",
       shortcut: "",
-      action: PaletteAction::SetTheme(ThemeMode::Light),
+      action: SetTheme(Light),
     },
     {
       category: "Theme",
       label: "Theme: High-Contrast",
       shortcut: "",
-      action: PaletteAction::SetTheme(ThemeMode::HighContrast),
+      action: SetTheme(HighContrast),
     },
     {
       category: "Accessibility",
       label: "Toggle Accessible Cursor",
       shortcut: "",
-      action: PaletteAction::ToggleAccessibleCursor,
+      action: ToggleAccessibleCursor,
     },
     {
       category: "App",
       label: "Help",
       shortcut: "?",
-      action: PaletteAction::RunAction(Action::ToggleHelp),
+      action: RunAction(ToggleHelp),
     },
-    {
-      category: "App",
-      label: "Quit",
-      shortcut: "q",
-      action: PaletteAction::RunAction(Action::Quit),
-    },
+    { category: "App", label: "Quit", shortcut: "q", action: RunAction(Quit), },
   ]
   for entry in state.env_info.entries {
     all.push({
       category: "Env",
       label: "Activate env: " + entry.name,
       shortcut: "",
-      action: PaletteAction::ActivateEnv(Some(entry.name)),
+      action: ActivateEnv(Some(entry.name)),
     })
   }
   all.push({
     category: "Env",
     label: "Activate env: (none)",
     shortcut: "",
-    action: PaletteAction::ActivateEnv(None),
+    action: ActivateEnv(None),
   })
   for idx, row in state.view.all_rows {
     if !row.is_folder {
@@ -254,7 +249,7 @@ pub fn palette_entries_for(
         category: row.http_method,
         label: "/" + row.path,
         shortcut: "",
-        action: PaletteAction::JumpRow(idx),
+        action: JumpRow(idx),
       })
     }
   }

@@ -70,11 +70,8 @@ fn significant_children(
   let out : Array[@xml.XMLChildren] = []
   for child in children {
     match child {
-      @xml.XMLChildren::WhiteSpace(_) => ()
-      @xml.XMLChildren::Text(t) =>
-        if !t.trim().is_empty() {
-          out.push(@xml.XMLChildren::Text(t.trim().to_owned()))
-        }
+      WhiteSpace(_) => ()
+      Text(t) => if !t.trim().is_empty() { out.push(Text(t.trim().to_owned())) }
       other => out.push(other)
     }
   }
@@ -84,12 +81,7 @@ fn significant_children(
 ///|
 fn is_single_inline_text(children : Array[@xml.XMLChildren]) -> String? {
   match children {
-    [@xml.XMLChildren::Text(t)] =>
-      if !t.contains("\n") {
-        Some(t)
-      } else {
-        None
-      }
+    [Text(t)] => if !t.contains("\n") { Some(t) } else { None }
     _ => None
   }
 }
@@ -176,9 +168,8 @@ fn emit_xml_child(
   folds : Map[String, Unit],
 ) -> Unit {
   match child {
-    @xml.XMLChildren::Element(elem) =>
-      emit_xml_element(out, path, elem, depth, folds)
-    @xml.XMLChildren::Text(text) =>
+    Element(elem) => emit_xml_element(out, path, elem, depth, folds)
+    Text(text) =>
       for line in text.split("\n") {
         let trimmed = line.to_owned().trim().to_owned()
         if trimmed != "" {
@@ -187,35 +178,35 @@ fn emit_xml_child(
           )
         }
       }
-    @xml.XMLChildren::Comment(comment) =>
+    Comment(comment) =>
       out.push(
         DetailLine::plain(
           spaces(depth * 2 + 2) + "<!-- " + comment.trim().to_owned() + " -->",
           style_dim,
         ),
       )
-    @xml.XMLChildren::CDATA(cdata) =>
+    CDATA(cdata) =>
       out.push(
         DetailLine::plain(
           spaces(depth * 2 + 2) + "<![CDATA[" + cdata + "]]>",
           style_string,
         ),
       )
-    @xml.XMLChildren::PI(pi) =>
+    PI(pi) =>
       out.push(
         DetailLine::plain(
           spaces(depth * 2 + 2) + "<?" + pi.trim().to_owned() + "?>",
           style_dim,
         ),
       )
-    @xml.XMLChildren::Reference(ref_name) =>
+    Reference(ref_name) =>
       out.push(
         DetailLine::plain(
           spaces(depth * 2 + 2) + "&" + ref_name + ";",
           style_default,
         ),
       )
-    @xml.XMLChildren::WhiteSpace(_) => ()
+    WhiteSpace(_) => ()
   }
 }
 

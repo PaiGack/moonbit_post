@@ -18,81 +18,69 @@ async fn handle_effect(
   effect : @tui.Effect,
 ) -> @tui.EffectOutcome {
   match effect {
-    @tui.Effect::ListFiles(dir) =>
+    ListFiles(dir) =>
       list_import_candidates(root, dir) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::ListBodyFiles(dir) => list_body_candidates(dir)
-    @tui.Effect::SaveRequest(draft) =>
+    ListBodyFiles(dir) => list_body_candidates(dir)
+    SaveRequest(draft) =>
       save_draft(root, draft) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::DeleteRequest(id) =>
+    DeleteRequest(id) =>
       delete_request(root, id) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::ImportFile(path) =>
+    ImportFile(path) =>
       import_into_workspace(root, path) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::ImportCurl(text) =>
+    ImportCurl(text) =>
       import_curl_text(root, text) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::SaveVariables(pairs, baseline) =>
+    SaveVariables(pairs, baseline) =>
       save_variables(root, pairs, baseline) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::SaveVariableEntries(entries, baseline) =>
+    SaveVariableEntries(entries, baseline) =>
       save_variable_entries(root, entries, baseline) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::ListEnvs =>
+    ListEnvs =>
       list_envs(root) catch {
         err =>
-          @tui.EffectOutcome::env_failed(
-            @tui.EnvOp::ListOp,
-            @workspace.error_text(err),
-          )
+          @tui.EffectOutcome::env_failed(ListOp, @workspace.error_text(err))
       }
-    @tui.Effect::ActivateEnv(name) =>
+    ActivateEnv(name) =>
       activate_env(root, name) catch {
         err =>
-          @tui.EffectOutcome::env_failed(
-            @tui.EnvOp::ActivateOp,
-            @workspace.error_text(err),
-          )
+          @tui.EffectOutcome::env_failed(ActivateOp, @workspace.error_text(err))
       }
-    @tui.Effect::SaveEnv(name, pairs, baseline) =>
+    SaveEnv(name, pairs, baseline) =>
       save_env_file(root, name, pairs, baseline) catch {
         err =>
-          @tui.EffectOutcome::env_failed(
-            @tui.EnvOp::SaveOp,
-            @workspace.error_text(err),
-          )
+          @tui.EffectOutcome::env_failed(SaveOp, @workspace.error_text(err))
       }
-    @tui.Effect::SaveEnvEntries(name, entries, baseline) =>
+    SaveEnvEntries(name, entries, baseline) =>
       save_env_entries_file(root, name, entries, baseline) catch {
         err =>
-          @tui.EffectOutcome::env_failed(
-            @tui.EnvOp::SaveOp,
-            @workspace.error_text(err),
-          )
+          @tui.EffectOutcome::env_failed(SaveOp, @workspace.error_text(err))
       }
-    @tui.Effect::DeleteEnv(name) =>
+    DeleteEnv(name) =>
       delete_env_file(root, name) catch {
         err =>
           @tui.EffectOutcome::env_failed(
-            @tui.EnvOp::DeleteOp(name),
+            DeleteOp(name),
             @workspace.error_text(err),
           )
       }
-    @tui.Effect::SaveSettings(draft) =>
+    SaveSettings(draft) =>
       save_settings(root, draft) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
     // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
-    @tui.Effect::CopyText(_) => @tui.EffectOutcome::done()
+    CopyText(_) => @tui.EffectOutcome::done()
   }
 }
 
@@ -309,7 +297,7 @@ fn resolve_input_path(root : String, path : String) -> String {
   if raw.is_absolute() {
     return raw.to_string()
   }
-  @path.Path::join(@path.Path(root), raw).to_string()
+  @path.Path::join(Path(root), raw).to_string()
 }
 
 ///|
@@ -431,9 +419,7 @@ async fn list_envs(
   root : String,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
   let info = env_info(root)
-  @tui.EffectOutcome::done(
-    envs=Some({ op: @tui.EnvOp::ListOp, info: Some(info), }),
-  )
+  @tui.EffectOutcome::done(envs=Some({ op: ListOp, info: Some(info), }))
 }
 
 ///|
@@ -460,7 +446,7 @@ async fn activate_env(
   }
   @tui.EffectOutcome::done(
     collection=Some(collection),
-    envs=Some({ op: @tui.EnvOp::ActivateOp, info: Some(info), }),
+    envs=Some({ op: ActivateOp, info: Some(info), }),
     message~,
   )
 }
@@ -481,7 +467,7 @@ async fn save_env_file(
     .length()
   @tui.EffectOutcome::done(
     collection=Some(collection),
-    envs=Some({ op: @tui.EnvOp::SaveOp, info: Some(info), }),
+    envs=Some({ op: SaveOp, info: Some(info), }),
     message="saved env \{name} (\{enabled_count} variables)",
   )
 }
@@ -508,7 +494,7 @@ async fn save_env_entries_file(
     .length()
   @tui.EffectOutcome::done(
     collection=Some(collection),
-    envs=Some({ op: @tui.EnvOp::SaveOp, info: Some(info), }),
+    envs=Some({ op: SaveOp, info: Some(info), }),
     message="saved env \{name} (\{enabled_count} variables)",
   )
 }
@@ -528,7 +514,7 @@ async fn delete_env_file(
   let info = env_info(root)
   @tui.EffectOutcome::done(
     collection=Some(collection),
-    envs=Some({ op: @tui.EnvOp::DeleteOp(name), info: Some(info), }),
+    envs=Some({ op: DeleteOp(name), info: Some(info), }),
     message="deleted env \{name}",
   )
 }
@@ -557,13 +543,13 @@ async fn save_settings(
 /// 其余相对 `base` 拼。
 fn resolve_picker_dir(base : String, dir : String) -> @path.Path {
   if dir == "" {
-    return @path.Path::normalize(@path.Path(base))
+    return @path.Path::normalize(Path(base))
   }
-  let raw : @path.Path = @path.Path(dir)
+  let raw : @path.Path = Path(dir)
   if raw.is_absolute() {
     @path.Path::normalize(raw)
   } else {
-    @path.Path::normalize(@path.Path::join(@path.Path(base), raw))
+    @path.Path::normalize(@path.Path::join(Path(base), raw))
   }
 }
 
@@ -598,7 +584,7 @@ async fn list_entries_in(
   target : String,
   accept_file : (String) -> Bool,
 ) -> Array[String] noraise {
-  let target_path : @path.Path = @path.Path(target)
+  let target_path : @path.Path = Path(target)
   let entries : Array[String] = ["../"]
   if target_path.is_absolute() &&
     @path.Path::dirname(target_path) == target_path {
@@ -616,11 +602,11 @@ async fn list_entries_in(
     if name.has_prefix(".") || name == "_build" {
       continue
     }
-    let child = @path.Path::join(target_path, @path.Path(name)).to_string()
-    let kind = @async_fs.kind(child) catch { _ => @async_fs.FileKind::Unknown }
-    if kind == @async_fs.FileKind::Directory {
+    let child = @path.Path::join(target_path, Path(name)).to_string()
+    let kind = @async_fs.kind(child) catch { _ => Unknown }
+    if kind == Directory {
       dir_names.push(name)
-    } else if kind == @async_fs.FileKind::Regular && accept_file(name) {
+    } else if kind == Regular && accept_file(name) {
       file_names.push(name)
     }
   }

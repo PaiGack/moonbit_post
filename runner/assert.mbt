@@ -43,7 +43,7 @@ pub fn CaseAssert::new(
 /// 没有断言失败就算过（脚本里一条断言都没写也算过）。
 pub fn CaseAssert::passed(self : CaseAssert) -> Bool {
   for r in self.results {
-    if r.verdict is @collection.Fail(_) {
+    if r.verdict is Fail(_) {
       return false
     }
   }
@@ -54,7 +54,7 @@ pub fn CaseAssert::passed(self : CaseAssert) -> Bool {
 pub fn CaseAssert::failed_count(self : CaseAssert) -> Int32 {
   let mut n = 0
   for r in self.results {
-    if r.verdict is @collection.Fail(_) {
+    if r.verdict is Fail(_) {
       n = n + 1
     }
   }

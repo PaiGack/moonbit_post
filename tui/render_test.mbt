@@ -1,8 +1,6 @@
 ///|
 /// 造一个画布 + 帧：80x24、选中第 `cursor` 行。
-fn frame_fixture(
-  response~ : ResponseState = ResponseState::Idle,
-) -> (Screen, Frame) {
+fn frame_fixture(response~ : ResponseState = Idle) -> (Screen, Frame) {
   let collection = test_collection()
   let state = AppState::new(collection, start=StartConfig::new())
   state.view.move_to(1)
@@ -20,12 +18,12 @@ fn frame_fixture(
       workspace_paths: state.workspace_paths,
       details: state.details,
       response,
-      focus: Focus::List,
+      focus: List,
       request_scroll: state.request_scroll,
       response_scroll: state.response_scroll,
       detail_scroll: state.detail_scroll,
       help_visible: false,
-      response_view: Some(ResponseView::Body),
+      response_view: Some(Body),
       request_tab: state.request_tab,
       show_builtin_headers: false,
       show_auth_secrets: false,
@@ -58,12 +56,13 @@ fn frame_fixture(
       active_env: None,
       active_streams: [],
       response_wrap: true,
+      request_wrap: false,
       response_search_input: false,
       response_search_query: "",
       show_welcome: false,
       read_only: false,
       accessible: false,
-      theme: ThemeMode::Dark,
+      theme: Dark,
       spinner_tick: 0,
     },
   )
@@ -91,15 +90,15 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("Params ▸ Body (raw) Auth Headers (7)"))
   assert_true(text.contains("Settings cURL"))
   assert_true(text.contains("Response"))
-  let list_pane = frame.layout.pane(PaneId::List).unwrap()
-  let req_pane = frame.layout.pane(PaneId::Request).unwrap()
+  let list_pane = frame.layout.pane(List).unwrap()
+  let req_pane = frame.layout.pane(Request).unwrap()
   assert_eq(screen.get(list_pane.rect.left, 1), "╭")
   assert_eq(screen.get(list_pane.rect.right, 1), "╮")
   assert_eq(screen.get(req_pane.rect.left, 1), "╭")
   assert_eq(screen.get(req_pane.rect.right, 1), "╮")
   assert_eq(screen.get(list_pane.rect.left, list_pane.rect.bottom), "╰")
   assert_eq(screen.get(req_pane.rect.right, req_pane.rect.bottom), "╯")
-  assert_true(screen.row_string(23).contains("enter/space send/fold"))
+  assert_true(screen.row_string(23).contains("Enter/Space send/fold"))
   assert_true(screen.row_string(23).contains("2/5"))
 }
 
@@ -109,7 +108,7 @@ async test "cursor row is marked by arrow or active style" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   assert_true(screen.row_string(3).contains(">"))
-  let unfocused_frame = { ..frame, focus: Focus::Request, }
+  let unfocused_frame = { ..frame, focus: Request, }
   let (screen2, _) = frame_fixture()
   draw(screen2, unfocused_frame)
   assert_false(screen2.row_string(3).contains(">"))
@@ -135,9 +134,7 @@ async test "folders carry fold markers" {
 ///|
 /// 响应区：状态码、耗时、body 都画出来；2xx 绿；命令带不再重复状态。
 async test "received response is painted with status and body" {
-  let (screen, frame) = frame_fixture(
-    response=ResponseState::Received(test_outcome()),
-  )
+  let (screen, frame) = frame_fixture(response=Received(test_outcome()))
   draw(screen, frame)
   let text = rows_text(screen)
   assert_true(text.contains("200 OK"))
@@ -150,18 +147,15 @@ async test "received response is painted with status and body" {
 /// 响应状态着色：2xx 绿、3xx 黄、4xx 红、失败红。
 async test "response rows are colored by status class" {
   let cases : Array[(ResponseState, Style)] = [
-    (ResponseState::Received({ ..test_outcome(), status: 200, }), style_added),
-    (
-      ResponseState::Received({ ..test_outcome(), status: 302, }),
-      style_modified,
-    ),
-    (ResponseState::Received({ ..test_outcome(), status: 404, }), style_removed),
-    (ResponseState::Failed("boom"), style_removed),
+    (Received({ ..test_outcome(), status: 200, }), style_added),
+    (Received({ ..test_outcome(), status: 302, }), style_modified),
+    (Received({ ..test_outcome(), status: 404, }), style_removed),
+    (Failed("boom"), style_removed),
   ]
   for (response, expected) in cases {
     assert_eq(response_style(response), expected)
   }
-  assert_eq(response_style(ResponseState::Idle), style_default)
+  assert_eq(response_style(Idle), style_default)
 }
 
 ///|
@@ -222,12 +216,13 @@ async test "empty workspace keeps the request pane template with new/import hint
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let text = rows_text(screen)
@@ -252,7 +247,7 @@ async test "filter with no match shows a clear-filter placeholder" {
   draw(screen, { ..frame, details: None, view: frame.view, })
   let text = rows_text(screen)
   assert_true(text.contains("(no match)"))
-  assert_true(text.contains("esc clear filter"))
+  assert_true(text.contains("Esc clear filter"))
   assert_false(text.contains("a new request"))
 }
 
@@ -260,7 +255,7 @@ async test "filter with no match shows a clear-filter placeholder" {
 /// 窄窗口退化成单栏：右侧面板不画，树照常。
 async test "narrow terminal drops the detail pane" {
   let layout = Layout::compute(30, 10)
-  assert_true(layout.pane(PaneId::Detail) is None)
+  assert_true(layout.pane(Detail) is None)
   let state = test_state()
   let screen = Screen::new(30, 10)
   draw(screen, {
@@ -270,12 +265,12 @@ async test "narrow terminal drops the detail pane" {
     workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
-    focus: Focus::List,
+    focus: List,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
+    response_view: Some(Body),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -308,12 +303,13 @@ async test "narrow terminal drops the detail pane" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   assert_true(rows_text(screen).contains("auth"))
@@ -327,9 +323,9 @@ async test "help overlay is drawn over the body" {
   draw(screen, { ..frame, layout, help_visible: true, })
   let text = rows_text(screen)
   assert_true(text.contains("Help"))
-  assert_true(screen.row_string(23).contains("esc/q/? close help"))
+  assert_true(screen.row_string(23).contains("Esc/q/? close help"))
   // 浮层内部不重复绘制关闭提示
-  let pane = layout.pane(PaneId::Help).unwrap()
+  let pane = layout.pane(Help).unwrap()
   let mut inner_text = ""
   for r = pane.inner_top(); r <= pane.inner_bottom(); r = r + 1 {
     inner_text = inner_text + screen.row_string(r) + "\n"
@@ -353,13 +349,13 @@ async test "undefined variables are highlighted" {
     title: state.title,
     workspace_paths: state.workspace_paths,
     details: state.details,
-    response: ResponseState::Idle,
-    focus: Focus::List,
+    response: Idle,
+    focus: List,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
+    response_view: Some(Body),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -392,12 +388,13 @@ async test "undefined variables are highlighted" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let text = rows_text(screen)
@@ -416,7 +413,7 @@ async test "status bar fits 80 columns and keeps hints with a message" {
   assert_false(row.contains("..."))
   assert_false(row.contains("…"))
   assert_true(row.has_prefix("Tip: "))
-  assert_true(row.contains("enter/space send/fold"))
+  assert_true(row.contains("Enter/Space send/fold"))
   assert_true(row.contains("/ search"))
   assert_true(row.contains("? help"))
   assert_true(row.contains("2/5"))
@@ -426,7 +423,7 @@ async test "status bar fits 80 columns and keeps hints with a message" {
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
   assert_true(with_message.contains("✓ saved"))
-  assert_true(with_message.contains("enter/space send/fold"))
+  assert_true(with_message.contains("Enter/Space send/fold"))
 }
 
 ///|
@@ -434,9 +431,9 @@ async test "status bar fits 80 columns and keeps hints with a message" {
 async test "status bar hints follow focus" {
   for
     (focus, expected) in [
-      (Focus::List, "enter/space send/fold  / search"),
-      (Focus::Request, "[ ] tab  i edit  c curl"),
-      (Focus::Response, "[ ] tab  r view  w wrap"),
+      (Focus::List, "Enter/Space send/fold  / search"),
+      (Request, "[ ] tab  i edit  c curl"),
+      (Response, "[ ] tab  r view  w wrap"),
     ] {
     let (screen, frame) = frame_fixture()
     draw(screen, { ..frame, focus, })
@@ -465,7 +462,7 @@ async test "editor paints request row and tabs in place" {
   )
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(NewRequest, state))
   let layout = Layout::compute(80, 24, editing=true)
   let screen = Screen::new(layout.cols, layout.rows)
   draw(screen, {
@@ -513,12 +510,13 @@ async test "editor paints request row and tabs in place" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let text = rows_text(screen)
@@ -536,7 +534,7 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(3).contains("Auth"))
   assert_true(screen.row_string(3).contains("Headers (4)"))
   assert_true(screen.row_string(16).contains("Response"))
-  assert_true(text.contains("ctrl+s save"))
+  assert_true(text.contains("Ctrl+s save"))
   assert_eq(screen.get(layout.cols - 1, 1), "╮")
   assert_eq(screen.get(layout.cols - 1, 2), "│")
 }
@@ -582,13 +580,13 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     title: state.title,
     workspace_paths: state.workspace_paths,
     details: state.details,
-    response: ResponseState::Idle,
-    focus: Focus::Request,
+    response: Idle,
+    focus: Request,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
+    response_view: Some(Body),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -621,12 +619,13 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   assert_true(screen.row_string(1).contains("Request"))
@@ -646,7 +645,7 @@ async test "response pane scrolls body while keeping divider and tabs pinned" {
     body_lines.push("resp-\{i}")
   }
   let (screen, frame) = frame_fixture(
-    response=ResponseState::Received({
+    response=Received({
       ..test_outcome(),
       headers: [],
       body: @utf8.encode(body_lines.join("\n")),
@@ -655,7 +654,7 @@ async test "response pane scrolls body while keeping divider and tabs pinned" {
   frame.response_scroll.set_content(20)
   frame.response_scroll.window = 10
   frame.response_scroll.scroll_by(3)
-  draw(screen, { ..frame, focus: Focus::Response, })
+  draw(screen, { ..frame, focus: Response, })
   assert_true(screen.row_string(10).contains("Response"))
   assert_true(screen.row_string(10).contains("200 OK"))
   assert_true(screen.row_string(11).contains("▸ Body"))
@@ -677,13 +676,13 @@ async test "single column renders request and response views by focus" {
     title: state.title,
     workspace_paths: state.workspace_paths,
     details: state.details,
-    response: ResponseState::Received(test_outcome()),
-    focus: Focus::List,
+    response: Received(test_outcome()),
+    focus: List,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
+    response_view: Some(Body),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -716,22 +715,23 @@ async test "single column renders request and response views by focus" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   }
   let screen_req = Screen::new(layout.cols, layout.rows)
-  draw(screen_req, { ..base, focus: Focus::Request, })
+  draw(screen_req, { ..base, focus: Request, })
   let req_text = rows_text(screen_req)
   assert_true(req_text.contains("[POST]"))
   assert_true(req_text.contains("auth/login"))
   assert_true(req_text.contains("▸ Body (raw)"))
   let screen_resp = Screen::new(layout.cols, layout.rows)
-  draw(screen_resp, { ..base, focus: Focus::Response, })
+  draw(screen_resp, { ..base, focus: Response, })
   let resp_text = rows_text(screen_resp)
   assert_true(resp_text.contains("Response"))
   assert_true(resp_text.contains("200 OK"))
@@ -742,13 +742,13 @@ async test "single column renders request and response views by focus" {
 async test "response cursor on last overflowing timeline line stays above bottom rule" {
   let timeline : Array[TimelineEntry] = []
   for i in 0..<25 {
-    timeline.push({ kind: TimelineKind::Info, text: "step-\{i}", })
+    timeline.push({ kind: Info, text: "step-\{i}", })
   }
   let state = test_state()
   let layout = Layout::compute(80, 24)
   let response = ResponseState::Received({ ..test_outcome(), timeline, })
   let screen = Screen::new(layout.cols, layout.rows)
-  let pane = layout.pane(PaneId::Response).unwrap()
+  let pane = layout.pane(Response).unwrap()
   let window = max(pane.inner_height() - 1, 1)
   let scroll = Viewport::new(25, window)
   scroll.to_bottom()
@@ -759,12 +759,12 @@ async test "response cursor on last overflowing timeline line stays above bottom
     workspace_paths: state.workspace_paths,
     details: state.details,
     response,
-    focus: Focus::Response,
+    focus: Response,
     request_scroll: state.request_scroll,
     response_scroll: scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Timeline),
+    response_view: Some(Timeline),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -797,12 +797,13 @@ async test "response cursor on last overflowing timeline line stays above bottom
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
@@ -876,14 +877,14 @@ async test "headers group label sticks to the top while scrolling" {
     title: state.title,
     workspace_paths: state.workspace_paths,
     details: state.details,
-    response: ResponseState::Idle,
-    focus: Focus::Request,
+    response: Idle,
+    focus: Request,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
-    request_tab: Some(RequestTab::Headers),
+    response_view: Some(Body),
+    request_tab: Some(Headers),
     show_builtin_headers: false,
     show_auth_secrets: false,
     folds: Map([]),
@@ -915,15 +916,16 @@ async test "headers group label sticks to the top while scrolling" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
-  let request_pane = layout.pane(PaneId::Request).unwrap()
+  let request_pane = layout.pane(Request).unwrap()
   let origin = request_pane.inner_top()
   // 未滚动：`▸ Builtin` 在第 2 行（固定 2 行头部之后的第一行），`  Custom` 紧随其后；
   // 光标停在 Builtin 折叠行时不再叠加 `> ` 双箭头
@@ -940,14 +942,14 @@ async test "headers group label sticks to the top while scrolling" {
     title: state.title,
     workspace_paths: state.workspace_paths,
     details: state.details,
-    response: ResponseState::Idle,
-    focus: Focus::Request,
+    response: Idle,
+    focus: Request,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
-    request_tab: Some(RequestTab::Headers),
+    response_view: Some(Body),
+    request_tab: Some(Headers),
     show_builtin_headers: false,
     show_auth_secrets: false,
     folds: Map([]),
@@ -979,12 +981,13 @@ async test "headers group label sticks to the top while scrolling" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   assert_true(screen2.row_string(origin + 2).contains("  Custom (12)"))
@@ -1025,13 +1028,13 @@ async test "unified Tip bar switches by mode and field" {
       title: state.title,
       workspace_paths: state.workspace_paths,
       details: state.details,
-      response: ResponseState::Idle,
+      response: Idle,
       focus,
       request_scroll: state.request_scroll,
       response_scroll: state.response_scroll,
       detail_scroll: state.detail_scroll,
       help_visible: false,
-      response_view: Some(ResponseView::Body),
+      response_view: Some(Body),
       request_tab: tab,
       show_builtin_headers: false,
       show_auth_secrets: false,
@@ -1064,52 +1067,48 @@ async test "unified Tip bar switches by mode and field" {
       active_env: None,
       active_streams: [],
       response_wrap: true,
+      request_wrap: false,
       response_search_input: false,
       response_search_query: "",
       show_welcome: false,
       read_only: false,
       accessible: false,
-      theme: ThemeMode::Dark,
+      theme: Dark,
       spinner_tick: 0,
     }
   }
   // 1. 编辑态 Body -> File：提示在底部 Tip 行，不再内联在 request 区里
-  editor.tab = Some(RequestTab::Body)
-  editor.body_mode = BodyMode::File
-  editor.active = EditField::BodyFile
+  editor.tab = Some(Body)
+  editor.body_mode = File
+  editor.active = BodyFile
   let screen_file = Screen::new(80, 24)
-  draw(screen_file, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_file.row_string(23).contains("enter pick file"))
+  draw(screen_file, make_frame(Some(editor), Request, None))
+  assert_true(screen_file.row_string(23).contains("Enter pick file"))
   for r = layout.request_pane.top; r <= layout.request_pane.bottom; r = r + 1 {
     assert_false(screen_file.row_string(r).contains("tip:"))
   }
   // 2. 编辑态 Body -> FormData [file]：value 格提示选文件，key 格提示结构化编辑操作
-  editor.body_mode = BodyMode::FormData
+  editor.body_mode = FormData
   editor.formdata.clear()
-  editor.formdata.push(
-    FormRow::from_pair("avatar", "/tmp/a.png", kind=FormFieldKind::File),
-  )
+  editor.formdata.push(FormRow::from_pair("avatar", "/tmp/a.png", kind=File))
   editor.form_index = 0
-  editor.active = EditField::FormValue
+  editor.active = FormValue
   let screen_fd_val = Screen::new(80, 24)
-  draw(screen_fd_val, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_fd_val.row_string(23).contains("enter pick file"))
-  editor.active = EditField::FormKey
+  draw(screen_fd_val, make_frame(Some(editor), Request, None))
+  assert_true(screen_fd_val.row_string(23).contains("Enter pick file"))
+  editor.active = FormKey
   let screen_fd_key = Screen::new(80, 24)
-  draw(screen_fd_key, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_fd_key.row_string(23).contains("tab move"))
+  draw(screen_fd_key, make_frame(Some(editor), Request, None))
+  assert_true(screen_fd_key.row_string(23).contains("Tab move"))
   // 3. 编辑态 Headers：显示结构化编辑提示
-  editor.tab = Some(RequestTab::Headers)
-  editor.active = EditField::HeaderKey
+  editor.tab = Some(Headers)
+  editor.active = HeaderKey
   let screen_hdr = Screen::new(80, 24)
-  draw(screen_hdr, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_hdr.row_string(23).contains("enter edit/add"))
+  draw(screen_hdr, make_frame(Some(editor), Request, None))
+  assert_true(screen_hdr.row_string(23).contains("Enter edit/add"))
   // 4. 浏览态 Request Headers：提示按 i 编辑
   let screen_browse = Screen::new(80, 24)
-  draw(
-    screen_browse,
-    make_frame(None, Focus::Request, Some(RequestTab::Headers)),
-  )
+  draw(screen_browse, make_frame(None, Request, Some(Headers)))
   assert_true(screen_browse.row_string(23).contains("i edit"))
 }
 
@@ -1118,7 +1117,7 @@ async test "unified Tip bar switches by mode and field" {
 fn empty_frame_fixture(
   cols~ : Int32 = 80,
   rows~ : Int32 = 24,
-  focus~ : Focus = Focus::List,
+  focus~ : Focus = List,
 ) -> (Screen, Frame) {
   let items : Array[@collection.Item] = []
   let variables : Array[@collection.Variable] = []
@@ -1141,13 +1140,13 @@ fn empty_frame_fixture(
       title: state.title,
       workspace_paths: state.workspace_paths,
       details: state.details,
-      response: ResponseState::Idle,
+      response: Idle,
       focus,
       request_scroll: state.request_scroll,
       response_scroll: state.response_scroll,
       detail_scroll: state.detail_scroll,
       help_visible: false,
-      response_view: Some(ResponseView::Body),
+      response_view: Some(Body),
       request_tab: state.request_tab,
       show_builtin_headers: false,
       show_auth_secrets: false,
@@ -1180,12 +1179,13 @@ fn empty_frame_fixture(
       active_env: None,
       active_streams: [],
       response_wrap: true,
+      request_wrap: false,
       response_search_input: false,
       response_search_query: "",
       show_welcome: false,
       read_only: false,
       accessible: false,
-      theme: ThemeMode::Dark,
+      theme: Dark,
       spinner_tick: 0,
     },
   )
@@ -1258,12 +1258,12 @@ async test "list badge widens for custom methods and keeps alignment" {
     workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
-    focus: Focus::List,
+    focus: List,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
     detail_scroll: state.detail_scroll,
     help_visible: false,
-    response_view: Some(ResponseView::Body),
+    response_view: Some(Body),
     request_tab: state.request_tab,
     show_builtin_headers: false,
     show_auth_secrets: false,
@@ -1296,12 +1296,13 @@ async test "list badge widens for custom methods and keeps alignment" {
     active_env: None,
     active_streams: [],
     response_wrap: true,
+    request_wrap: false,
     response_search_input: false,
     response_search_query: "",
     show_welcome: false,
     read_only: false,
     accessible: false,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     spinner_tick: 0,
   })
   let all = rows_text(screen)
@@ -1323,7 +1324,7 @@ async test "list badge widens for custom methods and keeps alignment" {
 async test "workspace method badges stay flush left across folder depths" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
-  let list_pane = frame.layout.pane(PaneId::List).unwrap()
+  let list_pane = frame.layout.pane(List).unwrap()
   let inner_left = list_pane.inner_left()
   let badge_cols : Array[Int32] = []
   for r = list_pane.inner_top(); r <= list_pane.inner_bottom(); r = r + 1 {
@@ -1352,8 +1353,8 @@ async test "workspace method badges stay flush left across folder depths" {
 async test "edit mode does not draw double > cursor on auth/body/settings rows" {
   let (screen, base_frame) = frame_fixture()
   let editor = EditorState::blank()
-  editor.tab = Some(RequestTab::Auth)
-  editor.active = EditField::AuthType
+  editor.tab = Some(Auth)
+  editor.active = AuthType
   let layout = Layout::compute(80, 24, editing=true, show_response=false)
   draw(screen, {
     ..base_frame,
@@ -1361,14 +1362,14 @@ async test "edit mode does not draw double > cursor on auth/body/settings rows" 
     editor: Some(editor),
     request_cursor: 0,
   })
-  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let req_pane = layout.pane(Request).unwrap()
   let auth_row = screen.row_string(req_pane.inner_top() + 2)
   assert_true(auth_row.contains("> [none]"))
   assert_false(auth_row.contains("> >"))
   // Body 模式行在编辑态同样只画一个 `> `
   let body_editor = EditorState::blank()
-  body_editor.tab = Some(RequestTab::Body)
-  body_editor.active = EditField::BodyMode
+  body_editor.tab = Some(Body)
+  body_editor.active = BodyMode
   let body_screen = Screen::new(80, 24)
   draw(body_screen, {
     ..base_frame,
@@ -1381,9 +1382,9 @@ async test "edit mode does not draw double > cursor on auth/body/settings rows" 
   assert_false(body_row.contains("> >"))
   // 焦点不在 Builtin 折叠行时，编辑态也不应把浏览态光标高亮叠加到 Builtin 上
   let hdr_editor = EditorState::blank()
-  hdr_editor.tab = Some(RequestTab::Headers)
+  hdr_editor.tab = Some(Headers)
   hdr_editor.add_header()
-  hdr_editor.active = EditField::HeaderKey
+  hdr_editor.active = HeaderKey
   let hdr_screen = Screen::new(80, 24)
   draw(hdr_screen, {
     ..base_frame,
@@ -1403,7 +1404,7 @@ async test "edit mode does not draw double > cursor on auth/body/settings rows" 
 async test "editing request name renders cleanly without ghost text" {
   let (screen, base_frame) = frame_fixture()
   let editor = EditorState::blank(name_prefix="")
-  editor.active = EditField::Name
+  editor.active = Name
   draw(screen, { ..base_frame, editor: Some(editor), })
   let title_row = screen.row_string(1)
   assert_true(title_row.contains("Request · "))
@@ -1499,11 +1500,9 @@ async test "send button style and hardware cursor visibility" {
   assert_eq(screen.style_at(rect.left, rect.top), style_send)
   assert_false(should_show_cursor(frame))
   let (sending_screen, _) = frame_fixture()
-  draw(sending_screen, { ..frame, response: ResponseState::Sending, })
+  draw(sending_screen, { ..frame, response: Sending, })
   assert_eq(sending_screen.style_at(rect.left, rect.top), style_dim)
-  assert_false(
-    should_show_cursor({ ..frame, response: ResponseState::Sending, }),
-  )
+  assert_false(should_show_cursor({ ..frame, response: Sending, }))
   // 真实文本输入 / 无障碍模式显示硬件光标
   assert_true(should_show_cursor({ ..frame, filter_input: true, }))
   assert_true(should_show_cursor({ ..frame, response_search_input: true, }))
@@ -1515,10 +1514,10 @@ async test "send button style and hardware cursor visibility" {
   )
   assert_true(should_show_cursor({ ..frame, accessible: true, }))
   let name_ed = EditorState::blank()
-  assert_eq(name_ed.active, EditField::Name)
+  assert_eq(name_ed.active, Name)
   assert_true(should_show_cursor({ ..frame, editor: Some(name_ed), }))
   let url_ed = EditorState::blank()
-  url_ed.active = EditField::Url
+  url_ed.active = Url
   assert_false(should_show_cursor({ ..frame, editor: Some(url_ed), }))
 }
 

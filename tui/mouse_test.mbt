@@ -10,117 +10,48 @@ fn mouse(
   col~ : Int32 = 1,
   ctrl~ : Bool = false,
 ) -> @input.MouseEvent {
-  @input.MouseEvent::MouseEvent(
-    kind,
-    row,
-    col,
-    modifiers=@input.KeyModifiers::KeyModifiers(ctrl~),
-  )
+  MouseEvent(kind, row, col, modifiers=KeyModifiers(ctrl~))
 }
 
 ///|
 /// 左键按下是选中，Ctrl + 左键是切焦点。
 async test "mouse press maps to select or focus" {
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Press(@input.MouseButton::Left)),
-    ),
-    MouseAction::Select,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Press(@input.MouseButton::Left), ctrl=true),
-    ),
-    MouseAction::SetFocus,
-  )
+  assert_eq(action_of_mouse(mouse(Press(Left))), Select)
+  assert_eq(action_of_mouse(mouse(Press(Left), ctrl=true)), SetFocus)
 }
 
 ///|
 /// 右键是切展开态；`Ctrl + 右键` 是反向切焦点（与 `Shift+Tab` 对称）。
 async test "right click folds, ctrl right click switches focus backwards" {
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Press(@input.MouseButton::Right)),
-    ),
-    MouseAction::ToggleFold,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Press(@input.MouseButton::Right), ctrl=true),
-    ),
-    MouseAction::SetFocusBack,
-  )
+  assert_eq(action_of_mouse(mouse(Press(Right))), ToggleFold)
+  assert_eq(action_of_mouse(mouse(Press(Right), ctrl=true)), SetFocusBack)
 }
 
 ///|
 /// 滚轮上下各走一步；左右滚轮翻成标签条水平滚动（#62）。
 async test "mouse wheel maps to scrolling" {
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Up)),
-    ),
-    MouseAction::ScrollUp,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Down)),
-    ),
-    MouseAction::ScrollDown,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Left)),
-    ),
-    MouseAction::ScrollLeft,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Scroll(@input.MouseScroll::Right)),
-    ),
-    MouseAction::ScrollRight,
-  )
+  assert_eq(action_of_mouse(mouse(Scroll(Up))), ScrollUp)
+  assert_eq(action_of_mouse(mouse(Scroll(Down))), ScrollDown)
+  assert_eq(action_of_mouse(mouse(Scroll(Left))), ScrollLeft)
+  assert_eq(action_of_mouse(mouse(Scroll(Right))), ScrollRight)
 }
 
 ///|
 /// 拖拽 / 移动 / 松开全部忽略：本轮不做拖拽与框选（#51 非目标）。
 async test "mouse drag and release are ignored" {
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Drag(@input.MouseButton::Left)),
-    ),
-    MouseAction::None,
-  )
-  assert_eq(
-    action_of_mouse(mouse(@input.MouseEventKind::Move)),
-    MouseAction::None,
-  )
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Release(@input.MouseButton::Left)),
-    ),
-    MouseAction::None,
-  )
+  assert_eq(action_of_mouse(mouse(Drag(Left))), None)
+  assert_eq(action_of_mouse(mouse(Move)), None)
+  assert_eq(action_of_mouse(mouse(Release(Left))), None)
   // 中键没有落点，也不接
-  assert_eq(
-    action_of_mouse(
-      mouse(@input.MouseEventKind::Press(@input.MouseButton::Middle)),
-    ),
-    MouseAction::None,
-  )
+  assert_eq(action_of_mouse(mouse(Press(Middle))), None)
 }
 
 ///|
 /// 鼠标跟踪模式位（#62）：默认 `Drag`（比 #51 的 `Click` 多一档「按住移动」），
 /// 像素鼠标终端上退到 `Motion`。
 async test "mouse tracking mode is drag by default and motion for pixel reports" {
-  assert_eq(
-    mouse_tracking_mode(pixel_mouse=false),
-    @tty.MouseTrackingMode::Drag,
-  )
-  assert_eq(
-    mouse_tracking_mode(pixel_mouse=true),
-    @tty.MouseTrackingMode::Motion,
-  )
+  assert_eq(mouse_tracking_mode(pixel_mouse=false), Drag)
+  assert_eq(mouse_tracking_mode(pixel_mouse=true), Motion)
 }
 
 ///|
@@ -130,19 +61,11 @@ async test "mouse tracking mode is drag by default and motion for pixel reports"
 async test "pixel mouse coordinates are converted back to cells" {
   // 像素 (col 1030, row 51)：每格 12x2（从 1030/80、51/24 反推）
   // 换算成格子是第 24 行、第 80 列（夹在边界上）
-  let event = resolve_mouse(
-    mouse(
-      @input.MouseEventKind::Press(@input.MouseButton::Left),
-      row=51,
-      col=1030,
-    ),
-    80,
-    24,
-  )
+  let event = resolve_mouse(mouse(Press(Left), row=51, col=1030), 80, 24)
   assert_eq(event.row, 24)
   assert_eq(event.col, 80)
   // 按键与修饰符照原样带过来
-  assert_eq(event.kind, @input.MouseEventKind::Press(@input.MouseButton::Left))
+  assert_eq(event.kind, Press(Left))
 }
 
 ///|
@@ -152,15 +75,7 @@ async test "pixel mouse coordinates are converted back to cells" {
 /// 不是终端真报的格子尺寸；反推出来偏小的时候，换算结果会贴到视口边界，
 /// 这时夹回边界内——宁可落点偏一点，也不能点到屏幕外。
 async test "pixel conversion stays inside the viewport" {
-  let event = resolve_mouse(
-    mouse(
-      @input.MouseEventKind::Press(@input.MouseButton::Left),
-      row=150,
-      col=430,
-    ),
-    80,
-    24,
-  )
+  let event = resolve_mouse(mouse(Press(Left), row=150, col=430), 80, 24)
   assert_eq(event.row, 24)
   assert_eq(event.col, 80)
 }
@@ -168,32 +83,16 @@ async test "pixel conversion stays inside the viewport" {
 ///|
 /// 格子口径的坐标原样返回（普通终端走这条路，一个字节都不动）。
 async test "cell coordinates pass through untouched" {
-  let event = resolve_mouse(
-    mouse(
-      @input.MouseEventKind::Press(@input.MouseButton::Right),
-      row=5,
-      col=60,
-    ),
-    80,
-    24,
-  )
+  let event = resolve_mouse(mouse(Press(Right), row=5, col=60), 80, 24)
   assert_eq(event.row, 5)
   assert_eq(event.col, 60)
-  assert_eq(event.kind, @input.MouseEventKind::Press(@input.MouseButton::Right))
+  assert_eq(event.kind, Press(Right))
 }
 
 ///|
 /// 换算不会把点推到屏幕外：像素坐标比「格子数 × 每格像素」大时夹到边上。
 async test "pixel conversion clamps to the viewport" {
-  let event = resolve_mouse(
-    mouse(
-      @input.MouseEventKind::Press(@input.MouseButton::Left),
-      row=9999,
-      col=9999,
-    ),
-    80,
-    24,
-  )
+  let event = resolve_mouse(mouse(Press(Left), row=9999, col=9999), 80, 24)
   assert_eq(event.row, 24)
   assert_eq(event.col, 80)
 }

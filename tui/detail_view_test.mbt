@@ -24,7 +24,7 @@ fn outcome_with(
 
 ///|
 /// 一帧详情（只需要 response 视图相关字段）。
-fn detail_state(response~ : ResponseState = ResponseState::Idle) -> AppState {
+fn detail_state(response~ : ResponseState = Idle) -> AppState {
   let state = AppState::new(test_collection(), start=StartConfig::new())
   state.view.move_to(1)
   state.refresh_details_after_action()
@@ -47,25 +47,23 @@ fn response_texts(state : AppState) -> Array[String] {
 /// 响应区固定锚点：第 0 行为标签行，不随请求/响应标签选择漂移；
 /// 状态摘要与耗时移至外框顶边由 render.mbt 绘制。
 async test "response anchors stay fixed across tabs and request headers" {
-  let state = detail_state(
-    response=ResponseState::Received(outcome_with("{\"a\":1}")),
-  )
+  let state = detail_state(response=Received(outcome_with("{\"a\":1}")))
   let details = state.details.unwrap()
   let base = response_lines_for(Some(details), state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   assert_eq(base[0].text(), "▸ Body   Headers (1)   Raw   Timeline")
   let switched = response_lines_for(Some(details), state.response, {
-    view: Some(ResponseView::Headers),
+    view: Some(Headers),
     folds: state.folds,
   })
   assert_eq(switched[0].text(), "Body   ▸ Headers (1)   Raw   Timeline")
   // 请求标签切换不影响响应锚点
-  let _ = request_lines_for(details, tab=Some(RequestTab::Headers))
+  let _ = request_lines_for(details, tab=Some(Headers))
   assert_eq(
     response_lines_for(Some(details), state.response, {
-      view: Some(ResponseView::Headers),
+      view: Some(Headers),
       folds: state.folds,
     })[0].text(),
     switched[0].text(),
@@ -76,7 +74,7 @@ async test "response anchors stay fixed across tabs and request headers" {
 /// JSON 响应默认格式化：key / string / number 各自着色，且带缩进。
 async test "json body is formatted with syntax colors" {
   let state = detail_state(
-    response=ResponseState::Received(outcome_with("{\"a\":1,\"b\":\"x\"}")),
+    response=Received(outcome_with("{\"a\":1,\"b\":\"x\"}")),
   )
   let lines = response_lines_for(state.details, state.response, {
     view: state.response_view,
@@ -98,10 +96,10 @@ async test "json body is formatted with syntax colors" {
 /// 折叠：响应焦点下 `←→` / `Space` 在响应光标所在的可折叠节点上切折叠态。
 async test "collapsing a json node hides its children" {
   let state = detail_state(
-    response=ResponseState::Received(outcome_with("{\"a\":1,\"b\":[1,2]}")),
+    response=Received(outcome_with("{\"a\":1,\"b\":[1,2]}")),
   )
   state.focus_response_pane()
-  assert_eq(state.focus, Focus::Response)
+  assert_eq(state.focus, Response)
   state.response_scroll.window = 20
   let details = state.details.unwrap()
   let lines = response_lines_for(Some(details), state.response, {
@@ -113,12 +111,12 @@ async test "collapsing a json node hides its children" {
     None => fail("top-level object is not foldable")
   }
   state.response_cursor = fold_row - 1
-  ignore(apply_action(Action::Toggle, state))
+  ignore(apply_action(Toggle, state))
   assert_true(state.folds.contains("$"))
   let after = response_texts(state)
   assert_true(after.join("\n").contains("+ { ... }"))
   assert_false(after.join("\n").contains("\"a\": 1,"))
-  ignore(apply_action(Action::Toggle, state))
+  ignore(apply_action(Toggle, state))
   assert_false(state.folds.contains("$"))
   assert_true(response_texts(state).contains("    \"a\": 1,"))
 }
@@ -129,48 +127,46 @@ async test "r cycles the response view" {
   let outcome : SendOutcome = {
     ..outcome_with("{\"a\":1}"),
     timeline: [
-      { kind: TimelineKind::Info, text: "Setting redirects=true", },
-      { kind: TimelineKind::Request, text: "GET /", },
-      { kind: TimelineKind::Response, text: "HTTP/1.1 200 OK", },
+      { kind: Info, text: "Setting redirects=true", },
+      { kind: Request, text: "GET /", },
+      { kind: Response, text: "HTTP/1.1 200 OK", },
     ],
   }
-  let state = detail_state(response=ResponseState::Received(outcome))
-  assert_eq(state.response_view, Some(ResponseView::Body))
-  ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, Some(ResponseView::Headers))
+  let state = detail_state(response=Received(outcome))
+  assert_eq(state.response_view, Some(Body))
+  ignore(apply_action(SwitchView, state))
+  assert_eq(state.response_view, Some(Headers))
   let headers_text = response_texts(state).join("\n")
   assert_true(headers_text.contains("Content-Type: application/json"))
-  ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, Some(ResponseView::Raw))
+  ignore(apply_action(SwitchView, state))
+  assert_eq(state.response_view, Some(Raw))
   let raw_text = response_texts(state).join("\n")
   assert_true(raw_text.contains("HTTP/1.1 200 OK"))
   assert_true(raw_text.contains("{\"a\":1}"))
-  ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, Some(ResponseView::Timeline))
+  ignore(apply_action(SwitchView, state))
+  assert_eq(state.response_view, Some(Timeline))
   let timeline_text = response_texts(state).join("\n")
   assert_true(timeline_text.contains("* Setting redirects=true"))
   assert_true(timeline_text.contains("> GET /"))
   assert_true(timeline_text.contains("< HTTP/1.1 200 OK"))
-  ignore(apply_action(Action::SwitchView, state))
-  assert_eq(state.response_view, Some(ResponseView::Body))
+  ignore(apply_action(SwitchView, state))
+  assert_eq(state.response_view, Some(Body))
 }
 
 ///|
 /// 状态码着色：2xx 绿、3xx 黄、4xx/5xx 红；人类可读大小与耗时格式化正常。
 async test "response_style colors status codes and human_size formats sizes" {
   let ok_state = detail_state(
-    response=ResponseState::Received(
-      outcome_with("hello", content_type="text/plain"),
-    ),
+    response=Received(outcome_with("hello", content_type="text/plain")),
   )
   assert_eq(response_style(ok_state.response), style_added)
   assert_eq(human_size(5), "5 B")
   assert_eq(
-    response_style(ResponseState::Received(outcome_with("", status=500))),
+    response_style(Received(outcome_with("", status=500))),
     style_removed,
   )
   assert_eq(
-    response_style(ResponseState::Received(outcome_with("", status=302))),
+    response_style(Received(outcome_with("", status=302))),
     style_modified,
   )
 }
@@ -180,12 +176,12 @@ async test "response_style colors status codes and human_size formats sizes" {
 async test "large response is truncated at 64KB with a notice" {
   let big = "{\"pad\":\"" + spaces(200 * 1024) + "\"}"
   let outcome = outcome_with(big, truncated=true, total=Some(big.length()))
-  let state = detail_state(response=ResponseState::Received(outcome))
+  let state = detail_state(response=Received(outcome))
   let text = response_texts(state).join("\n")
   assert_true(text.contains("…截断，共"))
   assert_true(text.length() < big.length())
   let lines = response_lines_for(state.details, state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   let last = lines[lines.length() - 1].text()
@@ -200,7 +196,7 @@ async test "binary response shows a hex dump of the first 512 bytes" {
     "\u{0}\u{1}\u{2}",
     content_type="application/octet-stream",
   )
-  let state = detail_state(response=ResponseState::Received(outcome))
+  let state = detail_state(response=Received(outcome))
   let text = response_texts(state).join("\n")
   assert_true(text.contains("00 01 02"))
   assert_true(looks_binary(outcome))
@@ -214,9 +210,7 @@ async test "binary response shows a hex dump of the first 512 bytes" {
     body_total: Some(1024),
     truncated: true,
   }
-  let dump = response_texts(
-    detail_state(response=ResponseState::Received(bigger)),
-  ).join("\n")
+  let dump = response_texts(detail_state(response=Received(bigger))).join("\n")
   assert_true(dump.contains("showing first 512 of 1024 bytes"))
 }
 
@@ -224,13 +218,11 @@ async test "binary response shows a hex dump of the first 512 bytes" {
 /// 顶层对象 / 数组折叠：嵌套节点的路径按子下标编号，重名键也不撞。
 async test "nested nodes get distinct fold paths" {
   let state = detail_state(
-    response=ResponseState::Received(
-      outcome_with("{\"a\":{\"x\":1},\"b\":[{\"y\":2}]}"),
-    ),
+    response=Received(outcome_with("{\"a\":{\"x\":1},\"b\":[{\"y\":2}]}")),
   )
   let details = state.details.unwrap()
   let lines = response_lines_for(Some(details), state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   let paths = lines
@@ -251,7 +243,7 @@ async test "nested nodes get distinct fold paths" {
 async test "narrow screen renders only the list" {
   let (_, frame) = frame_fixture()
   let layout = Layout::compute(24, 12)
-  assert_true(layout.pane(PaneId::Detail) is None)
+  assert_true(layout.pane(Detail) is None)
   let screen = Screen::new(layout.cols, layout.rows)
   draw(screen, { ..frame, layout, })
   let text = rows_text(screen)
@@ -263,15 +255,9 @@ async test "narrow screen renders only the list" {
 /// 请求区按「请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前标签内容」渲染，
 /// 组内单选展开，隐藏内容不占行。
 async test "request pane renders banner, single-select tabs and active content" {
-  let state = detail_state(
-    response=ResponseState::Received(outcome_with("{\"a\":1}")),
-  )
+  let state = detail_state(response=Received(outcome_with("{\"a\":1}")))
   let details = state.details.unwrap()
-  let body_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Body),
-    max_width=80,
-  )
+  let body_lines = request_lines_for(details, tab=Some(Body), max_width=80)
   let body_texts = body_lines.map(fn(line) { line.text() })
   assert_eq(body_texts[0], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(
@@ -286,7 +272,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   // 默认隐藏内置请求头：内置切换行在最前面，下方显示自定义请求头（含禁用项）
   let headers_lines = request_lines_for(
     details,
-    tab=Some(RequestTab::Headers),
+    tab=Some(Headers),
     max_width=80,
   )
   let headers_texts = headers_lines.map(fn(line) { line.text() })
@@ -314,7 +300,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   // 展开内置请求头后：内置头不再按来源分组，被自定义覆盖的 body Content-Type 显示为阴影 `(overridden)`
   let shown_lines = request_lines_for(
     details,
-    tab=Some(RequestTab::Headers),
+    tab=Some(Headers),
     show_builtin=true,
     max_width=80,
   )
@@ -407,18 +393,14 @@ async test "auth config generates request header and displays in headers and aut
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let hidden_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Headers),
-    max_width=80,
-  )
+  let hidden_lines = request_lines_for(details, tab=Some(Headers), max_width=80)
   let hidden_text = hidden_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(hidden_text.contains("▸ Headers (6)"))
   assert_true(hidden_text.contains("▸ Builtin (6)"))
   assert_false(hidden_text.contains("Authorization"))
   let header_lines = request_lines_for(
     details,
-    tab=Some(RequestTab::Headers),
+    tab=Some(Headers),
     show_builtin=true,
     max_width=80,
   )
@@ -432,7 +414,7 @@ async test "auth config generates request header and displays in headers and aut
   assert_false(header_text.contains("sec-123"))
   let shown_header_lines = request_lines_for(
     details,
-    tab=Some(RequestTab::Headers),
+    tab=Some(Headers),
     show_builtin=true,
     show_secrets=true,
     max_width=80,
@@ -447,11 +429,7 @@ async test "auth config generates request header and displays in headers and aut
   assert_true(header_text.contains("User-Agent"))
   assert_true(header_text.contains("mpost"))
   assert_false(header_text.contains("mpost  [mpost]"))
-  let auth_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Auth),
-    max_width=80,
-  )
+  let auth_lines = request_lines_for(details, tab=Some(Auth), max_width=80)
   let auth_text = auth_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(auth_text.contains("Body"))
   assert_true(auth_text.contains("▸ Auth (bearer)"))
@@ -461,7 +439,7 @@ async test "auth config generates request header and displays in headers and aut
   assert_false(auth_text.contains("sec-123"))
   let shown_auth_lines = request_lines_for(
     details,
-    tab=Some(RequestTab::Auth),
+    tab=Some(Auth),
     show_secrets=true,
     max_width=80,
   )
@@ -488,15 +466,15 @@ async test "utf8_safe_prefix_len aligns to character boundary" {
 async test "response_lines_for wraps long single-line HTML when wrap_width is set" {
   let html = "<!DOCTYPE html><html><body>" + "a".repeat(600) + "</body></html>"
   let outcome = outcome_with(html, content_type="text/html; charset=utf-8")
-  let state = detail_state(response=ResponseState::Received(outcome))
+  let state = detail_state(response=Received(outcome))
   let unwrapped = response_lines_for(state.details, state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   let wrapped = response_lines_for(
     state.details,
     state.response,
-    { view: Some(ResponseView::Body), folds: state.folds, },
+    { view: Some(Body), folds: state.folds, },
     wrap_width=40,
   )
   // header 1 行 + 未折行 1 行 = 2 行；折行后应明显多于 2 行
@@ -528,18 +506,14 @@ async test "request pane renders params tab and non-raw body modes" {
   let state = AppState::new(collection, start=StartConfig::new())
   state.refresh_details_after_action()
   let details = state.details.unwrap()
-  let body_text = request_lines_for(
-      details,
-      tab=Some(RequestTab::Body),
-      max_width=80,
-    )
+  let body_text = request_lines_for(details, tab=Some(Body), max_width=80)
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(body_text.contains("▸ Body (formdata)"))
   assert_true(body_text.contains("Params (2)"))
   assert_true(body_text.contains("[formdata]"))
   assert_true(body_text.contains("[file] ./a.png"))
-  let params_text = request_lines_for(details, tab=Some(RequestTab::Params))
+  let params_text = request_lines_for(details, tab=Some(Params))
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(params_text.contains("▸ Params (2)"))
@@ -576,7 +550,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     {
       key: "X-Custom",
       value: "v1",
-      source: HeaderSource::Explicit,
+      source: Explicit,
       enabled: true,
       overridden: false,
     },
@@ -587,7 +561,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     builtin.contains({
       key: "Authorization",
       value: "Bearer tok-1",
-      source: HeaderSource::Auth,
+      source: Auth,
       enabled: true,
       overridden: false,
     }),
@@ -596,7 +570,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     builtin.contains({
       key: "Content-Type",
       value: "application/x-www-form-urlencoded",
-      source: HeaderSource::Body,
+      source: Body,
       enabled: true,
       overridden: false,
     }),
@@ -605,17 +579,13 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     builtin.contains({
       key: "User-Agent",
       value: "mpost",
-      source: HeaderSource::Mpost,
+      source: Mpost,
       enabled: true,
       overridden: false,
     }),
   )
   // 默认隐藏：顶部显示 `▸ Headers (9)`，正文只有 X-Custom 和 `▸ Builtin (8)`
-  let hidden = request_lines_for(
-      details,
-      tab=Some(RequestTab::Headers),
-      max_width=80,
-    )
+  let hidden = request_lines_for(details, tab=Some(Headers), max_width=80)
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(hidden.contains("▸ Headers (9)"))
@@ -627,7 +597,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
   // 展开后顶部仍显示 `▸ Headers (9)`，按分组展示三类内置头，且行尾不带后缀
   let shown = request_lines_for(
       details,
-      tab=Some(RequestTab::Headers),
+      tab=Some(Headers),
       show_builtin=true,
       max_width=80,
     )
@@ -639,7 +609,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
   assert_false(shown.contains("tok-1"))
   let shown_revealed = request_lines_for(
       details,
-      tab=Some(RequestTab::Headers),
+      tab=Some(Headers),
       show_builtin=true,
       show_secrets=true,
       max_width=80,
@@ -678,11 +648,7 @@ async test "graphql body: 浏览态显示 query / variables 与非法 JSON 提�
   let details = state.details.unwrap()
   // `{{userId}}` 未定义：卡在 JSON 里解不出来，标红提示
   assert_true(details.undefined_vars.contains("userId"))
-  let text = request_lines_for(
-      details,
-      tab=Some(RequestTab::Body),
-      max_width=100,
-    )
+  let text = request_lines_for(details, tab=Some(Body), max_width=100)
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(text.contains("▸ Body (graphql)"))
@@ -715,7 +681,7 @@ async test "graphql body: variables 合法时不报错，插值后与发送内�
   let details = state.details.unwrap()
   assert_true(details.undefined_vars.is_empty())
   let request = details.request.unwrap()
-  assert_eq(request.body_config.mode, BodyMode::GraphQL)
+  assert_eq(request.body_config.mode, GraphQL)
   assert_eq(
     request.body_config.graphql_query,
     "query { user(id: 42) { name } }",
@@ -737,19 +703,17 @@ async test "graphql body: variables 合法时不报错，插值后与发送内�
 test "response_lines_for caps render recursion on deeply nested JSON and XML" {
   let deep_json = "[".repeat(90) + "1" + "]".repeat(90)
   let outcome_json = outcome_with(deep_json)
-  let lines_json = response_lines_for(
-    None,
-    ResponseState::Received(outcome_json),
-    { view: Some(ResponseView::Body), folds: Map([]), },
-  )
+  let lines_json = response_lines_for(None, Received(outcome_json), {
+    view: Some(Body),
+    folds: Map([]),
+  })
   assert_true(lines_json.length() > 0)
   let deep_xml = "<a>".repeat(90) + "x" + "</a>".repeat(90)
   let outcome_xml = outcome_with(deep_xml)
-  let lines_xml = response_lines_for(
-    None,
-    ResponseState::Received(outcome_xml),
-    { view: Some(ResponseView::Body), folds: Map([]), },
-  )
+  let lines_xml = response_lines_for(None, Received(outcome_xml), {
+    view: Some(Body),
+    folds: Map([]),
+  })
   assert_true(lines_xml.length() > 0)
 }
 
@@ -777,7 +741,7 @@ async test "auth basic and apikey secret fields are masked until revealed" {
   let basic_details = basic_state.details.unwrap()
   let basic_text = request_lines_for(
       basic_details,
-      tab=Some(RequestTab::Auth),
+      tab=Some(Auth),
       max_width=80,
     )
     .map(fn(l) { l.text() })
@@ -789,7 +753,7 @@ async test "auth basic and apikey secret fields are masked until revealed" {
   assert_true(basic_text.contains("[show secrets]"))
   let basic_shown = request_lines_for(
       basic_details,
-      tab=Some(RequestTab::Auth),
+      tab=Some(Auth),
       show_secrets=true,
       max_width=80,
     )
@@ -817,7 +781,7 @@ async test "auth basic and apikey secret fields are masked until revealed" {
   let apikey_details = apikey_state.details.unwrap()
   let apikey_text = request_lines_for(
       apikey_details,
-      tab=Some(RequestTab::Auth),
+      tab=Some(Auth),
       max_width=80,
     )
     .map(fn(l) { l.text() })
@@ -829,7 +793,7 @@ async test "auth basic and apikey secret fields are masked until revealed" {
   assert_true(apikey_text.contains("[show secrets]"))
   let apikey_shown = request_lines_for(
       apikey_details,
-      tab=Some(RequestTab::Auth),
+      tab=Some(Auth),
       show_secrets=true,
       max_width=80,
     )
@@ -861,13 +825,13 @@ async test "curl preview and y copy mask auth credentials while explicit export 
   let shown = state.curl_preview_text(true).unwrap()
   assert_true(shown.contains("Bearer tok-abc"))
   state.copy_current_curl()
-  guard state.pending_effect is Some(Effect::CopyText(text)) else {
+  guard state.pending_effect is Some(CopyText(text)) else {
     fail("expected CopyText effect")
   }
   assert_false(text.contains("tok-abc"))
   assert_true(state.status.unwrap().contains("secrets redacted"))
   state.copy_curl_include_secrets()
-  guard state.pending_effect is Some(Effect::CopyText(raw)) else {
+  guard state.pending_effect is Some(CopyText(raw)) else {
     fail("expected CopyText effect")
   }
   assert_true(raw.contains("Bearer tok-abc"))

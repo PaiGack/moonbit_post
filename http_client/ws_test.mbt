@@ -47,7 +47,7 @@ async test "ws: 握手 + 发文本 + 收文本" {
     defer conn.close()
     conn.send_text("hello")
     match conn.recv() {
-      @http_client.WsMessage::Text(text) => assert_eq(text, "echo:hello")
+      Text(text) => assert_eq(text, "echo:hello")
       _ => fail("expected text message")
     }
   }
@@ -71,7 +71,7 @@ async test "ws: 二进制帧原样收下来" {
     let payload : Bytes = b"\x00\x01\xfe\xff"
     conn.send_binary(payload)
     match conn.recv() {
-      @http_client.WsMessage::Binary(data) => assert_eq(data, payload)
+      Binary(data) => assert_eq(data, payload)
       _ => fail("expected binary message")
     }
   }
@@ -92,11 +92,11 @@ async test "ws: 对端 close 后 recv 返回 Closed（带 close code）" {
     let conn = @http_client.ws_connect(req)
     defer conn.close()
     match conn.recv() {
-      @http_client.WsMessage::Text(text) => assert_eq(text, "bye")
+      Text(text) => assert_eq(text, "bye")
       _ => fail("expected text message")
     }
     match conn.recv() {
-      @http_client.WsMessage::Closed(code) => assert_eq(code, Some(1000))
+      Closed(code) => assert_eq(code, Some(1000))
       _ => fail("expected closed")
     }
   }
@@ -112,7 +112,7 @@ async test "ws: 非 ws scheme 报 InvalidUrl" {
     ignore(@http_client.ws_connect(req))
     "no-error"
   } catch {
-    @http_client.InvalidUrl(_) => "invalid-url"
+    InvalidUrl(_) => "invalid-url"
     _ => "other"
   }
   assert_eq(outcome, "invalid-url")
@@ -141,7 +141,7 @@ async test "ws: 服务端没升级（返回 200）报 BadResponse" {
       ignore(@http_client.ws_connect(req))
       "no-error"
     } catch {
-      @http_client.BadResponse(_) => "bad-response"
+      BadResponse(_) => "bad-response"
       _ => "other"
     }
     assert_eq(outcome, "bad-response")
@@ -156,7 +156,7 @@ async test "ws: 握手头含 CRLF 注入被拦截报 Io" {
     ignore(@http_client.ws_connect(req))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("invalid control character"))
@@ -189,8 +189,8 @@ async test "ws: wss TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout
       ignore(@http_client.ws_connect(req, options=opts))
       "no-error"
     } catch {
-      @http_client.ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
-      @http_client.Timeout(_) => "timeout"
+      ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
+      Timeout(_) => "timeout"
       _ => "other"
     }
     assert_eq(outcome, "connect-timeout:120")
@@ -213,7 +213,7 @@ async test "ws: 服务端发送超 max_body_bytes 的消息被拦截报 Io" {
       ignore(conn.recv())
       "no-error"
     } catch {
-      @http_client.Io(msg) => msg
+      Io(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("max_body_bytes"))

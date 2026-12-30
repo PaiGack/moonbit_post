@@ -3,8 +3,8 @@
 async test "app state starts at the first row" {
   let state = wb_state()
   assert_eq(state.view.cursor, 0)
-  assert_eq(state.focus, Focus::List)
-  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.focus, List)
+  assert_eq(state.response, Idle)
   assert_eq(state.title, "moonbit_post demo")
 }
 
@@ -40,8 +40,8 @@ async test "send on a request row marks the state and yields a request" {
   let state = wb_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_false(apply_action(Action::Send, state))
-  assert_eq(state.response, ResponseState::Sending)
+  assert_false(apply_action(Send, state))
+  assert_eq(state.response, Sending)
   let request = state.pending_request().unwrap()
   assert_eq(request.http_method, "POST")
   assert_eq(request.url, "http://127.0.0.1:8080/auth/login")
@@ -56,8 +56,8 @@ async test "send on a folder row is a no-op" {
   let state = wb_state()
   assert_eq(state.view.cursor, 0)
   assert_true(state.details.unwrap().request is None)
-  assert_false(apply_action(Action::Send, state))
-  assert_eq(state.response, ResponseState::Idle)
+  assert_false(apply_action(Send, state))
+  assert_eq(state.response, Idle)
   assert_true(state.pending_request() is None)
 }
 
@@ -67,7 +67,7 @@ async test "send result is written back to the response state" {
   let state = wb_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   state.on_send_done(Some(wb_outcome()), None)
   match state.response {
     Received(outcome) => {
@@ -77,7 +77,7 @@ async test "send result is written back to the response state" {
     _ => fail("expected Received")
   }
   state.on_send_done(None, Some("connect refused"))
-  assert_eq(state.response, ResponseState::Failed("connect refused"))
+  assert_eq(state.response, Failed("connect refused"))
 }
 
 ///|
@@ -89,7 +89,7 @@ async test "switching requests resets the response" {
   state.on_send_done(Some(wb_outcome()), None)
   state.view.move_to(3)
   state.refresh_details_after_action()
-  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.response, Idle)
   assert_eq(state.details.unwrap().name, "list users")
 }
 
@@ -99,25 +99,25 @@ async test "detail focus scrolls the detail pane instead of the list" {
   let state = wb_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Request)
+  ignore(apply_action(NextFocus, state))
+  assert_eq(state.focus, Request)
   // 画帧时会把内容行数回填进视口，这里补上
   state.request_scroll.set_content(40)
   let before = state.view.cursor
-  ignore(apply_action(Action::MoveDown, state))
+  ignore(apply_action(MoveDown, state))
   assert_eq(state.view.cursor, before)
   assert_eq(state.request_cursor, 1)
-  ignore(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Response)
+  ignore(apply_action(NextFocus, state))
+  assert_eq(state.focus, Response)
 }
 
 ///|
 /// 帮助浮层开关。
 async test "help overlay toggles" {
   let state = wb_state()
-  ignore(apply_action(Action::ToggleHelp, state))
+  ignore(apply_action(ToggleHelp, state))
   assert_true(state.help_visible)
-  ignore(apply_action(Action::ToggleHelp, state))
+  ignore(apply_action(ToggleHelp, state))
   assert_false(state.help_visible)
 }
 
@@ -152,13 +152,7 @@ async test "modal keys refuse when the terminal is too small" {
     Json::object(Map([])),
   )
   for
-    action in [
-      Action::NewRequest,
-      Action::ImportFile,
-      Action::ManageEnvs,
-      Action::Edit,
-      Action::DeleteRequest,
-    ] {
+    action in [Action::NewRequest, ImportFile, ManageEnvs, Edit, DeleteRequest] {
     let state = AppState::new(
       collection,
       start=StartConfig::new(),
@@ -187,10 +181,10 @@ async test "modal keys still open when the terminal is big enough" {
   )
   state.last_layout = Some(Layout::compute(80, 24))
   assert_true(popup_fits(state.last_layout.unwrap()))
-  ignore(apply_action(Action::ImportFile, state))
+  ignore(apply_action(ImportFile, state))
   assert_true(state.importer is Some(_))
-  ignore(apply_action(Action::ToggleHelp, state))
-  ignore(apply_action(Action::NewRequest, state))
+  ignore(apply_action(ToggleHelp, state))
+  ignore(apply_action(NewRequest, state))
   assert_true(state.editor is Some(_))
 }
 
@@ -207,9 +201,9 @@ async test "edit refuses when the right pane is hidden by a narrow terminal" {
   state.refresh_details_after_action()
   // 40 列：`Layout::compute` 退化成单栏，没有 Detail 面板
   state.last_layout = Some(Layout::compute(40, 24))
-  assert_true(state.last_layout.unwrap().pane(PaneId::Detail) is None)
+  assert_true(state.last_layout.unwrap().pane(Detail) is None)
   assert_true(popup_fits(state.last_layout.unwrap()))
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   assert_true(state.editor is None)
   assert_true(state.status.unwrap().contains("terminal too small"))
   assert_true(state.status_error)
@@ -227,7 +221,7 @@ async test "resize that hides the right pane commits and leaves the editor" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   state.last_layout = Some(Layout::compute(80, 24))
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("?h=1")
@@ -236,7 +230,7 @@ async test "resize that hides the right pane commits and leaves the editor" {
   assert_true(state.editor is None)
   assert_true(state.details.unwrap().request.unwrap().url.has_suffix("?h=1"))
   // 还够宽的 resize 不动编辑态
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   state.on_resize(100, 30)
   assert_true(state.editor is Some(_))
 }
@@ -299,35 +293,35 @@ async test "large response supports load more (m), wrap toggle (w), and hscroll"
   state.focus_response_pane()
   // 默认开启折行，150KB（前 64KB 预览）折成很多行，光标可向下移动
   assert_true(state.response_wrap)
-  let wrapped_len = state.pane_content_length(PaneId::Response)
+  let wrapped_len = state.pane_content_length(Response)
   assert_true(wrapped_len > 50)
-  ignore(apply_action(Action::MoveDown, state))
+  ignore(apply_action(MoveDown, state))
   assert_eq(state.response_cursor, 1)
   // 按 m 加载更多字节（64KB -> 128KB）
   assert_eq(state.response_preview_bytes, 65536)
-  ignore(apply_action(Action::LoadMoreResponse, state))
+  ignore(apply_action(LoadMoreResponse, state))
   assert_eq(state.response_preview_bytes, 131072)
-  assert_true(state.pane_content_length(PaneId::Response) > wrapped_len)
+  assert_true(state.pane_content_length(Response) > wrapped_len)
   // 按 w 关闭折行后，非 JSON 行用 →/← 水平滚动
-  ignore(apply_action(Action::ToggleWrap, state))
+  ignore(apply_action(ToggleWrap, state))
   assert_false(state.response_wrap)
   assert_eq(state.response_hscroll, 0)
-  ignore(apply_action(Action::Expand, state))
+  ignore(apply_action(Expand, state))
   assert_eq(state.response_hscroll, 8)
-  ignore(apply_action(Action::Collapse, state))
+  ignore(apply_action(Collapse, state))
   assert_eq(state.response_hscroll, 0)
 }
 
 ///|
 test "is_write_effect classifies env effects" {
-  assert_false(is_write_effect(Effect::ListEnvs))
-  assert_false(is_write_effect(Effect::ListFiles("")))
-  assert_false(is_write_effect(Effect::CopyText("x")))
-  assert_true(is_write_effect(Effect::ActivateEnv(None)))
-  assert_true(is_write_effect(Effect::ActivateEnv(Some("dev"))))
-  assert_true(is_write_effect(Effect::SaveEnv("dev", [], [])))
-  assert_true(is_write_effect(Effect::DeleteEnv("dev")))
-  assert_true(is_write_effect(Effect::SaveVariables([], [])))
+  assert_false(is_write_effect(ListEnvs))
+  assert_false(is_write_effect(ListFiles("")))
+  assert_false(is_write_effect(CopyText("x")))
+  assert_true(is_write_effect(ActivateEnv(None)))
+  assert_true(is_write_effect(ActivateEnv(Some("dev"))))
+  assert_true(is_write_effect(SaveEnv("dev", [], [])))
+  assert_true(is_write_effect(DeleteEnv("dev")))
+  assert_true(is_write_effect(SaveVariables([], [])))
 }
 
 ///|
@@ -349,7 +343,7 @@ async test "response cache survives request rename and flags stale on env or rev
   state.apply_effect_outcome(
     EffectOutcome::done(
       envs=Some({
-        op: EnvOp::ListOp,
+        op: ListOp,
         info: Some(EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])),
       }),
     ),
@@ -386,7 +380,7 @@ async test "response cache survives request rename and flags stale on env or rev
   state.apply_effect_outcome(EffectOutcome::done(collection=Some(c2)))
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_true(state.response is ResponseState::Received(_))
+  assert_true(state.response is Received(_))
   assert_false(
     state.responses
     .get(key)
@@ -397,7 +391,7 @@ async test "response cache survives request rename and flags stale on env or rev
   state.apply_effect_outcome(
     EffectOutcome::done(
       envs=Some({
-        op: EnvOp::ActivateOp,
+        op: ActivateOp,
         info: Some(EnvInfo::new(Some("prod"), [EnvEntry::new("prod", [])])),
       }),
     ),
@@ -411,7 +405,7 @@ async test "response cache survives request rename and flags stale on env or rev
   state.apply_effect_outcome(
     EffectOutcome::done(
       envs=Some({
-        op: EnvOp::ActivateOp,
+        op: ActivateOp,
         info: Some(EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])),
       }),
     ),
@@ -452,29 +446,20 @@ async test "concurrent stream tasks update separate request keys independently" 
     Json::object(Map([])),
   )
   let state = AppState::new(collection, start=StartConfig::new())
-  state.on_stream_update("s1", StreamUpdate::Opened(200, "OK", [], []))
-  state.on_stream_update(
-    "s2",
-    StreamUpdate::WsOpened(101, "Switching Protocols", [], []),
-  )
+  state.on_stream_update("s1", Opened(200, "OK", [], []))
+  state.on_stream_update("s2", WsOpened(101, "Switching Protocols", [], []))
   state.on_stream_update(
     "s1",
-    StreamUpdate::Event(StreamEvent::{
-      event: "msg",
-      data: "hi",
-      id: None,
-      retry: None,
-      at_ms: 10,
-    }),
+    Event({ event: "msg", data: "hi", id: None, retry: None, at_ms: 10, }),
   )
   assert_true(state.has_active_stream_for_row(state.view.visible[0]))
   assert_true(state.has_active_stream_for_row(state.view.visible[1]))
   state.view.move_to(0)
   state.refresh_details_after_action()
-  assert_true(state.response is ResponseState::Streaming(_))
+  assert_true(state.response is Streaming(_))
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_true(state.response is ResponseState::Ws(_))
+  assert_true(state.response is Ws(_))
 }
 
 ///|
@@ -500,7 +485,7 @@ async test "curl preview, redacted copy, secret masking, and import summary work
   state.refresh_details()
   // `y` 复制时默认脱敏凭证字面量
   state.copy_current_curl()
-  guard state.pending_effect is Some(Effect::CopyText(copied)) else {
+  guard state.pending_effect is Some(CopyText(copied)) else {
     fail("expected CopyText")
   }
   assert_true(copied.contains("<REDACTED>"))
@@ -508,7 +493,7 @@ async test "curl preview, redacted copy, secret masking, and import summary work
   // `ImportDone` 驱动 `ImportSummary` 浮层状态
   state.apply_effect_outcome(
     EffectOutcome::done(
-      import_summary=Some(ImportSummary::{
+      import_summary=Some({
         requests: 3,
         folders: 1,
         environments: 2,
@@ -533,13 +518,13 @@ async test "send is blocked while in flight and restored when finished" {
   state.refresh_details_after_action()
   let path = state.view.cursor_path_from_visible().unwrap()
   // 1. 首次发送进入 Sending
-  ignore(apply_action(Action::Send, state))
-  assert_eq(state.response, ResponseState::Sending)
+  ignore(apply_action(Send, state))
+  assert_eq(state.response, Sending)
   assert_true(state.pending_request() is Some(_))
   // 模拟 run_app 已派发任务、清空 pending_send，但响应尚未回来
   state.pending_send = false
   // 2. 再次按 Enter / ctrl+r 均被拦截
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   assert_true(state.pending_request() is None)
   assert_eq(state.status, Some("request already in progress"))
   assert_true(state.status_error)
@@ -550,31 +535,24 @@ async test "send is blocked while in flight and restored when finished" {
   // 3. 切到别的请求是 Idle，切回来仍保持 Sending
   state.view.move_to(3)
   state.refresh_details_after_action()
-  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.response, Idle)
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_eq(state.response, ResponseState::Sending)
+  assert_eq(state.response, Sending)
   // 4. 编辑态点击 `[Send]` 也被拦截，且不关闭编辑器
   state.last_layout = Some(Layout::compute(80, 24))
   state.open_editor()
   let layout = state.last_layout.unwrap()
   let rect = send_button_rect(layout, state.focus.canonical()).unwrap()
   ignore(
-    handle_mouse(
-      mouse_event(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
-        rect.top + 1,
-        rect.left + 1,
-      ),
-      state,
-    ),
+    handle_mouse(mouse_event(Press(Left), rect.top + 1, rect.left + 1), state),
   )
   assert_true(state.editor is Some(_))
   assert_true(state.pending_request() is None)
   assert_eq(state.status, Some("request already in progress"))
   state.editor = None
   // 5. send_after_commit 为真时也拦截重复发送
-  state.response = ResponseState::Idle
+  state.response = Idle
   state.send_after_commit = true
   state.request_send()
   assert_true(state.pending_request() is None)
@@ -583,10 +561,10 @@ async test "send is blocked while in flight and restored when finished" {
   // 6. 再次发送后若直接收到 Closed（无 Completed），回落到 Idle 避免按钮永久置灰
   state.request_send()
   state.pending_send = false
-  assert_eq(state.response, ResponseState::Sending)
-  state.on_stream_end(path, StreamEnd::Closed)
-  assert_eq(state.response, ResponseState::Idle)
+  assert_eq(state.response, Sending)
+  state.on_stream_end(path, Closed)
+  assert_eq(state.response, Idle)
   state.request_send()
-  assert_eq(state.response, ResponseState::Sending)
+  assert_eq(state.response, Sending)
   assert_true(state.pending_request() is Some(_))
 }

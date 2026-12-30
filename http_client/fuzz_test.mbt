@@ -366,7 +366,7 @@ test "fuzz: SSE 解析随机字节与随机切分不 panic，单事件不超限"
           events.push(ev)
         }
       } catch {
-        @http_client.BadResponse(_) => outcome = "limit"
+        BadResponse(_) => outcome = "limit"
         _ => outcome = "other"
       }
       off = end
@@ -377,7 +377,7 @@ test "fuzz: SSE 解析随机字节与随机切分不 panic，单事件不超限"
           events.push(ev)
         }
       } catch {
-        @http_client.BadResponse(_) => outcome = "limit"
+        BadResponse(_) => outcome = "limit"
         _ => outcome = "other"
       }
     }
@@ -403,7 +403,7 @@ test "fuzz: URL 解析随机输入不 panic，成功结果可安全回写并往�
     let scheme = schemes[rng.below(schemes.length())]
     let text = scheme + rng.text(pool, 40)
     let parsed = Ok(@http_client.HttpUrl::parse(text[:])) catch {
-      @http_client.InvalidUrl(_) | @http_client.UnsupportedScheme(_) => Err(())
+      InvalidUrl(_) | UnsupportedScheme(_) => Err(())
       _ => fail("iter \{iter}: unexpected URL error type")
     }
     match parsed {
@@ -609,14 +609,14 @@ async test "fuzz: 随机 timeout_ms 下慢响应命中 Timeout、快响应正常
           "bad-response"
         }
       } catch {
-        @http_client.Timeout(ms) =>
+        Timeout(ms) =>
           if ms == timeout {
             "timeout"
           } else {
             "wrong-timeout-value"
           }
-        @http_client.ConnectTimeout(_) => "connect-timeout"
-        @http_client.Io(_) => "io"
+        ConnectTimeout(_) => "connect-timeout"
+        Io(_) => "io"
         _ => "other"
       }
       let elapsed = @async.now() - started

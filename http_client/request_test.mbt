@@ -172,7 +172,7 @@ test "request: 未定义变量报错而不是静默成空串" {
     )
     "no-error"
   } catch {
-    @http_client.Variable(m) => m
+    Variable(m) => m
     _ => "other"
   }
   assert_true(msg.contains("missing"))
@@ -227,7 +227,7 @@ test "request: 未知 body mode 仍报 UnsupportedBody" {
     )
     "no-error"
   } catch {
-    @http_client.UnsupportedBody(m) => m
+    UnsupportedBody(m) => m
     _ => "other"
   }
   assert_eq(mode, "protobuf2")
@@ -462,7 +462,7 @@ async test "request: file body 超过 8MB 上限报错，不读进内存" {
     ignore(@http_client.HttpRequest::from_collection_async(req, scope))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("request body too large"))
@@ -591,7 +591,7 @@ async test "request: formdata 字段名里的 CR/LF/引号被清洗，多文件�
     )
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("request body too large"))

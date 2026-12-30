@@ -214,7 +214,7 @@ fn home_directory() -> String? {
   }
   match (@env.get_env_var("HOMEDRIVE"), @env.get_env_var("HOMEPATH")) {
     (Some(drive), Some(rest)) if drive.trim() != "" && rest.trim() != "" =>
-      Some(@path.Path::normalize(@path.Path(drive + rest)).to_string())
+      Some(@path.Path::normalize(Path(drive + rest)).to_string())
     _ => None
   }
 }
@@ -375,28 +375,21 @@ async fn send_request(
   let open = match opened {
     Ok(open) => open
     // 连不上 / 头解析失败：交给 `StreamEnd::Failed`，TUI 那边把响应区标成 failed
-    Err(err) => return @tui.StreamEnd::Failed(@http_client.error_text(err))
+    Err(err) => return Failed(@http_client.error_text(err))
   }
   match open {
-    @http_client.StreamOpen::Full(response) => {
-      on_update(@tui.StreamUpdate::Completed(outcome_of_response(response)))
-      @tui.StreamEnd::Closed
+    Full(response) => {
+      on_update(Completed(outcome_of_response(response)))
+      Closed
     }
-    @http_client.StreamOpen::Sse(stream) => {
+    Sse(stream) => {
       defer stream.close()
       let headers : Array[(String, String)] = []
       for header in stream.headers() {
         headers.push((header.name, header.value))
       }
       let timeline = timeline_of(stream.timeline())
-      on_update(
-        @tui.StreamUpdate::Opened(
-          stream.status(),
-          stream.reason(),
-          headers,
-          timeline,
-        ),
-      )
+      on_update(Opened(stream.status(), stream.reason(), headers, timeline))
       let started = @async.now()
       for ;; {
         let next : Result[@http_client.SseEvent?, @http_client.HttpError] = Ok(
@@ -407,7 +400,7 @@ async fn send_request(
         match next {
           Ok(Some(event)) =>
             on_update(
-              @tui.StreamUpdate::Event({
+              Event({
                 event: event.event_name(),
                 data: event.data,
                 id: event.id,
@@ -415,12 +408,11 @@ async fn send_request(
                 at_ms: (@async.now() - started).to_int(),
               }),
             )
-          Ok(None) => return @tui.StreamEnd::Closed
-          Err(err) =>
-            return @tui.StreamEnd::Failed(@http_client.error_text(err))
+          Ok(None) => return Closed
+          Err(err) => return Failed(@http_client.error_text(err))
         }
       }
-      @tui.StreamEnd::Closed
+      Closed
     }
   }
 }
@@ -461,21 +453,16 @@ async fn send_ws_request(
   let conn : @http_client.WsConn = try
     @http_client.ws_connect(build_ws(), options~)
   catch {
-    err => return @tui.StreamEnd::Failed(@http_client.error_text(err))
+    err => return Failed(@http_client.error_text(err))
   } noraise {
     conn => conn
   }
   defer conn.close()
   on_update(
-    @tui.StreamUpdate::WsOpened(
-      101,
-      "Switching Protocols",
-      [],
-      timeline_of(conn.timeline()),
-    ),
+    WsOpened(101, "Switching Protocols", [], timeline_of(conn.timeline())),
   )
   let started = @async.now()
-  let mut end : @tui.StreamEnd = @tui.StreamEnd::Closed
+  let mut end : @tui.StreamEnd = Closed
   @async.with_task_group() <| group => {
     // 发送方向：主循环 `Enter` 塞进 outbox 的文本，在这里发出去
     group.spawn_bg(no_wait=true) <| async fn() {
@@ -490,15 +477,15 @@ async fn send_ws_request(
         match outcome {
           Ok(_) =>
             on_update(
-              @tui.StreamUpdate::WsFrame({
-                kind: @tui.WsFrameKind::OutText,
+              WsFrame({
+                kind: OutText,
                 data: text,
                 size,
                 at_ms: (@async.now() - started).to_int(),
               }),
             )
           Err(err) => {
-            end = @tui.StreamEnd::Failed(@http_client.error_text(err))
+            end = Failed(@http_client.error_text(err))
             break
           }
         }
@@ -512,32 +499,32 @@ async fn send_ws_request(
         err => Err(err)
       }
       match next {
-        Ok(@http_client.WsMessage::Text(text)) =>
+        Ok(Text(text)) =>
           on_update(
-            @tui.StreamUpdate::WsFrame({
-              kind: @tui.WsFrameKind::InText,
+            WsFrame({
+              kind: InText,
               data: text,
               size: @utf8.encode(text).length(),
               at_ms: (@async.now() - started).to_int(),
             }),
           )
-        Ok(@http_client.WsMessage::Binary(data)) =>
+        Ok(Binary(data)) =>
           on_update(
-            @tui.StreamUpdate::WsFrame({
-              kind: @tui.WsFrameKind::InBinary,
+            WsFrame({
+              kind: InBinary,
               data: @http_client.hex_dump(data, 512),
               size: data.length(),
               at_ms: (@async.now() - started).to_int(),
             }),
           )
-        Ok(@http_client.WsMessage::Closed(code)) => {
+        Ok(Closed(code)) => {
           let code_text = match code {
             Some(n) => n.to_string()
             None => "no status"
           }
           on_update(
-            @tui.StreamUpdate::WsFrame({
-              kind: @tui.WsFrameKind::Info,
+            WsFrame({
+              kind: Info,
               data: "peer closed the connection (\{code_text})",
               size: 0,
               at_ms: (@async.now() - started).to_int(),
@@ -546,7 +533,7 @@ async fn send_ws_request(
           break
         }
         Err(err) => {
-          end = @tui.StreamEnd::Failed(@http_client.error_text(err))
+          end = Failed(@http_client.error_text(err))
           break
         }
       }
@@ -595,9 +582,9 @@ fn timeline_of(
   let out : Array[@tui.TimelineEntry] = []
   for entry in entries {
     let kind : @tui.TimelineKind = match entry.kind {
-      @http_client.TimelineKind::Info => @tui.TimelineKind::Info
-      @http_client.TimelineKind::Request => @tui.TimelineKind::Request
-      @http_client.TimelineKind::Response => @tui.TimelineKind::Response
+      Info => Info
+      Request => Request
+      Response => Response
     }
     out.push({ kind, text: entry.text, })
   }

@@ -100,7 +100,7 @@ async test "env: 文件名走 id 校验，堵路径穿越" {
     ignore(@workspace.save_env(root, bad))
     "no-error"
   } catch {
-    @workspace.InvalidId(_) => "invalid-id"
+    InvalidId(_) => "invalid-id"
     _ => "other"
   }
   assert_eq(code, "invalid-id")
@@ -108,7 +108,7 @@ async test "env: 文件名走 id 校验，堵路径穿越" {
     ignore(@workspace.load_env(root, "../evil"))
     "no-error"
   } catch {
-    @workspace.InvalidId(_) => "invalid-id"
+    InvalidId(_) => "invalid-id"
     _ => "other"
   }
   assert_eq(read_code, "invalid-id")
@@ -271,7 +271,7 @@ async test "env: save_env_variables 不覆盖坏文件" {
     )
     "no-error"
   } catch {
-    @workspace.InvalidJson(..) => "invalid-json"
+    InvalidJson(..) => "invalid-json"
     _ => "other"
   }
   assert_eq(code, "invalid-json")
@@ -291,7 +291,7 @@ async test "env: 环境名只接受小写，list / active_env 同一规则" {
       ignore(@workspace.save_env_variables(root, bad, []))
       "no-error"
     } catch {
-      @workspace.InvalidId(..) => "invalid-id"
+      InvalidId(..) => "invalid-id"
       _ => "other"
     }
     assert_eq(code, "invalid-id")

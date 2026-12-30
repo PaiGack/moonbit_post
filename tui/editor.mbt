@@ -420,7 +420,7 @@ pub(all) struct FormRow {
 pub fn FormRow::from_pair(
   key : String,
   value : String,
-  kind~ : FormFieldKind = FormFieldKind::Text,
+  kind~ : FormFieldKind = Text,
 ) -> FormRow {
   {
     key: TextBuffer::from_string(key),
@@ -564,10 +564,10 @@ pub fn EditorState::from_prepared(
   for (key, value) in raw_params {
     params.push(HeaderRow::from_pair(key, value))
   }
-  let body_cfg = if request.body_config.mode == BodyMode::None &&
+  let body_cfg = if request.body_config.mode == None &&
     request.body is Some(b) &&
     b != "" {
-    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+    { ..BodyConfig::none(), mode: Raw, raw: b, }
   } else {
     request.body_config
   }
@@ -584,26 +584,26 @@ pub fn EditorState::from_prepared(
     Some(t) => Some(t)
     None =>
       if !body_cfg.is_empty() {
-        Some(RequestTab::Body)
+        Some(Body)
       } else if !headers.is_empty() {
-        Some(RequestTab::Headers)
-      } else if auth.auth_type != AuthType::NoAuth {
-        Some(RequestTab::Auth)
+        Some(Headers)
+      } else if auth.auth_type != NoAuth {
+        Some(Auth)
       } else if !params.is_empty() {
-        Some(RequestTab::Params)
+        Some(Params)
       } else {
-        Some(RequestTab::Body)
+        Some(Body)
       }
   }
   let active = match initial_tab {
-    Some(RequestTab::Auth) =>
-      if auth.auth_type == AuthType::NoAuth {
+    Some(Auth) =>
+      if auth.auth_type == NoAuth {
         EditField::AuthType
       } else {
-        EditField::AuthField1
+        AuthField1
       }
-    Some(RequestTab::Settings) => EditField::SettingTimeout
-    _ => EditField::Url
+    Some(Settings) => SettingTimeout
+    _ => Url
   }
   let editor = {
     path,
@@ -687,7 +687,7 @@ pub fn EditorState::blank(
     name: TextBuffer::from_string(initial_name),
     verb_buf: TextBuffer::from_string("GET"),
     url: TextBuffer::from_string("https://"),
-    tab: Some(RequestTab::Body),
+    tab: Some(Body),
     headers: [],
     header_index: 0,
     show_builtin_headers: false,
@@ -695,7 +695,7 @@ pub fn EditorState::blank(
     disabled_builtins: [],
     params: [],
     param_index: 0,
-    body_mode: BodyMode::None,
+    body_mode: None,
     body_raw_language: None,
     body: TextBuffer::from_string(""),
     body_tree: None,
@@ -706,7 +706,7 @@ pub fn EditorState::blank(
     form_index: 0,
     graphql_query: TextBuffer::from_string(""),
     graphql_variables: TextBuffer::from_string(""),
-    auth_type: AuthType::NoAuth,
+    auth_type: NoAuth,
     auth_token: TextBuffer::from_string(""),
     auth_username: TextBuffer::from_string(""),
     auth_password: TextBuffer::from_string(""),
@@ -728,7 +728,7 @@ pub fn EditorState::blank(
     settings_defaults: defaults,
     original_request_settings: @collection.RequestSettings::empty(),
     ws_preset_index: 0,
-    active: EditField::Name,
+    active: Name,
     method_menu_open: false,
     method_menu_index: 0,
     auth_menu_open: false,
@@ -786,9 +786,9 @@ pub fn EditorState::graphql_field_for_content_row(
 ) -> EditField {
   let query_lines = buffer_line_count(self.graphql_query)
   if content_row <= 1 + query_lines {
-    EditField::GraphQLQuery
+    GraphQLQuery
   } else {
-    EditField::GraphQLVariables
+    GraphQLVariables
   }
 }
 
@@ -964,7 +964,7 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
       self.switch_body_mode(next)
     }
     FormKind =>
-      if self.body_mode == BodyMode::FormData &&
+      if self.body_mode == FormData &&
         self.form_index >= 0 &&
         self.form_index < self.formdata.length() {
         self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
@@ -996,7 +996,7 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
       self.switch_body_mode(next)
     }
     FormKind =>
-      if self.body_mode == BodyMode::FormData &&
+      if self.body_mode == FormData &&
         self.form_index >= 0 &&
         self.form_index < self.formdata.length() {
         self.formdata[self.form_index].kind = self.formdata[self.form_index].kind.toggle()
@@ -1160,7 +1160,7 @@ pub fn EditorState::select_method_index(
     self.verb_buf.set_text(options[index])
   }
   self.method_menu_open = false
-  self.active = EditField::Url
+  self.active = Url
 }
 
 ///|
@@ -1216,8 +1216,8 @@ pub fn EditorState::select_auth_index(
     self.auth_type = AuthType::from_label(options[index])
   }
   self.auth_menu_open = false
-  if self.auth_type != AuthType::NoAuth {
-    self.active = EditField::AuthField1
+  if self.auth_type != NoAuth {
+    self.active = AuthField1
   }
 }
 
@@ -1274,10 +1274,10 @@ pub fn EditorState::select_body_index(
   self.body_menu_open = false
   match self.body_mode {
     None => ()
-    Raw => self.active = EditField::Body
+    Raw => self.active = Body
     Json | Xml => self.active = self.body_content_field()
-    GraphQL => self.active = EditField::GraphQLQuery
-    File => self.active = EditField::BodyFile
+    GraphQL => self.active = GraphQLQuery
+    File => self.active = BodyFile
     UrlEncoded | FormData =>
       if self.active_form_rows().is_empty() {
         self.add_form_row()
@@ -1287,7 +1287,7 @@ pub fn EditorState::select_body_index(
           0,
           self.active_form_rows().length() - 1,
         )
-        self.active = EditField::FormKey
+        self.active = FormKey
       }
   }
 }
@@ -1308,10 +1308,10 @@ pub fn EditorState::can_pick_file(self : EditorState) -> Bool {
   match self.active {
     BodyFile => true
     FormValue =>
-      self.body_mode == BodyMode::FormData &&
+      self.body_mode == FormData &&
       self.form_index >= 0 &&
       self.form_index < self.formdata.length() &&
-      self.formdata[self.form_index].kind == FormFieldKind::File
+      self.formdata[self.form_index].kind == File
     _ => false
   }
 }
@@ -1526,15 +1526,15 @@ pub fn EditorState::apply_curl(self : EditorState, text : String) -> Bool {
   // 标签落到有内容的那一格（与 `from_prepared` 同口径）
   self.tab = Some(
     if !body_cfg.is_empty() {
-      RequestTab::Body
+      Body
     } else if !self.headers.is_empty() {
-      RequestTab::Headers
-    } else if self.auth_type != AuthType::NoAuth {
-      RequestTab::Auth
+      Headers
+    } else if self.auth_type != NoAuth {
+      Auth
     } else if !self.params.is_empty() {
-      RequestTab::Params
+      Params
     } else {
-      RequestTab::Body
+      Body
     },
   )
   true
@@ -1563,7 +1563,7 @@ pub fn EditorState::absorb_curl_in_url(self : EditorState) -> Bool {
 /// 展开指定的内容标签（`Some(tab)`）。
 pub fn EditorState::set_tab(self : EditorState, tab : RequestTab) -> Unit {
   self.tab = Some(tab)
-  if tab == RequestTab::Headers && self.headers.is_empty() {
+  if tab == Headers && self.headers.is_empty() {
     self.add_header()
   }
 }
@@ -1575,7 +1575,7 @@ pub fn EditorState::toggle_tab(self : EditorState, tab : RequestTab) -> Unit {
     self.tab = None
     match self.active {
       Method | Url | Tab => ()
-      _ => self.active = EditField::Tab
+      _ => self.active = Tab
     }
   } else {
     self.set_tab(tab)
@@ -1587,7 +1587,7 @@ pub fn EditorState::toggle_tab(self : EditorState, tab : RequestTab) -> Unit {
 pub fn EditorState::add_header(self : EditorState) -> Unit {
   self.headers.push(HeaderRow::from_pair("", ""))
   self.header_index = self.headers.length() - 1
-  self.active = EditField::HeaderKey
+  self.active = HeaderKey
   self.cell_editing = true
 }
 
@@ -1600,9 +1600,9 @@ pub fn EditorState::remove_header_at(self : EditorState, index : Int32) -> Unit 
   ignore(self.headers.remove(index))
   self.header_index = clamp(index, 0, self.headers.length() - 1)
   if self.headers.is_empty() {
-    self.active = EditField::Tab
-  } else if self.active == EditField::HeaderDelete {
-    self.active = EditField::HeaderKey
+    self.active = Tab
+  } else if self.active == HeaderDelete {
+    self.active = HeaderKey
   }
 }
 
@@ -1696,7 +1696,7 @@ pub fn EditorState::ws_preset_row_count(self : EditorState) -> Int32 {
 pub fn EditorState::add_param(self : EditorState) -> Unit {
   self.params.push(HeaderRow::from_pair("", ""))
   self.param_index = self.params.length() - 1
-  self.active = EditField::ParamKey
+  self.active = ParamKey
   self.cell_editing = true
 }
 
@@ -1710,7 +1710,7 @@ pub fn EditorState::remove_current_param(self : EditorState) -> Unit {
   self.param_index = clamp(self.param_index, 0, self.params.length() - 1)
   self.sync_url_from_params()
   if self.params.is_empty() {
-    self.active = EditField::Tab
+    self.active = Tab
   }
 }
 
@@ -1721,13 +1721,13 @@ pub fn EditorState::add_form_row(self : EditorState) -> Unit {
     UrlEncoded => {
       self.urlencoded.push(FormRow::from_pair("", ""))
       self.form_index = self.urlencoded.length() - 1
-      self.active = EditField::FormKey
+      self.active = FormKey
       self.cell_editing = true
     }
     FormData => {
       self.formdata.push(FormRow::from_pair("", ""))
       self.form_index = self.formdata.length() - 1
-      self.active = EditField::FormKey
+      self.active = FormKey
       self.cell_editing = true
     }
     _ => ()
@@ -1744,7 +1744,7 @@ pub fn EditorState::remove_current_form_row(self : EditorState) -> Unit {
   ignore(rows.remove(self.form_index))
   self.form_index = clamp(self.form_index, 0, rows.length() - 1)
   if rows.is_empty() {
-    self.active = EditField::BodyMode
+    self.active = BodyMode
   }
 }
 
@@ -1755,11 +1755,7 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
     return
   }
   self.header_index = clamp(self.header_index, 0, self.headers.length() - 1)
-  self.active = if self.active == EditField::HeaderKey {
-    EditField::HeaderValue
-  } else {
-    EditField::HeaderKey
-  }
+  self.active = if self.active == HeaderKey { HeaderValue } else { HeaderKey }
 }
 
 ///|
@@ -1768,61 +1764,61 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
 pub fn EditorState::next_field(self : EditorState) -> Unit {
   self.cell_editing = false
   match self.active {
-    Tab => self.active = EditField::Name
-    Name => self.active = EditField::Method
-    Method => self.active = EditField::Url
+    Tab => self.active = Name
+    Name => self.active = Method
+    Method => self.active = Url
     Url =>
       match self.tab {
-        Some(RequestTab::Headers) =>
+        Some(Headers) =>
           if self.builtin_header_count() > 0 {
-            self.active = EditField::BuiltinHeaders
+            self.active = BuiltinHeaders
           } else if self.headers.is_empty() {
             self.add_header()
           } else {
-            self.active = EditField::HeaderKey
+            self.active = HeaderKey
           }
-        Some(RequestTab::Params) =>
+        Some(Params) =>
           if self.params.is_empty() {
             self.add_param()
           } else {
-            self.active = EditField::ParamKey
+            self.active = ParamKey
           }
-        Some(RequestTab::Body) => self.active = EditField::BodyMode
-        Some(RequestTab::Auth) => self.active = EditField::AuthType
-        Some(RequestTab::Ws) => self.active = EditField::WsMessage
-        Some(RequestTab::Settings) => self.active = EditField::SettingTimeout
-        Some(RequestTab::Curl) | None => self.active = EditField::Tab
+        Some(Body) => self.active = BodyMode
+        Some(Auth) => self.active = AuthType
+        Some(Ws) => self.active = WsMessage
+        Some(Settings) => self.active = SettingTimeout
+        Some(Curl) | None => self.active = Tab
       }
-    HeaderCheck => self.active = EditField::HeaderKey
-    HeaderKey => self.active = EditField::HeaderValue
-    HeaderValue => self.active = EditField::HeaderDelete
-    HeaderDelete => self.active = EditField::HeaderAdd
-    HeaderAdd => self.active = EditField::Tab
+    HeaderCheck => self.active = HeaderKey
+    HeaderKey => self.active = HeaderValue
+    HeaderValue => self.active = HeaderDelete
+    HeaderDelete => self.active = HeaderAdd
+    HeaderAdd => self.active = Tab
     BuiltinHeaders => {
       let builtin = self.builtin_headers()
       if self.show_builtin_headers && !builtin.is_empty() {
         self.builtin_index = clamp(self.builtin_index, 0, builtin.length() - 1)
-        self.active = EditField::BuiltinItem
+        self.active = BuiltinItem
       } else if self.headers.is_empty() {
-        self.active = EditField::HeaderAdd
+        self.active = HeaderAdd
       } else {
-        self.active = EditField::HeaderKey
+        self.active = HeaderKey
       }
     }
     BuiltinItem =>
       if self.headers.is_empty() {
-        self.active = EditField::HeaderAdd
+        self.active = HeaderAdd
       } else {
-        self.active = EditField::HeaderKey
+        self.active = HeaderKey
       }
-    ParamKey => self.active = EditField::ParamValue
+    ParamKey => self.active = ParamValue
     BodyMode =>
       match self.body_mode {
-        None => self.active = EditField::Tab
-        Raw => self.active = EditField::Body
+        None => self.active = Tab
+        Raw => self.active = Body
         Json | Xml => self.active = self.body_content_field()
-        GraphQL => self.active = EditField::GraphQLQuery
-        File => self.active = EditField::BodyFile
+        GraphQL => self.active = GraphQLQuery
+        File => self.active = BodyFile
         UrlEncoded | FormData =>
           if self.active_form_rows().is_empty() {
             self.add_form_row()
@@ -1832,41 +1828,41 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
               0,
               self.active_form_rows().length() - 1,
             )
-            self.active = EditField::FormKey
+            self.active = FormKey
           }
       }
-    GraphQLQuery => self.active = EditField::GraphQLVariables
-    GraphQLVariables => self.active = EditField::Tab
+    GraphQLQuery => self.active = GraphQLVariables
+    GraphQLVariables => self.active = Tab
     FormKey =>
-      if self.body_mode == BodyMode::FormData {
-        self.active = EditField::FormKind
+      if self.body_mode == FormData {
+        self.active = FormKind
       } else {
-        self.active = EditField::FormValue
+        self.active = FormValue
       }
-    FormKind => self.active = EditField::FormValue
+    FormKind => self.active = FormValue
     AuthType =>
       match self.auth_type {
-        NoAuth => self.active = EditField::Tab
-        Bearer | Basic | ApiKey => self.active = EditField::AuthField1
+        NoAuth => self.active = Tab
+        Bearer | Basic | ApiKey => self.active = AuthField1
       }
     AuthField1 =>
       match self.auth_type {
-        Basic | ApiKey => self.active = EditField::AuthField2
-        NoAuth | Bearer => self.active = EditField::Tab
+        Basic | ApiKey => self.active = AuthField2
+        NoAuth | Bearer => self.active = Tab
       }
     AuthField2 =>
       match self.auth_type {
-        ApiKey => self.active = EditField::AuthIn
-        NoAuth | Bearer | Basic => self.active = EditField::Tab
+        ApiKey => self.active = AuthIn
+        NoAuth | Bearer | Basic => self.active = Tab
       }
-    WsMessage => self.active = EditField::WsPreset
-    SettingTimeout => self.active = EditField::SettingConnectTimeout
-    SettingConnectTimeout => self.active = EditField::SettingMaxBody
-    SettingMaxBody => self.active = EditField::SettingVerifyTls
-    SettingVerifyTls => self.active = EditField::SettingFollowRedirects
-    SettingFollowRedirects => self.active = EditField::Tab
+    WsMessage => self.active = WsPreset
+    SettingTimeout => self.active = SettingConnectTimeout
+    SettingConnectTimeout => self.active = SettingMaxBody
+    SettingMaxBody => self.active = SettingVerifyTls
+    SettingVerifyTls => self.active = SettingFollowRedirects
+    SettingFollowRedirects => self.active = Tab
     AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue | WsPreset =>
-      self.active = EditField::Tab
+      self.active = Tab
   }
 }
 
@@ -1877,93 +1873,92 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
   match self.active {
     Tab =>
       match self.tab {
-        Some(RequestTab::Body) =>
+        Some(Body) =>
           match self.body_mode {
-            None => self.active = EditField::BodyMode
-            Raw => self.active = EditField::Body
+            None => self.active = BodyMode
+            Raw => self.active = Body
             Json | Xml => self.active = self.body_content_field()
-            GraphQL => self.active = EditField::GraphQLVariables
-            File => self.active = EditField::BodyFile
+            GraphQL => self.active = GraphQLVariables
+            File => self.active = BodyFile
             UrlEncoded | FormData =>
               if self.active_form_rows().is_empty() {
-                self.active = EditField::BodyMode
+                self.active = BodyMode
               } else {
-                self.active = EditField::FormValue
+                self.active = FormValue
               }
           }
-        Some(RequestTab::Headers) => self.active = EditField::HeaderAdd
-        Some(RequestTab::Params) =>
+        Some(Headers) => self.active = HeaderAdd
+        Some(Params) =>
           if self.params.is_empty() {
-            self.active = EditField::Url
+            self.active = Url
           } else {
-            self.active = EditField::ParamValue
+            self.active = ParamValue
           }
-        Some(RequestTab::Auth) =>
+        Some(Auth) =>
           match self.auth_type {
-            NoAuth => self.active = EditField::AuthType
-            Bearer => self.active = EditField::AuthField1
-            Basic => self.active = EditField::AuthField2
-            ApiKey => self.active = EditField::AuthIn
+            NoAuth => self.active = AuthType
+            Bearer => self.active = AuthField1
+            Basic => self.active = AuthField2
+            ApiKey => self.active = AuthIn
           }
-        Some(RequestTab::Ws) => self.active = EditField::WsPreset
-        Some(RequestTab::Settings) =>
-          self.active = EditField::SettingFollowRedirects
-        Some(RequestTab::Curl) | None => self.active = EditField::Url
+        Some(Ws) => self.active = WsPreset
+        Some(Settings) => self.active = SettingFollowRedirects
+        Some(Curl) | None => self.active = Url
       }
-    Method => self.active = EditField::Name
-    Name => self.active = EditField::Tab
-    Url => self.active = EditField::Method
-    BodyMode => self.active = EditField::Url
-    Body | BodyTree | BodyFile => self.active = EditField::BodyMode
-    GraphQLQuery => self.active = EditField::BodyMode
-    GraphQLVariables => self.active = EditField::GraphQLQuery
-    FormKey => self.active = EditField::BodyMode
-    FormKind => self.active = EditField::FormKey
+    Method => self.active = Name
+    Name => self.active = Tab
+    Url => self.active = Method
+    BodyMode => self.active = Url
+    Body | BodyTree | BodyFile => self.active = BodyMode
+    GraphQLQuery => self.active = BodyMode
+    GraphQLVariables => self.active = GraphQLQuery
+    FormKey => self.active = BodyMode
+    FormKind => self.active = FormKey
     FormValue =>
-      if self.body_mode == BodyMode::FormData {
-        self.active = EditField::FormKind
+      if self.body_mode == FormData {
+        self.active = FormKind
       } else {
-        self.active = EditField::FormKey
+        self.active = FormKey
       }
     HeaderAdd =>
       if !self.headers.is_empty() {
         self.header_index = self.headers.length() - 1
-        self.active = EditField::HeaderDelete
+        self.active = HeaderDelete
       } else if self.show_builtin_headers && self.builtin_header_count() > 0 {
         self.builtin_index = max(self.builtin_header_count() - 1, 0)
-        self.active = EditField::BuiltinItem
+        self.active = BuiltinItem
       } else if self.builtin_header_count() > 0 {
-        self.active = EditField::BuiltinHeaders
+        self.active = BuiltinHeaders
       } else {
-        self.active = EditField::Url
+        self.active = Url
       }
-    HeaderDelete => self.active = EditField::HeaderValue
+    HeaderDelete => self.active = HeaderValue
     HeaderCheck =>
       if self.show_builtin_headers && self.builtin_header_count() > 0 {
         self.builtin_index = max(self.builtin_header_count() - 1, 0)
-        self.active = EditField::BuiltinItem
+        self.active = BuiltinItem
       } else if self.builtin_header_count() > 0 {
-        self.active = EditField::BuiltinHeaders
+        self.active = BuiltinHeaders
       } else {
-        self.active = EditField::Url
+        self.active = Url
       }
-    HeaderKey => self.active = EditField::HeaderCheck
-    HeaderValue => self.active = EditField::HeaderKey
-    BuiltinHeaders => self.active = EditField::Url
-    BuiltinItem => self.active = EditField::BuiltinHeaders
-    ParamKey => self.active = EditField::Url
-    ParamValue => self.active = EditField::ParamKey
-    AuthType => self.active = EditField::Url
-    AuthField1 => self.active = EditField::AuthType
-    AuthField2 => self.active = EditField::AuthField1
-    AuthIn => self.active = EditField::AuthField2
-    WsMessage => self.active = EditField::Url
-    WsPreset => self.active = EditField::WsMessage
-    SettingTimeout => self.active = EditField::Url
-    SettingConnectTimeout => self.active = EditField::SettingTimeout
-    SettingMaxBody => self.active = EditField::SettingConnectTimeout
-    SettingVerifyTls => self.active = EditField::SettingMaxBody
-    SettingFollowRedirects => self.active = EditField::SettingVerifyTls
+    HeaderKey => self.active = HeaderCheck
+    HeaderValue => self.active = HeaderKey
+    BuiltinHeaders => self.active = Url
+    BuiltinItem => self.active = BuiltinHeaders
+    ParamKey => self.active = Url
+    ParamValue => self.active = ParamKey
+    AuthType => self.active = Url
+    AuthField1 => self.active = AuthType
+    AuthField2 => self.active = AuthField1
+    AuthIn => self.active = AuthField2
+    WsMessage => self.active = Url
+    WsPreset => self.active = WsMessage
+    SettingTimeout => self.active = Url
+    SettingConnectTimeout => self.active = SettingTimeout
+    SettingMaxBody => self.active = SettingConnectTimeout
+    SettingVerifyTls => self.active = SettingMaxBody
+    SettingFollowRedirects => self.active = SettingVerifyTls
   }
 }
 

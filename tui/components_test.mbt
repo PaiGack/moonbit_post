@@ -5,7 +5,7 @@
 ///|
 fn pane_fixture() -> Pane {
   {
-    id: PaneId::List,
+    id: List,
     rect: { left: 0, top: 1, right: 21, bottom: 10, },
     bordered: true,
     title: "workspace",
@@ -36,7 +36,7 @@ async test "paint_pane closes popup right border corners" {
   let screen = Screen::new(40, 10)
   let pane : Pane = {
     ..pane_fixture(),
-    id: PaneId::Popup,
+    id: Popup,
     rect: { left: 5, top: 1, right: 24, bottom: 6, },
   }
   paint_pane(screen, pane, true)

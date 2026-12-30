@@ -9,87 +9,63 @@ fn key(
   ctrl~ : Bool = false,
   shift~ : Bool = false,
 ) -> @input.KeyEvent {
-  @input.KeyEvent::KeyEvent(
-    code,
-    modifiers=@input.KeyModifiers::KeyModifiers(ctrl~, shift~),
-  )
+  KeyEvent(code, modifiers=KeyModifiers(ctrl~, shift~))
 }
 
 ///|
 /// 导航键：方向上走、`j/k` 等价、翻页 / 到顶到底。
 async test "action_of_key maps navigation keys" {
-  assert_eq(action_of_key(key(@input.KeyCode::Up)), Action::MoveUp)
-  assert_eq(action_of_key(key(@input.KeyCode::Down)), Action::MoveDown)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('j'))), Action::MoveDown)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('k'))), Action::MoveUp)
-  assert_eq(action_of_key(key(@input.KeyCode::PageDown)), Action::PageDown)
-  assert_eq(action_of_key(key(@input.KeyCode::PageUp)), Action::PageUp)
-  assert_eq(action_of_key(key(@input.KeyCode::Home)), Action::Home)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('g'))), Action::Home)
-  assert_eq(action_of_key(key(@input.KeyCode::End)), Action::End)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('G'))), Action::None)
+  assert_eq(action_of_key(key(Up)), MoveUp)
+  assert_eq(action_of_key(key(Down)), MoveDown)
+  assert_eq(action_of_key(key(Char('j'))), MoveDown)
+  assert_eq(action_of_key(key(Char('k'))), MoveUp)
+  assert_eq(action_of_key(key(PageDown)), PageDown)
+  assert_eq(action_of_key(key(PageUp)), PageUp)
+  assert_eq(action_of_key(key(Home)), Home)
+  assert_eq(action_of_key(key(Char('g'))), Home)
+  assert_eq(action_of_key(key(End)), End)
+  assert_eq(action_of_key(key(Char('G'))), None)
 }
 
 ///|
 /// 折叠 / 展开 / 发送 / 空格 / 焦点 / 退出。
 async test "action_of_key maps fold, send and focus keys" {
-  assert_eq(action_of_key(key(@input.KeyCode::Left)), Action::Collapse)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('h'))), Action::Collapse)
-  assert_eq(action_of_key(key(@input.KeyCode::Right)), Action::Expand)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('l'))), Action::Expand)
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('z'))),
-    Action::ToggleCollapseAll,
-  )
-  assert_eq(action_of_key(key(@input.KeyCode::Char('Z'))), Action::None)
-  assert_eq(action_of_key(key(@input.KeyCode::Enter)), Action::Send)
-  assert_eq(action_of_key(key(@input.KeyCode::Char(' '))), Action::Toggle)
-  assert_eq(action_of_key(key(@input.KeyCode::Tab)), Action::NextFocus)
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Tab, shift=true)),
-    Action::PrevFocus,
-  )
-  assert_eq(action_of_key(key(@input.KeyCode::Char('?'))), Action::ToggleHelp)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('q'))), Action::Quit)
-  assert_eq(action_of_key(key(@input.KeyCode::Escape)), Action::ConfirmQuit)
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('c'), ctrl=true)),
-    Action::Quit,
-  )
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char(' '), ctrl=true)),
-    Action::ToggleCollapseAll,
-  )
-  assert_eq(action_of_key(key(@input.KeyCode::Char('['))), Action::PrevTab)
-  assert_eq(action_of_key(key(@input.KeyCode::Char(']'))), Action::NextTab)
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('p'), ctrl=true)),
-    Action::OpenPalette,
-  )
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('r'), ctrl=true)),
-    Action::RetryRequest,
-  )
+  assert_eq(action_of_key(key(Left)), Collapse)
+  assert_eq(action_of_key(key(Char('h'))), Collapse)
+  assert_eq(action_of_key(key(Right)), Expand)
+  assert_eq(action_of_key(key(Char('l'))), Expand)
+  assert_eq(action_of_key(key(Char('z'))), ToggleCollapseAll)
+  assert_eq(action_of_key(key(Char('Z'))), None)
+  assert_eq(action_of_key(key(Enter)), Send)
+  assert_eq(action_of_key(key(Char(' '))), Toggle)
+  assert_eq(action_of_key(key(Tab)), NextFocus)
+  assert_eq(action_of_key(key(Tab, shift=true)), PrevFocus)
+  assert_eq(action_of_key(key(Char('?'))), ToggleHelp)
+  assert_eq(action_of_key(key(Char('q'))), Quit)
+  assert_eq(action_of_key(key(Escape)), ConfirmQuit)
+  assert_eq(action_of_key(key(Char('c'), ctrl=true)), Quit)
+  assert_eq(action_of_key(key(Char(' '), ctrl=true)), ToggleCollapseAll)
+  assert_eq(action_of_key(key(Char('['))), PrevTab)
+  assert_eq(action_of_key(key(Char(']'))), NextTab)
+  assert_eq(action_of_key(key(Char('p'), ctrl=true)), OpenPalette)
+  assert_eq(action_of_key(key(Char('r'), ctrl=true)), RetryRequest)
 }
 
 ///|
 /// 松开（Release）不重复触发；没绑定的键给 None。
 async test "action_of_key ignores releases and unbound keys" {
-  let release = @input.KeyEvent::KeyEvent(
-    @input.KeyCode::Char('q'),
-    kind=@input.KeyEventKind::Release,
-  )
-  assert_eq(action_of_key(release), Action::None)
-  assert_eq(action_of_key(key(@input.KeyCode::F5)), Action::None)
+  let release = @input.KeyEvent::KeyEvent(Char('q'), kind=Release)
+  assert_eq(action_of_key(release), None)
+  assert_eq(action_of_key(key(F5)), None)
 }
 
 ///|
 /// 帮助浮层开着时：`?` / `Esc` / `q` 关浮层，且不穿透到全局快捷键。
 async test "help overlay closes cleanly without penetrating" {
   let state = test_state()
-  assert_false(apply_action(Action::ToggleHelp, state))
+  assert_false(apply_action(ToggleHelp, state))
   assert_true(state.help_visible)
-  assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
+  assert_eq(handle_text_mode(key(Escape), state), Some(false))
   assert_false(state.help_visible)
 }
 
@@ -98,9 +74,9 @@ async test "help overlay closes cleanly without penetrating" {
 async test "legacy uppercase and digit panel keys are unbound" {
   let state = test_state()
   for ch in ['1', '2', '3', 'V', 'S', 'P', 'B', 'W', 'A', 'H', 'p', 'G', 'Z'] {
-    assert_eq(action_of_key(key(@input.KeyCode::Char(ch))), Action::None)
+    assert_eq(action_of_key(key(Char(ch))), None)
   }
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
 }
 
 ///|
@@ -110,9 +86,9 @@ async test "focus_detail_pane moves focus from the list to the detail pane" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   let cursor = state.view.cursor
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
   state.focus_detail_pane()
-  assert_eq(state.focus, Focus::Request)
+  assert_eq(state.focus, Request)
   assert_eq(state.view.cursor, cursor)
   assert_eq(state.request_cursor, 0)
   assert_true(state.status is None)
@@ -125,12 +101,12 @@ async test "focus_detail_pane in the detail pane is idempotent" {
   state.focus_detail_pane()
   state.request_scroll.window = 4
   state.request_scroll.set_content(40)
-  ignore(apply_action(Action::MoveDown, state))
-  ignore(apply_action(Action::MoveDown, state))
+  ignore(apply_action(MoveDown, state))
+  ignore(apply_action(MoveDown, state))
   let cursor = state.request_cursor
   let offset = state.request_scroll.offset
   state.focus_detail_pane()
-  assert_eq(state.focus, Focus::Request)
+  assert_eq(state.focus, Request)
   assert_eq(state.request_cursor, cursor)
   assert_eq(state.request_scroll.offset, offset)
 }
@@ -142,13 +118,13 @@ async test "focus_list_pane moves focus back to the request tree" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   state.focus_detail_pane()
-  ignore(apply_action(Action::MoveDown, state))
+  ignore(apply_action(MoveDown, state))
   let cursor = state.view.cursor
   state.focus_list_pane()
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
   assert_eq(state.view.cursor, cursor)
   state.focus_list_pane()
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
 }
 
 ///|
@@ -159,14 +135,14 @@ async test "tab cycles focus across list, request, response in both wide and sin
   state.refresh_details_after_action()
   state.last_layout = Some(Layout::compute(40, 20))
   assert_true(state.last_layout.unwrap().single_column)
-  assert_false(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Request)
+  assert_false(apply_action(NextFocus, state))
+  assert_eq(state.focus, Request)
   assert_eq(state.single_view, Request)
-  assert_false(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::Response)
+  assert_false(apply_action(NextFocus, state))
+  assert_eq(state.focus, Response)
   assert_eq(state.single_view, Response)
-  assert_false(apply_action(Action::NextFocus, state))
-  assert_eq(state.focus, Focus::List)
+  assert_false(apply_action(NextFocus, state))
+  assert_eq(state.focus, List)
   assert_eq(state.single_view, Tree)
 }
 
@@ -176,24 +152,24 @@ async test "digit keys are plain input inside the editor" {
   let state = workspace_state()
   state.view.move_to(0)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   assert_true(state.editor is Some(_))
   let editor = state.editor.unwrap()
-  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  ignore(handle_text_mode(key(Char('2')), state))
   assert_true(editor.active_buffer().text().contains("2"))
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
 }
 
 ///|
 /// 三焦点 `Enter` / `Space` 统一发送（发送当前选中的请求）。
 async test "enter and space send from all three focus panes" {
-  for focus in [Focus::List, Focus::Request, Focus::Response] {
+  for focus in [Focus::List, Request, Response] {
     let state = test_state()
     state.view.move_to(1)
     state.refresh_details_after_action()
     state.focus = focus
-    ignore(apply_action(Action::Send, state))
-    assert_eq(state.response, ResponseState::Sending)
+    ignore(apply_action(Send, state))
+    assert_eq(state.response, Sending)
     let request = state.pending_request().unwrap()
     assert_eq(request.url, "http://127.0.0.1:8080/auth/login")
   }
@@ -204,55 +180,55 @@ async test "enter and space send from all three focus panes" {
 async test "esc unwinds one layer at a time" {
   let state = workspace_state()
   // 删除确认
-  ignore(apply_action(Action::DeleteRequest, state))
+  ignore(apply_action(DeleteRequest, state))
   assert_true(state.confirm_delete is Some(_))
-  assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
+  assert_eq(handle_text_mode(key(Escape), state), Some(false))
   assert_true(state.confirm_delete is None)
   // 过滤
-  ignore(apply_action(Action::StartFilter, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(apply_action(StartFilter, state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(state.filter_input)
   // 编辑
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   assert_true(state.editor is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.editor is None)
   // 帮助浮层
-  ignore(apply_action(Action::ToggleHelp, state))
-  assert_false(apply_action(Action::ConfirmQuit, state))
+  ignore(apply_action(ToggleHelp, state))
+  assert_false(apply_action(ConfirmQuit, state))
   assert_false(state.help_visible)
   assert_false(state.confirm_quit)
   // 栈空按 Esc 弹退出确认；默认选中 cancel，支持方向键/Tab 切换，Enter 执行选中项，y 直接退出
-  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_false(apply_action(ConfirmQuit, state))
   assert_true(state.confirm_quit)
   assert_false(state.confirm_quit_yes)
-  assert_eq(handle_text_mode(key(@input.KeyCode::Right), state), Some(false))
+  assert_eq(handle_text_mode(key(Right), state), Some(false))
   assert_true(state.confirm_quit)
   assert_true(state.confirm_quit_yes)
-  assert_eq(handle_text_mode(key(@input.KeyCode::Left), state), Some(false))
+  assert_eq(handle_text_mode(key(Left), state), Some(false))
   assert_false(state.confirm_quit_yes)
   // 默认 cancel 时按 Enter 取消
-  assert_eq(handle_text_mode(key(@input.KeyCode::Enter), state), Some(false))
+  assert_eq(handle_text_mode(key(Enter), state), Some(false))
   assert_false(state.confirm_quit)
   // 切到 quit 后按 Enter 退出
-  assert_false(apply_action(Action::ConfirmQuit, state))
-  assert_eq(handle_text_mode(key(@input.KeyCode::Down), state), Some(false))
+  assert_false(apply_action(ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(Down), state), Some(false))
   assert_true(state.confirm_quit_yes)
-  assert_eq(handle_text_mode(key(@input.KeyCode::Enter), state), Some(true))
+  assert_eq(handle_text_mode(key(Enter), state), Some(true))
   assert_false(state.confirm_quit)
   assert_false(state.confirm_quit_yes)
   // 按 Esc 取消，按 y 或 q 直接退出
-  assert_false(apply_action(Action::ConfirmQuit, state))
-  assert_eq(handle_text_mode(key(@input.KeyCode::Escape), state), Some(false))
+  assert_false(apply_action(ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(Escape), state), Some(false))
   assert_false(state.confirm_quit)
-  assert_false(apply_action(Action::ConfirmQuit, state))
-  assert_eq(handle_text_mode(key(@input.KeyCode::Char('y')), state), Some(true))
+  assert_false(apply_action(ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(Char('y')), state), Some(true))
   assert_false(state.confirm_quit)
-  assert_false(apply_action(Action::ConfirmQuit, state))
-  assert_eq(handle_text_mode(key(@input.KeyCode::Char('q')), state), Some(true))
+  assert_false(apply_action(ConfirmQuit, state))
+  assert_eq(handle_text_mode(key(Char('q')), state), Some(true))
   assert_false(state.confirm_quit)
   // q / Ctrl+C 直接退出
-  assert_true(apply_action(Action::Quit, state))
+  assert_true(apply_action(Quit, state))
 }
 
 ///|
@@ -263,15 +239,15 @@ async test "response cursor clamps to the last body line" {
   state.refresh_details_after_action()
   state.on_send_done(Some(test_outcome()), None)
   state.focus_response_pane()
-  let body_len = state.pane_content_length(PaneId::Response)
+  let body_len = state.pane_content_length(Response)
   assert_true(body_len > 0)
   for _ in 0..<(body_len + 10) {
-    ignore(apply_action(Action::MoveDown, state))
+    ignore(apply_action(MoveDown, state))
   }
   assert_eq(state.response_cursor, body_len - 1)
-  ignore(apply_action(Action::Home, state))
+  ignore(apply_action(Home, state))
   assert_eq(state.response_cursor, 0)
-  ignore(apply_action(Action::End, state))
+  ignore(apply_action(End, state))
   assert_eq(state.response_cursor, body_len - 1)
 }
 
@@ -282,12 +258,12 @@ async test "cursor toggles builtin headers in browse mode and resets on row swit
   state.view.move_to(1)
   state.refresh_details_after_action()
   assert_false(state.show_builtin_headers)
-  state.request_tab = Some(RequestTab::Headers)
+  state.request_tab = Some(Headers)
   state.focus_detail_pane()
   assert_true(state.request_cursor_is_builtin_toggle())
-  ignore(apply_action(Action::Expand, state))
+  ignore(apply_action(Expand, state))
   assert_true(state.show_builtin_headers)
-  ignore(apply_action(Action::Collapse, state))
+  ignore(apply_action(Collapse, state))
   assert_false(state.show_builtin_headers)
   // 切到另一条请求时默认重新隐藏内置请求头
   state.show_builtin_headers = true
@@ -298,30 +274,30 @@ async test "cursor toggles builtin headers in browse mode and resets on row swit
 
 ///|
 /// §8.5 `ctrl+s` 保存并留在编辑态；未保存改动按 `esc` 弹 `UnsavedPrompt`（`s`/`d`/`esc` 闭环）。
-async test "ctrl+s saves and stays in editor while dirty esc opens UnsavedPrompt" {
+async test "Ctrl+s saves and stays in editor while dirty esc opens UnsavedPrompt" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("?stay=1")
   assert_true(editor.is_dirty())
   // ctrl+s 保存但留在编辑态，且清掉脏标志
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_false(state.editor.unwrap().is_dirty())
   assert_true(state.details.unwrap().request.unwrap().url.contains("?stay=1"))
   // 再改脏，按 esc 弹 UnsavedPrompt，按 esc 取消弹窗仍保留编辑态，按 d 放弃并退出
   state.editor.unwrap().url.insert_text("&a=2")
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is None)
   assert_true(state.editor is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
+  ignore(handle_text_mode(key(Char('d')), state))
   assert_true(state.confirm_unsaved is None)
   assert_true(state.editor is None)
 }
@@ -334,36 +310,31 @@ async test "tabs brackets, global z fold, curl preview c, and ctrl+p palette wor
   state.refresh_details_after_action()
   // `[` / `]` 切 Request Tab
   state.focus_detail_pane()
-  assert_eq(state.request_tab, Some(RequestTab::Body))
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char(']'))), state))
-  assert_eq(state.request_tab, Some(RequestTab::Auth))
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('['))), state))
-  assert_eq(state.request_tab, Some(RequestTab::Body))
+  assert_eq(state.request_tab, Some(Body))
+  ignore(apply_action(action_of_key(key(Char(']'))), state))
+  assert_eq(state.request_tab, Some(Auth))
+  ignore(apply_action(action_of_key(key(Char('['))), state))
+  assert_eq(state.request_tab, Some(Body))
   // `z` 全部折叠再按 `z` 全部展开
   state.focus_list_pane()
   assert_false(state.view.collapsed.contains("auth"))
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('z'))), state))
+  ignore(apply_action(action_of_key(key(Char('z'))), state))
   assert_true(state.view.collapsed.contains("auth"))
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('z'))), state))
+  ignore(apply_action(action_of_key(key(Char('z'))), state))
   assert_false(state.view.collapsed.contains("auth"))
   // `c` 打开 cURL 预览，`m` 切换 secret 遮蔽，`esc` 关闭不穿透
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('c'))), state))
+  ignore(apply_action(action_of_key(key(Char('c'))), state))
   assert_true(state.curl_preview is Some(_))
   assert_false(state.curl_preview.unwrap().show_secrets)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('m')), state))
+  ignore(handle_text_mode(key(Char('m')), state))
   assert_true(state.curl_preview.unwrap().show_secrets)
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.curl_preview is None)
   // `ctrl+p` 打开命令面板并按回车执行 `Toggle Accessible Cursor`
-  ignore(
-    apply_action(
-      action_of_key(key(@input.KeyCode::Char('p'), ctrl=true)),
-      state,
-    ),
-  )
+  ignore(apply_action(action_of_key(key(Char('p'), ctrl=true)), state))
   assert_true(state.command_palette is Some(_))
   state.command_palette.unwrap().query.set_text("Accessible")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.command_palette is None)
   assert_true(state.accessible)
 }
@@ -376,7 +347,7 @@ async test "failed response retries on r and ctrl+r" {
   state.refresh_details_after_action()
   state.on_send_done(None, Some("connect refused"))
   state.focus_response_pane()
-  assert_true(state.response is ResponseState::Failed(_))
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('r'))), state))
+  assert_true(state.response is Failed(_))
+  ignore(apply_action(action_of_key(key(Char('r'))), state))
   assert_true(state.pending_request() is Some(_))
 }
