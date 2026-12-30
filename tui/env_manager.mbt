@@ -39,6 +39,8 @@ pub fn EnvEntry::new(
 #derive(Eq, Debug)
 pub(all) struct EnvInfo {
   active : String?
+  /// 当前激活环境文件的路径（命令带展示用；无 active / 后端未提供为 None）
+  active_file : String?
   entries : Array[EnvEntry]
   /// 是否已经成功拿到过后端列表；`false` 时管理器显示 loading 且不接受激活/编辑
   loaded : Bool
@@ -46,7 +48,7 @@ pub(all) struct EnvInfo {
 
 ///|
 pub fn EnvInfo::empty() -> EnvInfo {
-  { active: None, entries: [], loaded: false, }
+  { active: None, active_file: None, entries: [], loaded: false, }
 }
 
 ///|
@@ -54,8 +56,9 @@ pub fn EnvInfo::new(
   active : String?,
   entries : Array[EnvEntry],
   loaded~ : Bool = true,
+  active_file~ : String? = None,
 ) -> EnvInfo {
-  { active, entries, loaded, }
+  { active, active_file, entries, loaded, }
 }
 
 ///|

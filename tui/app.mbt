@@ -33,6 +33,8 @@ pub(all) struct ResponseLinesCache {
 pub(all) struct AppState {
   /// collection 名（标题行）
   title : String
+  /// 顶部命令带展示的工作区配置文件 / env 配置文件路径
+  mut workspace_paths : WorkspacePaths
   /// 请求树视图
   mut view : ListView
   /// 选中项的详情（每帧按光标现算）
@@ -175,11 +177,13 @@ pub fn AppState::new(
   start~ : StartConfig,
   backend~ : Backend? = None,
   limits~ : RequestLimits = RequestLimits::default(),
+  workspace_paths~ : WorkspacePaths = WorkspacePaths::empty(),
 ) -> AppState {
   let vars = @collection.VarScope::from_collection(collection)
   let view = ListView::from_collection(collection)
   let state = {
     title: collection.info_name,
+    workspace_paths,
     view,
     details: None,
     response: ResponseState::Idle,
@@ -537,10 +541,7 @@ pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
             show_builtin=self.show_builtin_headers,
           )
         None =>
-          request_placeholder_lines(
-            self.title,
-            filtered=!self.view.all_rows.is_empty(),
-          )
+          request_placeholder_lines(filtered=!self.view.all_rows.is_empty())
       }
   }
 }
@@ -1291,6 +1292,10 @@ pub fn AppState::apply_effect_outcome(
       match result.info {
         Some(info) => {
           self.env_info = info
+          self.workspace_paths = {
+            ..self.workspace_paths,
+            env: info.active_file,
+          }
           match self.env_manager {
             Some(manager) => manager.apply_info(info)
             None => ()
@@ -1438,6 +1443,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     rows,
     request_rows_hint=Some(self.desired_request_rows()),
     show_response=self.should_show_response(),
+    list_title=self.title,
   )
   match self.editor {
     Some(editor) =>
@@ -1697,7 +1703,6 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
   if self.confirm_quit || self.confirm_delete is Some(_) {
     return
   }
-  match self.importer {
   // 环境管理器模态：只有 NewName 输入框接受粘贴（去掉换行），其余模式吞掉，
   // 不能落到后面的“粘贴 curl 开导入选择器”分支。
   match self.env_manager {
@@ -1712,6 +1717,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       }
     None => ()
   }
+  match self.importer {
     Some(importer) => {
       importer.query.insert_text(text)
       return
@@ -1794,7 +1800,6 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
   }
 }
 
-///|
 ///|
 /// `V` 打开环境管理器：先用缓存展示，发 `ListEnvs` 刷新；在途期间 `env_busy`。
 pub fn AppState::open_env_manager(self : AppState) -> Unit {
@@ -1892,6 +1897,7 @@ pub fn AppState::confirm_env_delete(self : AppState, name : String) -> Unit {
   self.set_status_now("deleting env...")
 }
 
+///|
 /// `v` 打开 env 编辑器：把工作区变量铺成 `KEY=VALUE` 多行文本。
 pub fn AppState::open_env_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
@@ -1911,8 +1917,8 @@ pub fn AppState::open_env_editor(self : AppState) -> Unit {
 /// env 编辑器保存：解析成键值对交给后端（带打开时的 baseline）。
 pub fn AppState::confirm_env(self : AppState) -> Unit {
   guard self.env_editor is Some(editor) else { return }
-  self.env_editor = None
   let pairs = parse_env_lines(editor.buf.text())
+  self.env_editor = None
   match editor.target {
     EnvTarget::Workspace => {
       self.pending_effect = Some(Effect::SaveVariables(pairs, editor.baseline))
@@ -2501,7 +2507,6 @@ fn is_write_effect(effect : Effect) -> Bool {
 }
 
 ///|
-///|
 /// 环境类 effect 的失败回执也要带 `EnvOp`，保证异常路径也能清 `env_busy`。
 fn env_op_of(effect : Effect) -> EnvOp? {
   match effect {
@@ -2513,6 +2518,7 @@ fn env_op_of(effect : Effect) -> EnvOp? {
   }
 }
 
+///|
 /// 工作区副作用任务：在独立 task 里跑后端，回执送回 `EventQueue`。
 /// 写盘动作受取消保护，避免 `Ctrl+S` 后立即 `q` 退出时把写盘掐断。
 fn spawn_effect(
@@ -2521,8 +2527,8 @@ fn spawn_effect(
   effect : Effect,
   events : @aqueue.Queue[AppEvent],
 ) -> Unit {
-  group.spawn_bg(no_wait=true, allow_failure=true, () => {
   let env_op = env_op_of(effect)
+  group.spawn_bg(no_wait=true, allow_failure=true, () => {
     let outcome = try {
       if is_write_effect(effect) {
         @async.protect_from_cancel(() => backend(effect))
@@ -2599,6 +2605,7 @@ async fn draw_frame(
     overlay_title="keys",
     request_rows_hint=Some(state.desired_request_rows()),
     show_response=state.should_show_response(),
+    list_title=state.title,
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
   state.view.page_height = max(layout.body_height() - 1, 1)
@@ -2662,6 +2669,7 @@ async fn draw_frame(
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -2690,10 +2698,10 @@ async fn draw_frame(
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
-    settings_editor: state.settings_editor,
-  }
     env_manager: state.env_manager,
     env_busy: state.env_busy,
+    settings_editor: state.settings_editor,
+  }
   draw(screen, frame)
   let cursor = cursor_cell_for(layout, frame)
   painter.paint(tty, screen, cursor=Some(cursor))
@@ -3024,9 +3032,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     state.importer is Some(_) ||
     state.file_picker is Some(_) ||
     state.env_editor is Some(_) ||
+    state.env_manager is Some(_) ||
     state.settings_editor is Some(_) ||
     state.confirm_delete is Some(_) ||
-    state.env_manager is Some(_) ||
     state.confirm_quit {
     return false
   }
@@ -3137,12 +3145,15 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
-      if action == MouseAction::Select && event.row == 1 {
-        let buttons = "[SEND]"
-        let start = layout.cols - display_width(buttons) + 1
-        if event.col >= start {
-          state.commit_editor(editor, then_send=true)
-          return false
+      if action == MouseAction::Select {
+        match send_button_rect(layout, state.focus.canonical()) {
+          Some(rect) if event.row - 1 == rect.top &&
+            event.col - 1 >= rect.left &&
+            event.col - 1 <= rect.right => {
+            state.commit_editor(editor, then_send=true)
+            return false
+          }
+          _ => ()
         }
       }
       let target = hit_test(layout, event.row, event.col)
@@ -3419,17 +3430,20 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     return false
   }
-  // 命令带右端 `[SEND]` 按钮：始终显示且可点击
   let layout = match state.last_layout {
     Some(layout) => layout
     None => return false
   }
-  if action == MouseAction::Select && event.row == 1 {
-    let buttons = "[SEND]"
-    let start = layout.cols - display_width(buttons) + 1
-    if event.col >= start {
-      state.request_send()
-      return false
+  // 请求顶线末尾 `[SEND]` 按钮：始终显示且可点击
+  if action == MouseAction::Select {
+    match send_button_rect(layout, state.focus.canonical()) {
+      Some(rect) if event.row - 1 == rect.top &&
+        event.col - 1 >= rect.left &&
+        event.col - 1 <= rect.right => {
+        state.request_send()
+        return false
+      }
+      _ => ()
     }
   }
   let target = hit_test(layout, event.row, event.col)

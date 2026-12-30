@@ -26,7 +26,8 @@ pub(all) struct Row {
   item_id : String?
   /// 所在文件夹的真实名称路径（文件夹行含自身，请求行是父目录）
   folder : Array[String]
-  /// 是否属于工作区原生树（导入源分组不是，新建请求不能继承其目录）
+  /// 是否属于当前工作区树（一次性文件入口的 collection 为 false；工作区树里
+  /// 原生与导入节点都带标记，新建请求可以继承其目录）
   is_native : Bool
 }
 

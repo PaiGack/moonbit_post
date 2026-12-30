@@ -81,6 +81,7 @@ async test "env backend: ListEnvs lists enabled pairs and load_error text" {
   let info = env_test_info(outcome, @tui.EnvOp::ListOp).unwrap()
   assert_true(info.loaded)
   assert_eq(info.active, Some("dev"))
+  assert_eq(info.active_file, Some(@workspace.env_file_path(root, "dev")))
   assert_eq(info.entries.length(), 2)
   assert_eq(info.entries[0].name, "dev")
   assert_eq(info.entries[0].values, [("baseUrl", "http://dev")])
@@ -111,6 +112,7 @@ async test "env backend: ActivateEnv writes active_env and refreshes collection"
   assert_true(outcome.error is None)
   let info = env_test_info(outcome, @tui.EnvOp::ActivateOp).unwrap()
   assert_eq(info.active, Some("dev"))
+  assert_eq(info.active_file, Some(@workspace.env_file_path(root, "dev")))
   assert_eq(outcome.message, "active env: dev")
   let collection = outcome.collection.unwrap()
   assert_eq(collection.env_variables.length(), 1)
@@ -124,6 +126,7 @@ async test "env backend: ActivateEnv writes active_env and refreshes collection"
   assert_true(cleared.error is None)
   let cleared_info = env_test_info(cleared, @tui.EnvOp::ActivateOp).unwrap()
   assert_eq(cleared_info.active, None)
+  assert_eq(cleared_info.active_file, None)
   assert_eq(cleared.message, "env: none")
   assert_true(cleared.collection.unwrap().env_variables.is_empty())
   let loaded2 = @workspace.load_workspace(root) catch {

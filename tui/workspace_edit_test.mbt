@@ -380,6 +380,7 @@ async test "empty workspace paints the new/import hint" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -415,7 +416,7 @@ async test "empty workspace paints the new/import hint" {
   let text = rows_text(screen)
   // 左栏空态提示 + 右栏请求区占位模板（仅在右栏提示 `a` 新建 / `o` 导入，避免重复）
   assert_true(text.contains("(empty)"))
-  assert_true(text.contains("── request · empty ws"))
+  assert_true(text.contains("── request ──"))
   assert_true(text.contains("(no request yet)"))
   assert_true(text.contains("[a] new request"))
   assert_true(text.contains("[o] import file"))
@@ -491,6 +492,7 @@ fn draw_text_of(state : AppState) -> String {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -723,7 +725,8 @@ async test "importer switches Windows drives from a drive root" {
 }
 
 ///|
-/// 带原生标记的嵌套 collection：auth/admin/login（原生）+ 导入源分组 api.json/ping。
+/// 带工作区标记的嵌套 collection：auth/admin/login + api/ping（合并后的同一棵
+/// 工作区树，导入目录同样可继承）。
 fn nested_native_collection() -> @collection.Collection {
   let req = @collection.Request::new(
     "GET",
@@ -740,9 +743,14 @@ fn nested_native_collection() -> @collection.Collection {
     @collection.native_item_marker,
     Json::boolean(true),
   )
-  let imported_leaf = @collection.Item::new("ping", Some(req)).with_id("req-2")
-  let imported = @collection.Item::new_folder("api.json", [imported_leaf])
-  @collection.Collection::new("ws", [auth, imported], [], Json::object(Map([])))
+  let api_leaf = @collection.Item::new("ping", Some(req))
+    .with_id("req-2")
+    .with_extra_field(@collection.native_item_marker, Json::boolean(true))
+  let api = @collection.Item::new_folder("api", [api_leaf]).with_extra_field(
+    @collection.native_item_marker,
+    Json::boolean(true),
+  )
+  @collection.Collection::new("ws", [auth, api], [], Json::object(Map([])))
 }
 
 ///|
@@ -776,13 +784,13 @@ async test "new request trailing slash keeps folder and derives name from url" {
 }
 
 ///|
-async test "new request inherits folder from selected native folder or request" {
+async test "new request inherits folder from selected workspace folder or request" {
   let state = AppState::new(
     nested_native_collection(),
     start=StartConfig::new(),
     backend=Some(noop_backend),
   )
-  // rows: auth / admin / login / api.json / ping；选中 admin 文件夹
+  // rows: auth / admin / login / api / ping；选中 admin 文件夹
   state.view.move_to(1)
   state.open_new_editor()
   let editor = state.editor.unwrap()
@@ -793,10 +801,16 @@ async test "new request inherits folder from selected native folder or request" 
   state.open_new_editor()
   let editor2 = state.editor.unwrap()
   assert_eq(editor2.name.text(), "auth/admin/")
-  // 导入源分组不是原生树：不继承目录，保持顶层空名
+  // 合并后的导入目录也是工作区树的一部分：选中 api 文件夹继承 api/
   state.editor = None
   state.view.move_to(3)
   state.open_new_editor()
   let editor3 = state.editor.unwrap()
-  assert_eq(editor3.name.text(), "")
+  assert_eq(editor3.name.text(), "api/")
+  // 选中 api 下的 ping 请求：新建兄弟请求也落在 api
+  state.editor = None
+  state.view.move_to(4)
+  state.open_new_editor()
+  let editor4 = state.editor.unwrap()
+  assert_eq(editor4.name.text(), "api/")
 }

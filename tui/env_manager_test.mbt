@@ -455,3 +455,40 @@ async test "env manager and editor overlays are painted" {
   )
   assert_true(draw_text_of(state2).contains("[error]"))
 }
+
+///|
+/// 切换环境后命令带的 active env 文件路径跟着更新 / 清空。
+async test "env outcome updates the active env config path" {
+  let state = AppState::new(
+    workspace_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+    workspace_paths=WorkspacePaths::new(
+      config=Some("/ws/.mpost/workspace.json"),
+    ),
+  )
+  assert_eq(state.workspace_paths.env, None)
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      envs=Some({
+        op: EnvOp::ActivateOp,
+        info: Some(
+          EnvInfo::new(
+            Some("dev"),
+            [],
+            active_file=Some("/ws/.mpost/env/dev.json"),
+          ),
+        ),
+      }),
+    ),
+  )
+  assert_eq(state.workspace_paths.config, Some("/ws/.mpost/workspace.json"))
+  assert_eq(state.workspace_paths.env, Some("/ws/.mpost/env/dev.json"))
+  // 清除 active env
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      envs=Some({ op: EnvOp::ActivateOp, info: Some(EnvInfo::new(None, [])), }),
+    ),
+  )
+  assert_eq(state.workspace_paths.env, None)
+}

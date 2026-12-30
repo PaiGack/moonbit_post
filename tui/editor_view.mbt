@@ -270,37 +270,23 @@ pub fn url_caret_at_col(
 }
 
 ///|
-/// 编辑态标题行 `── request · <workspace>/<name> ──`。
+/// 编辑态标题行 `── request · /<path> ──`。
 ///
-/// 聚焦 `Name` 时不占新行：沿用「`<workspace>/<path 父目录>/` + 名字」的结构，
+/// 聚焦 `Name` 时不占新行：沿用「`/<path 父目录>/` + 名字」的结构，
 /// 只把名字段按光标拆成 spans 画光标（空名显示 `(unnamed)` 占位）；未聚焦时
 /// 与浏览态同一份 `request_title_line`。
 fn editor_title_line(
-  workspace : String,
   path : String,
   name_buf : TextBuffer,
   name_sel : Bool,
   max_width~ : Int32 = 57,
 ) -> DetailLine {
+  let display_path = editor_display_path(path, name_buf.text())
   if !name_sel {
-    return request_title_line(
-      workspace,
-      path,
-      name_buf.text().trim().to_owned(),
-      max_width~,
-    )
+    return request_title_line(display_path, max_width~)
   }
-  let ws = workspace.trim().to_owned()
   let parent = parent_dir_of(path.trim().to_owned())
-  let dir = if ws != "" && parent != "" {
-    "\{ws}/\{parent}/"
-  } else if ws != "" {
-    "\{ws}/"
-  } else if parent != "" {
-    "\{parent}/"
-  } else {
-    ""
-  }
+  let dir = if parent != "" { "/\{parent}/" } else { "/" }
   let raw = name_buf.text()
   let chars = raw.to_array()
   let caret = clamp(name_buf.caret, 0, chars.length())
@@ -345,6 +331,23 @@ fn editor_title_line(
 }
 
 ///|
+/// 编辑态标题行的显示路径：已有请求保留父目录 + 当前名字（名字编辑实时
+/// 反映），新建请求的名字本身可以带 `folder/name` 路径。
+fn editor_display_path(path : String, name : String) -> String {
+  let p = path.trim().to_owned()
+  let n = name.trim().to_owned()
+  if n == "" {
+    return p
+  }
+  let parent = parent_dir_of(p)
+  if parent != "" {
+    "\{parent}/\{n}"
+  } else {
+    n
+  }
+}
+
+///|
 /// 路径的父目录（`auth/login` → `auth`）；顶层路径与空串给 `""`。
 fn parent_dir_of(path : String) -> String {
   match path.rev_find("/") {
@@ -355,23 +358,28 @@ fn parent_dir_of(path : String) -> String {
 
 ///|
 /// 请求编辑态要画的行：
-/// 第 0 行 `── request · <workspace>/<name> ──`；
+/// 第 0 行 `── request · /<path> ──`；
 /// 第 1 行 `[POST] > <url>`（请求方法与完整 URL 同行，URL 支持水平滚动与 `‹` / `›` 溢出提示）；
 /// 第 2 行 `[+ body]  [- headers (2)]`（支持同时折叠）；
 /// 第 3 行起（展开时）横线 + 当前标签内容（body 多行文本 / headers k/v 表）。
 pub fn editor_lines(
   editor : EditorState,
   max_width~ : Int32 = 57,
-  workspace~ : String = "",
   tab_hscroll~ : Int32 = 0,
+  title_reserve~ : Int32 = 0,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
   let url_sel = editor.active == EditField::Url
   let name_sel = editor.active == EditField::Name
-  // 第 0 行：请求标题行（含命名空间）；聚焦 `Name` 时标题段就地变成输入框
+  // 第 0 行：请求标题行；聚焦 `Name` 时标题段就地变成输入框
   lines.push(
-    editor_title_line(workspace, editor.path, editor.name, name_sel, max_width~),
+    editor_title_line(
+      editor.path,
+      editor.name,
+      name_sel,
+      max_width=max(max_width - title_reserve, 1),
+    ),
   )
   // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
   let uri_spans : Array[Span] = [Span::new("[", style_title)]

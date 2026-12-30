@@ -502,16 +502,13 @@ pub fn request_header_pad_width(
 
 ///|
 /// 请求区骨架行：一条请求都没有（空工作区）或过滤没命中时也画出
-/// `── request · <workspace> ──` 模板，并提示 `a` 新建 / `o` 导入，
+/// `── request ──` 模板，并提示 `a` 新建 / `o` 导入，
 /// 不让右栏「req」那块看起来缺了一截。固定三行：标题行 + 两行提示。
 pub fn request_placeholder_lines(
-  workspace : String,
   filtered~ : Bool = false,
   max_width~ : Int32 = 57,
 ) -> Array[DetailLine] {
-  let lines : Array[DetailLine] = [
-    request_title_line(workspace, "", "", max_width~),
-  ]
+  let lines : Array[DetailLine] = [request_title_line("", max_width~)]
   if filtered {
     lines.push(DetailLine::plain("(no match)", style_dim))
     lines.push(
@@ -578,7 +575,7 @@ pub fn raw_body_badge_line(body : BodyConfig) -> DetailLine {
 }
 
 ///|
-/// 请求区文本行（`request` 面板）：`── request · <workspace>/<name> ──` 标题行 +
+/// 请求区文本行（`request` 面板）：`── request · /<path> ──` 标题行 +
 /// `[METHOD] <url>` 请求行 + 标签行 + （展开时）横线 + 当前标签内容。
 ///
 /// `tab` 为 `None` 时 `body` 与 `headers` 同时折叠；`max_rows` 是请求区可视行数。
@@ -586,11 +583,11 @@ pub fn request_lines_for(
   details : DetailSource,
   tab~ : RequestTab? = Some(RequestTab::Body),
   max_rows~ : Int32 = 6,
-  workspace~ : String = "",
   max_width~ : Int32 = 57,
   folds~ : Map[String, Unit] = Map([]),
   show_builtin~ : Bool = false,
   tab_hscroll~ : Int32 = 0,
+  title_reserve~ : Int32 = 0,
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -601,13 +598,11 @@ pub fn request_lines_for(
       } else {
         style_warn
       }
-      // 第 0 行：请求标题行（`── request · <workspace>/<name> ──`）
+      // 第 0 行：请求标题行（`── request · /<path> ──`）
       lines.push(
         request_title_line(
-          workspace,
           details.path,
-          details.name,
-          max_width~,
+          max_width=max(max_width - title_reserve, 1),
           style=banner_style,
         ),
       )
@@ -903,31 +898,18 @@ pub fn request_lines_for(
 }
 
 ///|
-/// 构造 `── request · <workspace>/<name> ──` 标题行。
+/// 构造 `── request · /<path> ──` 标题行（请求在工作区树里的路径；顶层请求
+/// 也带前导 `/`，如 `/health`、`/auth/login`；空路径画 `── request ──`）。
 pub fn request_title_line(
-  workspace : String,
   path : String,
-  name : String,
   max_width~ : Int32 = 57,
   style~ : Style = style_title,
 ) -> DetailLine {
-  let ws = workspace.trim().to_owned()
   let p = path.trim().to_owned()
-  let n = name.trim().to_owned()
-  let full = if ws != "" && p != "" {
-    "\{ws}/\{p}"
-  } else if p != "" {
-    p
-  } else if ws != "" && n != "" {
-    "\{ws}/\{n}"
-  } else if n != "" {
-    n
-  } else {
-    ws
-  }
-  if full == "" {
+  if p == "" {
     return DetailLine::plain("── request ──", style)
   }
+  let full = if p.has_prefix("/") { p } else { "/" + p }
   let budget = max(max_width - 17, 4)
   let shown = truncate_keep_tail(full, budget)
   DetailLine::plain("── request · \{shown} ──", style)

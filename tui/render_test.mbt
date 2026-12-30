@@ -17,6 +17,7 @@ fn frame_fixture(
       layout,
       view: state.view,
       title: state.title,
+      workspace_paths: state.workspace_paths,
       details: state.details,
       response,
       focus: Focus::List,
@@ -59,9 +60,10 @@ async test "draw paints header, list, request and response" {
   draw(screen, frame)
   let text = rows_text(screen)
   assert_true(screen.row_string(0).contains("mpost v0.1.0"))
-  assert_true(screen.row_string(0).contains("[SEND]"))
+  assert_false(screen.row_string(0).contains("[SEND]"))
+  assert_true(screen.row_string(1).contains("[SEND]"))
   assert_true(screen.row_string(1).contains("── request · "))
-  assert_true(screen.row_string(1).contains("auth/login"))
+  assert_true(screen.row_string(1).contains("/auth/login"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
@@ -160,6 +162,7 @@ async test "empty workspace keeps the request pane template with new/import hint
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -193,7 +196,7 @@ async test "empty workspace keeps the request pane template with new/import hint
     settings_editor: None,
   })
   let text = rows_text(screen)
-  assert_true(screen.row_string(1).contains("── request · empty ws"))
+  assert_true(screen.row_string(1).contains("── request ──"))
   assert_true(text.contains("(no request yet)"))
   assert_true(text.contains("[a] new request"))
   assert_true(text.contains("[o] import file"))
@@ -229,6 +232,7 @@ async test "narrow terminal drops the detail pane" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: Focus::List,
@@ -289,6 +293,7 @@ async test "undefined variables are highlighted" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: ResponseState::Idle,
     focus: Focus::List,
@@ -393,6 +398,7 @@ async test "editor paints request row and tabs in place" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -426,8 +432,10 @@ async test "editor paints request row and tabs in place" {
     settings_editor: None,
   })
   let text = rows_text(screen)
-  assert_true(screen.row_string(0).contains("[edit] [SEND]"))
+  assert_true(screen.row_string(0).contains("[edit]"))
+  assert_false(screen.row_string(0).contains("[SEND]"))
   assert_true(screen.row_string(1).contains("── request"))
+  assert_true(screen.row_string(1).contains("[SEND]"))
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
   // 编辑态标签行同样带滚动：新建空请求 body 为 none
@@ -437,7 +445,7 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
   assert_false(text.contains("── response"))
   assert_true(text.contains("esc save"))
-  assert_eq(screen.get(layout.cols - 1, 1), "─")
+  assert_eq(screen.get(layout.cols - 1, 1), "]")
 }
 
 ///|
@@ -479,6 +487,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: ResponseState::Idle,
     focus: Focus::Request,
@@ -557,6 +566,7 @@ async test "single column renders request and response views by focus" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: ResponseState::Received(test_outcome()),
     focus: Focus::List,
@@ -621,6 +631,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response,
     focus: Focus::Response,
@@ -709,6 +720,7 @@ async test "headers group label sticks to the top while scrolling" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: ResponseState::Idle,
     focus: Focus::Request,
@@ -754,6 +766,7 @@ async test "headers group label sticks to the top while scrolling" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: ResponseState::Idle,
     focus: Focus::Request,
@@ -822,6 +835,7 @@ async test "unified Tip bar switches by mode and field" {
       layout,
       view: state.view,
       title: state.title,
+      workspace_paths: state.workspace_paths,
       details: state.details,
       response: ResponseState::Idle,
       focus,
@@ -925,6 +939,7 @@ fn empty_frame_fixture(
       layout,
       view: state.view,
       title: state.title,
+      workspace_paths: state.workspace_paths,
       details: state.details,
       response: ResponseState::Idle,
       focus,
@@ -962,21 +977,21 @@ fn empty_frame_fixture(
 
 ///|
 /// 光标停放格：空工作区停在占位提示 `[a] new request` 的 `a` 上，
-/// 有请求时停在命令带 `[SEND]` 的 `S` 上（编辑态 `[edit] [SEND]` 也一样）。
+/// 有请求时停在请求顶线末尾 `[SEND]` 的 `S` 上（编辑态同样）。
 async test "resting cursor sits on new-request a or SEND" {
-  // 有请求：`[SEND]` 的 `S`
+  // 有请求：请求顶线末尾 `[SEND]` 的 `S`
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let (row, col) = cursor_cell_for(frame.layout, frame)
-  assert_eq(row, 0)
+  assert_eq(row, frame.layout.request_inner_origin().1)
   assert_eq(screen.get(col, row), "S")
   assert_true(screen.row_string(row).contains("[SEND]"))
-  // 编辑态按钮多一个 `[edit]`，仍对准 `[SEND]`
+  // 编辑态：命令带多一个 `[edit]`，光标仍对准请求顶线的 `[SEND]`
   let editing = { ..frame, editor: Some(EditorState::blank()), }
   let (edit_screen, _) = frame_fixture()
   draw(edit_screen, editing)
   let (erow, ecol) = cursor_cell_for(editing.layout, editing)
-  assert_eq(erow, 0)
+  assert_eq(erow, editing.layout.request_inner_origin().1)
   assert_eq(edit_screen.get(ecol, erow), "S")
   // 空工作区：占位提示 `[a] new request` 的 `a`
   let (empty_screen, empty_frame) = empty_frame_fixture()
@@ -994,11 +1009,13 @@ async test "resting cursor sits on new-request a or SEND" {
   draw(single_screen, single_frame)
   let (srow, scol) = cursor_cell_for(single_frame.layout, single_frame)
   assert_eq(single_screen.get(scol, srow), "a")
-  // 单栏且停在树视图：占位提示没画，退回 `[SEND]` 的 `S`
+  // 单栏且停在树视图：请求顶线没画，不会停在不可见的 `[SEND]` 上
   let (tree_screen, tree_frame) = empty_frame_fixture(cols=50, rows=24)
   draw(tree_screen, tree_frame)
   let (trow, tcol) = cursor_cell_for(tree_frame.layout, tree_frame)
-  assert_eq(tree_screen.get(tcol, trow), "S")
+  assert_eq(trow, 0)
+  assert_true(tcol >= 0)
+  assert_false(tree_screen.row_string(trow).contains("[SEND]"))
   // 浮层打开时不让光标停在被盖住的 `a` 上，也退回 `[SEND]`
   let (help_screen, _) = empty_frame_fixture()
   let help_frame = {
@@ -1041,6 +1058,7 @@ async test "list badge widens for custom methods and keeps alignment" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: Focus::List,
@@ -1083,4 +1101,65 @@ async test "list badge widens for custom methods and keeps alignment" {
   // 徽标左边界同列（`GET` 补空格到 8 列），两条行宽一致
   assert_eq(prop_row.find("PROPFIND").unwrap(), get_row.find("GET").unwrap())
   assert_eq(display_width(prop_row), display_width(get_row))
+}
+
+///|
+/// 命令带显示当前 `.mpost` 目录与激活 env 路径（不显示文件名后缀），`[SEND]`
+/// 在请求顶线末尾；没有 active env 显示 `(none)`，一次性文件入口不显示路径。
+async test "header shows workspace config and env file paths" {
+  let (screen, frame) = frame_fixture()
+  let paths = WorkspacePaths::new(
+    config=Some("/work/demo/.mpost"),
+    env=Some("/work/demo/.mpost/env/dev.json"),
+  )
+  draw(screen, { ..frame, workspace_paths: paths, })
+  let row = screen.row_string(0)
+  assert_true(row.contains("mpost v0.1.0"))
+  assert_true(row.contains("  │  workspace: /work/demo/.mpost"))
+  assert_true(row.contains("  │  env: /work/demo/.mpost/env/dev"))
+  assert_false(row.contains("workspace.json"))
+  assert_false(row.contains("dev.json"))
+  assert_false(row.contains("[SEND]"))
+  // 标签颜色可区分：`workspace:` 青、`env:` 蓝、路径默认色
+  let ws_col = row.find("workspace:").unwrap()
+  assert_eq(screen.style_at(ws_col, 0), style_key)
+  assert_eq(screen.style_at(ws_col + 11, 0), style_default)
+  let env_col = row.find("env:").unwrap()
+  assert_eq(screen.style_at(env_col, 0), style_active)
+  assert_eq(screen.style_at(env_col + 5, 0), style_default)
+  assert_true(screen.row_string(1).contains("[SEND]"))
+  // 没有 active env
+  let (screen2, frame2) = frame_fixture()
+  draw(screen2, {
+    ..frame2,
+    workspace_paths: WorkspacePaths::new(config=Some("/work/demo/.mpost")),
+  })
+  let row2 = screen2.row_string(0)
+  assert_true(row2.contains("  │  workspace: /work/demo/.mpost"))
+  assert_true(row2.contains("  │  env: (none)"))
+  assert_eq(screen2.style_at(row2.find("env:").unwrap(), 0), style_dim)
+  // 一次性文件入口（无 workspace 路径）
+  let (screen3, frame3) = frame_fixture()
+  draw(screen3, frame3)
+  let row3 = screen3.row_string(0)
+  assert_true(row3.contains("mpost v0.1.0"))
+  assert_false(row3.contains("/.mpost"))
+  assert_false(row3.contains("│"))
+  assert_false(row3.contains("env:"))
+  // 长路径：80 列下截断保留两个路径的尾部
+  let (screen4, frame4) = frame_fixture()
+  draw(screen4, {
+    ..frame4,
+    workspace_paths: WorkspacePaths::new(
+      config=Some("/very/long/workspace/root/.mpost"),
+      env=Some("/very/long/workspace/root/.mpost/env/production.json"),
+    ),
+  })
+  let row4 = screen4.row_string(0)
+  assert_true(row4.contains("mpost v0.1.0"))
+  assert_true(row4.contains(".mpost"))
+  assert_true(row4.contains("production"))
+  assert_false(row4.contains("production.json"))
+  assert_false(row4.contains("[SEND]"))
+  assert_true(screen4.row_string(1).contains("[SEND]"))
 }

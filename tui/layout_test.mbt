@@ -157,3 +157,13 @@ async test "single column view maps to pane and focus" {
   assert_eq(single_view_focus(Response), Focus::Response)
   assert_eq(single_view_of_focus(Focus::Detail), Request)
 }
+
+///|
+/// 左栏框标题传当前工作区名：单一工作区由面板本身承担根节点，树里不画根行。
+async test "left pane title carries the workspace name" {
+  let layout = Layout::compute(80, 24, list_title="demo ws")
+  let tree = layout.pane(PaneId::List).unwrap()
+  assert_eq(tree.title, "demo ws")
+  let plain = Layout::compute(80, 24)
+  assert_eq(plain.pane(PaneId::List).unwrap().title, "")
+}

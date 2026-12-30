@@ -696,8 +696,8 @@ async test "ws: v 编辑环境变量并写回 workspace.json" {
 }
 
 ///|
-/// #40 验收五：`i` 导入一份 collection 文件 → 请求出现在树里的新分组下，
-/// `requests/` 与 `imports/` 都写出来了。
+/// #40 验收五：`i` 导入一份 collection 文件 → 请求直接出现在工作区树里
+/// （不再多一层源文件名根节点），`requests/` 与 `imports/` 都写出来了。
 async test "ws: i 导入文件进工作区" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
@@ -746,9 +746,12 @@ async test "ws: i 导入文件进工作区" {
         if !wait_until(async fn() { request_files(root).length() == 2 }) {
           fail("imported request file did not land in .mpost/requests")
         }
-        let drawn = ws_read_plain(pty, "api.json")
-        if !drawn.contains("api.json") {
-          fail("imported group was not drawn: \{drawn}")
+        let drawn = ws_read_plain(pty, "ping")
+        if !drawn.contains("ping") {
+          fail("imported request was not drawn: \{drawn}")
+        }
+        if drawn.contains("- api.json") {
+          fail("imported source root node should not be drawn: \{drawn}")
         }
         ignore(ws_drain(pty))
         ws_send(pty, "q")

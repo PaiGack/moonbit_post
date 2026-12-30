@@ -118,14 +118,16 @@ async fn open_workspace_at(
 }
 
 ///|
-/// 把工作区里的原生请求排成一棵树交给 TUI（#40）。
+/// 把工作区里的请求合并成一棵给 TUI 的树（#40）。
 ///
-/// 层级：原生新建的请求（没有 `source`）排在最前面，一个导入源一个文件夹
-/// （文件夹名取源文件 basename，重名带 `#2` 后缀）；导入源文件夹里的内容
-/// 按导入时保存的目录树还原（多级文件夹、原顺序、空文件夹都保留，见
-/// `SourceRef.tree`），老工作区没有目录树时退回按请求平铺。
+/// 工作区是唯一的根：不画「工作区」根节点，也不给导入源套一层文件夹。
+/// 原生请求（没有 `source`）排在最前面；各导入源按 `sources` 顺序把内容
+/// 合并进来——同名文件夹递归合并（原生目录与导入目录、多个导入源之间都
+/// 一样），请求叶子按出现顺序追加。导入源内部按导入时保存的目录树还原
+/// （多级文件夹、原顺序、空文件夹都保留，见 `SourceRef.tree`），老工作区
+/// 没有目录树时退回按请求平铺。
 /// 每条请求都挂上自己的 `id`——TUI 靠它把「树上选中的那一行」映射回
-/// `requests/<id>.json`，`e` / `d` 才落得下去。
+/// `requests/<id>.json`，`i` / `d` 才落得下去。
 ///
 /// 坏掉的请求文件跳过并在 stderr 留一行 warning，不因为一条坏文件把整个
 /// 工作区打不开。
@@ -163,8 +165,7 @@ async fn collection_of_workspace(
       refs.set(source.source, source)
     }
   }
-  // 按 source 分组，组的顺序跟 ws.sources 一致（导入的时间顺序），
-  // 组里没有存活请求的（全删了）就不建空文件夹
+  // 源顺序跟 ws.sources 一致（导入的时间顺序），没有存活请求的源（全删了）跳过
   let seen : Array[String] = []
   let sources : Array[String] = []
   for source in ws.sources {
@@ -230,8 +231,10 @@ async fn collection_of_workspace(
     if live_requests == 0 {
       continue
     }
-    let folder_name = source_folder_name(source, items)
-    items.push(@collection.Item::new_folder(folder_name, children))
+    // 工作区只有一个根：导入源的内容直接并进同一棵树，不再套源文件名节点
+    for child in children {
+      merge_workspace_item(items, child)
+    }
   }
   let title = if ws.name != "" {
     ws.name
@@ -273,44 +276,47 @@ async fn collection_of_workspace(
 }
 
 ///|
-/// 一条原生请求 → 树上的一项（挂 id）；原生新建的请求带内存标记，供 TUI
-/// 判断「新建请求时可以继承当前目录」。导入源里的请求不带这个标记。
+/// 一条工作区请求 → 树上的一项（挂 id + 工作区标记），供 TUI 判断
+/// 「新建请求时可以继承当前目录」。原生和导入请求都在当前工作区树里，
+/// 一律带标记；一次性文件入口的 collection 没有这个标记。
 fn native_item(native : @workspace.NativeRequest) -> @collection.Item {
-  let item = @collection.Item::new(native.name, Some(native.request))
-    .with_id(native.id)
-    .with_test_script(native.assertions)
-  if native.source is None {
-    item.with_extra_field(@collection.native_item_marker, Json::boolean(true))
-  } else {
-    item
-  }
+  @collection.Item::new(native.name, Some(native.request))
+  .with_id(native.id)
+  .with_test_script(native.assertions)
+  .with_extra_field(@collection.native_item_marker, Json::boolean(true))
 }
 
 ///|
-/// 导入源 → 文件夹名：源文件的 basename；顶层重名时追加 `#2` / `#3`。
-fn source_folder_name(
-  source : String,
+/// 把一个节点合并进工作区树：文件夹同名则递归合并子节点，请求直接追加。
+/// 工作区只有一个根，所以多个导入源 / 原生目录共用同一套层级。
+fn merge_workspace_item(
   items : Array[@collection.Item],
-) -> String {
-  let base = @path.Path(source).basename().to_owned()
-  let name = if base == "" { source } else { base }
-  let mut candidate = name
-  let mut suffix = 2
-  while has_item_name(items, candidate) {
-    candidate = "\{name}#\{suffix}"
-    suffix = suffix + 1
+  incoming : @collection.Item,
+) -> Unit {
+  if incoming.is_folder() {
+    match find_workspace_folder(items, incoming.name) {
+      Some(existing) =>
+        for child in incoming.items {
+          merge_workspace_item(existing.items, child)
+        }
+      None => items.push(incoming)
+    }
+  } else {
+    items.push(incoming)
   }
-  candidate
 }
 
 ///|
-fn has_item_name(items : Array[@collection.Item], name : String) -> Bool {
+fn find_workspace_folder(
+  items : Array[@collection.Item],
+  name : String,
+) -> @collection.Item? {
   for item in items {
-    if item.name == name {
-      return true
+    if item.is_folder() && item.name == name {
+      return Some(item)
     }
   }
-  false
+  None
 }
 
 ///|
@@ -408,7 +414,12 @@ fn source_tree_items(
           native_by_id,
           seen,
         )
-        items.push(@collection.Item::new_folder(node.name, children))
+        items.push(
+          @collection.Item::new_folder(node.name, children).with_extra_field(
+            @collection.native_item_marker,
+            Json::boolean(true),
+          ),
+        )
         live_requests += found
       }
     }
@@ -467,7 +478,7 @@ fn insert_native_item(
 }
 
 ///|
-/// 原生文件夹树 → collection Item 树；文件夹带内存标记，避免和导入源分组混淆。
+/// 原生文件夹树 → collection Item 树（文件夹带工作区标记）。
 fn native_nodes_to_items(
   nodes : Array[NativeTreeNode],
 ) -> Array[@collection.Item] {

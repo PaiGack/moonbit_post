@@ -42,7 +42,7 @@ async fn main {
     }
     _ => ()
   }
-  let (collection, workspace_root) = match args {
+  let (collection, workspace_root, workspace_paths) = match args {
     // 无参：进工作区（没有 `.mpost/` 就在当前目录建一个）
     [_] => {
       let root = match resolve_workspace_root() {
@@ -60,7 +60,18 @@ async fn main {
           return
         }
       } noraise {
-        (_ws, collection) => (collection, Some(root))
+        (ws, collection) =>
+          (
+            collection,
+            Some(root),
+            @tui.WorkspacePaths::new(
+              config=Some(@workspace.mpost_dir(root)),
+              env=match ws.active_env {
+                Some(name) => Some(@workspace.env_file_path(root, name))
+                None => None
+              },
+            ),
+          )
       }
     }
     // 一次性入口：只读打开这份文件，不写工作区（`i` 导入才落盘）。
@@ -86,7 +97,7 @@ async fn main {
           return
         }
       }
-      (collection, None)
+      (collection, None, @tui.WorkspacePaths::empty())
     }
     _ => {
       usage()
@@ -94,7 +105,7 @@ async fn main {
       return
     }
   }
-  try launch_tui(collection, workspace_root) catch {
+  try launch_tui(collection, workspace_root, workspace_paths) catch {
     err => {
       eprintln("cannot run the interactive browser: " + err.to_string())
       exit_process(exit_config_error)
@@ -121,6 +132,7 @@ async fn stdin_text() -> String {
 async fn launch_tui(
   collection : @collection.Collection,
   workspace_root : String?,
+  workspace_paths : @tui.WorkspacePaths,
 ) -> Int32 {
   // 进 alt screen 之前先探 /dev/tty：拿不到就退化成一行错误提示、不切屏
   match @tui.probe_terminal() {
@@ -155,6 +167,7 @@ async fn launch_tui(
     collection,
     start=@tui.StartConfig::new(),
     backend~,
+    workspace_paths~,
     limits={
       timeout_ms: limits.timeout_ms,
       connect_timeout_ms: limits.connect_timeout_ms,

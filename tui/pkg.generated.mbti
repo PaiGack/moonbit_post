@@ -67,7 +67,7 @@ pub fn editor_caret_line(EditorState) -> Int32
 
 pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, Int32)
 
-pub fn editor_lines(EditorState, max_width? : Int32, workspace? : String, tab_hscroll? : Int32) -> Array[DetailLine]
+pub fn editor_lines(EditorState, max_width? : Int32, tab_hscroll? : Int32, title_reserve? : Int32) -> Array[DetailLine]
 
 pub fn editor_tree_caret_line(EditorState) -> Int32
 
@@ -209,15 +209,15 @@ pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, workspace? : String, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32, title_reserve? : Int32) -> Array[DetailLine]
 
-pub fn request_placeholder_lines(String, filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
+pub fn request_placeholder_lines(filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
 
 pub fn request_scroll_window(Array[DetailLine], Int32, Int32, Int32) -> Int32
 
 pub fn request_tab_labels(PreparedRequest, RequestTab?) -> Array[(RequestTab, String)]
 
-pub fn request_title_line(String, String, String, max_width? : Int32, style? : Style) -> DetailLine
+pub fn request_title_line(String, max_width? : Int32, style? : Style) -> DetailLine
 
 pub fn request_visible_line(Array[DetailLine], Int32, Int32, Int32) -> Int32?
 
@@ -244,6 +244,8 @@ pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits, (Str
 pub fn scroll_step() -> Int32
 
 pub fn section_line(String, Int32) -> DetailLine
+
+pub fn send_button_rect(Layout, Focus) -> Rect?
 
 pub fn separator_line(Int32) -> DetailLine
 
@@ -427,6 +429,7 @@ pub fn AltScreen::to_repr(Self) -> @debug.Repr
 
 pub(all) struct AppState {
   title : String
+  mut workspace_paths : WorkspacePaths
   mut view : ListView
   mut details : DetailSource?
   mut response : ResponseState
@@ -510,7 +513,7 @@ pub fn AppState::handle_paste(Self, String) -> Unit
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
-pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits) -> Self
+pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_paths? : WorkspacePaths) -> Self
 pub fn AppState::new_env_editor(Self, String) -> Unit
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
@@ -1003,12 +1006,13 @@ pub fn EnvEntry::new(String, Array[(String, String)], load_error? : String?) -> 
 #derive(Eq, @debug.Debug)
 pub(all) struct EnvInfo {
   active : String?
+  active_file : String?
   entries : Array[EnvEntry]
   loaded : Bool
 }
 pub fn EnvInfo::empty() -> Self
 pub fn EnvInfo::entry_for(Self, String) -> EnvEntry?
-pub fn EnvInfo::new(String?, Array[EnvEntry], loaded? : Bool) -> Self
+pub fn EnvInfo::new(String?, Array[EnvEntry], loaded? : Bool, active_file? : String?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum EnvManagerMode {
@@ -1137,6 +1141,7 @@ pub(all) struct Frame {
   layout : Layout
   view : ListView
   title : String
+  workspace_paths : WorkspacePaths
   details : DetailSource?
   response : ResponseState
   mut focus : Focus
@@ -1274,7 +1279,7 @@ pub(all) struct Layout {
   request_rows : Int32
 }
 pub fn Layout::body_height(Self) -> Int32
-pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool) -> Self
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool, list_title? : String) -> Self
 pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::equal(Self, Self) -> Bool
 pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?
@@ -1778,6 +1783,14 @@ pub(all) struct WindowSize {
 pub fn WindowSize::equal(Self, Self) -> Bool
 pub fn WindowSize::not_equal(Self, Self) -> Bool
 pub fn WindowSize::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WorkspacePaths {
+  config : String?
+  env : String?
+}
+pub fn WorkspacePaths::empty() -> Self
+pub fn WorkspacePaths::new(config? : String?, env? : String?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct WsFrame {

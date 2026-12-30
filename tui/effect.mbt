@@ -169,5 +169,29 @@ pub fn EffectOutcome::listing_in(
 }
 
 ///|
+/// 顶部命令带展示的当前工作区路径信息：由 `cmd/mpost` 注入（它知道工作区根目录
+/// 与 `.mpost/` 的布局，TUI 不自己拼这些路径）。
+#derive(Eq, Debug)
+pub(all) struct WorkspacePaths {
+  /// 当前 `.mpost` 目录路径；一次性文件入口为 `None`
+  config : String?
+  /// 当前激活环境文件路径（展示时去掉 `.json` 后缀）；未激活 / 无工作区为 `None`
+  env : String?
+}
+
+///|
+pub fn WorkspacePaths::empty() -> WorkspacePaths {
+  { config: None, env: None, }
+}
+
+///|
+pub fn WorkspacePaths::new(
+  config~ : String? = None,
+  env~ : String? = None,
+) -> WorkspacePaths {
+  { config, env, }
+}
+
+///|
 /// 工作区后端：由 `cmd/mpost` 注入（它知道工作区根目录与 `.mpost/` 怎么落盘）。
 pub type Backend = async (Effect) -> EffectOutcome

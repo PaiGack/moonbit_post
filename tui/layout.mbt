@@ -224,6 +224,7 @@ pub fn Layout::compute(
   overlay_title~ : String = "keys",
   request_rows_hint~ : Int32? = None,
   show_response~ : Bool = true,
+  list_title~ : String = "",
 ) -> Layout {
   let cols = max(cols, 1)
   let rows = max(rows, 1)
@@ -313,7 +314,7 @@ pub fn Layout::compute(
       id: PaneId::List,
       rect: list_rect,
       bordered: with_border,
-      title: "",
+      title: list_title,
       focusable: true,
     },
   ]

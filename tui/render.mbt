@@ -9,15 +9,17 @@
 /// 几何全部来自 `Layout`，一块面板交给 `components.mbt` 里的一个组件画；
 /// 这一层只负责「按什么顺序画、画什么内容」。
 ///
-/// 视觉骨架（方案 §3.1）：行 0 命令带（请求名/完整 URL + `[edit]` + `[SEND]`）、
+/// 视觉骨架（方案 §3.1）：行 0 命令带（版本 + `.mpost` / env 路径 + 编辑态 `[edit]`）、
 /// 行 1..22 左栏 `workspace` 直角框（22 列）+ 右侧横线分节的 request / response
 /// （57 列，`── response ───` 固定分隔行）、行 23 状态行。
 #derive(Debug)
 pub(all) struct Frame {
   layout : Layout
   view : ListView
-  /// collection 的名字（兼容旧调用点）
+  /// collection 的名字（左栏框标题）
   title : String
+  /// 顶部命令带展示的 `.mpost` 目录与激活 env 路径
+  workspace_paths : WorkspacePaths
   /// 详情面板数据源；空表示没有选中项
   details : DetailSource?
   /// 上一次响应的状态（由 `responses` 按路径同步）
@@ -186,55 +188,44 @@ fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
 }
 
 ///|
-/// 命令带（行 0）：左为 `[请求名称，无名称时显示完整 URL]`，
-/// 右为始终显示且可点击的 `[SEND]`，编辑态额外显示小写 `[edit]`。
-/// 空间不足时按「按钮区 > 请求名称/URL」裁切，名称/URL 超长保留尾部。
+/// 命令带（行 0）：左为 `mpost v0.1.0` + 用 `│` 分段的 `workspace:` / `env:` 路径，
+/// 编辑态右端额外显示小写 `[edit]`；`[SEND]` 在请求顶线末尾（见
+/// `draw_request_pane`）。`workspace:` 标签青色、`env:` 标签蓝色、路径默认色、
+/// 分隔符暗色，和版本号一眼区分；空间不足时在保住标签的前提下保留路径尾部。
 pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.header_row)
   let cols = layout.cols
   let buttons = header_buttons(frame)
   let button_width = display_width(buttons)
-  if button_width >= cols {
+  if button_width > 0 && button_width >= cols {
     screen.write_styled(
       0,
       layout.header_row,
       truncate_to_width(buttons, cols),
-      style_active,
+      style_modified,
     )
     return
   }
   let button_start = cols - button_width
-  let left = "mpost v0.1.0"
-  let budget = max(button_start - 2, 0)
-  screen.write_styled(
+  let budget = if button_width == 0 { cols } else { max(button_start - 2, 0) }
+  let shown_budget = min(budget, cols)
+  write_spans(
+    screen,
     0,
     layout.header_row,
-    truncate_to_width(left, min(budget, cols)),
-    style_title,
+    shown_budget,
+    header_left_spans(frame, shown_budget),
   )
-  // `[edit]` 用 modified 黄加粗，`[SEND]` 非编辑态高亮加粗
+  // `[edit]` 用 modified 黄加粗；`[SEND]` 已移到请求顶线末尾
   match frame.editor {
-    Some(_) => {
+    Some(_) =>
       screen.write_styled(
         button_start,
         layout.header_row,
         "[edit]",
         style_modified,
       )
-      screen.write_styled(
-        button_start + 7,
-        layout.header_row,
-        "[SEND]",
-        style_active,
-      )
-    }
-    None =>
-      screen.write_styled(
-        button_start,
-        layout.header_row,
-        "[SEND]",
-        style_active,
-      )
+    None => ()
   }
 }
 
@@ -399,8 +390,8 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       editor_lines(
         editor,
         max_width=width,
-        workspace=frame.title,
         tab_hscroll=frame.request_tab_hscroll,
+        title_reserve=7,
       )
     None =>
       match frame.details {
@@ -409,16 +400,15 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             details,
             tab=frame.request_tab,
             max_rows=height,
-            workspace=frame.title,
             max_width=width,
             folds=frame.folds,
             show_builtin=frame.show_builtin_headers,
             tab_hscroll=frame.request_tab_hscroll,
+            title_reserve=7,
           )
         // 一条请求都没有：仍画出 `── request ──` 模板与 `a` / `o` 提示
         None =>
           request_placeholder_lines(
-            frame.title,
             filtered=!frame.view.all_rows.is_empty(),
             max_width=width,
           )
@@ -501,6 +491,12 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     frame.request_cursor,
     frame.request_scroll.offset,
   )
+  // `[SEND]` 固定在请求顶线末尾（可点击；编辑态点击=保存并发送）
+  match send_button_rect(layout, frame.focus.canonical()) {
+    Some(rect) =>
+      screen.write_styled(rect.left, rect.top, "[SEND]", style_active)
+    None => ()
+  }
   if !layout.single_column &&
     layout.left_end >= 0 &&
     layout.left_end < layout.cols &&
@@ -1706,12 +1702,105 @@ fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
 }
 
 ///|
-/// 命令带右侧的按钮串：编辑态多一个 `[edit]`，`[SEND]` 始终都在。
+/// env 路径展示时去掉 `.json` 文件名后缀：`.../env/dev.json` → `.../env/dev`。
+fn env_display_path(path : String) -> String {
+  if path.has_suffix(".json") {
+    path[:path.length() - 5].to_owned()
+  } else {
+    path
+  }
+}
+
+///|
+/// 命令带左侧的分段 spans：`mpost v0.1.0  │  workspace: <path>  │  env: <path|(none)>`。
+/// 一次性文件入口只显示版本号；窄到放不下标签时同样退回只显示版本号。
+fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
+  let version = "mpost v0.1.0"
+  let spans : Array[Span] = [Span::new(version, style_title)]
+  match frame.workspace_paths.config {
+    None => spans
+    Some(config) => {
+      let sep = "  │  "
+      let ws_label = "workspace:"
+      let env_label = "env:"
+      let fixed = display_width(version) +
+        display_width(sep) * 2 +
+        display_width(ws_label) +
+        1 +
+        display_width(env_label) +
+        1
+      let avail = budget - fixed
+      if avail < 16 {
+        return spans
+      }
+      let env_active = frame.workspace_paths.env is Some(_)
+      let env_text = match frame.workspace_paths.env {
+        Some(path) => env_display_path(path)
+        None => "(none)"
+      }
+      let full_paths = display_width(config) + display_width(env_text)
+      let cfg = if full_paths <= avail {
+        config
+      } else {
+        let env_cap = max(min(display_width(env_text), avail / 2), 8)
+        let config_cap = max(avail - env_cap - 1, 8)
+        truncate_keep_tail(config, config_cap)
+      }
+      let env_s = if full_paths <= avail {
+        env_text
+      } else {
+        let env_cap = max(min(display_width(env_text), avail / 2), 8)
+        truncate_keep_tail(env_text, env_cap)
+      }
+      spans.push(Span::new(sep, style_dim))
+      spans.push(Span::new(ws_label, style_key))
+      spans.push(Span::new(" ", style_dim))
+      spans.push(Span::new(cfg, style_default))
+      spans.push(Span::new(sep, style_dim))
+      if env_active {
+        spans.push(Span::new(env_label, style_active))
+        spans.push(Span::new(" ", style_dim))
+        spans.push(Span::new(env_s, style_default))
+      } else {
+        spans.push(Span::new(env_label, style_dim))
+        spans.push(Span::new(" ", style_dim))
+        spans.push(Span::new(env_s, style_dim))
+      }
+      spans
+    }
+  }
+}
+
+///|
+/// 命令带右侧的按钮串：仅编辑态显示 `[edit]`；`[SEND]` 在请求顶线末尾。
 fn header_buttons(frame : Frame) -> String {
   match frame.editor {
-    Some(_) => "[edit] [SEND]"
-    None => "[SEND]"
+    Some(_) => "[edit]"
+    None => ""
   }
+}
+
+///|
+/// 请求顶线末尾 `[SEND]` 按钮的矩形（0-based，含首尾）；请求面板不可见时为 None。
+pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
+  if layout.single_column && focus.canonical() != Focus::Request {
+    return None
+  }
+  let pane = if layout.single_column {
+    layout.pane(PaneId::List)
+  } else {
+    layout.pane(PaneId::Request)
+  }
+  let pane = match pane {
+    Some(pane) => pane
+    None => return None
+  }
+  if pane.inner_width() < 6 || pane.inner_height() < 1 {
+    return None
+  }
+  let right = pane.inner_right()
+  let row = pane.inner_top()
+  Some({ left: right - 5, top: row, right, bottom: row, })
 }
 
 ///|
@@ -1719,11 +1808,10 @@ fn header_buttons(frame : Frame) -> String {
 /// 而不是停在左上角的 `mpost` 标题上。
 ///
 /// - 空工作区（还没有任何请求）：停在请求占位提示 `[a] new request` 的 `a` 上；
-/// - 其余情况：停在命令带 `[SEND]` 的 `S` 上（编辑态 `[edit] [SEND]` 里仍对
-///   准 `[SEND]`）。
+/// - 其余情况：停在请求顶线末尾 `[SEND]` 的 `S` 上（编辑态同样）。
 ///
 /// 占位提示没画在屏幕上（窄屏单栏且不在请求视图、过滤零命中、有浮层）或屏幕
-/// 太小放不下按钮时退回 `[SEND]` 那一列；坐标总会被夹进屏幕内。
+/// 太小放不下按钮时退回命令带右侧；坐标总会被夹进屏幕内。
 pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
   let overlay_open = frame.help_visible ||
     frame.importer is Some(_) ||
@@ -1755,16 +1843,16 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
       _ => ()
     }
   }
-  let buttons = header_buttons(frame)
-  let button_width = display_width(buttons)
-  let start = max(layout.cols - button_width, 0)
-  let send_start = if frame.editor is Some(_) && button_width < layout.cols {
-    start + 7
-  } else {
-    start
+  match send_button_rect(layout, frame.focus.canonical()) {
+    Some(rect) =>
+      (
+        clamp(rect.top, 0, layout.rows - 1),
+        clamp(rect.left + 1, 0, layout.cols - 1),
+      )
+    None =>
+      (
+        clamp(layout.header_row, 0, layout.rows - 1),
+        clamp(max(layout.cols - 1, 0), 0, layout.cols - 1),
+      )
   }
-  (
-    clamp(layout.header_row, 0, layout.rows - 1),
-    clamp(send_start + 1, 0, layout.cols - 1),
-  )
 }

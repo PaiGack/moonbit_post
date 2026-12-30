@@ -1098,3 +1098,23 @@ async test "click body mode and double click body content enters edit mode" {
   assert_eq(form_editor.tab, Some(RequestTab::Body))
   assert_eq(form_editor.active, EditField::FormValue)
 }
+
+///|
+/// 请求顶线末尾 `[SEND]` 可点击发送（不再在命令带右上角）。
+async test "click request title end SEND sends the selected request" {
+  let state = click_state()
+  state.response = ResponseState::Idle
+  let layout = state.last_layout.unwrap()
+  let rect = send_button_rect(layout, state.focus.canonical()).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1,
+        rect.left + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.response, ResponseState::Sending)
+}

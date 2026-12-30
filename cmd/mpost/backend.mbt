@@ -330,7 +330,11 @@ async fn env_info(
       None => ()
     }
   }
-  @tui.EnvInfo::new(ws.active_env, entries)
+  let active_file = match ws.active_env {
+    Some(name) => Some(@workspace.env_file_path(root, name))
+    None => None
+  }
+  @tui.EnvInfo::new(ws.active_env, entries, active_file~)
 }
 
 ///|

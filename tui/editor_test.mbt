@@ -319,6 +319,7 @@ async test "editor is painted in place in the right pane" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -352,7 +353,8 @@ async test "editor is painted in place in the right pane" {
     settings_editor: None,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("[edit] [SEND]"))
+  assert_true(screen.row_string(0).contains("[edit]"))
+  assert_true(screen.row_string(1).contains("[SEND]"))
   assert_false(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
@@ -415,15 +417,15 @@ async test "title line renders the name caret in place" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.active = EditField::Name
-  let lines = editor_lines(editor, max_width=57, workspace="ws")
+  let lines = editor_lines(editor, max_width=57)
   assert_eq(lines.length(), editor_lines(editor).length())
-  assert_true(lines[0].text().contains("── request · ws/auth/login"))
+  assert_true(lines[0].text().contains("── request · /auth/login"))
   // 光标是单独一个 span（黑底白字）：在末尾时是占位的空格
   let caret_spans = lines[0].spans.filter(fn(sp) { sp.style == style_cursor })
   assert_eq(caret_spans.map(fn(sp) { sp.text }), [" "])
   // 左移一格后光标压在 `n` 上
   editor.name.move_left()
-  let moved = editor_lines(editor, max_width=57, workspace="ws")
+  let moved = editor_lines(editor, max_width=57)
   assert_eq(
     moved[0].spans
     .filter(fn(sp) { sp.style == style_cursor })
@@ -433,13 +435,13 @@ async test "title line renders the name caret in place" {
   editor.name.move_end()
   // 空名：占位 `(unnamed)`，光标落在 `(`
   clear_name(editor)
-  let blank = editor_lines(editor, max_width=57, workspace="ws")
+  let blank = editor_lines(editor, max_width=57)
   assert_true(blank[0].text().contains("(unnamed)"))
   let blank_caret = blank[0].spans.filter(fn(sp) { sp.style == style_cursor })
   assert_eq(blank_caret.map(fn(sp) { sp.text }), ["("])
   // 没聚焦时退回普通标题行，没有光标 span
   editor.active = EditField::Url
-  let plain = editor_lines(editor, max_width=57, workspace="ws")
+  let plain = editor_lines(editor, max_width=57)
   assert_eq(
     plain[0].spans.filter(fn(sp) { sp.style == style_cursor }).length(),
     0,
@@ -452,7 +454,7 @@ async test "in-place editor lays out the request row and kv table" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   let lines = editor_lines(editor)
-  assert_true(lines[0].text().contains("── request · auth/login"))
+  assert_true(lines[0].text().contains("── request · /auth/login"))
   assert_true(lines[1].text().contains("[POST]"))
   assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
   assert_true(lines[2].text().contains("[- body (raw)]"))
@@ -519,6 +521,7 @@ async test "method dropdown renders and handles mouse click selection" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,
@@ -635,6 +638,7 @@ async test "in-place editor keeps the fixed response divider" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,

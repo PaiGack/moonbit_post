@@ -139,6 +139,7 @@ async test "settings overlay draws three labelled rows and the hint line" {
     layout,
     view: state.view,
     title: state.title,
+    workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
     focus: state.focus,

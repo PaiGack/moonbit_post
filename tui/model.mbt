@@ -1148,8 +1148,8 @@ pub fn raw_request_of(
 }
 
 ///|
-/// 按层级路径找回 `Item`（路径口径与 `list_view` 的 `join_path` 一致：
-/// `父/子/...`，同层重名带 `#2` 后缀）。
+/// 按层级路径找回 `Item`（路径口径与 `list_view` 的 `join_path` / 重名后缀一致：
+/// `父/子/...`，同层重名按出现顺序带 `#2` / `#3` 后缀）。
 ///
 /// 不能直接 `path.split("/")`：curl 导入（`/echo`）或 OpenAPI 路径（`GET /pets/{id}`）
 /// 的请求名本身就带 `/`，硬切会把 `/echo` 拆成 `["", "echo"]` 而漏掉。
@@ -1157,50 +1157,38 @@ fn find_item(
   items : Array[@collection.Item],
   path : String,
 ) -> @collection.Item? {
-  let clean = strip_suffix_index(path)
+  find_item_under(items, "", path)
+}
+
+///|
+/// 按 `list_view.walk_items` 同一套规则重算每个兄弟节点的 `path`（同名追加
+/// `#2` / `#3`），保证重名请求 / 文件夹能选中正确的那一个。
+fn find_item_under(
+  items : Array[@collection.Item],
+  parent : String,
+  path : String,
+) -> @collection.Item? {
+  let seen : Array[String] = []
   for item in items {
-    if item.name == path || item.name == clean {
+    let base = join_path(parent, item.name)
+    let mut candidate = base
+    let mut suffix = 2
+    while seen.contains(candidate) {
+      candidate = "\{base}#\{suffix}"
+      suffix = suffix + 1
+    }
+    seen.push(candidate)
+    if candidate == path {
       return Some(item)
     }
-    if !item.items.is_empty() {
-      let prefix = item.name + "/"
-      if path.has_prefix(prefix) {
-        let rest = path[prefix.length():].to_owned()
-        match find_item(item.items, rest) {
-          Some(found) => return Some(found)
-          None => ()
-        }
-      } else if path.has_prefix(item.name + "#") {
-        // 文件夹本身重名带 `#2` 后缀时，跳过 `#<n>/` 再递归
-        let after_hash = item.name.length() + 1
-        match path[after_hash:].find("/") {
-          Some(slash_rel) => {
-            let rest = path[after_hash + slash_rel + 1:].to_owned()
-            match find_item(item.items, rest) {
-              Some(found) => return Some(found)
-              None => ()
-            }
-          }
-          None => ()
-        }
+    if path.has_prefix(candidate + "/") {
+      match find_item_under(item.items, candidate, path) {
+        Some(found) => return Some(found)
+        None => ()
       }
     }
   }
   None
-}
-
-///|
-/// 去掉 `#2` 这类重名后缀。
-fn strip_suffix_index(segment : String) -> String {
-  // 后缀形如 `#<数字>`，只认末尾那一段
-  let mut index = segment.length() - 1
-  while index > 0 {
-    if segment.code_unit_at(index) == '#' {
-      return segment[:index].to_owned()
-    }
-    index = index - 1
-  }
-  segment
 }
 
 ///|

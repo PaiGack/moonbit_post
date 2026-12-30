@@ -248,8 +248,9 @@ pub fn Item::with_extra_field(self : Item, key : String, value : Json) -> Item {
 }
 
 ///|
-/// 工作区构造内存 collection 时的原生树标记：带这个字段的节点属于工作区
-/// 原生请求树，TUI 新建请求时可以据此预填当前目录。
+/// 工作区构造内存 collection 时的树标记：带这个字段的节点属于当前工作区树
+/// （原生请求与导入请求合并后的同一棵树），TUI 新建请求时可以据此预填当前目录。
+/// 一次性文件入口的 collection 没有这个标记。
 pub let native_item_marker : String = "x-mpost-native"
 
 ///|
@@ -302,12 +303,12 @@ pub fn Variable::with_value(self : Variable, value : String) -> Variable {
 }
 
 ///|
-///|
 /// 启用 / 禁用变量（`key` / `value` / `type_` / `extra` 原样保留）。
 pub fn Variable::with_disabled(self : Variable, disabled : Bool) -> Variable {
   { ..self, disabled, }
 }
 
+///|
 /// 按 key 合并变量：已有的保留 `type_` / `disabled` / `extra` 只换 value，
 /// 新 key 追加在末尾。
 ///
@@ -319,8 +320,8 @@ pub fn Variable::with_disabled(self : Variable, disabled : Bool) -> Variable {
 pub fn merge_variables(
   existing : Array[Variable],
   pairs : Array[(String, String)],
-) -> Array[Variable] {
   baseline~ : Array[String] = [],
+) -> Array[Variable] {
   let out : Array[Variable] = []
   // 旧变量保持原位置：同 key 只换 value（`type_` / `disabled` / `extra` 留着），
   // `pairs` 里没提到的旧变量按基线决定删不删
@@ -353,7 +354,6 @@ pub fn merge_variables(
 }
 
 ///|
-///|
 /// `pairs` 里某个 key 最后一次出现的值（同 key 后写胜）。
 fn pair_value_last(pairs : Array[(String, String)], key : String) -> String? {
   let mut i = pairs.length() - 1
@@ -366,6 +366,7 @@ fn pair_value_last(pairs : Array[(String, String)], key : String) -> String? {
   None
 }
 
+///|
 /// 合并参数列表（query / urlencoded / formdata）：保留匹配项的 `description` 与
 /// `extra`（`next.extra` 中的键优先），并将未出现在新列表中的旧 `disabled` 项补回末尾。
 fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {
