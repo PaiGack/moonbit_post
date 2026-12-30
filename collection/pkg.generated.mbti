@@ -27,6 +27,8 @@ pub fn max_http_method_len() -> Int32
 
 pub fn merge_variables(Array[Variable], Array[(String, String)]) -> Array[Variable]
 
+pub let native_item_marker : String
+
 pub fn normalize_http_method(String) -> String
 
 pub fn parse_collection(@json.Json) -> Collection raise ParseError
@@ -145,6 +147,7 @@ pub fn Item::is_folder(Self) -> Bool
 pub fn Item::new(String, Request?) -> Self
 pub fn Item::new_folder(String, Array[Self]) -> Self
 pub fn Item::to_json(Self) -> @json.Json
+pub fn Item::with_extra_field(Self, String, @json.Json) -> Self
 pub fn Item::with_id(Self, String) -> Self
 pub fn Item::with_test_script(Self, Array[String]) -> Self
 

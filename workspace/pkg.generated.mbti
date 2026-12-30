@@ -109,6 +109,7 @@ pub struct NativeRequest {
   request : @collection.Request
   assertions : Array[String]
   source : String?
+  folder : Array[String]
   extra : Map[String, @json.Json]
 }
 pub fn NativeRequest::from_json(@json.Json) -> Self?
@@ -117,6 +118,7 @@ pub fn NativeRequest::to_json(Self) -> @json.Json
 pub fn NativeRequest::updated(Self, String, @collection.Request) -> Self
 pub fn NativeRequest::with_assertions(Self, Array[String]) -> Self
 pub fn NativeRequest::with_field(Self, String, @json.Json) -> Self
+pub fn NativeRequest::with_folder(Self, Array[String]) -> Self
 pub fn NativeRequest::with_source(Self, String) -> Self
 
 pub struct SourceRef {

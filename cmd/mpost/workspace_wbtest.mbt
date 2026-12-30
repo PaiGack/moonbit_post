@@ -154,3 +154,75 @@ async test "workspace: 删除导入请求后保留周围目录结构" {
   assert_eq(f2.items.map(fn(i) { i.name }), ["F2.F3", "F4", "F2.R1"])
   assert_true(f2.items[1].items.is_empty())
 }
+
+///|
+/// TUI 新建请求可以带 `folder` 路径：backend 保存后重建的侧栏是嵌套文件夹，
+/// 请求文件持久化 folder，ListView 行带 is_native/folder 供下一次新建继承目录。
+async test "workspace: save_draft 新请求按 folder 路径落盘并还原树" {
+  let root = @async_fs.tmpdir(prefix="mpostnewtree")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let _ws = @workspace.ensure_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let editor = @tui.EditorState::blank(name_prefix="auth/admin")
+  editor.name.set_text("auth/admin/login")
+  editor.url.move_end()
+  editor.url.insert_text("127.0.0.1:1/login")
+  let draft = editor.to_request_draft()
+  assert_eq(draft.folder, ["auth", "admin"])
+  assert_eq(draft.name, "login")
+  let outcome = save_draft(root, draft) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_false(outcome.error is Some(_))
+  let saved_id = match outcome.focus_id {
+    Some(id) => id
+    None => fail("save_draft did not return focus_id")
+  }
+  let saved = @workspace.load_request(root, saved_id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(saved.name, "login")
+  assert_eq(saved.folder, ["auth", "admin"])
+  assert_eq(saved.source, None)
+  let collection = match outcome.collection {
+    Some(collection) => collection
+    None => fail("save_draft did not return collection")
+  }
+  assert_eq(collection.items.map(fn(i) { i.name }), ["auth"])
+  let auth = collection.items[0]
+  assert_true(auth.extra.contains(@collection.native_item_marker))
+  assert_eq(auth.items.map(fn(i) { i.name }), ["admin"])
+  let admin = auth.items[0]
+  assert_eq(admin.items.map(fn(i) { i.name }), ["login"])
+  let view = @tui.ListView::from_collection(collection)
+  assert_eq(view.visible.map(fn(r) { r.name }), ["auth", "admin", "login"])
+  assert_eq(view.visible.map(fn(r) { r.depth }), [1, 2, 3])
+  assert_eq(view.visible.map(fn(r) { r.is_native }), [true, true, true])
+  assert_eq(view.visible[1].folder, ["auth", "admin"])
+  assert_eq(view.visible[2].folder, ["auth", "admin"])
+  assert_eq(view.visible[2].item_id, Some(saved_id))
+  // 再建一条同目录请求：复用现有目录而不是重复建 auth/admin
+  let editor2 = @tui.EditorState::blank(name_prefix="auth/admin")
+  editor2.name.set_text("auth/admin/second")
+  editor2.url.move_end()
+  editor2.url.insert_text("127.0.0.1:1/second")
+  let outcome2 = save_draft(root, editor2.to_request_draft()) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let collection2 = match outcome2.collection {
+    Some(collection) => collection
+    None => fail("save_draft did not return collection")
+  }
+  assert_eq(collection2.items.map(fn(i) { i.name }), ["auth"])
+  let admin2 = collection2.items[0].items[0]
+  assert_eq(admin2.name, "admin")
+  assert_eq(admin2.items.length(), 2)
+  let names = admin2.items.map(fn(i) { i.name })
+  assert_true(names.contains("login"))
+  assert_true(names.contains("second"))
+}

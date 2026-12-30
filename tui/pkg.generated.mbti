@@ -855,7 +855,7 @@ pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::backspace_verb(Self) -> Unit
-pub fn EditorState::blank() -> Self
+pub fn EditorState::blank(name_prefix? : String) -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::body_content_field(Self) -> EditField
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
@@ -1330,6 +1330,7 @@ pub fn Rect::width(Self) -> Int32
 #derive(Eq, @debug.Debug)
 pub(all) struct RequestDraft {
   id : String?
+  folder : Array[String]
   name : String
   http_method : String
   url : String
@@ -1416,6 +1417,8 @@ pub(all) struct Row {
   is_folder : Bool
   http_method : String
   item_id : String?
+  folder : Array[String]
+  is_native : Bool
 }
 pub fn Row::equal(Self, Self) -> Bool
 pub fn Row::not_equal(Self, Self) -> Bool

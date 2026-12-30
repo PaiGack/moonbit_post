@@ -71,7 +71,9 @@ async fn save_draft(
     None => {
       let request = build_request(draft)
       let id = @workspace.new_id()
-      let native = @workspace.NativeRequest::new(id, draft.name, request)
+      let native = @workspace.NativeRequest::new(id, draft.name, request).with_folder(
+        draft.folder,
+      )
       @workspace.save_request(root, native)
       (id, draft.name)
     }

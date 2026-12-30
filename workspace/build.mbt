@@ -87,6 +87,15 @@ pub fn NativeRequest::with_source(
 }
 
 ///|
+/// 设定原生请求在侧栏里的文件夹路径（空数组 = 顶层）。
+pub fn NativeRequest::with_folder(
+  self : NativeRequest,
+  folder : Array[String],
+) -> NativeRequest {
+  { ..self, folder, }
+}
+
+///|
 /// 追加一个未知字段（写回时原样带回去）。
 pub fn NativeRequest::with_field(
   self : NativeRequest,

@@ -146,11 +146,16 @@ async fn collection_of_workspace(
     }
   }
   let items : Array[@collection.Item] = []
-  // 原生新建的（没有 source）先排：它们是「我的请求」，不是哪份文档的投影
+  // 原生新建的（没有 source）先排：它们是「我的请求」，不是哪份文档的投影；
+  // 每条按自己的 `folder` 路径插进原生树（新请求在 TUI 里可以创建嵌套目录）。
+  let native_roots : Array[NativeTreeNode] = []
   for native in natives {
     if native.source is None {
-      items.push(native_item(native))
+      insert_native_item(native_roots, native.folder, native)
     }
+  }
+  for item in native_nodes_to_items(native_roots) {
+    items.push(item)
   }
   let refs : Map[String, @workspace.SourceRef] = Map([])
   for source in ws.sources {
@@ -268,11 +273,17 @@ async fn collection_of_workspace(
 }
 
 ///|
-/// 一条原生请求 → 树上的一项（挂 id）。
+/// 一条原生请求 → 树上的一项（挂 id）；原生新建的请求带内存标记，供 TUI
+/// 判断「新建请求时可以继承当前目录」。导入源里的请求不带这个标记。
 fn native_item(native : @workspace.NativeRequest) -> @collection.Item {
-  @collection.Item::new(native.name, Some(native.request))
-  .with_id(native.id)
-  .with_test_script(native.assertions)
+  let item = @collection.Item::new(native.name, Some(native.request))
+    .with_id(native.id)
+    .with_test_script(native.assertions)
+  if native.source is None {
+    item.with_extra_field(@collection.native_item_marker, Json::boolean(true))
+  } else {
+    item
+  }
 }
 
 ///|
@@ -403,4 +414,75 @@ fn source_tree_items(
     }
   }
   (items, live_requests)
+}
+
+///|
+/// 原生请求文件夹树的可变构造节点（只在构造 Collection 时用）。
+priv enum NativeTreeNode {
+  NativeFolder(String, Array[NativeTreeNode])
+  NativeLeaf(@workspace.NativeRequest)
+}
+
+///|
+fn find_native_folder(
+  nodes : Array[NativeTreeNode],
+  name : String,
+) -> Array[NativeTreeNode]? {
+  for node in nodes {
+    match node {
+      NativeFolder(existing, children) if existing == name =>
+        return Some(children)
+      _ => ()
+    }
+  }
+  None
+}
+
+///|
+/// 按 `folder` 路径把一条原生请求插进树：路径里缺少的文件夹按出现顺序建出来，
+/// 同名文件夹复用；请求叶子追加到目标目录末尾。
+fn insert_native_item(
+  nodes : Array[NativeTreeNode],
+  folder : Array[String],
+  native : @workspace.NativeRequest,
+) -> Unit {
+  if folder.is_empty() {
+    nodes.push(NativeLeaf(native))
+    return
+  }
+  let name = folder[0]
+  let target = match find_native_folder(nodes, name) {
+    Some(children) => children
+    None => {
+      let children : Array[NativeTreeNode] = []
+      nodes.push(NativeFolder(name, children))
+      children
+    }
+  }
+  let rest : Array[String] = []
+  for i = 1; i < folder.length(); i = i + 1 {
+    rest.push(folder[i])
+  }
+  insert_native_item(target, rest, native)
+}
+
+///|
+/// 原生文件夹树 → collection Item 树；文件夹带内存标记，避免和导入源分组混淆。
+fn native_nodes_to_items(
+  nodes : Array[NativeTreeNode],
+) -> Array[@collection.Item] {
+  let items : Array[@collection.Item] = []
+  for node in nodes {
+    match node {
+      NativeLeaf(native) => items.push(native_item(native))
+      NativeFolder(name, children) =>
+        items.push(
+          @collection.Item::new_folder(name, native_nodes_to_items(children)).with_extra_field(
+            @collection.native_item_marker,
+            Json::boolean(true),
+          ),
+        )
+    }
+  }
+  items
 }

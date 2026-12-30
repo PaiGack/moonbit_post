@@ -240,6 +240,19 @@ pub fn Item::new_folder(name : String, items : Array[Item]) -> Item {
 }
 
 ///|
+/// 给 item 挂一个额外的 `extra` 字段（值不参与文档持久化时可用来传内存标记）。
+pub fn Item::with_extra_field(self : Item, key : String, value : Json) -> Item {
+  let extra = self.extra.copy()
+  extra.set(key, value)
+  { ..self, extra, }
+}
+
+///|
+/// 工作区构造内存 collection 时的原生树标记：带这个字段的节点属于工作区
+/// 原生请求树，TUI 新建请求时可以据此预填当前目录。
+pub let native_item_marker : String = "x-mpost-native"
+
+///|
 pub fn Variable::new(key : String, value : String) -> Variable {
   { key, value, type_: None, disabled: false, extra: Map([]), }
 }

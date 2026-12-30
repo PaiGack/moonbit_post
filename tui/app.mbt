@@ -1475,7 +1475,11 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
     self.refuse_small_terminal("new request")
     return
   }
-  self.editor = Some(EditorState::blank())
+  let name_prefix = match self.view.cursor_row() {
+    Some(row) if row.is_native => row.folder.join("/")
+    _ => ""
+  }
+  self.editor = Some(EditorState::blank(name_prefix~))
 }
 
 ///|

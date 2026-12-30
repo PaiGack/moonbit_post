@@ -24,6 +24,10 @@ pub(all) struct Row {
   http_method : String
   /// 工作区原生请求 id（导入来源 / 非工作区的项为 `None`）
   item_id : String?
+  /// 所在文件夹的真实名称路径（文件夹行含自身，请求行是父目录）
+  folder : Array[String]
+  /// 是否属于工作区原生树（导入源分组不是，新建请求不能继承其目录）
+  is_native : Bool
 }
 
 ///|
@@ -55,7 +59,7 @@ pub fn ListView::from_collection(
   collection : @collection.Collection,
 ) -> ListView {
   let rows : Array[Row] = []
-  walk_items(collection.items, "", 1, rows)
+  walk_items(collection.items, "", 1, [], rows)
   let view = {
     all_rows: rows,
     collapsed: {},
@@ -75,10 +79,12 @@ fn walk_items(
   items : Array[@collection.Item],
   parent : String,
   depth : Int32,
+  folder : Array[String],
   rows : Array[Row],
 ) -> Unit {
   for item in items {
     let path = unique_path(rows, join_path(parent, item.name))
+    let is_native = item.extra.contains(@collection.native_item_marker)
     match item.request {
       Some(request) =>
         rows.push({
@@ -88,8 +94,12 @@ fn walk_items(
           is_folder: false,
           http_method: request.http_method,
           item_id: item.id,
+          folder: folder.copy(),
+          is_native,
         })
       None => {
+        let child_folder = folder.copy()
+        child_folder.push(item.name)
         rows.push({
           path,
           name: item.name,
@@ -97,8 +107,10 @@ fn walk_items(
           is_folder: true,
           http_method: "",
           item_id: item.id,
+          folder: child_folder,
+          is_native,
         })
-        walk_items(item.items, path, depth + 1, rows)
+        walk_items(item.items, path, depth + 1, child_folder, rows)
       }
     }
   }

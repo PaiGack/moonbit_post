@@ -589,12 +589,14 @@ pub fn EditorState::from_prepared(
 
 ///|
 /// 新建请求时的空编辑器：方式 GET、URL 预填 `https://`，光标落在末尾。
-pub fn EditorState::blank() -> EditorState {
+/// `name_prefix` 非空时在名称框里预填 `folder/`，保存时按路径归入对应目录。
+pub fn EditorState::blank(name_prefix~ : String = "") -> EditorState {
+  let initial_name = if name_prefix == "" { "" } else { name_prefix + "/" }
   let editor = {
     path: "",
     id: None,
     is_new: true,
-    name: TextBuffer::from_string(""),
+    name: TextBuffer::from_string(initial_name),
     verb_buf: TextBuffer::from_string("GET"),
     url: TextBuffer::from_string("https://"),
     tab: Some(RequestTab::Body),
@@ -1909,10 +1911,42 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
 }
 
 ///|
+/// 新建请求的 Name 支持 `folder/sub/name` 路径写法：前面的段是文件夹路径，
+/// 最后一段是请求名；末尾带 `/` 表示只指定目录，请求名仍从 URL 末段派生。
+fn split_new_request_path(raw : String) -> (Array[String], String) {
+  let trimmed = raw.trim().to_owned()
+  let folder_only = trimmed.has_suffix("/")
+  let parts : Array[String] = []
+  for part in trimmed.split("/") {
+    let segment = part.trim().to_owned()
+    if segment != "" {
+      parts.push(segment)
+    }
+  }
+  if parts.is_empty() {
+    return ([], "")
+  }
+  if folder_only {
+    return (parts, "")
+  }
+  let last = parts.length() - 1
+  let folders : Array[String] = []
+  for i = 0; i < last; i = i + 1 {
+    folders.push(parts[i])
+  }
+  (folders, parts[last])
+}
+
+///|
 /// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。
 pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
   let body_cfg = self.body_config()
-  let name = self.name.text().trim()
+  let raw_name = self.name.text().trim().to_owned()
+  let (folder, parsed_name) = if self.is_new {
+    split_new_request_path(raw_name)
+  } else {
+    ([], raw_name)
+  }
   let fallback = match self.url.text().rev_find("/") {
     Some(index) if index + 1 < self.url.text().length() =>
       self.url.text()[index + 1:].to_owned()
@@ -1920,8 +1954,9 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
   }
   {
     id: self.id,
-    name: if name != "" {
-      name.to_owned()
+    folder,
+    name: if parsed_name != "" {
+      parsed_name
     } else if fallback != "" {
       fallback
     } else {

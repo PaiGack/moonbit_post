@@ -346,7 +346,7 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 （给了就直接用，不再向上找；测试 / CI 用）。
 
 **一请求一文件**：`requests/<id>.json` 存 `id` / `name` / `request` / `assertions` /
-`source`，本层不认识的顶层字段进 `extra` 原样写回（对齐 `collection` 的 `extra` 路子，
+`source` / `folder`（原生请求的嵌套文件夹路径，顶层缺省），本层不认识的顶层字段进 `extra` 原样写回（对齐 `collection` 的 `extra` 路子，
 字段顺序稳定、diff 友好）。id 字符集锁死在 `[A-Za-z0-9_-]`、长度 1..64，杜绝路径穿越；
 生成后随文件存下来，改内容 id 不变。`assertions` 是 `collection.parse_script` 认的
 原始脚本行，喂给 runner 前还原成 `listen: test` 的 `event[].script.exec`。
@@ -404,7 +404,9 @@ TUI 直接换数据源（省得自己维护一份与工作区并行的内存模�
   不然保存一次就把 `{{var}}` 换成真实地址了
 - 树上的行挂原生请求 id：`i`（编辑）/ `d`（删除）靠它找回 `requests/<id>.json`；换数据源后光标按 id 找回原行
 - 导入的源按 `source` 分组（文件夹名取源文件 basename），原生新建的请求排在最前面；
-  导入源文件夹内按 `sources[].tree` 还原原 collection 的多级目录（顺序、空文件夹都保留）
+  原生请求按各自的 `folder` 路径构成嵌套目录（TUI 新建时名称写 `folder/name`，
+  或光标停在原生目录上按 `a` 继承当前目录）；导入源文件夹内按 `sources[].tree`
+  还原原 collection 的多级目录（顺序、空文件夹都保留）
 - 非工作区的请求（`mpost <file>` 一次性入口的）没有 id，`Ctrl+S` 仍只落内存草稿，
   状态行说明原因，不静默
 - `mpost <file>` **只读**：打开一份文档不碰工作区，不建 `.mpost/`、不写 `imports/`；

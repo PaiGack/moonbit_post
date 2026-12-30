@@ -716,3 +716,82 @@ async test "importer switches Windows drives from a drive root" {
   }
   assert_eq(path, "C:/Users/api.json")
 }
+
+///|
+/// 带原生标记的嵌套 collection：auth/admin/login（原生）+ 导入源分组 api.json/ping。
+fn nested_native_collection() -> @collection.Collection {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://x/login"),
+  )
+  let leaf = @collection.Item::new("login", Some(req))
+    .with_id("req-1")
+    .with_extra_field(@collection.native_item_marker, Json::boolean(true))
+  let admin = @collection.Item::new_folder("admin", [leaf]).with_extra_field(
+    @collection.native_item_marker,
+    Json::boolean(true),
+  )
+  let auth = @collection.Item::new_folder("auth", [admin]).with_extra_field(
+    @collection.native_item_marker,
+    Json::boolean(true),
+  )
+  let imported_leaf = @collection.Item::new("ping", Some(req)).with_id("req-2")
+  let imported = @collection.Item::new_folder("api.json", [imported_leaf])
+  @collection.Collection::new("ws", [auth, imported], [], Json::object(Map([])))
+}
+
+///|
+async test "new request name path splits into folder and name" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  name_into(editor, "auth/admin/login")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.folder, ["auth", "admin"])
+  assert_eq(draft.name, "login")
+}
+
+///|
+async test "new request trailing slash keeps folder and derives name from url" {
+  let state = workspace_state()
+  ignore(apply_action(Action::NewRequest, state))
+  let editor = state.editor.unwrap()
+  name_into(editor, "auth/admin/")
+  editor.url.move_end()
+  editor.url.insert_text("127.0.0.1:1/fresh")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
+    fail("expected SaveRequest effect")
+  }
+  assert_eq(draft.folder, ["auth", "admin"])
+  assert_eq(draft.name, "fresh")
+}
+
+///|
+async test "new request inherits folder from selected native folder or request" {
+  let state = AppState::new(
+    nested_native_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  // rows: auth / admin / login / api.json / ping；选中 admin 文件夹
+  state.view.move_to(1)
+  state.open_new_editor()
+  let editor = state.editor.unwrap()
+  assert_eq(editor.name.text(), "auth/admin/")
+  state.editor = None
+  // 选中 admin 下的 login 请求：新建兄弟请求也落在 auth/admin
+  state.view.move_to(2)
+  state.open_new_editor()
+  let editor2 = state.editor.unwrap()
+  assert_eq(editor2.name.text(), "auth/admin/")
+  // 导入源分组不是原生树：不继承目录，保持顶层空名
+  state.editor = None
+  state.view.move_to(3)
+  state.open_new_editor()
+  let editor3 = state.editor.unwrap()
+  assert_eq(editor3.name.text(), "")
+}

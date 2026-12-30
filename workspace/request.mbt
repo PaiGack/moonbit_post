@@ -7,9 +7,12 @@
 ///   "name": "login",
 ///   "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/login" } },
 ///   "assertions": ["status == 200"],
-///   "source": "api/postman_collection.json"
+///   "source": "api/postman_collection.json",
+///   "folder": ["auth", "admin"]
 /// }
 /// ```
+/// `folder` 是原生请求在侧栏里的嵌套文件夹路径（空 / 缺省 = 顶层），
+/// 新请求保存时写入；编辑请求时保留原位。
 ///
 /// `request` 就是 `collection.Request` 的那套 JSON 形态（写出见 `collection/emit.mbt`），
 /// 未知字段原样留在 `extra` 里；`assertions` 是 `collection.parse_script` 认的原始脚本行。
@@ -19,13 +22,14 @@
 
 ///|
 /// 一条原生请求。`source` 指向导入源（`workspace.json` 的 `sources[].source`），
-/// 原生新建的请求为 `None`。
+/// 原生新建的请求为 `None`；`folder` 是原生请求在侧栏里的文件夹路径。
 pub struct NativeRequest {
   id : String
   name : String
   request : @collection.Request
   assertions : Array[String]
   source : String?
+  folder : Array[String]
   extra : Map[String, Json]
 }
 
@@ -35,7 +39,15 @@ pub fn NativeRequest::new(
   name : String,
   request : @collection.Request,
 ) -> NativeRequest {
-  { id, name, request, assertions: [], source: None, extra: Map([]), }
+  {
+    id,
+    name,
+    request,
+    assertions: [],
+    source: None,
+    folder: [],
+    extra: Map([]),
+  }
 }
 
 ///|
@@ -50,6 +62,9 @@ pub fn NativeRequest::to_json(self : NativeRequest) -> Json {
   match self.source {
     Some(source) => m.set("source", Json::string(source))
     None => ()
+  }
+  if !self.folder.is_empty() {
+    m.set("folder", Json::array(self.folder.map(Json::string)))
   }
   put_extra(m, self.extra)
   Json::object(m)
@@ -77,7 +92,10 @@ pub fn NativeRequest::from_json(json : Json) -> NativeRequest? {
     request,
     assertions: strings_of(m, "assertions"),
     source: field_text(m, "source"),
-    extra: unknown_of(m, ["id", "name", "request", "assertions", "source"]),
+    folder: strings_of(m, "folder"),
+    extra: unknown_of(m, [
+      "id", "name", "request", "assertions", "source", "folder",
+    ]),
   })
 }
 

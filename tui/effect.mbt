@@ -13,6 +13,8 @@
 pub(all) struct RequestDraft {
   /// `None` 表示新建（id 由后端生成）
   id : String?
+  /// 新建请求在侧栏里的文件夹路径（空 = 顶层）；编辑已有请求时后端保留原位
+  folder : Array[String]
   name : String
   http_method : String
   url : String

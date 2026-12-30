@@ -190,6 +190,7 @@ async test "save_draft: 编辑保存后所有字段完整保留" {
   )
   let draft : @tui.RequestDraft = {
     id: Some(id),
+    folder: [],
     name: "renamed",
     http_method: "POST",
     url: "http://example.test/new?q=2",
