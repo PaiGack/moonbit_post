@@ -3,6 +3,9 @@
 一份「默认值 / 上限 / 报错文案」的对照表，验收时对着勾。实现分别在
 `http_client/`（网络侧）、`workspace/`（磁盘侧）、`cmd/mpost/limits.mbt`（配置侧）。
 
+对应验收清单第 2 节：**2.1 保存完整性** 见第四节末（保存完整性），**2.2 恶意服务端**
+见第三节，**2.3 超时设置** 见第一、二节，**2.4 其他边界** 见第五节。
+
 ## 一、默认值与上限
 
 | 项 | 默认值 | 上限 / 说明 | 在哪 |
@@ -48,6 +51,11 @@
 | chunked size 行注水 | 行长超限 / 非法都失败 | `BadChunked("chunk size line too long …")` |
 | chunked 流中途断 | 不再当正常响应，判失败 | `Io("chunked body ended early: …")` |
 | chunked trailer 注水 | 超 8KB 失败 | `BadChunked("chunked trailer too large")` |
+| chunked 超大块声明后停住 | 已到的块数据填满 `max_body_bytes` 就截断返回，不等整块收完 | `truncated = true`（不拖到 `Timeout`） |
+| chunked 大量小块（块头开销） | 解码后丢掉已消费前缀，只按未消费原始字节限流 | 不误报 `BadChunked("chunked body too large")` |
+| 状态行 / 头值里的 ESC 等控制字符 | 除 HTAB 外的 C0 / C1 / DEL 一律拒绝 | `BadResponse("invalid control character …")` |
+| 头名不是 RFC 7230 token（如 `X(Bad)`） | 拒绝 | `BadResponse("bad response header name: …")` |
+| 请求头值含 ESC 等控制字符 | 发送前拦截，不产出字节流 | `Io("invalid control character in request header: …")` |
 | gzip / deflate bomb | 解压到 `max_body_bytes` 截断 | `Decompress("decompressed body exceeds max_body_bytes (n)")` |
 | 黑洞 IP / SYN drop / 慢 DNS | 连接段单独判超时 | `ConnectTimeout(ms)`（与整包的 `Timeout(ms)` 区分） |
 | 慢 drip 响应 | 命中整包超时 | `Timeout(ms)` |
@@ -68,7 +76,38 @@
 - `imports/<hash>.json` 的 hash 同样过 `is_valid_id`，坏快照当没有（触发重导），不把工作区打死
 - 单个导入源出问题只记 warning（`SyncReport::warnings`），不影响其它源
 
-## 五、不在范围
+### 保存完整性（验收 2.1）
+
+- 编辑已有请求保存：`build_request` + `Request::with_editor_fields` 以原请求为基底，只覆盖
+  method / url（raw + query）/ headers / body / auth；`description`、请求级 `extra`、url 的
+  其它字段与 `extra`、header / query / urlencoded / formdata 的 `disabled` + `description` +
+  `extra`、同 mode body 的 `extra`（v2.1 的 `options`）、编辑器不认识的 body mode / auth
+  类型（如 `graphql` / `oauth2`）原样保留；老的禁用项不在新列表里就补回末尾。
+- `NativeRequest::updated` 保留 `assertions` / `source` / 顶层 `extra`；`save_variables` 按 key
+  合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 `settings` 三项，
+  未知字段照旧。
+- 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
+- 写盘动作在退出时受取消保护（`protect_from_cancel`），`Ctrl+S` 后马上 `q` 不会把写盘掐断。
+- 端到端用例：`cmd/mpost/backend_wbtest.mbt`「save_draft: 编辑保存后所有字段完整保留」、
+  `collection/persist_test.mbt`、`workspace/request_test.mbt`、`tests/workspace_cli_test.mbt`
+  的 PTY 落盘用例。
+
+## 五、其他已加固的边界（验收 2.4）
+
+| 项 | 现在的行为 | 在哪 / 测试 |
+|---|---|---|
+| 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 做同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
+| SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超了报 `BadResponse` | `http_client/sse.mbt`（`max_sse_line_bytes` / `max_sse_event_bytes`） |
+| WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
+| URL / Host | URL 里的 CR/LF/NUL 拒绝；path / query 非 unreserved 字节百分号编码；Host 只收可见 ASCII | `http_client/url.mbt` |
+| 请求头 / 方法名 | 方法名 1..=32 个 tchar；请求 / 响应 header 名按 RFC 7230 tchar；header 值拒绝除 HTAB 外的控制字符 | `collection/method.mbt` / `http_client/client.mbt` / `http_client/response.mbt` |
+| multipart 头注入 | formdata 的 name / filename 去掉 CR/LF / 引号 / 控制符 | `http_client/request.mbt` |
+| 解析器递归 / 膨胀 | JSON body 树深度 ≤128；YAML 嵌套深度 ≤128 且展开节点 ≤200_000（防别名指数膨胀）；collection 嵌套 ≤64 层；OpenAPI `$ref` 深度 ≤32 | `tui/body_tree.mbt` / `openapi/yaml.mbt` / `collection/parse.mbt` / `openapi/ref.mbt` |
+| 变量插值 | `{{var}}` 循环引用检测、展开深度 ≤32、展开结果 ≤4MB | `collection/variable.mbt` |
+| 导入文件 / 请求体文件 | 导入文件 ≤32MB（读前先查大小）；`file` / `formdata` 本地文件读前查 8MB 上限（`max_request_body_bytes_default`） | `cmd/mpost/import.mbt` / `http_client/request.mbt` |
+| 流式队列 / 大响应预览 | SSE 事件与 WS 帧各只保留最近 2000 条（超出丢弃并提示）；TUI 响应预览初始 64KB，按 `m` 每次 +64KB | `tui/model.mbt` / `tui/detail_view.mbt` |
+
+## 六、不在范围
 
 - 不做 HTTP 代理 / 证书固定 / 客户端证书（见 Issue #67）
 - WebSocket（`ws://` / `wss://`）已支持：RFC 6455 由 `moonbitlang/async` 的 websocket 实现，

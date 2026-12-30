@@ -26,6 +26,7 @@
 import base64
 import hashlib
 import json
+import socketserver
 import struct
 import sys
 import time
@@ -490,8 +491,25 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class DemoHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that skips the reverse-DNS lookup on bind.
+
+    ``http.server.HTTPServer.server_bind`` calls ``socket.getfqdn(host)`` only to
+    fill the informational ``server_name`` field. On hosts with no PTR record
+    for loopback (notably GitHub's macOS runners) that lookup can block for tens
+    of seconds *before* the socket starts listening, which makes startup wait
+    time out. The bound host is enough here.
+    """
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
 def create_server(host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), Handler)
+    return DemoHTTPServer((host, port), Handler)
 
 
 if __name__ == "__main__":

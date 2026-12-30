@@ -298,13 +298,19 @@ async fn Conn::read_body(
         })
       }
       let out = @buffer.Buffer()
+      let mut base = body_start
       let mut off = 0
+      let mut raw_consumed = 0
       let mut truncated = false
       while true {
-        let data = self.buf.to_bytes().exact_view(start=body_start)
+        let data = self.buf.to_bytes().exact_view(start=base)
+        let prev_off = off
         let (next, state, dropped) = decode_chunked_step(data, off, out, limit)
         if dropped {
           truncated = true
+        }
+        if next > prev_off {
+          raw_consumed = raw_consumed + (next - prev_off)
         }
         off = next
         match state {
@@ -315,21 +321,39 @@ async fn Conn::read_body(
           truncated = true
           break
         }
-        if self.buf.length() - body_start > cap {
-          // 分块注水：原始缓冲涨过头，不再往里加
+        // 当前块还没收全，但已到的块数据已经够填满 max_body_bytes：
+        // 直接截断返回，不等整块收完（否则对端宣告超大块、发满限额后停住会拖到超时）
+        if fill_partial_chunk_to_limit(data, off, out, limit) {
+          truncated = true
+          break
+        }
+        if self.buf.length() - base - off > cap {
+          // 分块注水：未消费的原始字节涨过头，不再往里加
           raise BadChunked("chunked body too large")
         }
         let n = self.pump(4096)
         if n == 0 {
           // 对端提前关了，手上的就是不完整的分块流
           raise Io(
-            "chunked body ended early: got " + off.to_string() + " bytes",
+            "chunked body ended early: got " +
+            raw_consumed.to_string() +
+            " bytes",
           )
         }
         timeline.push({
           kind: Info,
           text: "[\{timeline_human_bytes(n)} received]",
         })
+        // 丢掉已经解码过的前缀：大量小分块时原始字节不会无谓堆积，
+        // 也不会因为块头开销把 buf 撑过 cap 而误报「chunked body too large」
+        if off > 0 {
+          let bytes = self.buf.to_bytes()
+          let rest = bytes[base + off:]
+          self.buf.reset()
+          self.buf.write_bytesview(rest)
+          base = 0
+          off = 0
+        }
       }
       (out.to_bytes(), truncated)
     }
@@ -431,16 +455,6 @@ fn options_timeline(opts : RequestOptions) -> Array[TimelineEntry] {
 }
 
 ///|
-fn has_crlf_or_nul(text : String) -> Bool {
-  for ch in text {
-    if ch == '\r' || ch == '\n' || ch == '\u{0}' {
-      return true
-    }
-  }
-  false
-}
-
-///|
 fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
   if !is_valid_http_method(req.verb) {
     raise InvalidMethod(req.verb)
@@ -452,7 +466,7 @@ fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
     if !is_valid_header_name(h.name) {
       raise Io("invalid request header name: " + h.name)
     }
-    if has_crlf_or_nul(h.value) {
+    if has_header_ctl(h.value) {
       raise Io("invalid control character in request header: " + h.name)
     }
   }

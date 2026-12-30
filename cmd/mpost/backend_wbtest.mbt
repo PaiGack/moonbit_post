@@ -94,3 +94,203 @@ async test "read_import_file reads valid files and reports missing files" {
     Err(msg) => assert_true(msg.contains("cannot read"))
   }
 }
+
+///|
+async test "save_draft: 编辑保存后所有字段完整保留" {
+  let root = @async_fs.tmpdir(prefix="mpostsaved")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let _ws = @workspace.ensure_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let id = "req-full000000000001"
+  let rich : Json = {
+    "id": Json::string(id),
+    "name": Json::string("old"),
+    "assertions": Json::array([Json::string("status == 200")]),
+    "source": Json::string("api/spec.json"),
+    "x_top": { "k": Json::number(1) },
+    "request": {
+      "method": Json::string("POST"),
+      "description": Json::string("keep desc"),
+      "header": Json::array([
+        {
+          "key": Json::string("X-Keep"),
+          "value": Json::string("1"),
+          "description": Json::string("h-desc"),
+          "x_h": Json::boolean(true),
+        },
+        {
+          "key": Json::string("X-Off"),
+          "value": Json::string("2"),
+          "disabled": Json::boolean(true),
+        },
+      ]),
+      "url": {
+        "raw": Json::string("http://example.test/old?q=1"),
+        "host": Json::string("example.test"),
+        "path": Json::array([Json::string("old")]),
+        "query": Json::array([
+          {
+            "key": Json::string("q"),
+            "value": Json::string("1"),
+            "description": Json::string("q-desc"),
+            "x_q": Json::number(1),
+          },
+          {
+            "key": Json::string("off"),
+            "value": Json::string("x"),
+            "disabled": Json::boolean(true),
+          },
+        ]),
+        "x_url": Json::string("u"),
+      },
+      "body": {
+        "mode": Json::string("urlencoded"),
+        "urlencoded": Json::array([
+          {
+            "key": Json::string("a"),
+            "value": Json::string("1"),
+            "description": Json::string("a-desc"),
+            "x_p": Json::number(2),
+          },
+          {
+            "key": Json::string("secret"),
+            "value": Json::string("s"),
+            "disabled": Json::boolean(true),
+          },
+        ]),
+        "options": { "keep": Json::boolean(true) },
+      },
+      "auth": {
+        "type": Json::string("oauth2"),
+        "oauth2": Json::array([
+          { "key": Json::string("accessToken"), "value": Json::string("tok") },
+        ]),
+      },
+      "x_req": Json::string("keep"),
+    },
+  }
+  let native = match @workspace.NativeRequest::from_json(rich) {
+    Some(native) => native
+    None => fail("rich request json did not parse")
+  }
+  @workspace.save_request(root, native) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let body_cfg = @tui.BodyConfig::from_collection(
+    Some(
+      @collection.Body::make("urlencoded", urlencoded=[
+        @collection.Param::make("a", "2"),
+      ]),
+    ),
+  )
+  let draft : @tui.RequestDraft = {
+    id: Some(id),
+    name: "renamed",
+    http_method: "POST",
+    url: "http://example.test/new?q=2",
+    query_params: [("q", "2")],
+    headers: [("X-Keep", "9")],
+    header_items: [{ key: "X-Keep", value: "9", enabled: true, }],
+    disabled_builtins: ["user-agent"],
+    body: Some("a=2"),
+    body_config: body_cfg,
+    auth: @tui.AuthConfig::none(),
+    ws_message: "{\"ping\":1}",
+    ws_presets: ["{\"ping\":1}", "hello"],
+  }
+  let outcome = save_draft(root, draft) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_false(outcome.error is Some(_))
+  let saved = @workspace.load_request(root, id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(saved.id, id)
+  assert_eq(saved.name, "renamed")
+  assert_eq(saved.assertions, ["status == 200"])
+  assert_eq(saved.source, Some("api/spec.json"))
+  assert_true(saved.extra.get("x_top") is Some(_))
+  let req = saved.request
+  assert_eq(req.http_method, "POST")
+  assert_eq(req.description, Some("keep desc"))
+  assert_true(req.extra.get("x_req") is Some(_))
+  assert_eq(req.url.raw, "http://example.test/new?q=2")
+  assert_eq(req.url.host, "example.test")
+  assert_eq(req.url.path, ["old"])
+  assert_eq(req.url.extra.get("x_url"), Some(Json::string("u")))
+  assert_eq(req.headers.length(), 2)
+  assert_eq(req.headers[0].key, "X-Keep")
+  assert_eq(req.headers[0].value, "9")
+  assert_eq(req.headers[0].description, Some("h-desc"))
+  assert_true(req.headers[0].extra.get("x_h") is Some(_))
+  assert_eq(req.headers[1].key, "X-Off")
+  assert_true(req.headers[1].disabled)
+  assert_eq(req.url.query.length(), 2)
+  assert_eq(req.url.query[0].key, "q")
+  assert_eq(req.url.query[0].value, "2")
+  assert_eq(req.url.query[0].description, Some("q-desc"))
+  assert_true(req.url.query[0].extra.get("x_q") is Some(_))
+  assert_eq(req.url.query[1].key, "off")
+  assert_true(req.url.query[1].disabled)
+  let body = match req.body {
+    Some(body) => body
+    None => fail("body missing after save")
+  }
+  assert_eq(body.mode, "urlencoded")
+  assert_true(body.extra.get("options") is Some(_))
+  assert_eq(body.urlencoded.length(), 2)
+  assert_eq(body.urlencoded[0].key, "a")
+  assert_eq(body.urlencoded[0].value, "2")
+  assert_eq(body.urlencoded[0].description, Some("a-desc"))
+  assert_true(body.urlencoded[0].extra.get("x_p") is Some(_))
+  assert_eq(body.urlencoded[1].key, "secret")
+  assert_true(body.urlencoded[1].disabled)
+  match req.auth {
+    Some(auth) => assert_eq(auth.type_, "oauth2")
+    None => fail("auth missing after save")
+  }
+  assert_eq(req.ws_message(), "{\"ping\":1}")
+  assert_eq(req.ws_presets(), ["{\"ping\":1}", "hello"])
+  assert_eq(req.disabled_builtins(), ["user-agent"])
+}
+
+///|
+test "resolve_limits: CLI > 环境变量 > workspace settings > 默认值" {
+  let cli : LimitsLayer = {
+    timeout_ms: Some(11),
+    connect_timeout_ms: Some(12),
+    max_body_bytes: Some(13),
+    extra: Map([]),
+  }
+  let env : LimitsLayer = {
+    timeout_ms: Some(21),
+    connect_timeout_ms: Some(22),
+    max_body_bytes: Some(23),
+    extra: Map([]),
+  }
+  let ws : LimitsLayer = {
+    timeout_ms: Some(31),
+    connect_timeout_ms: Some(32),
+    max_body_bytes: Some(33),
+    extra: Map([]),
+  }
+  let from_cli = resolve_limits([cli, env, ws])
+  assert_eq(from_cli.timeout_ms, 11)
+  assert_eq(from_cli.connect_timeout_ms, 12)
+  assert_eq(from_cli.max_body_bytes, 13)
+  let from_env = resolve_limits([LimitsLayer::empty(), env, ws])
+  assert_eq(from_env.timeout_ms, 21)
+  assert_eq(from_env.connect_timeout_ms, 22)
+  assert_eq(from_env.max_body_bytes, 23)
+  let from_ws = resolve_limits([LimitsLayer::empty(), LimitsLayer::empty(), ws])
+  assert_eq(from_ws.timeout_ms, 31)
+  let defaults = resolve_limits([])
+  assert_eq(defaults.timeout_ms, 30_000)
+  assert_eq(defaults.connect_timeout_ms, 10_000)
+  assert_eq(defaults.max_body_bytes, 4 * 1024 * 1024)
+}

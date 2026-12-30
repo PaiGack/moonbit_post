@@ -447,3 +447,31 @@ test "response: 负 max_body_bytes 安全截断为 0 不 panic" {
   assert_eq(r.body, b"")
   assert_true(r.truncated)
 }
+
+///|
+test "response: 状态行与头值里的控制字符、非 token 头名被拒绝" {
+  let esc = "\u{1b}[31m"
+  assert_true(
+    parse_fails(
+      fixture(
+        "HTTP/1.1 200 OK\r\nX-A: ok" + esc + "\r\nContent-Length: 2\r\n\r\n",
+        "hi",
+      ),
+    ),
+  )
+  assert_true(
+    parse_fails(
+      fixture("HTTP/1.1 200 OK " + esc + "\r\nContent-Length: 2\r\n\r\n", "hi"),
+    ),
+  )
+  assert_true(
+    parse_fails(
+      fixture("HTTP/1.1 200 OK\r\nX(Bad): 1\r\nContent-Length: 2\r\n\r\n", "hi"),
+    ),
+  )
+  // HTAB 仍按 RFC 允许
+  let ok = fixture(
+    "HTTP/1.1 200 OK\r\nX-A: a\tb\r\nContent-Length: 2\r\n\r\n", "hi",
+  )
+  assert_eq(@http_client.parse_response_bytes(ok).header("X-A"), Some("a\tb"))
+}

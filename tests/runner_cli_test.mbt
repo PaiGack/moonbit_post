@@ -781,3 +781,90 @@ async test "cli run: active_env 指向不存在的环境文件时回退到工作
     })
   })
 }
+
+///|
+/// `--timeout` 覆盖环境变量 `MPOST_TIMEOUT_MS`：同一环境下 env 给 1ms 会超时，
+/// 命令行再显式给 20000 时应按命令行生效（优先级 CLI > 环境变量）。
+async test "cli run: --timeout 覆盖环境变量 MPOST_TIMEOUT_MS" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let cwd = @env.current_dir().unwrap_or(".")
+  let collection = "\{cwd}/_build/runner_flag_timeout_collection.json"
+  let doc : Json = {
+    "info": { "name": Json::string("flagwins") },
+    "item": [
+      {
+        "name": Json::string("slow"),
+        "event": [
+          {
+            "listen": Json::string("test"),
+            "script": {
+              "exec": Json::array([
+                Json::string("status == 200"),
+                Json::string("json_path $.ok == true"),
+              ]),
+            },
+          },
+        ],
+        "request": {
+          "method": Json::string("GET"),
+          "url": {
+            "raw": Json::string(
+              "http://127.0.0.1:" + server.addr.port().to_string() + "/slow",
+            ),
+          },
+        },
+      },
+    ],
+  }
+  @fs.write_file(collection, doc.stringify(indent=2) + "\n")
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        for _ in 0..<2 {
+          let (conn, _addr) = server.accept() catch { _ => continue }
+          ignore(read_req(conn))
+          @async.sleep(200)
+          let body = "{\"ok\":true}"
+          let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+            body.length().to_string() +
+            "\r\nConnection: close\r\n\r\n"
+          conn.write(@utf8.encode(head)) catch {
+            _ => ()
+          }
+          conn.write(@utf8.encode(body)) catch {
+            _ => ()
+          }
+          conn.close()
+        }
+      })
+      // 只有环境变量 1ms：必超时，退出码 1
+      let (code1, out1) = @process.collect_stdout(
+        app,
+        ["run", collection, "--json"],
+        extra_env={ "MPOST_TIMEOUT_MS": "1", "MPOST_WORKSPACE": "" },
+      )
+      let text1 = out1.text() catch { _ => "" }
+      if code1 != 1 {
+        fail("expected exit code 1 (env timeout), got \{code1}: \{text1}")
+      }
+      if !text1.contains("timed out") {
+        fail("env timeout reason missing: \{text1}")
+      }
+      // 同一环境 + CLI `--timeout 20000`：CLI 优先，请求通过，退出码 0
+      let (code2, out2) = @process.collect_stdout(
+        app,
+        ["run", collection, "--json", "--timeout", "20000"],
+        extra_env={ "MPOST_TIMEOUT_MS": "1", "MPOST_WORKSPACE": "" },
+      )
+      let text2 = out2.text() catch { _ => "" }
+      if code2 != 0 {
+        fail("expected CLI --timeout to beat env, got \{code2}: \{text2}")
+      }
+      if !text2.contains("\"passed\": 1") {
+        fail("expected the request to pass with CLI timeout: \{text2}")
+      }
+    })
+  })
+}

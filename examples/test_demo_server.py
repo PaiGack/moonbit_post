@@ -17,6 +17,7 @@ import struct
 import threading
 import unittest
 import zlib
+from unittest import mock
 from urllib.parse import urlencode
 
 from examples.demo_server import WS_GUID, create_server
@@ -367,6 +368,21 @@ class DemoServerTestCase(unittest.TestCase):
             opcode, payload = _ws_read_server_frame(sock)
             self.assertEqual(opcode, 0x8)
             self.assertEqual(struct.unpack("!H", payload[:2])[0], 1000)
+
+
+class DemoServerStartupTest(unittest.TestCase):
+    def test_bind_does_not_call_reverse_dns(self):
+        # HTTPServer.server_bind() normally calls socket.getfqdn(host), which
+        # stalls for tens of seconds on GitHub's macOS runners before listen().
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("reverse DNS lookup on bind")) as getfqdn:
+            server = create_server("127.0.0.1", 0)
+            try:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertEqual(server.server_port, server.server_address[1])
+                self.assertGreater(server.server_port, 0)
+            finally:
+                server.server_close()
+            getfqdn.assert_not_called()
 
 
 if __name__ == "__main__":

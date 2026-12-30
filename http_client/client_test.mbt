@@ -1139,3 +1139,79 @@ async test "client: 小响应头与大 body 同包到达时即使 max_head_bytes
     assert_eq(resp.text(), body)
   }
 }
+
+///|
+async test "client: chunked 超大块发满 max_body_bytes 后暂停，立即返回截断响应" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      ignore(read_request_text(conn))
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n10000000\r\nabcdefgh",
+        ),
+      ) catch {
+        _ => ()
+      }
+      @async.sleep(1000)
+      conn.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/chunk-stall",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_max_body_bytes(8)
+      .with_timeout(200)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.text(), "abcdefgh")
+    assert_true(resp.truncated)
+  }
+}
+
+///|
+async test "client: chunked 大量 1 字节小块不因块头开销被 cap 误杀" {
+  let (server, port) = start_server()
+  defer server.close()
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+  for _ in 0..<24000 {
+    buf.write_string_utf8("1\r\na\r\n")
+  }
+  buf.write_string_utf8("0\r\n\r\n")
+  let respond = buf.to_bytes()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() { serve_once(server, respond) }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/chunk-tiny",
+    )
+    let opts = @http_client.RequestOptions::default()
+      .with_max_body_bytes(100000)
+      .with_timeout(10000)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.body.length(), 24000)
+    assert_false(resp.truncated)
+  }
+}
+
+///|
+async test "client: 请求头值含 ESC 等控制字符被拦截报 Io" {
+  let url = @http_client.HttpUrl::parse("http://127.0.0.1:1/x")
+  let req = @http_client.HttpRequest::new("GET", url)
+  req.set_header("X-Bad", "ok\u{1b}[31mred")
+  let outcome = try {
+    ignore(@http_client.send(req))
+    "no-error"
+  } catch {
+    @http_client.Io(msg) => msg
+    _ => "other"
+  }
+  assert_true(outcome.contains("invalid control character"))
+}

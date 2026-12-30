@@ -1344,13 +1344,13 @@ fn editor_move_down(editor : EditorState) -> Unit {
 /// Windows 上某些终端（经典 conhost、未协商增强键盘协议的宿主）把
 /// Ctrl+Enter 编码成与 Enter 相同的 CR，事件里丢失 Ctrl 修饰位。
 /// 这时读取物理键状态补判：Ctrl 仍按着就把这条 Enter 当 Ctrl+Enter。
-#cfg(platform="windows")
-extern "C" fn get_async_key_state(vk : Int32) -> Int32 = "GetAsyncKeyState"
+extern "C" fn ctrl_key_held_raw() -> Int32 = "mpost_ctrl_key_held"
 
 ///|
-#cfg(platform="windows")
+/// `win_ctrl_key.c` returns `GetAsyncKeyState(VK_CONTROL)` on Windows and 0
+/// elsewhere, so no platform-specific link flag is needed.
 fn ctrl_key_held() -> Bool {
-  (get_async_key_state(0x11) & 0x8000) != 0
+  (ctrl_key_held_raw() & 0x8000) != 0
 }
 
 ///|
@@ -1463,10 +1463,4 @@ fn handle_body_tree_key(
     _ => ()
   }
   Some(false)
-}
-
-///|
-#cfg(not(platform="windows"))
-fn ctrl_key_held() -> Bool {
-  false
 }

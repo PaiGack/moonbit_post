@@ -251,6 +251,9 @@ fn parse_status_and_headers(
 ) -> ResponseHead raise HttpError {
   guard lines.length() > 0 else { raise BadResponse("empty response") }
   let status_line = lines[0]
+  if has_header_ctl(status_line) {
+    raise BadResponse("invalid control character in status line")
+  }
   let parts = status_line.split(" ").map(fn(x) { x.to_owned() }).to_array()
   guard parts.length() >= 2 && is_http_version(parts[0]) else {
     raise BadResponse("bad status line: " + status_line)
@@ -272,9 +275,15 @@ fn parse_status_and_headers(
 }
 
 ///|
+/// 是否含非法控制字符：C0（除 HTAB）与 C1/DEL 都拒绝。
+/// 响应头值 / 状态短语 / 请求头值共用这一道（防止控制字符走私与终端转义注入）。
 fn has_header_ctl(text : String) -> Bool {
   for ch in text {
-    if ch == '\r' || ch == '\n' || ch == '\u{0}' {
+    let code = ch.to_int()
+    if code == 0x09 {
+      continue
+    }
+    if code < 0x20 || code == 0x7f || (code >= 0x80 && code <= 0x9f) {
       return true
     }
   }
@@ -282,13 +291,13 @@ fn has_header_ctl(text : String) -> Bool {
 }
 
 ///|
+/// header 名必须是 RFC 7230 的 token（1 个以上 tchar），拒绝冒号、空格与分隔符。
 fn is_valid_header_name(name : String) -> Bool {
   if name == "" {
     return false
   }
   for ch in name {
-    let code = ch.to_int()
-    if code <= 32 || code >= 127 || ch == ':' {
+    if !@collection.is_http_method_tchar(ch) {
       return false
     }
   }
@@ -735,4 +744,58 @@ pub fn parse_response_bytes(
     truncated,
     timeline,
   }
+}
+
+///|
+/// 块没接收完整（`decode_chunked_step` 返回 `NeedMore`）时，若已到达的块数据
+/// 足够把输出填到 `limit`，直接把这部分写进 `out` 并返回 `true`：调用方据此
+/// 截断返回，不必等对端把整块发完（超大块声明 + 发满限额后停住会拖到超时）。
+/// 只在能恰好填满限额时写，避免和后续重新解析完整块时重复写入。
+fn fill_partial_chunk_to_limit(
+  data : BytesView,
+  off : Int32,
+  out : @buffer.Buffer,
+  limit : Int32,
+) -> Bool {
+  if limit <= out.length() {
+    return false
+  }
+  let n = data.length()
+  let mut line_end = -1
+  for i = off; i + 1 < n; i = i + 1 {
+    if data[i] == b'\r' && data[i + 1] == b'\n' {
+      line_end = i
+      break
+    }
+  }
+  if line_end < 0 {
+    return false
+  }
+  let size_line = @utf8.decode_lossy(data[off:line_end]).trim()
+  let size_text = match size_line.find(";") {
+    Some(i) => size_line[:i].trim()
+    None => size_line
+  }
+  if size_text.is_empty() || !is_hex_digits(size_text) {
+    return false
+  }
+  let size = @string.parse_int(size_text, radix=16) catch { _ => return false }
+  if size <= 0 {
+    return false
+  }
+  let next = line_end + 2
+  let chunk_end = next.to_int64() + size.to_int64() + 2L
+  if chunk_end <= n.to_int64() {
+    return false
+  }
+  let have = n - next
+  if have <= 0 {
+    return false
+  }
+  let room = limit - out.length()
+  if have < room {
+    return false
+  }
+  out.write_bytesview(data[next:next + room])
+  true
 }
