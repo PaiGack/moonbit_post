@@ -14,3 +14,4 @@
 | [ws.md](ws.md) | WebSocket 支持（Issue [#66](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/66)）：scheme 判定、`http_client/ws.mbt`、常驻可编辑的发送输入行与预设消息、消息日志与键位 |
 | [env-files.md](env-files.md) | 环境文件（env）支持方案：加载/作用域现状、TUI 环境管理器（`V`）、环境文件增删改与激活切换、后端 effect 与测试计划 |
 | [cookies.md](cookies.md) | Cookie 支持方案（方案稿）：现状缺口、候选方案对比、推荐的工作区持久 Cookie Jar（解析/匹配、http_client 重定向集成、TUI 管理器、runner CLI、curl/OpenAPI）与分阶段测试计划 |
+| [cookie-decision.md](cookie-decision.md) | Cookie 支持决策与收益评估：收益/成本对照、关键实现约束、方案稿待确认项建议与 P1+P2 最小验证标准 |
