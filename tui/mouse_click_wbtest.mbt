@@ -25,25 +25,70 @@ fn click_state() -> AppState {
 }
 
 ///|
-/// 左键点请求内容标签 `[+ headers (7)]` → 单选展开 headers，不动树光标。
+/// 左键点请求内容标签 `Headers (7)` → 单选展开 headers，不动树光标；
+/// 点击右对齐的 `Settings` / `cURL` 及中间空白区也准确对应。
 async test "click request content tab switches single-select" {
   let state = click_state()
   assert_eq(state.request_tab, Some(RequestTab::Body))
   let layout = state.last_layout.unwrap()
-  // 标签行：`Params` (6) + 3 + `▸ Body (raw)` (12) + 3 + `Auth` (4) + 3 = 31
-  let col = layout.request_inner_origin().0 + 31 + 2
+  let pane = layout.pane(PaneId::Request).unwrap()
+  let strip = state.request_tab_strip(pane.inner_width())
   let row = layout.request_inner_origin().1 + 1 + 1
+  // Headers
+  let hdr_col = layout.request_inner_origin().0 + strip.items[3].0 + 2
   ignore(
     handle_mouse(
       mouse_event(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
         row,
-        col,
+        hdr_col,
       ),
       state,
     ),
   )
   assert_eq(state.request_tab, Some(RequestTab::Headers))
+  assert_eq(state.focus, Focus::List)
+  // 点击 Headers 与 Settings 之间的空白不切换标签
+  let gap_strip = state.request_tab_strip(pane.inner_width())
+  let gap_col = layout.request_inner_origin().0 + gap_strip.items[3].1 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        gap_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.request_tab, Some(RequestTab::Headers))
+  // 点击右对齐的 Settings
+  let set_col = layout.request_inner_origin().0 + gap_strip.items[4].0 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        set_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.request_tab, Some(RequestTab::Settings))
+  // 点击紧跟 Settings 后面的 cURL
+  let curl_strip = state.request_tab_strip(pane.inner_width())
+  let curl_col = layout.request_inner_origin().0 + curl_strip.items[5].0 + 2
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        curl_col,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.request_tab, Some(RequestTab::Curl))
   assert_eq(state.focus, Focus::List)
 }
 
@@ -1503,4 +1548,1033 @@ async test "edit mode tab click updates active field and keeps strip positions s
   )
   assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.active, EditField::BuiltinHeaders)
+}
+
+///|
+/// 编辑态 Headers 已有 1 条 header 时，点击 `+ add header` 可继续增加第 2、第 3 条。
+async test "click + add header adds second and third header rows" {
+  let state = click_state()
+  state.open_editor_on_header(0, EditField::HeaderKey)
+  let editor = state.editor.unwrap()
+  let layout = calculate_layout(
+    80,
+    24,
+    state.focus,
+    true,
+    state.response == ResponseState::Idle,
+  )
+  state.last_layout = Some(layout)
+  let pane = layout.pane(PaneId::Request).unwrap()
+  let before = editor.headers.length()
+  assert_true(before >= 1)
+  let (_, targets1, _) = build_editor_header_rows(editor)
+  let add_line1 = find_editor_header_line(
+    targets1,
+    EditorHeaderRowTarget::AddHeader,
+  ).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + add_line1 + 1,
+        pane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.headers.length(), before + 1)
+  assert_eq(editor.header_index, before)
+  assert_eq(editor.active, EditField::HeaderKey)
+  assert_true(editor.cell_editing)
+  // 新增一行后 `+ add header` 下移 1 行，再次点击可继续增加第 3 条
+  let (_, targets2, _) = build_editor_header_rows(editor)
+  let add_line2 = find_editor_header_line(
+    targets2,
+    EditorHeaderRowTarget::AddHeader,
+  ).unwrap()
+  assert_eq(add_line2, add_line1 + 1)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + add_line2 + 1,
+        pane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.headers.length(), before + 2)
+  assert_eq(editor.header_index, before + 1)
+  assert_eq(editor.active, EditField::HeaderKey)
+}
+
+///|
+/// Environments 弹窗支持点击 `[+ new]` 新建环境、点击 `[edit]` 打开环境变量或 Globals；
+/// 变量编辑器弹窗支持点击 `+ add variable`、单元格、secret 开关与 `[show secrets]`，并渲染空单元格光标。
+async test "click new/edit in env manager and interact with env editor by mouse" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  state.env_info = EnvInfo::new(Some("dev"), [
+    EnvEntry::new("dev", [("baseUrl", "http://dev")]),
+  ])
+  let manager = EnvManagerState::from_info(state.env_info)
+  manager.globals = [("g1", "v1")]
+  state.env_manager = Some(manager)
+  let pane = centered_popup_pane(layout, "Environments", 70, 14).unwrap()
+  let (left, top, _, _, _, left_w, right_left, right_w) = env_manager_inner_layout(
+    pane, false,
+  )
+  let screen = Screen::new(80, 24)
+  let make_frame = fn() -> Frame {
+    {
+      layout,
+      view: state.view,
+      title: state.title,
+      workspace_paths: state.workspace_paths,
+      details: state.details,
+      response: state.response,
+      focus: state.focus,
+      request_scroll: state.request_scroll,
+      response_scroll: state.response_scroll,
+      detail_scroll: state.detail_scroll,
+      help_visible: false,
+      response_view: state.response_view,
+      request_tab: state.request_tab,
+      show_builtin_headers: state.show_builtin_headers,
+      show_auth_secrets: state.show_auth_secrets,
+      folds: state.folds,
+      request_cursor: state.request_cursor,
+      response_cursor: state.response_cursor,
+      detail_cursor: state.detail_cursor,
+      response_hscroll: state.response_hscroll,
+      request_tab_hscroll: state.request_tab_hscroll,
+      response_tab_hscroll: state.response_tab_hscroll,
+      response_lines: None,
+      editor: None,
+      filter_input: false,
+      status: None,
+      status_error: false,
+      confirm_delete: None,
+      confirm_quit: false,
+      confirm_quit_yes: false,
+      importer: None,
+      file_picker: None,
+      env_editor: state.env_editor,
+      env_manager: state.env_manager,
+      env_busy: false,
+      settings_editor: None,
+      command_palette: None,
+      curl_preview: None,
+      import_summary: None,
+      confirm_unsaved: None,
+      response_stale: false,
+      active_env: state.active_env,
+      active_streams: [],
+      response_wrap: true,
+      response_search_input: false,
+      response_search_query: "",
+      show_welcome: false,
+      read_only: false,
+      accessible: false,
+      theme: ThemeMode::Dark,
+      spinner_tick: 0,
+    }
+  }
+  draw(screen, make_frame())
+  let top_row = screen.row_string(top)
+  assert_true(top_row.contains("[+ new]"))
+  assert_true(top_row.contains("[edit]"))
+  // 1. 点击 `[+ new]` 进入 NewName 模式
+  let (new_start, _) = env_manager_new_btn_bounds(left, left_w).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        top + 1,
+        new_start + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager.unwrap().mode is EnvManagerMode::NewName(_))
+  state.env_manager.unwrap().cancel_mode()
+  // 2. 点击 dev 的 `[edit]` 打开 env_editor
+  let mask_w = display_width("[show secrets]")
+  let (env_edit_start, _) = env_manager_env_edit_bounds(
+    right_left, right_w, mask_w,
+  ).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        top + 1,
+        env_edit_start + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is None)
+  let editor = state.env_editor.unwrap()
+  assert_eq(editor.target, EnvTarget::EnvFile("dev"))
+  assert_eq(editor.rows.length(), 1)
+  // 状态栏包含 `a add`
+  let ed_screen = Screen::new(80, 24)
+  draw(ed_screen, make_frame())
+  assert_true(ed_screen.row_string(23).contains("a add"))
+  // 3. 点击 `+ Add` 行（rows.length() == 1 -> list_top + 1）
+  let ed_pane = centered_popup_pane(layout, "Variables · dev", 70, 14).unwrap()
+  let (ed_left, ed_top, _, ed_width, val_col, sec_col, del_col, list_top, _, _) = env_editor_inner_layout(
+    ed_pane,
+  )
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        list_top + 1 + 1,
+        ed_left + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.rows.length(), 2)
+  assert_eq(editor.cursor, 1)
+  assert_eq(editor.col, 0)
+  assert_true(editor.editing_cell)
+  // 空 Key 单元格应渲染反白光标
+  let key_screen = Screen::new(80, 24)
+  draw(key_screen, make_frame())
+  assert_eq(key_screen.style_at(ed_left + 2, list_top + 1), style_cursor)
+  // 4. 点击新增行的 Value 单元格并确认空 Value 光标可见
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        list_top + 1 + 1,
+        val_col + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.col, 1)
+  assert_true(editor.editing_cell)
+  let val_screen = Screen::new(80, 24)
+  draw(val_screen, make_frame())
+  assert_eq(val_screen.style_at(val_col, list_top + 1), style_cursor)
+  // 5. 点击 `[plain]` 切换为 secret；点击 `[show secrets]`
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        list_top + 1 + 1,
+        sec_col + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.col, 2)
+  assert_false(editor.editing_cell)
+  assert_true(editor.rows[1].secret)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        ed_top + 1,
+        ed_left + ed_width - 2 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.show_secrets)
+  // 5b. 点击 `[-]` 删除新增行
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        list_top + 1 + 1,
+        del_col + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.rows.length(), 1)
+  // 6. 回到 Environments，点击 Workspace Globals 右侧 `[edit]` 打开 Globals 编辑器
+  state.env_editor = None
+  let mgr2 = EnvManagerState::from_info(state.env_info)
+  mgr2.globals = [("g1", "v1")]
+  state.env_manager = Some(mgr2)
+  let (g_edit_start, _) = env_manager_globals_edit_bounds(right_left, right_w).unwrap()
+  let globals_header_row = top + 1 + 1 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        globals_header_row + 1,
+        g_edit_start + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is None)
+  assert_eq(state.env_editor.unwrap().target, EnvTarget::Workspace)
+}
+
+///|
+/// 浏览态无自定义 header 时显示 `+ Add` 且点击直接进入编辑并新增一行；
+/// 编辑态点击 header 行末 `[-]` 直接删除该行；底栏提示包含 `ctrl+d del`。
+async test "browse + Add header, edit [-] delete, and ctrl+d hint" {
+  let empty_req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("http://127.0.0.1:8080/empty"),
+  )
+  let col = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("empty", Some(empty_req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(
+    col,
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  state.refresh_details_after_action()
+  state.request_tab = Some(RequestTab::Headers)
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let details = state.details.unwrap()
+  let (rows, targets, _) = build_request_header_rows(
+    details.request.unwrap(),
+    state.show_builtin_headers,
+  )
+  let mut add_idx : Int32 = -1
+  for i, t in targets {
+    if t == Some(RequestHeaderRowTarget::AddHeader) {
+      add_idx = i
+    }
+  }
+  assert_true(add_idx >= 0)
+  assert_true(rows[add_idx].text().contains("+ Add"))
+  // 单击浏览态 `+ Add` 直接进入编辑态并新增第 1 条 header
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let req_hdr = request_header_rows(state.request_tab)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        req_pane.inner_top() + req_hdr + add_idx + 1,
+        req_pane.inner_left() + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Headers))
+  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.active, EditField::HeaderKey)
+  assert_true(editor.cell_editing)
+  // 底栏提示包含 `ctrl+d del`
+  let edit_layout = calculate_layout(80, 24, state.focus, true, true)
+  state.last_layout = Some(edit_layout)
+  let edit_pane = edit_layout.pane(PaneId::Request).unwrap()
+  let screen = Screen::new(80, 24)
+  draw(screen, {
+    layout: edit_layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: state.show_builtin_headers,
+    show_auth_secrets: state.show_auth_secrets,
+    folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
+    detail_cursor: state.detail_cursor,
+    response_hscroll: state.response_hscroll,
+    request_tab_hscroll: state.request_tab_hscroll,
+    response_tab_hscroll: state.response_tab_hscroll,
+    response_lines: None,
+    editor: Some(editor),
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    command_palette: None,
+    curl_preview: None,
+    import_summary: None,
+    confirm_unsaved: None,
+    response_stale: false,
+    active_env: state.active_env,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  })
+  assert_true(screen.row_string(23).contains("ctrl+d del"))
+  // 点击行末 `[-]` 直接删除该条 header
+  let pane_w = edit_pane.inner_width()
+  let (_, targets_ed, _) = build_editor_header_rows(editor, max_width=pane_w)
+  let row_line = find_editor_header_line(
+    targets_ed,
+    EditorHeaderRowTarget::CustomRow(0),
+  ).unwrap()
+  let (del_start, _) = editor_header_delete_bounds(pane_w).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        edit_pane.inner_top() + row_line + 1,
+        edit_pane.inner_left() + del_start + 1 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.headers.length(), 0)
+}
+
+///|
+/// 所有弹窗按钮（退出/删除/未保存确认、cURL 预览、导入摘要、Welcome、命令面板、env 确认框）支持点击；
+/// 编辑态点击顶栏 `[Settings]` 和 `env: <name>` 会响应打开对应弹窗且保留编辑器草稿。
+async test "popup buttons and edit-mode top bar clicks respond properly" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+    workspace_paths=WorkspacePaths::new(
+      config=Some("/ws/.mpost/workspace.json"),
+    ),
+  )
+  state.active_env = Some("dev")
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  // 1. 退出确认：[ Cancel ] 与 [ Quit ]
+  state.confirm_quit = true
+  let qpane = centered_popup_pane(layout, "Quit mpost", 44, 6).unwrap()
+  assert_false(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        qpane.inner_top() + 2 + 1,
+        qpane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.confirm_quit)
+  state.confirm_quit = true
+  assert_true(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        qpane.inner_top() + 2 + 1,
+        qpane.inner_left() + 20 + 1,
+      ),
+      state,
+    ),
+  )
+  // 2. 删除确认：[ Cancel ] 与 [y] Delete
+  state.confirm_delete = Some("req-1")
+  let dpane = centered_popup_pane(layout, "Delete Request", 44, 6).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        dpane.inner_top() + 2 + 1,
+        dpane.inner_left() + 20 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.confirm_delete is None)
+  state.confirm_delete = Some("req-1")
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        dpane.inner_top() + 2 + 1,
+        dpane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.pending_effect is Some(Effect::DeleteRequest("req-1")))
+  // 3. 未保存确认：[ Cancel ] / [Discard]
+  state.open_editor()
+  state.confirm_unsaved = Some(UnsavedPrompt::new(UnsavedTarget::ExitEditor))
+  let upane = centered_popup_pane(layout, "Unsaved Changes", 44, 6).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        upane.inner_top() + 2 + 1,
+        upane.inner_left() + 28 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.confirm_unsaved is None)
+  assert_true(state.editor is Some(_))
+  state.confirm_unsaved = Some(UnsavedPrompt::new(UnsavedTarget::ExitEditor))
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        upane.inner_top() + 2 + 1,
+        upane.inner_left() + 14 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is None)
+  // 4. cURL 预览 `[show secrets (m)]`（左侧位置）
+  state.curl_preview = Some(CurlPreviewState::new())
+  let cpane = centered_popup_pane(layout, "cURL Preview", 70, 15).unwrap()
+  let btn_col = cpane.inner_left() + display_width("[secrets redacted]") + 4
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        cpane.inner_top() + 1,
+        btn_col + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.curl_preview.unwrap().show_secrets)
+  state.curl_preview = None
+  // 5. 导入摘要 `[View Details]` / `[Close]`
+  state.import_summary = Some(
+    ImportSummaryState::new({
+      requests: 1,
+      folders: 0,
+      environments: 0,
+      assertions: 0,
+      warnings: ["w1"],
+    }),
+  )
+  let ipane = centered_popup_pane(layout, "Import Completed", 46, 9).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        ipane.inner_bottom() + 1,
+        ipane.inner_left() + 1 + 8 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.import_summary.unwrap().show_details)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        ipane.inner_bottom() + 1,
+        ipane.inner_left() + 1 + 26 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.import_summary is None)
+  // 6. Welcome 引导卡点击 `s` 行打开设置
+  state.show_welcome = true
+  let wpane = centered_popup_pane(
+    layout,
+    "Welcome to mpost v" + app_version,
+    56,
+    13,
+  ).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        wpane.inner_top() + 3 + 3 + 1,
+        wpane.inner_left() + 6 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.show_welcome)
+  assert_true(state.settings_editor is Some(_))
+  state.settings_editor = None
+  // 7. 编辑态点击顶栏 `[Settings]` 与 `env: dev` 都会响应且保留编辑态
+  state.open_editor()
+  let ed = state.editor.unwrap()
+  ed.url.insert_text("/changed")
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        layout.header_row + 1,
+        layout.cols - 3,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.settings_editor is Some(_))
+  assert_true(state.editor is Some(_))
+  assert_true(state.editor.unwrap().url.text().contains("/changed"))
+  state.settings_editor = None
+  let screen = Screen::new(80, 24)
+  draw_header(screen, layout, {
+    layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: state.show_builtin_headers,
+    show_auth_secrets: state.show_auth_secrets,
+    folds: state.folds,
+    request_cursor: state.request_cursor,
+    response_cursor: state.response_cursor,
+    detail_cursor: state.detail_cursor,
+    response_hscroll: state.response_hscroll,
+    request_tab_hscroll: state.request_tab_hscroll,
+    response_tab_hscroll: state.response_tab_hscroll,
+    response_lines: None,
+    editor: state.editor,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    command_palette: None,
+    curl_preview: None,
+    import_summary: None,
+    confirm_unsaved: None,
+    response_stale: false,
+    active_env: state.active_env,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  })
+  let env_col0 = screen.row_string(0).find("env: dev").unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        layout.header_row + 1,
+        env_col0 + 2,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is Some(_))
+  assert_true(state.editor is Some(_))
+  // 8. Environments NewName `[Cancel]` / `[Create]` 与 ConfirmDelete `[ Cancel ]` / `[y] Delete`
+  state.env_busy = false
+  let mgr = state.env_manager.unwrap()
+  mgr.envs = EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])
+  mgr.begin_new()
+  let epane = centered_popup_pane(layout, "Environments", 70, 14).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        epane.inner_top() + 2 + 1,
+        epane.inner_left() + 16 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(mgr.mode is EnvManagerMode::Browse)
+  mgr.begin_new()
+  match mgr.mode {
+    EnvManagerMode::NewName(buf) => buf.insert_text("qa")
+    _ => fail("expected NewName")
+  }
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        epane.inner_top() + 2 + 1,
+        epane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is None)
+  assert_eq(state.env_editor.unwrap().target, EnvTarget::EnvFile("qa"))
+  state.env_editor = None
+  let mgr3 = EnvManagerState::from_info(
+    EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])]),
+  )
+  mgr3.begin_delete("dev")
+  state.env_manager = Some(mgr3)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        epane.inner_top() + 2 + 1,
+        epane.inner_left() + 20 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(mgr3.mode is EnvManagerMode::Browse)
+  mgr3.begin_delete("dev")
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        epane.inner_top() + 2 + 1,
+        epane.inner_left() + 4 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(state.pending_effect, Some(Effect::DeleteEnv("dev")))
+}
+
+///|
+/// 浏览态 Request 面板聚焦且光标落在某行时，`draw_request_section` 会加 2 列 `"> "` 前缀；
+/// 点击 Auth `[show secrets]`、Headers 勾选框/键值列、Params 键值列均须对齐该 2 列偏移。
+async test "focused browse request rows account for 2-col cursor prefix on click" {
+  // 1. Auth `[show secrets]` 在 Request 聚焦且 cursor == 0 时右移了 2 列
+  let auth_req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(@collection.Auth::make("bearer", Map([("token", "sec-123")])))
+  let auth_state = AppState::new(
+    @collection.Collection::new(
+      "auth-focus",
+      [@collection.Item::new("me", Some(auth_req))],
+      [],
+      Json::object(Map([])),
+    ),
+    start=StartConfig::new(),
+  )
+  auth_state.view.move_to(0)
+  auth_state.refresh_details_after_action()
+  auth_state.focus = Focus::Request
+  auth_state.request_tab = Some(RequestTab::Auth)
+  auth_state.request_cursor = 0
+  let layout = Layout::compute(80, 24, show_response=false)
+  auth_state.last_layout = Some(layout)
+  let pane = layout.pane(PaneId::Request).unwrap()
+  let auth_row = pane.inner_top() + 2 + 1
+  // `"> [bearer]  [show secrets]"`：`[show secrets]` 起始列为 12（未聚焦时为 10）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        auth_row,
+        pane.inner_left() + 12 + 1,
+      ),
+      auth_state,
+    ),
+  )
+  assert_true(auth_state.show_auth_secrets)
+  assert_true(auth_state.editor is None)
+  // 2. Headers 聚焦在自定义行上（`content_row = 2`）时，`[*] ` 在列 2..6
+  let hdr_state = click_state()
+  hdr_state.focus = Focus::Request
+  hdr_state.request_tab = Some(RequestTab::Headers)
+  hdr_state.request_cursor = 2
+  let hdr_layout = hdr_state.last_layout.unwrap()
+  let hdr_pane = hdr_layout.pane(PaneId::Request).unwrap()
+  let hdr_row = hdr_pane.inner_top() + 2 + 2 + 1
+  // 点击列 4（`] ` 的位置，属于 `[*] ` 勾选框内）应切换启用状态
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        hdr_row,
+        hdr_pane.inner_left() + 4 + 1,
+      ),
+      hdr_state,
+    ),
+  )
+  assert_false(
+    hdr_state.details.unwrap().request.unwrap().custom_header_items()[0].enabled,
+  )
+  // 3. Params 聚焦在行 0 上（`"> "` 前缀）：双击 `prefix + pad_w - 1` 仍在 key 列，
+  //    双击 `prefix + pad_w` 才进 value 列
+  let param_json =
+    #|{
+    #|  "info": { "name": "test" },
+    #|  "item": [
+    #|    {
+    #|      "name": "list",
+    #|      "request": {
+    #|        "method": "GET",
+    #|        "header": [],
+    #|        "url": {
+    #|          "raw": "http://127.0.0.1:8080/users?page=1",
+    #|          "query": [{ "key": "page", "value": "1" }]
+    #|        }
+    #|      }
+    #|    }
+    #|  ]
+    #|}
+  let pstate = AppState::new(
+    @collection.parse_collection_json(param_json),
+    start=StartConfig::new(),
+  )
+  pstate.view.move_to(0)
+  pstate.refresh_details_after_action()
+  pstate.focus = Focus::Request
+  pstate.request_tab = Some(RequestTab::Params)
+  pstate.request_cursor = 0
+  pstate.last_layout = Some(layout)
+  let p_row = pane.inner_top() + 2 + 1
+  // pad_w = 4 + 2 = 6，prefix = 2 -> value 起始列为 8；点列 7 应落在 ParamKey
+  let p_col_key_end = pane.inner_left() + 7 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        p_row,
+        p_col_key_end,
+      ),
+      pstate,
+    ),
+  )
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        p_row,
+        p_col_key_end,
+      ),
+      pstate,
+    ),
+  )
+  assert_eq(pstate.editor.unwrap().active, EditField::ParamKey)
+  // 编辑态点击 Params 的 value 列（`2 + pad_w + 2 = 18`）应聚焦 ParamValue
+  let ped = pstate.editor.unwrap()
+  let edit_layout = calculate_layout(80, 24, pstate.focus, true, true)
+  pstate.last_layout = Some(edit_layout)
+  let epane = edit_layout.pane(PaneId::Request).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        epane.inner_top() + 2 + 1,
+        epane.inner_left() + 2 + kv_table_pad_width(ped.params) + 2 + 1,
+      ),
+      pstate,
+    ),
+  )
+  assert_eq(ped.active, EditField::ParamValue)
+}
+
+///|
+/// 编辑态 WS 标签下点击消息文本行不会误触发 preset 载入覆盖当前消息；
+/// 点击 preset 行才载入对应预设。
+async test "edit mode ws click targets message vs preset row accurately" {
+  let req = @collection.Request::new(
+      "GET",
+      @collection.Url::make("ws://127.0.0.1:8080/ws"),
+    )
+    .with_ws_message("line1\nline2")
+    .with_ws_presets(["p0", "p1"])
+  let state = AppState::new(
+    @collection.Collection::new(
+      "ws",
+      [@collection.Item::new("sock", Some(req))],
+      [],
+      Json::object(Map([])),
+    ),
+    start=StartConfig::new(),
+  )
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  state.open_editor_on_ws()
+  let editor = state.editor.unwrap()
+  let layout = calculate_layout(80, 24, state.focus, true, true)
+  state.last_layout = Some(layout)
+  let pane = layout.pane(PaneId::Request).unwrap()
+  // idx = 0: send message, idx = 1: line1, idx = 2: line2, idx = 3: presets (2), idx = 4: p0, idx = 5: p1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 2 + 2 + 1,
+        pane.inner_left() + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.active, EditField::WsMessage)
+  assert_eq(editor.ws_message.text(), "line1\nline2")
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 2 + 5 + 1,
+        pane.inner_left() + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.active, EditField::WsPreset)
+  assert_eq(editor.ws_preset_index, 1)
+  assert_eq(editor.ws_message.text(), "p1")
+}
+
+///|
+/// XML 属性行与文本行点击列计算与 `render_xml_tree_row` 缩进对齐，不再偏左/偏右 2 列；
+/// `cursor_cell_for` 在 `importer` 与 `env_editor`（含 Value 列与滚动）下位置准确。
+async test "xml tree cell hit and overlay cursor alignment" {
+  let xml_req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("http://127.0.0.1:8080/xml"),
+  ).with_body(
+    @collection.Body::make(
+      "raw",
+      raw="<root id=\"1\">hello</root>",
+      raw_language="xml",
+    ),
+  )
+  let state = AppState::new(
+    @collection.Collection::new(
+      "xml",
+      [@collection.Item::new("x", Some(xml_req))],
+      [],
+      Json::object(Map([])),
+    ),
+    start=StartConfig::new(),
+  )
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  state.open_editor()
+  let editor = state.editor.unwrap()
+  // `<root>` depth=0, `@id = "1"` depth=1 -> x = 2 + 2 + 0 = 4, name at 5..7, value at 11..12
+  let attr_target = XmlAttrRow("$", 0)
+  assert_eq(editor_tree_cell_at_col(editor, attr_target, 5), Some(AttrNameCell))
+  assert_eq(
+    editor_tree_cell_at_col(editor, attr_target, 11),
+    Some(AttrValueCell),
+  )
+  // `#text: hello` depth=1 -> x = 4, text starts at 11
+  let text_target = XmlTextRow("$/0")
+  assert_eq(editor_tree_cell_at_col(editor, text_target, 10), None)
+  assert_eq(editor_tree_cell_at_col(editor, text_target, 11), Some(TextCell))
+  // importer 光标：`"path: "` 占 6 列，从 `rect.left + 7` 起
+  let layout = Layout::compute(80, 24)
+  let imp = ImportState::new()
+  imp.query.insert_text("ab")
+  let imp_rect = clamp_overlay_rect(80, 24, 70, 16)
+  let base_frame : Frame = {
+    layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: false,
+    show_auth_secrets: false,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: Some(imp),
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    command_palette: None,
+    curl_preview: None,
+    import_summary: None,
+    confirm_unsaved: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  }
+  assert_eq(
+    cursor_cell_for(layout, base_frame),
+    (imp_rect.top + 1, imp_rect.left + 9),
+  )
+  // env_editor 光标：Value 列对齐 `val_col`，行号对齐 `list_top + cursor`
+  let env_ed = EnvEditorState::from_env_pairs("dev", [("k", "val")])
+  env_ed.cursor = 0
+  env_ed.col = 1
+  env_ed.editing_cell = true
+  let epane = centered_popup_pane(layout, "Variables · dev", 70, 14).unwrap()
+  let (_, _, _, _, val_col, _, _, list_top, _, _) = env_editor_inner_layout(
+    epane,
+  )
+  assert_eq(
+    cursor_cell_for(layout, {
+      ..base_frame,
+      importer: None,
+      env_editor: Some(env_ed),
+    }),
+    (list_top, val_col + 3),
+  )
 }

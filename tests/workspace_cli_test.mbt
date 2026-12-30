@@ -677,8 +677,8 @@ async test "ws: v 编辑环境变量并写回 workspace.json" {
         ws_send(pty, "\u{9}")
         ignore(ws_drain(pty))
         ws_send(pty, "e")
-        let env = ws_read_plain(pty, "+ add variable")
-        if !env.contains("+ add variable") {
+        let env = ws_read_plain(pty, "+ Add")
+        if !env.contains("+ Add") {
           fail("v did not open the globals editor: \{env}")
         }
         ignore(ws_drain(pty))
@@ -1320,8 +1320,8 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "dev\r")
-        let title = ws_read_plain(pty, "+ add variable")
-        if !title.contains("+ add variable") {
+        let title = ws_read_plain(pty, "+ Add")
+        if !title.contains("+ Add") {
           fail("env editor did not open: \{title}")
         }
         ignore(ws_drain(pty))
@@ -1405,7 +1405,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_read_plain(pty, "name: "))
         ignore(ws_drain(pty))
         ws_send(pty, "prod\r")
-        ignore(ws_read_plain(pty, "+ add variable"))
+        ignore(ws_read_plain(pty, "+ Add"))
         ignore(ws_drain(pty))
         ws_send(pty, "a")
         ignore(ws_drain(pty))

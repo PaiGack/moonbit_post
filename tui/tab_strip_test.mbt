@@ -89,3 +89,50 @@ async test "tab strip hit maps columns to tabs and arrows" {
   assert_eq(end_strip.hit_at(0), TabStripHit::LeftArrow)
   assert_eq(end_strip.step(-1), 0)
 }
+
+///|
+/// 右对齐分组：宽窗保持 3 格间距并贴右，80 列（54 内宽）收窄间距保证 `Settings cURL` 完整可见，
+/// 过窄则退回水平滚动箭头；中间空白区命中为 `None`。
+async test "tab strip split right-aligns Settings and cURL with adaptive gap" {
+  let labels = [
+    "Params", "▸ Body (raw)", "Auth", "Headers (7)", "Settings", "cURL",
+  ]
+  // 宽窗 80 列：gap = 3，右侧 `Settings   cURL` 贴齐第 80 列
+  let wide_strip = tab_strip_split(labels, 80, 0, right_count=2, gap_width=3)
+  assert_false(wide_strip.left_arrow)
+  assert_false(wide_strip.right_arrow)
+  assert_eq(wide_strip.items[4], (65, 73))
+  assert_eq(wide_strip.items[5], (76, 80))
+  assert_eq(wide_strip.hit_at(50), TabStripHit::None)
+  assert_eq(wide_strip.hit_at(65), TabStripHit::Tab(4))
+  assert_eq(wide_strip.hit_at(76), TabStripHit::Tab(5))
+  let wide_line = tab_row_line_split(
+    labels.map(fn(l) { (l, false) }),
+    80,
+    0,
+    right_count=2,
+  )
+  assert_eq(display_width(wide_line.text()), 80)
+  assert_true(wide_line.text().has_suffix("Settings   cURL"))
+  // 80×24 右栏内宽 54：自动收窄间距到 1，所有 6 个标签可见且 `Settings cURL` 贴右
+  let std_strip = tab_strip_split(labels, 54, 0, right_count=2, gap_width=3)
+  assert_false(std_strip.right_arrow)
+  assert_eq(std_strip.items[5].1, 54)
+  assert_eq(std_strip.items[4].1 + 1, std_strip.items[5].0)
+  let std_line = tab_row_line_split(
+    labels.map(fn(l) { (l, false) }),
+    54,
+    0,
+    right_count=2,
+  )
+  assert_eq(
+    std_line.text(),
+    "Params ▸ Body (raw) Auth Headers (7)     Settings cURL",
+  )
+  assert_eq(std_strip.hit_at(38), TabStripHit::None)
+  assert_eq(std_strip.hit_at(std_strip.items[4].0), TabStripHit::Tab(4))
+  assert_eq(std_strip.hit_at(std_strip.items[5].0), TabStripHit::Tab(5))
+  // 极窄 38 列：退回水平滚动
+  let narrow = tab_strip_split(labels, 38, 0, right_count=2, gap_width=3)
+  assert_true(narrow.right_arrow)
+}

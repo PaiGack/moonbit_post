@@ -3,8 +3,9 @@
 /// 以及粘贴 curl 命令走导入选择器落成原生请求（状态机层面）。
 
 ///|
-/// 浏览态 Request Tab 不再内嵌 `curl`，按 `c` 打开居中只读 cURL 预览弹窗。
-async test "request tabs omit inline curl and curl preview renders full command" {
+/// 浏览态 Request Tab 包含居右显示的 `Settings` 与 `cURL`（`cURL` 紧跟 `Settings` 后），
+/// 选中 `RequestTab::Curl` 内联渲染完整命令，按 `c` 仍打开居中只读 cURL 预览弹窗。
+async test "request tabs include inline cURL after Settings and preview modal works" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
@@ -14,11 +15,27 @@ async test "request tabs omit inline curl and curl preview renders full command"
     tab=Some(RequestTab::Body),
     max_width=80,
   )
-  assert_false(body_lines[1].text().contains("curl"))
+  let tab_row = body_lines[1].text()
+  let settings_pos = tab_row.find("Settings").unwrap()
+  let curl_pos = tab_row.find("cURL").unwrap()
+  assert_true(curl_pos > settings_pos)
+  assert_true(tab_row.has_suffix("Settings   cURL"))
+  let curl_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Curl),
+    max_width=80,
+  )
+  assert_true(curl_lines[1].text().has_suffix("Settings   ▸ cURL"))
   assert_true(
     details.curl_text
     .unwrap()
     .has_prefix("curl -X POST '{{baseUrl}}/auth/login'"),
+  )
+  assert_true(
+    curl_lines
+    .map(fn(l) { l.text() })
+    .join("\n")
+    .contains("curl -X POST '{{baseUrl}}/auth/login'"),
   )
   ignore(apply_action(Action::OpenCurlPreview, state))
   assert_true(state.curl_preview is Some(_))

@@ -1,10 +1,14 @@
-1. 浮动窗口内的按键提示和下方按键提示信息重复了
-2. req headers 的 builtin 出现了两个 >
-3. 现在点击切换req的tab不跟手，点击的a光标定位的却是b
-4. req 编辑名称时会出现 editing) nnamed) * (editing) --- 这种残留的阴影
-5. workspace settings 现在不支持点击切换编辑内容，点开好像也不能切换 env 或者新建 env
-6. Workspace 中的条目右侧会显示方法类型，而右边的 req 的内容的第一行就是 方法。两个是不是重复了？
-7. req 的 Headers 的 builtin 是小写的字母开头的这合理吗？而且下面的 custom 也是小写的。并且 builtin 没有括号 custom 有括号。
+1. req header 无法直接编辑（没用自定义header时候）
+2. req header 是不是应该新增一个 - 的按钮和对应的按键能删除。这个和 env 的编辑可能类似的。底比的对应直接叫 + Add 是不是就行了，不需要写 + add header/+ add variable 
+3. 弹窗的页面的按钮没法点击
+4. 编辑状态时点击顶部的其他状态时没有反应，应该给一个提示或者有对应的响应
+5. 点击存在错位的情况
+6. 现在好像没有 req 里面没有 cURL 了
+6. req 里面的 Settings 是不是应该居右显示。settings 后面是 curl
+7. 现在有颜色了 Send 应该不需要一个白色的光标在 S 字母上面了。给这个按钮置为“绿色或者其他颜色的就行了吧。然后按钮点击应该限制，响应结束前不能再点击（变色处理？）。
+8. curl preview [secrets visible] [hide secrets (m)] 两个按钮不是重复了吗？
+
+
 
 
 按这个计划开始执行实际测试吗（例如先跑通现有 tui 测试，再用 Python PTY 驱动真实 mpost + demo_server.py 逐场景验证）？

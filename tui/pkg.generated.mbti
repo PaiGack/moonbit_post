@@ -83,7 +83,7 @@ pub fn edit_field_order() -> Array[EditField]
 
 pub fn editor_caret_line(EditorState) -> Int32
 
-pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, Int32)
+pub fn editor_header_hit_target(EditorState, Int32, max_width? : Int32) -> (EditorHeaderRowTarget, Int32)
 
 pub fn editor_lines(EditorState, max_width? : Int32, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
 
@@ -162,6 +162,8 @@ pub fn json_replace_at(JsonNode, String, JsonNode) -> JsonNode
 pub fn json_unique_key(JsonNode, String) -> String
 
 pub fn kind_dropdown_rect(Layout, EditorState, scroll_offset? : Int32) -> Rect?
+
+pub fn kv_table_pad_width(Array[HeaderRow], min_key_width? : Int32) -> Int32
 
 pub fn looks_binary(SendOutcome) -> Bool
 
@@ -347,7 +349,11 @@ pub fn tab_label(Bool, String, Int32?) -> String
 
 pub fn tab_row_line(Array[(String, Bool)], Int32, Int32, gap? : String) -> DetailLine
 
+pub fn tab_row_line_split(Array[(String, Bool)], Int32, Int32, right_count? : Int32, gap? : String) -> DetailLine
+
 pub fn tab_strip(Array[String], Int32, Int32) -> TabStrip
+
+pub fn tab_strip_split(Array[String], Int32, Int32, right_count? : Int32, gap_width? : Int32) -> TabStrip
 
 pub fn tab_strip_with_gap(Array[String], Int32, Int32, gap_width? : Int32) -> TabStrip
 
@@ -590,6 +596,7 @@ pub fn AppState::open_curl_preview(Self) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
+pub fn AppState::open_editor_on_new_header(Self) -> Unit
 pub fn AppState::open_editor_on_param(Self, Int32, EditField) -> Unit
 pub fn AppState::open_editor_on_setting(Self, Int32) -> Unit
 pub fn AppState::open_editor_on_ws(Self) -> Unit
@@ -880,6 +887,8 @@ pub(all) enum EditField {
   HeaderCheck
   HeaderKey
   HeaderValue
+  HeaderDelete
+  HeaderAdd
   BuiltinHeaders
   BuiltinItem
   ParamKey
@@ -1024,6 +1033,7 @@ pub fn EditorState::remove_current_form_row(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
 pub fn EditorState::remove_current_param(Self) -> Unit
 pub fn EditorState::remove_current_ws_preset(Self) -> Unit
+pub fn EditorState::remove_header_at(Self, Int32) -> Unit
 pub fn EditorState::request_settings(Self) -> @collection.RequestSettings
 pub fn EditorState::reset_current_setting(Self) -> Bool
 pub fn EditorState::save_ws_preset(Self) -> Unit
@@ -1682,6 +1692,7 @@ pub(all) enum RequestHeaderRowTarget {
   BuiltinToggle
   BuiltinRow(String)
   CustomRow(Int32)
+  AddHeader
 }
 
 #derive(Eq, @debug.Debug)

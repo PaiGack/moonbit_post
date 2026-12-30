@@ -1723,3 +1723,60 @@ async test "auth editor masks secret inputs while editing and reveals on toggle"
   assert_true(apikey_text.contains("*****"))
   assert_true(apikey_text.contains("**"))
 }
+
+///|
+/// 请求头已有 1 条或多条时，`+ Add` 行始终存在；键盘 `↓`/`Tab` 可落到 `[-]` 删除按钮与 `+ Add` 行。
+async test "persistent + Add row and [-] delete button work by keyboard" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.headers.length(), 2)
+  // 删除到只剩 1 条 header 后仍展示 `+ Add` 与 `[-]`
+  editor.active = EditField::HeaderKey
+  editor.header_index = 0
+  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  assert_eq(editor.headers.length(), 1)
+  let rendered_one = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(rendered_one.contains("+ Add"))
+  assert_true(rendered_one.contains("[-]"))
+  // ↓ 落到 `+ Add`，Enter 新增第 2 条
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, EditField::HeaderAdd)
+  let lines = editor_lines(editor)
+  let mut add_row : Int32 = -1
+  for i, line in lines {
+    if line.text().contains("> + Add") {
+      add_row = i
+    }
+  }
+  assert_true(add_row >= 2)
+  assert_eq(editor_caret_line(editor), add_row)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.headers.length(), 2)
+  assert_eq(editor.header_index, 1)
+  assert_eq(editor.active, EditField::HeaderKey)
+  assert_true(editor.cell_editing)
+  // 输入 key/value 后 Tab 到 `[-]`（HeaderDelete），再 Tab 到 `+ Add`，Space 继续新增第 3 条
+  ignore(handle_text_mode(key(@input.KeyCode::Char('X')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderValue)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderDelete)
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderAdd)
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_eq(editor.headers.length(), 3)
+  assert_eq(editor.header_index, 2)
+  assert_eq(editor.active, EditField::HeaderKey)
+  assert_true(editor.cell_editing)
+  assert_eq(editor.headers[1].key.text(), "X")
+  assert_eq(editor.headers[1].value.text(), "2")
+  // Shift+Tab 回到上一个字段 `[-]`，Enter 删除第 2 条
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderValue)
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  assert_eq(editor.active, EditField::HeaderDelete)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.headers.length(), 2)
+}

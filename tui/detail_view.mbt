@@ -36,8 +36,8 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
-/// 请求内容标签：`Params` / `Body` / `Auth` / `Headers` / `Settings` 浏览态与编辑态
-/// 共用同一组单选展开；`cURL` 改为独立居中预览浮层（`c`）。
+/// 请求内容标签：`Params` / `Body` / `Auth` / `Headers` / (`WS`) 居左，
+/// `Settings` / `cURL` 居右（`cURL` 紧跟在 `Settings` 之后）；`c` 仍打开居中预览浮层。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
   Params
@@ -169,7 +169,8 @@ pub fn custom_headers_label(custom_count : Int32) -> String {
 }
 
 ///|
-/// 请求区内容标签文本（浏览态）：`params` / `body` / `auth` / `headers` / (`ws`) / `curl`。
+/// 请求区内容标签文本（浏览态）：`Params` / `Body` / `Auth` / `Headers` / (`WS`) 居左，
+/// `Settings` / `cURL` 居右。
 ///
 /// 渲染（`request_lines_for`）与鼠标命中（`AppState::select_request_tab_at_col`）
 /// 共用这一份，避免两处各拼一遍标签文字导致列宽错位。
@@ -221,6 +222,7 @@ pub fn request_tab_labels(
       settings_tab_label(tab == Some(RequestTab::Settings)),
     ),
   )
+  out.push((RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))))
   out
 }
 
@@ -366,6 +368,7 @@ pub(all) enum RequestHeaderRowTarget {
   BuiltinToggle
   BuiltinRow(String)
   CustomRow(Int32)
+  AddHeader
 }
 
 ///|
@@ -394,8 +397,8 @@ fn build_request_header_rows(
   let lines : Array[DetailLine] = []
   let targets : Array[RequestHeaderRowTarget?] = []
   if custom_headers.is_empty() && builtin_headers.is_empty() {
-    lines.push(DetailLine::plain("(none)", style_dim))
-    targets.push(None)
+    lines.push(DetailLine::plain("  + Add", style_dim))
+    targets.push(Some(RequestHeaderRowTarget::AddHeader))
     return (lines, targets, 2)
   }
   let mut key_width = 0
@@ -495,6 +498,10 @@ fn build_request_header_rows(
       )
     }
     targets.push(Some(RequestHeaderRowTarget::CustomRow(index)))
+  }
+  if custom_headers.is_empty() {
+    lines.push(DetailLine::plain("  + Add", style_dim))
+    targets.push(Some(RequestHeaderRowTarget::AddHeader))
   }
   (lines, targets, pad_width)
 }
@@ -648,12 +655,14 @@ pub fn request_lines_for(
           max_width=Some(max(max_width - send_reserve, 1)),
         ),
       )
-      // 第 1 行：标签行（无括号，当前激活带 `▸ `）
+      // 第 1 行：标签行（无括号，当前激活带 `▸ `，`Settings   cURL` 居右）
       let body_cfg = request_body_config(request)
       let tabs = request_tab_labels(request, tab).map(fn(t) {
         (t.1, tab == Some(t.0))
       })
-      lines.push(tab_row_line(tabs, max_width, tab_hscroll))
+      lines.push(
+        tab_row_line_split(tabs, max_width, tab_hscroll, right_count=2),
+      )
       // 第 2 行起：当前标签内容
       match tab {
         Some(RequestTab::Headers) => {

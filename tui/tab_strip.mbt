@@ -231,6 +231,114 @@ pub fn tab_row_line(
 }
 
 ///|
+/// 带右侧对齐分组的标签条布局（如左侧 `Params / Body / Auth / Headers`，右侧 `Settings / cURL`）。
+///
+/// 优先使用 `gap_width`（默认 3）并将右侧 `right_count` 个标签右对齐贴边；
+/// 放不下时依次收窄间距到 2、1 以保证常用宽度（如 80 列）下两侧标签都完整可见；
+/// 即使间距为 1 仍溢出时，退回到常规 `tab_strip_with_gap` 水平滚动模式。
+pub fn tab_strip_split(
+  labels : Array[String],
+  width : Int32,
+  hscroll : Int32,
+  right_count~ : Int32 = 0,
+  gap_width~ : Int32 = 3,
+) -> TabStrip {
+  let n = labels.length()
+  if right_count <= 0 || right_count >= n {
+    return tab_strip_with_gap(labels, width, hscroll, gap_width~)
+  }
+  let left_count = n - right_count
+  let w = max(width, 1)
+  let widths = labels.map(fn(l) { display_width(l) })
+  let mut left_sum : Int32 = 0
+  for i = 0; i < left_count; i = i + 1 {
+    left_sum = left_sum + widths[i]
+  }
+  let mut right_sum : Int32 = 0
+  for i = left_count; i < n; i = i + 1 {
+    right_sum = right_sum + widths[i]
+  }
+  let candidates : Array[Int32] = if gap_width >= 3 {
+    [gap_width, 2, 1]
+  } else if gap_width == 2 {
+    [2, 1]
+  } else {
+    [max(gap_width, 1)]
+  }
+  for gap in candidates {
+    let left_total = left_sum + max(left_count - 1, 0) * gap
+    let right_total = right_sum + max(right_count - 1, 0) * gap
+    if left_total + gap + right_total <= w {
+      let items : Array[(Int32, Int32)] = []
+      let mut cursor : Int32 = 0
+      for i = 0; i < left_count; i = i + 1 {
+        if i > 0 {
+          cursor = cursor + gap
+        }
+        items.push((cursor, cursor + widths[i]))
+        cursor = cursor + widths[i]
+      }
+      let mut r_cursor : Int32 = w - right_total
+      for i = left_count; i < n; i = i + 1 {
+        if i > left_count {
+          r_cursor = r_cursor + gap
+        }
+        items.push((r_cursor, r_cursor + widths[i]))
+        r_cursor = r_cursor + widths[i]
+      }
+      return {
+        items,
+        total: w,
+        width: w,
+        hscroll: 0,
+        max_hscroll: 0,
+        left_arrow: false,
+        right_arrow: false,
+        visible_width: w,
+      }
+    }
+  }
+  tab_strip_with_gap(labels, width, hscroll, gap_width~)
+}
+
+///|
+/// 带右侧对齐分组的标签行渲染，直接复用 `tab_strip_split` 的区间坐标，保证渲染与命中零错位。
+pub fn tab_row_line_split(
+  tabs : Array[(String, Bool)],
+  width : Int32,
+  hscroll : Int32,
+  right_count~ : Int32 = 0,
+  gap~ : String = "   ",
+) -> DetailLine {
+  let labels = tabs.map(fn(t) { t.0 })
+  let gap_w = display_width(gap)
+  let strip = tab_strip_split(
+    labels,
+    width,
+    hscroll,
+    right_count~,
+    gap_width=gap_w,
+  )
+  if strip.max_hscroll == 0 && !strip.left_arrow && !strip.right_arrow {
+    let spans : Array[Span] = []
+    for i, tab in tabs {
+      let (label, shown) = tab
+      if i > 0 {
+        let sep = strip.items[i].0 - strip.items[i - 1].1
+        if sep > 0 {
+          spans.push(Span::new(spaces(sep), style_dim))
+        }
+      }
+      spans.push(
+        Span::new(label, if shown { style_tab_active } else { style_dim }),
+      )
+    }
+    return DetailLine::new(spans, None)
+  }
+  tab_row_line(tabs, width, hscroll, gap~)
+}
+
+///|
 pub fn tab_strip_with_gap(
   labels : Array[String],
   width : Int32,

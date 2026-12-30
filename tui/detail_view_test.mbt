@@ -276,7 +276,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(body_texts[0], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(
     body_texts[1],
-    "Params   ▸ Body (raw)   Auth   Headers (7)   Settings",
+    "Params   ▸ Body (raw)   Auth   Headers (7)                       Settings   cURL",
   )
   // raw body 首行是只读语言徽标（点开标签才看得到类型）
   assert_eq(body_texts[2], "[json]")
@@ -293,7 +293,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(headers_texts[0], body_texts[0])
   assert_eq(
     headers_texts[1],
-    "Params   Body (raw)   Auth   ▸ Headers (7)   Settings",
+    "Params   Body (raw)   Auth   ▸ Headers (7)                       Settings   cURL",
   )
   // Builtin / Custom 两个分类标签始终显示，即使内置头是折叠状态
   assert_eq(headers_texts[2], "▸ Builtin (7)")
@@ -321,7 +321,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   let shown_texts = shown_lines.map(fn(line) { line.text() })
   assert_eq(
     shown_texts[1],
-    "Params   Body (raw)   Auth   ▸ Headers (7)   Settings",
+    "Params   Body (raw)   Auth   ▸ Headers (7)                       Settings   cURL",
   )
   assert_eq(shown_texts[2], "▾ Builtin (7)")
   assert_true(shown_texts[3].contains("Content-Type"))
@@ -340,7 +340,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(collapsed_texts.length(), 2)
   assert_eq(
     collapsed_texts[1],
-    "Params   Body (raw)   Auth   Headers (7)   Settings",
+    "Params   Body (raw)   Auth   Headers (7)                         Settings   cURL",
   )
 }
 
@@ -384,7 +384,10 @@ async test "empty headers and body collapse to placeholders" {
     line.text()
   })
   assert_eq(texts[0], "[GET] https://example.com/bare")
-  assert_eq(texts[1], "Params   ▸ Body   Auth   Headers (5)   Settings")
+  assert_eq(
+    texts[1],
+    "Params   ▸ Body   Auth   Headers (5)                             Settings   cURL",
+  )
   assert_eq(texts[2], "- body (none)")
 }
 

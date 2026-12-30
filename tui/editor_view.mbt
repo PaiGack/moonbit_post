@@ -104,7 +104,19 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         1
       }
-    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
+    EditField::HeaderAdd =>
+      if editor.tab == Some(RequestTab::Headers) {
+        let (_, targets, _) = build_editor_header_rows(editor)
+        find_editor_header_line(targets, EditorHeaderRowTarget::AddHeader).unwrap_or(
+          2,
+        )
+      } else {
+        1
+      }
+    EditField::HeaderCheck
+    | EditField::HeaderKey
+    | EditField::HeaderValue
+    | EditField::HeaderDelete =>
       if editor.tab == Some(RequestTab::Headers) {
         let (_, targets, _) = build_editor_header_rows(editor)
         if editor.headers.is_empty() {
@@ -408,7 +420,12 @@ pub fn editor_lines(
     tab_entries.push((ws_label, ws_open))
   }
   tab_entries.push((settings_tab_label(settings_open), settings_open))
-  let tabs = tab_row_line(tab_entries, max(max_width - 2, 1), tab_hscroll)
+  let tabs = tab_row_line_split(
+    tab_entries,
+    max(max_width - 2, 1),
+    tab_hscroll,
+    right_count=1,
+  )
   let tab_prefix = if editor.active == EditField::Tab {
     Span::new("> ", style_title)
   } else {
@@ -498,7 +515,7 @@ pub fn editor_lines(
       }
     }
     Some(RequestTab::Headers) => {
-      let (hdr_lines, _, _) = build_editor_header_rows(editor)
+      let (hdr_lines, _, _) = build_editor_header_rows(editor, max_width~)
       for line in hdr_lines {
         lines.push(line)
       }
@@ -940,6 +957,16 @@ fn max_kv_key_width(rows : Array[HeaderRow]) -> Int32 {
 }
 
 ///|
+/// 计算结构化 k/v 表对齐用的 key 列宽（含右侧 2 列留白，供渲染与鼠标命中共用）。
+pub fn kv_table_pad_width(
+  rows : Array[HeaderRow],
+  min_key_width~ : Int32 = 14,
+) -> Int32 {
+  let key_width = min(max(max_kv_key_width(rows), min_key_width), 24)
+  max(key_width + 2, 2)
+}
+
+///|
 /// 渲染结构化 k/v 表（`headers` 与 `params` 共用）。
 fn emit_kv_table_lines(
   lines : Array[DetailLine],
@@ -952,7 +979,7 @@ fn emit_kv_table_lines(
   min_key_width~ : Int32 = 14,
 ) -> Unit {
   let key_width = min(max(max_kv_key_width(rows), min_key_width), 24)
-  let pad_width = max(key_width + 2, 2)
+  let pad_width = kv_table_pad_width(rows, min_key_width~)
   for index, row in rows {
     let selected = index == selected_index
     let key_active = selected && key_focused
@@ -1070,9 +1097,20 @@ fn emit_form_table_lines(
 }
 
 ///|
+/// 编辑态自定义请求头行右侧 `[-]` 删除按钮的列区间 `[start, end)`（渲染与鼠标命中共用）。
+fn editor_header_delete_bounds(max_width : Int32) -> (Int32, Int32)? {
+  if max_width >= 24 {
+    Some((max_width - 3, max_width))
+  } else {
+    None
+  }
+}
+
+///|
 /// 构造编辑态 `headers` 内容区行列表与交互目标（内置头始终在前，自定义头在后）。
 fn build_editor_header_rows(
   editor : EditorState,
+  max_width~ : Int32 = 57,
 ) -> (Array[DetailLine], Array[EditorHeaderRowTarget], Int32) {
   let builtin = editor.builtin_headers()
   let mut min_key_w : Int32 = 14
@@ -1163,13 +1201,20 @@ fn build_editor_header_rows(
   }
   let custom_active = editor.active == EditField::HeaderCheck ||
     editor.active == EditField::HeaderKey ||
-    editor.active == EditField::HeaderValue
+    editor.active == EditField::HeaderValue ||
+    editor.active == EditField::HeaderDelete
+  let del_bounds = editor_header_delete_bounds(max_width)
+  let row_budget = match del_bounds {
+    Some((del_start, _)) => max(del_start - 1, 1)
+    None => max_width
+  }
   let selected_hdr = if custom_active { editor.header_index } else { -1 }
   for index, row in editor.headers {
     let selected = index == selected_hdr
     let check_active = selected && editor.active == EditField::HeaderCheck
     let key_active = selected && editor.active == EditField::HeaderKey
     let val_active = selected && editor.active == EditField::HeaderValue
+    let del_active = selected && editor.active == EditField::HeaderDelete
     let mark = if selected { "> " } else { "  " }
     let box = header_enabled_box(row.enabled)
     let box_style = if check_active {
@@ -1198,23 +1243,71 @@ fn build_editor_header_rows(
       spans.push(Span::new(head, key_style))
     }
     spans.push(Span::new(": ", style_dim))
+    let used_before_val : Int32 = spans.fold(init=0, fn(acc, s) {
+      acc + display_width(s.text)
+    })
+    let val_budget = max(row_budget - used_before_val, 0)
     if val_active {
-      append_caret_spans(spans, val, row.value.caret, style_active)
+      let chars = val.to_array()
+      let pos = clamp(row.value.caret, 0, chars.length())
+      let (win_start, win_end) = uri_window(chars, pos, max(val_budget, 1))
+      if win_start > 0 {
+        spans.push(Span::new("‹", style_dim))
+      }
+      let before = slice_chars(chars, win_start, pos)
+      if before != "" {
+        spans.push(Span::new(before, style_active))
+      }
+      let at = slice_chars(chars, pos, pos + 1)
+      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+      let after = slice_chars(chars, pos + 1, win_end)
+      if after != "" {
+        spans.push(Span::new(after, style_active))
+      }
+      if win_end < chars.length() {
+        spans.push(Span::new("›", style_dim))
+      }
     } else {
-      spans.push(Span::new(val, val_style))
+      spans.push(Span::new(truncate_to_width(val, val_budget), val_style))
+    }
+    match del_bounds {
+      Some((del_start, _)) => {
+        let used : Int32 = spans.fold(init=0, fn(acc, s) {
+          acc + display_width(s.text)
+        })
+        let gap = max(del_start - used, 1)
+        spans.push(Span::new(spaces(gap), style_default))
+        spans.push(
+          Span::new("[-]", if del_active { style_cursor } else { style_dim }),
+        )
+      }
+      None => ()
     }
     lines.push(DetailLine::new(spans, None))
     targets.push(EditorHeaderRowTarget::CustomRow(index))
   }
-  if editor.headers.is_empty() {
-    let add_mark = if editor.active == EditField::Tab && builtin.is_empty() {
-      "> "
-    } else {
-      "  "
-    }
-    lines.push(DetailLine::plain(add_mark + "add header", style_dim))
-    targets.push(EditorHeaderRowTarget::AddHeader)
+  let add_active = editor.active == EditField::HeaderAdd
+  let add_mark = if add_active ||
+    (
+      editor.headers.is_empty() &&
+      editor.active == EditField::Tab &&
+      builtin.is_empty()
+    ) {
+    "> "
+  } else {
+    "  "
   }
+  lines.push(
+    DetailLine::plain(
+      add_mark + "+ Add",
+      if add_active {
+        style_cursor
+      } else {
+        style_dim
+      },
+    ),
+  )
+  targets.push(EditorHeaderRowTarget::AddHeader)
   (lines, targets, pad_width)
 }
 
@@ -1223,8 +1316,9 @@ fn build_editor_header_rows(
 pub fn editor_header_hit_target(
   editor : EditorState,
   content_row : Int32,
+  max_width~ : Int32 = 57,
 ) -> (EditorHeaderRowTarget, Int32) {
-  let (_, targets, pad_width) = build_editor_header_rows(editor)
+  let (_, targets, pad_width) = build_editor_header_rows(editor, max_width~)
   if content_row >= 0 && content_row < targets.length() {
     (targets[content_row], pad_width)
   } else {

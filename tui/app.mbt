@@ -1328,6 +1328,19 @@ pub fn AppState::open_editor_on_ws(self : AppState) -> Unit {
 }
 
 ///|
+/// 打开编辑态并直接新增一条自定义请求头（浏览态 Headers 为空时点 `+ Add` 用）。
+pub fn AppState::open_editor_on_new_header(self : AppState) -> Unit {
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Headers)
+      editor.add_header()
+    }
+    None => ()
+  }
+}
+
+///|
 /// 打开编辑态并直接聚焦到第 `index` 条自定义请求头（双击进入编辑用）。
 pub fn AppState::open_editor_on_header(
   self : AppState,
@@ -2074,7 +2087,9 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       | EditField::FormKind
       | EditField::BuiltinHeaders
       | EditField::BuiltinItem
-      | EditField::HeaderCheck => ()
+      | EditField::HeaderCheck
+      | EditField::HeaderDelete
+      | EditField::HeaderAdd => ()
       other => {
         let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join(" ")
         editor.active_buffer().insert_text(flat)
@@ -2401,6 +2416,7 @@ pub fn AppState::step_active_panel_tab(self : AppState, delta : Int32) -> Unit {
     tabs.push(RequestTab::Ws)
   }
   tabs.push(RequestTab::Settings)
+  tabs.push(RequestTab::Curl)
   let current = match self.request_tab {
     Some(t) => t
     None => RequestTab::Body
@@ -3641,6 +3657,30 @@ async fn draw_frame(
 }
 
 ///|
+/// 浏览态请求区某个内容行在渲染时是否带有 2 列光标前缀 `"> "`（非分组标题且非吸顶行）。
+fn AppState::request_browse_row_prefix(
+  self : AppState,
+  content_row : Int32,
+) -> Int32 {
+  if self.editor is Some(_) ||
+    self.focus.canonical() != Focus::Request ||
+    content_row != self.request_cursor ||
+    content_row < 0 {
+    return 0
+  }
+  let lines = self.request_view_lines()
+  let header_rows = self.request_header_row_count()
+  let line_index = header_rows + content_row
+  if line_index < 0 || line_index >= lines.length() {
+    return 0
+  }
+  if lines[line_index].group_label {
+    return 0
+  }
+  2
+}
+
+///|
 /// 浏览态 `params` 标签下的左键点击：
 /// 单击选中参数行，双击（含空态 `(none)`）直接进入编辑态对应字段。
 fn handle_browse_params_click(
@@ -3679,7 +3719,8 @@ fn handle_browse_params_click(
       state.last_param_click_index = None
       let col_in_pane = request_pane_inner_col(layout, col)
       let pad_w = table_pad_width(request.query_params)
-      let field = if col_in_pane >= pad_w {
+      let prefix = state.request_browse_row_prefix(content_row)
+      let field = if col_in_pane >= prefix + pad_w {
         EditField::ParamValue
       } else {
         EditField::ParamKey
@@ -3731,7 +3772,8 @@ fn handle_browse_form_body_click(
       state.last_body_click_index = None
       let col_in_pane = request_pane_inner_col(layout, col)
       let pad_w = table_pad_width(rows)
-      let field = if col_in_pane >= pad_w {
+      let prefix = state.request_browse_row_prefix(content_row)
+      let field = if col_in_pane >= prefix + pad_w {
         EditField::FormValue
       } else {
         EditField::FormKey
@@ -3860,6 +3902,7 @@ fn handle_browse_body_click(
       )
       let target_index = content_row - 1
       if target_index >= 0 && target_index < targets.length() {
+        let prefix = state.request_browse_row_prefix(content_row)
         state.last_body_click_index = None
         state.open_editor_on_body(EditField::BodyTree)
         match state.editor {
@@ -3872,7 +3915,7 @@ fn handle_browse_body_click(
                   editor_tree_cell_at_col(
                     editor,
                     target,
-                    request_pane_inner_col(layout, col),
+                    request_pane_inner_col(layout, col) - prefix,
                   ) {
                   Some(KindCell) => {
                     editor.body_tree.unwrap().set_cell(KindCell)
@@ -3963,18 +4006,248 @@ fn handle_browse_body_click(
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
     state.response_search_input ||
-    state.workspace_paths.show_paths ||
-    state.importer is Some(_) ||
-    state.file_picker is Some(_) ||
-    state.env_editor is Some(_) ||
-    state.command_palette is Some(_) ||
-    state.confirm_unsaved is Some(_) ||
-    state.confirm_delete is Some(_) ||
-    state.confirm_quit {
+    state.workspace_paths.show_paths {
     return false
   }
   let action = action_of_mouse(event)
   if action == MouseAction::None {
+    return false
+  }
+  // 退出确认框：`[ Cancel ]` / `[ Quit ]` 点击命中
+  if state.confirm_quit {
+    if action != MouseAction::Select {
+      return false
+    }
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let pane = match centered_popup_pane(layout, "Quit mpost", 44, 6) {
+      Some(p) => p
+      None => return false
+    }
+    let x = pane.inner_left()
+    let y = pane.inner_top()
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if pane.inner_height() >= 3 && row0 == y + 2 {
+      if col0 >= x + 2 && col0 < x + 12 {
+        state.confirm_quit = false
+        state.confirm_quit_yes = false
+      } else if col0 >= x + 18 && col0 < x + 26 {
+        state.confirm_quit = false
+        state.confirm_quit_yes = false
+        return true
+      }
+    }
+    return false
+  }
+  // 未保存修改确认框：`[Save]` / `[Discard]` / `[ Cancel ]` 点击命中
+  if state.confirm_unsaved is Some(_) {
+    if action != MouseAction::Select {
+      return false
+    }
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let pane = match centered_popup_pane(layout, "Unsaved Changes", 44, 6) {
+      Some(p) => p
+      None => return false
+    }
+    let x = pane.inner_left()
+    let y = pane.inner_top()
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if pane.inner_height() >= 3 && row0 == y + 2 {
+      if col0 >= x + 2 && col0 < x + 8 {
+        state.resolve_unsaved_confirm(0)
+      } else if col0 >= x + 12 && col0 < x + 21 {
+        state.resolve_unsaved_confirm(1)
+      } else if col0 >= x + 25 && col0 < x + 35 {
+        state.resolve_unsaved_confirm(2)
+      }
+    }
+    return false
+  }
+  // 删除确认框：`[y] Delete` / `[ Cancel ]` 点击命中
+  if state.confirm_delete is Some(_) {
+    if action != MouseAction::Select {
+      return false
+    }
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let pane = match centered_popup_pane(layout, "Delete Request", 44, 6) {
+      Some(p) => p
+      None => return false
+    }
+    let x = pane.inner_left()
+    let y = pane.inner_top()
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if pane.inner_height() >= 3 && row0 == y + 2 {
+      if col0 >= x + 2 && col0 < x + 12 {
+        state.resolve_delete_confirm(true)
+      } else if col0 >= x + 18 && col0 < x + 28 {
+        state.resolve_delete_confirm(false)
+      }
+    }
+    return false
+  }
+  // 命令面板：滚轮移动、点击条目立即执行、点击外部关闭
+  if state.command_palette is Some(palette) {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let pane = match centered_popup_pane(layout, "Command Palette", 60, 14) {
+      Some(p) => p
+      None => return false
+    }
+    let entries = palette_entries_for(state, palette.query.text())
+    if action == MouseAction::ScrollUp {
+      if !entries.is_empty() {
+        palette.cursor = max(palette.cursor - 1, 0)
+      }
+      return false
+    }
+    if action == MouseAction::ScrollDown {
+      if !entries.is_empty() {
+        palette.cursor = min(palette.cursor + 1, entries.length() - 1)
+      }
+      return false
+    }
+    if action != MouseAction::Select {
+      return false
+    }
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if col0 < pane.rect.left ||
+      col0 > pane.rect.right ||
+      row0 < pane.rect.top ||
+      row0 > pane.rect.bottom {
+      state.command_palette = None
+      return false
+    }
+    let list_top = pane.inner_top() + 2
+    let list_last = max(pane.inner_bottom(), list_top)
+    if row0 >= list_top && row0 <= list_last && !entries.is_empty() {
+      let vis_h = max(list_last - list_top + 1, 1)
+      let cur = clamp(palette.cursor, 0, entries.length() - 1)
+      let start = if cur >= vis_h { cur - vis_h + 1 } else { 0 }
+      let idx = start + (row0 - list_top)
+      if idx >= 0 && idx < entries.length() {
+        let entry = entries[idx]
+        state.command_palette = None
+        return state.execute_palette_entry(entry)
+      }
+    }
+    return false
+  }
+  // 导入选择器：滚轮移动、单击选中、二次点击确认、点击外部关闭
+  if state.importer is Some(importer) {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let title = picker_popup_title(
+      "import file",
+      importer.dir,
+      importer.abs_dir,
+    )
+    let pane = match popup_pane(layout, title) {
+      Some(p) => p
+      None => return false
+    }
+    if action == MouseAction::ScrollUp {
+      importer.move_by(-1)
+      return false
+    }
+    if action == MouseAction::ScrollDown {
+      importer.move_by(1)
+      return false
+    }
+    if action != MouseAction::Select {
+      return false
+    }
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if col0 < pane.rect.left ||
+      col0 > pane.rect.right ||
+      row0 < pane.rect.top ||
+      row0 > pane.rect.bottom {
+      state.importer = None
+      return false
+    }
+    let list_top = pane.inner_top() + 1
+    let list_bottom = if importer.error is Some(_) {
+      pane.inner_bottom() - 1
+    } else {
+      pane.inner_bottom()
+    }
+    if row0 >= list_top && row0 <= list_bottom && !importer.files.is_empty() {
+      let idx = importer.offset + (row0 - list_top)
+      if idx >= 0 && idx < importer.files.length() {
+        if idx == importer.cursor {
+          state.confirm_import()
+        } else {
+          importer.cursor = idx
+        }
+      }
+    }
+    return false
+  }
+  // 文件选择器：滚轮移动、单击选中、二次点击确认、点击外部关闭
+  if state.file_picker is Some(picker) {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let title = picker_popup_title("pick file", picker.dir, picker.abs_dir)
+    let pane = match popup_pane(layout, title) {
+      Some(p) => p
+      None => return false
+    }
+    if action == MouseAction::ScrollUp {
+      picker.move_by(-1)
+      return false
+    }
+    if action == MouseAction::ScrollDown {
+      picker.move_by(1)
+      return false
+    }
+    if action != MouseAction::Select {
+      return false
+    }
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if col0 < pane.rect.left ||
+      col0 > pane.rect.right ||
+      row0 < pane.rect.top ||
+      row0 > pane.rect.bottom {
+      state.file_picker = None
+      return false
+    }
+    let list_top = pane.inner_top() + 1
+    let list_bottom = if picker.error is Some(_) {
+      pane.inner_bottom() - 1
+    } else {
+      pane.inner_bottom()
+    }
+    if row0 >= list_top && row0 <= list_bottom && !picker.files.is_empty() {
+      let idx = picker.offset + (row0 - list_top)
+      if idx >= 0 && idx < picker.files.length() {
+        if idx == picker.cursor {
+          state.confirm_file_picker()
+        } else {
+          picker.cursor = idx
+          picker.prefer_selected = true
+          picker.error = None
+        }
+      }
+    }
     return false
   }
   match state.settings_editor {
@@ -4027,14 +4300,161 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     None => ()
   }
-  match state.env_manager {
-    Some(manager) => {
-      if manager.mode != EnvManagerMode::Browse || !manager.envs.loaded {
-        return false
-      }
+  match state.env_editor {
+    Some(editor) => {
       let layout = match state.last_layout {
         Some(l) => l
         None => return false
+      }
+      if action == MouseAction::ScrollUp {
+        editor.editing_cell = false
+        editor.move_row(-1)
+        return false
+      }
+      if action == MouseAction::ScrollDown {
+        editor.editing_cell = false
+        editor.move_row(1)
+        return false
+      }
+      if action != MouseAction::Select {
+        return false
+      }
+      let title = match editor.target {
+        EnvTarget::Workspace => "Workspace Globals"
+        EnvTarget::EnvFile(name) => "Variables · " + name
+      }
+      let pane = match centered_popup_pane(layout, title, 70, 14) {
+        Some(p) => p
+        None => return false
+      }
+      let (
+        left,
+        top,
+        bottom,
+        width,
+        val_col,
+        sec_badge_col,
+        del_badge_col,
+        list_top,
+        list_last,
+        vis_h,
+      ) = env_editor_inner_layout(pane)
+      if width < 10 || bottom < top {
+        return false
+      }
+      let col0 = event.col - 1
+      let row0 = event.row - 1
+      if col0 < left || col0 >= left + width || row0 < top || row0 > bottom {
+        return false
+      }
+      let sec_label = if editor.show_secrets {
+        "[hide secrets]"
+      } else {
+        "[show secrets]"
+      }
+      let sec_w = display_width(sec_label)
+      if row0 == top &&
+        width > sec_w + 18 &&
+        col0 >= left + width - sec_w &&
+        col0 < left + width {
+        editor.show_secrets = !editor.show_secrets
+        return false
+      }
+      if row0 < list_top || row0 > list_last {
+        return false
+      }
+      let start = if editor.cursor >= vis_h {
+        editor.cursor - vis_h + 1
+      } else {
+        0
+      }
+      let idx = start + (row0 - list_top)
+      if idx == editor.rows.length() {
+        editor.add_row()
+      } else if idx >= 0 && idx < editor.rows.length() {
+        editor.cursor = idx
+        if del_badge_col > sec_badge_col &&
+          col0 >= del_badge_col &&
+          col0 < left + width {
+          editor.delete_current_row()
+        } else if sec_badge_col > val_col &&
+          col0 >= sec_badge_col &&
+          col0 < del_badge_col {
+          editor.col = 2
+          editor.editing_cell = false
+          editor.toggle_current_secret()
+        } else if col0 >= val_col && col0 < sec_badge_col {
+          editor.col = 1
+          editor.editing_cell = true
+        } else {
+          editor.col = 0
+          editor.editing_cell = true
+        }
+      }
+      return false
+    }
+    None => ()
+  }
+  match state.env_manager {
+    Some(manager) => {
+      let layout = match state.last_layout {
+        Some(l) => l
+        None => return false
+      }
+      match manager.mode {
+        EnvManagerMode::NewName(buf) => {
+          if action != MouseAction::Select {
+            return false
+          }
+          let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
+            Some(p) => p
+            None => return false
+          }
+          let left = pane.inner_left()
+          let top = pane.inner_top()
+          let bottom = pane.inner_bottom()
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          if top + 2 <= bottom && row0 == top + 2 {
+            if col0 >= left + 2 && col0 < left + 10 {
+              if state.env_busy {
+                state.set_status_now("env operation in progress")
+              } else {
+                let name = buf.text()
+                match manager.env_name_error(name) {
+                  Some(message) => manager.error = Some(message)
+                  None => state.new_env_editor(name)
+                }
+              }
+            } else if col0 >= left + 14 && col0 < left + 22 {
+              manager.cancel_mode()
+            }
+          }
+          return false
+        }
+        EnvManagerMode::ConfirmDelete(name) => {
+          if action != MouseAction::Select {
+            return false
+          }
+          let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
+            Some(p) => p
+            None => return false
+          }
+          let left = pane.inner_left()
+          let top = pane.inner_top()
+          let bottom = pane.inner_bottom()
+          let col0 = event.col - 1
+          let row0 = event.row - 1
+          if top + 2 <= bottom && row0 == top + 2 {
+            if col0 >= left + 2 && col0 < left + 12 {
+              state.confirm_env_delete(name)
+            } else if col0 >= left + 18 && col0 < left + 28 {
+              manager.cancel_mode()
+            }
+          }
+          return false
+        }
+        EnvManagerMode::Browse => if !manager.envs.loaded { return false }
       }
       if action == MouseAction::ScrollUp {
         if manager.focus_globals {
@@ -4060,18 +4480,48 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         Some(p) => p
         None => return false
       }
-      let (left, top, _, last, split_col, _, right_left, right_w) = env_manager_inner_layout(
+      let (left, top, _, last, split_col, left_w, right_left, right_w) = env_manager_inner_layout(
         pane,
         manager.error is Some(_),
       )
       let col0 = event.col - 1
       let row0 = event.row - 1
+      if row0 == top {
+        match env_manager_new_btn_bounds(left, left_w) {
+          Some((start, end)) if col0 >= start && col0 < end => {
+            if state.env_busy {
+              state.set_status_now("env operation in progress")
+            } else {
+              manager.begin_new()
+            }
+            return false
+          }
+          _ => ()
+        }
+      }
       let mask_btn = if manager.show_secrets {
         "[hide secrets]"
       } else {
         "[show secrets]"
       }
       let mb_w = display_width(mask_btn)
+      if row0 == top && right_w >= 14 {
+        match env_manager_editable_env(manager) {
+          Some(name) =>
+            match env_manager_env_edit_bounds(right_left, right_w, mb_w) {
+              Some((start, end)) if col0 >= start && col0 < end => {
+                if state.env_busy {
+                  state.set_status_now("env operation in progress")
+                } else {
+                  state.open_named_env_editor(name)
+                }
+                return false
+              }
+              _ => ()
+            }
+          None => ()
+        }
+      }
       if row0 == top &&
         right_w >= 14 &&
         right_w > mb_w + 6 &&
@@ -4105,6 +4555,19 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           None => 1
         }
         let globals_header_row = list_top + env_line_count + 1
+        if row0 == globals_header_row {
+          match env_manager_globals_edit_bounds(right_left, right_w) {
+            Some((start, end)) if col0 >= start && col0 < end => {
+              if state.env_busy {
+                state.set_status_now("env operation in progress")
+              } else {
+                state.open_globals_editor()
+              }
+              return false
+            }
+            _ => ()
+          }
+        }
         if row0 >= globals_header_row {
           manager.focus_globals = true
           let g_idx = row0 - globals_header_row - 1
@@ -4126,22 +4589,90 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     return false
   }
+  // 引导卡（Welcome）：点击选项行直接执行对应动作，点击外部关闭
+  if state.show_welcome {
+    if action != MouseAction::Select {
+      return false
+    }
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let pane = match
+      centered_popup_pane(layout, "Welcome to mpost v" + app_version, 56, 13) {
+      Some(p) => p
+      None => return false
+    }
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if col0 < pane.rect.left ||
+      col0 > pane.rect.right ||
+      row0 < pane.rect.top ||
+      row0 > pane.rect.bottom {
+      state.show_welcome = false
+      return false
+    }
+    let y = pane.inner_top()
+    match row0 - (y + 3) {
+      0 => {
+        state.show_welcome = false
+        state.open_importer()
+      }
+      1 => {
+        state.show_welcome = false
+        state.open_new_editor()
+      }
+      2 => {
+        state.show_welcome = false
+        state.open_env_manager()
+      }
+      3 => {
+        state.show_welcome = false
+        state.open_settings_editor()
+      }
+      4 => {
+        state.show_welcome = false
+        state.open_command_palette()
+      }
+      5 => state.help_visible = true
+      6 => return true
+      _ => ()
+    }
+    return false
+  }
   if state.curl_preview is Some(preview) {
     let layout = match state.last_layout {
       Some(l) => l
       None => return false
     }
-    let rect = clamp_overlay_rect(layout.cols, layout.rows, 70, 15)
+    let pane = match centered_popup_pane(layout, "cURL Preview", 70, 15) {
+      Some(p) => p
+      None => return false
+    }
     let col0 = event.col - 1
     let row0 = event.row - 1
     if action == MouseAction::Select {
-      if col0 < rect.left ||
-        col0 > rect.right ||
-        row0 < rect.top ||
-        row0 > rect.bottom {
+      if col0 < pane.rect.left ||
+        col0 > pane.rect.right ||
+        row0 < pane.rect.top ||
+        row0 > pane.rect.bottom {
         state.curl_preview = None
-      } else if row0 == rect.top + 1 && col0 >= rect.right - 16 {
-        preview.show_secrets = !preview.show_secrets
+      } else {
+        let badge = if preview.show_secrets {
+          "[secrets visible]"
+        } else {
+          "[secrets redacted]"
+        }
+        let toggle_btn = if preview.show_secrets {
+          "[hide secrets (m)]"
+        } else {
+          "[show secrets (m)]"
+        }
+        let btn_start = pane.inner_left() + display_width(badge) + 3
+        let btn_end = btn_start + display_width(toggle_btn)
+        if row0 == pane.inner_top() && col0 >= btn_start && col0 < btn_end {
+          preview.show_secrets = !preview.show_secrets
+        }
       }
     } else if action == MouseAction::ScrollUp {
       preview.scroll = max(preview.scroll - 1, 0)
@@ -4155,23 +4686,26 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       Some(l) => l
       None => return false
     }
-    let rect = clamp_overlay_rect(layout.cols, layout.rows, 46, 9)
+    let pane = match centered_popup_pane(layout, "Import Completed", 46, 9) {
+      Some(p) => p
+      None => return false
+    }
     let col0 = event.col - 1
     let row0 = event.row - 1
     if action == MouseAction::Select &&
       (
-        col0 < rect.left ||
-        col0 > rect.right ||
-        row0 < rect.top ||
-        row0 > rect.bottom
+        col0 < pane.rect.left ||
+        col0 > pane.rect.right ||
+        row0 < pane.rect.top ||
+        row0 > pane.rect.bottom
       ) {
       state.import_summary = None
-    } else if action == MouseAction::Select && row0 == rect.bottom - 1 {
-      let mid = (rect.left + rect.right) / 2
-      if col0 < mid {
+    } else if action == MouseAction::Select && row0 == pane.inner_bottom() {
+      let x = pane.inner_left() + 1
+      if col0 >= x + 6 && col0 < x + 20 {
         summary.show_details = !summary.show_details
         summary.focus_details = true
-      } else {
+      } else if col0 >= x + 24 && col0 < x + 31 {
         state.import_summary = None
       }
     }
@@ -4280,6 +4814,19 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
+      if action == MouseAction::Select &&
+        layout.header_row >= 0 &&
+        event.row - 1 == layout.header_row {
+        let col0 = event.col - 1
+        if col0 >= layout.cols - display_width("[Settings]") {
+          state.open_settings_editor()
+        } else if top_bar_env_hit(layout, state, col0) {
+          state.open_env_manager()
+        } else {
+          state.open_settings_editor()
+        }
+        return false
+      }
       if action == MouseAction::Select {
         match send_button_rect(layout, state.focus.canonical()) {
           Some(rect) if event.row - 1 == rect.top &&
@@ -4292,12 +4839,17 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
       }
       let target = hit_test(layout, event.row, event.col)
-      let (hit_pane_id, row_in_pane) = match target {
+      let req_pane_id = if layout.single_column {
+        PaneId::List
+      } else {
+        PaneId::Request
+      }
+      let (raw_hit_pane_id, row_in_pane) = match target {
         Some(target) => target
         None => {
           // 点击 Request 顶边框可聚焦 Name 编辑
           if action == MouseAction::Select {
-            match layout.pane(PaneId::Request) {
+            match layout.pane(req_pane_id) {
               Some(req_pane) if event.row - 1 == req_pane.rect.top &&
                 event.col - 1 >= req_pane.rect.left &&
                 event.col - 1 <= req_pane.rect.right => {
@@ -4309,6 +4861,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
           return false
         }
+      }
+      let hit_pane_id = if layout.single_column &&
+        raw_hit_pane_id == PaneId::List {
+        PaneId::Request
+      } else {
+        raw_hit_pane_id
       }
       // 编辑态下左右三栏仍可见，允许滚轮滚动 Response 对照字段而不抢焦点
       if hit_pane_id == PaneId::Response {
@@ -4367,7 +4925,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           editor.active = EditField::Name
           editor.cell_editing = true
         } else if row_in_pane == 0 {
-          let method_end = 1 + display_width(editor.verb()) + 2
+          let method_end = 1 + editor_method_width(editor) + 2
           if col_in_pane < method_end {
             editor.active = EditField::Method
             editor.toggle_method_menu()
@@ -4458,10 +5016,21 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               let idx = state
                 .request_content_index_at(row_in_pane)
                 .unwrap_or(-1)
-              if idx == 0 {
+              let msg_lines = max(
+                editor.ws_message.text().split("\n").count(),
+                1,
+              )
+              let presets_header_idx = 1 + msg_lines
+              if idx >= 0 && idx < presets_header_idx {
                 editor.active = EditField::WsMessage
-              } else {
-                let row = clamp(idx - 1, 0, editor.ws_preset_row_count() - 1)
+              } else if idx == presets_header_idx {
+                editor.active = EditField::WsPreset
+              } else if idx > presets_header_idx {
+                let row = clamp(
+                  idx - presets_header_idx - 1,
+                  0,
+                  editor.ws_preset_row_count() - 1,
+                )
                 editor.ws_preset_index = row
                 editor.active = EditField::WsPreset
                 if row == editor.ws_presets.length() {
@@ -4581,7 +5150,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 Some(idx) => idx
                 None => return false
               }
-              let (row_target, pad_w) = editor_header_hit_target(editor, idx)
+              let pane_w = pane.inner_width()
+              let (row_target, pad_w) = editor_header_hit_target(
+                editor,
+                idx,
+                max_width=pane_w,
+              )
               match row_target {
                 EditorHeaderRowTarget::BuiltinToggle => {
                   editor.active = EditField::BuiltinHeaders
@@ -4594,6 +5168,15 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 }
                 EditorHeaderRowTarget::AddHeader => editor.add_header()
                 EditorHeaderRowTarget::CustomRow(c_idx) => {
+                  match editor_header_delete_bounds(pane_w) {
+                    Some((del_start, del_end)) if col_in_pane >= del_start &&
+                      col_in_pane < del_end => {
+                      editor.cell_editing = false
+                      editor.remove_header_at(c_idx)
+                      return false
+                    }
+                    _ => ()
+                  }
                   editor.header_index = c_idx
                   if col_in_pane >= 2 && col_in_pane < 6 {
                     editor.active = EditField::HeaderCheck
@@ -4617,7 +5200,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   editor.params.length() - 1,
                 )
                 editor.param_index = idx
-                editor.active = EditField::ParamKey
+                let pad_w = kv_table_pad_width(editor.params)
+                editor.active = if col_in_pane >= 2 + pad_w + 2 {
+                  EditField::ParamValue
+                } else {
+                  EditField::ParamKey
+                }
               }
             Some(RequestTab::Auth) => {
               let idx = state
@@ -4749,8 +5337,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         None => AuthType::NoAuth
       }
       let col_in_pane = request_pane_inner_col(layout, event.col)
+      let prefix = state.request_browse_row_prefix(0)
       if auth_type != AuthType::NoAuth &&
-        auth_reveal_button_at_col(auth_type.label(), 0, col_in_pane) {
+        auth_reveal_button_at_col(auth_type.label(), prefix, col_in_pane) {
         state.toggle_auth_secrets()
         return false
       }
@@ -4761,9 +5350,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       }
       return false
     }
-    if pane_id == PaneId::Request &&
-      row_in_pane == 1 &&
-      state.select_request_tab_at_col(event.col) {
+    if pane_id == PaneId::Request && row_in_pane == 1 {
+      ignore(state.select_request_tab_at_col(event.col))
       return false
     }
     if pane_id == PaneId::Request &&
@@ -4779,8 +5367,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     if pane_id == PaneId::Response &&
       resp_tab_row >= 0 &&
-      row_in_pane == resp_tab_row &&
-      state.select_response_tab_at_col(event.col) {
+      row_in_pane == resp_tab_row {
+      ignore(state.select_response_tab_at_col(event.col))
       return false
     }
     if pane_id == PaneId::List {
@@ -4819,7 +5407,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               }
               Some(RequestHeaderRowTarget::CustomRow(c_idx)) => {
                 let col_in_pane = request_pane_inner_col(layout, event.col)
-                if col_in_pane < 4 {
+                let prefix = state.request_browse_row_prefix(content_row)
+                if col_in_pane >= prefix && col_in_pane < prefix + 4 {
                   state.last_header_click_index = None
                   state.toggle_custom_header_enabled(c_idx)
                   return false
@@ -4831,7 +5420,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     state.show_builtin_headers,
                     show_secrets=state.show_auth_secrets,
                   )
-                  let field = if col_in_pane >= 4 + pad_w {
+                  let field = if col_in_pane >= prefix + 4 + pad_w {
                     EditField::HeaderValue
                   } else {
                     EditField::HeaderKey
@@ -4846,6 +5435,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     row_in_pane - req_hdr,
                   ),
                 )
+                return false
+              }
+              Some(RequestHeaderRowTarget::AddHeader) => {
+                state.last_header_click_index = None
+                state.open_editor_on_new_header()
                 return false
               }
               None => state.last_header_click_index = None
@@ -5041,7 +5635,24 @@ pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
         None => ()
       }
   }
-  tab_strip_with_gap(labels, width, self.request_tab_hscroll, gap_width=3)
+  match self.editor {
+    Some(_) =>
+      tab_strip_split(
+        labels,
+        width,
+        self.request_tab_hscroll,
+        right_count=1,
+        gap_width=3,
+      )
+    None =>
+      tab_strip_split(
+        labels,
+        width,
+        self.request_tab_hscroll,
+        right_count=2,
+        gap_width=3,
+      )
+  }
 }
 
 ///|
@@ -5244,7 +5855,13 @@ fn editor_tab_strip(
     )
   }
   labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
-  tab_strip_with_gap(labels, tab_row_width(pane_width, 2), hscroll, gap_width=3)
+  tab_strip_split(
+    labels,
+    tab_row_width(pane_width, 2),
+    hscroll,
+    right_count=1,
+    gap_width=3,
+  )
 }
 
 ///|
@@ -5291,10 +5908,11 @@ pub fn AppState::select_request_tab_at_col(
   let entries = request_tab_labels(request, self.request_tab)
   let labels = entries.map(fn(t) { t.1 })
   let width = pane.inner_width()
-  let strip = tab_strip_with_gap(
+  let strip = tab_strip_split(
     labels,
     width,
     self.request_tab_hscroll,
+    right_count=2,
     gap_width=3,
   )
   match strip.hit_at(col_in_pane) {

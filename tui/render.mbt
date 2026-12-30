@@ -1128,12 +1128,23 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
     ]
   }
   if editor.cell_editing {
-    return [
-      ("tab", "next"),
-      ("ctrl+s", "save"),
-      ("ctrl+enter", "send"),
-      ("esc", "exit cell"),
-    ]
+    match editor.tab {
+      Some(RequestTab::Headers) | Some(RequestTab::Params) =>
+        return [
+          ("tab", "next"),
+          ("ctrl+d", "del"),
+          ("ctrl+s", "save"),
+          ("ctrl+enter", "send"),
+          ("esc", "exit cell"),
+        ]
+      _ =>
+        return [
+          ("tab", "next"),
+          ("ctrl+s", "save"),
+          ("ctrl+enter", "send"),
+          ("esc", "exit cell"),
+        ]
+    }
   }
   match editor.tab {
     Some(RequestTab::Settings) =>
@@ -1148,8 +1159,8 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
         ("tab", "move"),
         ("enter", "edit/add"),
         ("space", "toggle"),
+        ("ctrl+d", "del"),
         ("ctrl+s", "save"),
-        ("ctrl+enter", "send"),
         ("esc", "exit"),
       ]
     _ =>
@@ -1231,10 +1242,10 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
       ]
     } else {
       [
+        ("a", "add"),
         ("enter", "edit"),
         ("tab", "col"),
         ("space", "sec"),
-        ("m", "mask"),
         ("ctrl+d", "del"),
         ("ctrl+s", "save"),
         ("esc", "close"),
@@ -1947,7 +1958,7 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
       return (
         clamp(rect.top + 1, 0, max_r),
         clamp(
-          rect.left + 4 + display_width(importer.query.before_caret()),
+          rect.left + 7 + display_width(importer.query.before_caret()),
           0,
           max_c,
         ),
@@ -1959,11 +1970,38 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     Some(editor) if editor.editing_cell =>
       match editor.active_cell_buffer() {
         Some(buf) => {
-          let rect = clamp_overlay_rect(layout.cols, layout.rows, 70, 14)
-          return (
-            clamp(rect.top + 3 + editor.cursor, 0, max_r),
-            clamp(rect.left + 4 + display_width(buf.before_caret()), 0, max_c),
-          )
+          let title = match editor.target {
+            EnvTarget::Workspace => "Workspace Globals"
+            EnvTarget::EnvFile(name) => "Variables · " + name
+          }
+          match centered_popup_pane(layout, title, 70, 14) {
+            Some(pane) => {
+              let (left, _, _, _, val_col, sec_badge_col, _, list_top, _, vis_h) = env_editor_inner_layout(
+                pane,
+              )
+              let start = if editor.cursor >= vis_h {
+                editor.cursor - vis_h + 1
+              } else {
+                0
+              }
+              let row = list_top + (editor.cursor - start)
+              let (base_col, budget) = if editor.col == 1 {
+                (val_col, max(sec_badge_col - val_col - 1, 4))
+              } else {
+                (left + 2, max(val_col - left - 3, 4))
+              }
+              let chars = buf.text().to_array()
+              let pos = clamp(buf.caret, 0, chars.length())
+              let (win_start, _) = uri_window(chars, pos, budget)
+              let before = slice_chars(chars, win_start, pos)
+              let lead_arrow : Int32 = if win_start > 0 { 1 } else { 0 }
+              return (
+                clamp(row, 0, max_r),
+                clamp(base_col + lead_arrow + display_width(before), 0, max_c),
+              )
+            }
+            None => ()
+          }
         }
         None => ()
       }
@@ -2017,13 +2055,19 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
             is_focused_pane(frame, PaneId::Request)
           }
           let name_col = request_title_name_col(p, focused, frame.accessible)
+          let right_limit = p.rect.right - 1
+          let avail = max(right_limit - name_col, 1)
+          let dirty = if editor.is_dirty() { " *" } else { "" }
+          let suffix_w = display_width(dirty + " (editing) ")
+          let name_budget = max(avail - suffix_w, 1)
+          let chars = editor.name.text().to_array()
+          let caret = clamp(editor.name.caret, 0, chars.length())
+          let (win_start, _) = uri_window(chars, caret, name_budget)
+          let before = slice_chars(chars, win_start, caret)
+          let lead_arrow : Int32 = if win_start > 0 { 1 } else { 0 }
           return (
             clamp(p.rect.top, 0, max_r),
-            clamp(
-              name_col + display_width(editor.name.before_caret()),
-              0,
-              max_c,
-            ),
+            clamp(name_col + lead_arrow + display_width(before), 0, max_c),
           )
         }
         None => ()

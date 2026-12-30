@@ -334,6 +334,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
               state.toggle_custom_header_enabled(idx)
               return false
             }
+            Some(RequestHeaderRowTarget::AddHeader) => {
+              state.open_editor_on_new_header()
+              return false
+            }
             None => ()
           }
         }
@@ -427,6 +431,8 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
               state.toggle_builtin_header_by_name(key)
             Some(RequestHeaderRowTarget::CustomRow(idx)) =>
               state.toggle_custom_header_enabled(idx)
+            Some(RequestHeaderRowTarget::AddHeader) =>
+              state.open_editor_on_new_header()
             None => ()
           }
         } else if state.request_cursor_has_fold() {
@@ -886,12 +892,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Right | @input.KeyCode::Char('l') => editor.cycle_col(1)
       @input.KeyCode::Char('m') => editor.show_secrets = !editor.show_secrets
       @input.KeyCode::Char('a') => editor.add_row()
-      @input.KeyCode::Char(' ') => editor.toggle_current_secret()
+      @input.KeyCode::Char(' ') =>
+        if editor.cursor < editor.rows.length() && editor.col == 3 {
+          editor.delete_current_row()
+        } else {
+          editor.toggle_current_secret()
+        }
       @input.KeyCode::Enter =>
         if editor.cursor >= editor.rows.length() {
           editor.add_row()
         } else if editor.col == 2 {
           editor.toggle_current_secret()
+        } else if editor.col == 3 {
+          editor.delete_current_row()
         } else {
           editor.editing_cell = true
         }
@@ -1159,7 +1172,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             match editor.active {
               EditField::HeaderCheck
               | EditField::HeaderKey
-              | EditField::HeaderValue => {
+              | EditField::HeaderValue
+              | EditField::HeaderDelete => {
                 editor.cell_editing = false
                 editor.remove_current_header()
               }
@@ -1199,7 +1213,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('a') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active != EditField::Tab &&
+              editor.active != EditField::HeaderAdd &&
+              editor.active != EditField::HeaderDelete &&
+              !editor.active.is_select() {
               editor.active_buffer().move_home()
             }
           None => ()
@@ -1209,7 +1226,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('e') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active != EditField::Tab &&
+              editor.active != EditField::HeaderAdd &&
+              editor.active != EditField::HeaderDelete &&
+              !editor.active.is_select() {
               editor.active_buffer().move_end()
             }
           None => ()
@@ -1219,7 +1239,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('u') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active != EditField::Tab &&
+              editor.active != EditField::HeaderAdd &&
+              editor.active != EditField::HeaderDelete &&
+              !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
               sync_editor_url_params(editor)
             }
@@ -1230,7 +1253,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('k') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active != EditField::Tab &&
+              editor.active != EditField::HeaderAdd &&
+              editor.active != EditField::HeaderDelete &&
+              !editor.active.is_select() {
               editor.active_buffer().kill_to_end()
               sync_editor_url_params(editor)
             }
@@ -1241,7 +1267,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('w') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab && !editor.active.is_select() {
+            if editor.active != EditField::Tab &&
+              editor.active != EditField::HeaderAdd &&
+              editor.active != EditField::HeaderDelete &&
+              !editor.active.is_select() {
               editor.active_buffer().delete_word_backward()
               sync_editor_url_params(editor)
             }
@@ -1427,6 +1456,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               } else {
                 editor.cell_editing = true
               }
+            EditField::HeaderAdd => editor.add_header()
+            EditField::HeaderDelete => editor.remove_current_header()
             EditField::HeaderKey | EditField::HeaderValue =>
               if editor.cell_editing {
                 editor.cell_editing = false
@@ -1488,6 +1519,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Left =>
           if editor.active.is_select() {
             editor.cycle_prev()
+          } else if editor.active == EditField::HeaderAdd ||
+            editor.active == EditField::HeaderDelete {
+            ()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Settings)
@@ -1509,6 +1543,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::Right =>
           if editor.active.is_select() {
             editor.cycle_next()
+          } else if editor.active == EditField::HeaderAdd ||
+            editor.active == EditField::HeaderDelete {
+            ()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Body)
@@ -1538,6 +1575,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.cycle_next()
           } else if editor.active.is_numeric_setting() {
             ()
+          } else if editor.active == EditField::HeaderAdd {
+            editor.add_header()
+          } else if editor.active == EditField::HeaderDelete {
+            editor.remove_current_header()
           } else if editor.active == EditField::Tab {
             match editor.tab {
               Some(_) => editor.tab = None
@@ -1548,22 +1589,34 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.active_buffer().insert(' ')
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Backspace => {
-          if editor.is_text_cell() {
-            editor.cell_editing = true
+        @input.KeyCode::Backspace =>
+          if editor.active != EditField::HeaderAdd &&
+            editor.active != EditField::HeaderDelete {
+            if editor.is_text_cell() {
+              editor.cell_editing = true
+            }
+            editor.active_buffer().backspace()
+            sync_editor_url_params(editor)
           }
-          editor.active_buffer().backspace()
-          sync_editor_url_params(editor)
-        }
-        @input.KeyCode::Delete => {
-          if editor.is_text_cell() {
-            editor.cell_editing = true
+        @input.KeyCode::Delete =>
+          if editor.active != EditField::HeaderAdd &&
+            editor.active != EditField::HeaderDelete {
+            if editor.is_text_cell() {
+              editor.cell_editing = true
+            }
+            editor.active_buffer().delete()
+            sync_editor_url_params(editor)
           }
-          editor.active_buffer().delete()
-          sync_editor_url_params(editor)
-        }
-        @input.KeyCode::Home => editor.active_buffer().move_home()
-        @input.KeyCode::End => editor.active_buffer().move_end()
+        @input.KeyCode::Home =>
+          if editor.active != EditField::HeaderAdd &&
+            editor.active != EditField::HeaderDelete {
+            editor.active_buffer().move_home()
+          }
+        @input.KeyCode::End =>
+          if editor.active != EditField::HeaderAdd &&
+            editor.active != EditField::HeaderDelete {
+            editor.active_buffer().move_end()
+          }
         @input.KeyCode::Char(ch) =>
           if !editor.cell_editing && (ch == '[' || ch == ']') {
             let delta = if ch == '[' { -1 } else { 1 }
@@ -1591,6 +1644,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 error=true,
               )
             }
+          } else if editor.active == EditField::HeaderAdd {
+            if ch == 'a' {
+              editor.add_header()
+            }
+          } else if editor.active == EditField::HeaderDelete {
+            ()
           } else if editor.active != EditField::Tab &&
             !editor.active.is_select() {
             let is_single_line = match editor.active {
@@ -1772,7 +1831,22 @@ fn editor_move_up(editor : EditorState) -> Unit {
       } else {
         editor.active = EditField::BuiltinHeaders
       }
-    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
+    EditField::HeaderAdd =>
+      if !editor.headers.is_empty() {
+        editor.header_index = editor.headers.length() - 1
+        editor.active = EditField::HeaderKey
+      } else if editor.show_builtin_headers && editor.builtin_header_count() > 0 {
+        editor.builtin_index = editor.builtin_header_count() - 1
+        editor.active = EditField::BuiltinItem
+      } else if editor.builtin_header_count() > 0 {
+        editor.active = EditField::BuiltinHeaders
+      } else {
+        editor.active = EditField::Tab
+      }
+    EditField::HeaderCheck
+    | EditField::HeaderKey
+    | EditField::HeaderValue
+    | EditField::HeaderDelete =>
       if editor.header_index > 0 {
         editor.header_index = editor.header_index - 1
       } else if editor.show_builtin_headers && editor.builtin_header_count() > 0 {
@@ -1904,6 +1978,8 @@ fn editor_move_down(editor : EditorState) -> Unit {
       } else if !editor.headers.is_empty() {
         editor.header_index = 0
         editor.active = EditField::HeaderKey
+      } else {
+        editor.active = EditField::HeaderAdd
       }
     }
     EditField::BuiltinItem =>
@@ -1912,11 +1988,19 @@ fn editor_move_down(editor : EditorState) -> Unit {
       } else if !editor.headers.is_empty() {
         editor.header_index = 0
         editor.active = EditField::HeaderKey
+      } else {
+        editor.active = EditField::HeaderAdd
       }
-    EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
+    EditField::HeaderCheck
+    | EditField::HeaderKey
+    | EditField::HeaderValue
+    | EditField::HeaderDelete =>
       if editor.header_index < editor.headers.length() - 1 {
         editor.header_index = editor.header_index + 1
+      } else {
+        editor.active = EditField::HeaderAdd
       }
+    EditField::HeaderAdd => ()
     EditField::ParamKey | EditField::ParamValue =>
       editor.param_index = min(
         editor.param_index + 1,

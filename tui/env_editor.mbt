@@ -198,7 +198,7 @@ pub fn EnvEditorState::cycle_col(self : EnvEditorState, delta : Int32) -> Unit {
   if self.cursor >= self.rows.length() {
     return
   }
-  self.col = ((self.col + delta) % 3 + 3) % 3
+  self.col = ((self.col + delta) % 4 + 4) % 4
 }
 
 ///|

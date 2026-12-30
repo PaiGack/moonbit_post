@@ -27,6 +27,8 @@ pub(all) enum EditField {
   HeaderCheck
   HeaderKey
   HeaderValue
+  HeaderDelete
+  HeaderAdd
   BuiltinHeaders
   BuiltinItem
   ParamKey
@@ -81,6 +83,8 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | Url
     | HeaderKey
     | HeaderValue
+    | HeaderDelete
+    | HeaderAdd
     | ParamKey
     | ParamValue
     | Body
@@ -128,6 +132,8 @@ pub fn EditField::label(self : EditField) -> String {
     HeaderCheck => "header_enabled"
     HeaderKey => "key"
     HeaderValue => "value"
+    HeaderDelete => "header_delete"
+    HeaderAdd => "header_add"
     BuiltinHeaders => "builtin_headers"
     BuiltinItem => "builtin_item"
     ParamKey => "param_key"
@@ -1323,6 +1329,8 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
     | BuiltinHeaders
     | BuiltinItem
     | HeaderCheck
+    | HeaderDelete
+    | HeaderAdd
     | SettingVerifyTls
     | SettingFollowRedirects => TextBuffer::from_string("")
     Name => self.name
@@ -1584,16 +1592,24 @@ pub fn EditorState::add_header(self : EditorState) -> Unit {
 }
 
 ///|
-/// 删除当前 header 行（`Ctrl+D`；空行不落盘）。
-pub fn EditorState::remove_current_header(self : EditorState) -> Unit {
-  if self.header_index < 0 || self.header_index >= self.headers.length() {
+/// 删除指定下标的 header 行（供 `Ctrl+D` 与 `[-]` 按钮共用）。
+pub fn EditorState::remove_header_at(self : EditorState, index : Int32) -> Unit {
+  if index < 0 || index >= self.headers.length() {
     return
   }
-  ignore(self.headers.remove(self.header_index))
-  self.header_index = clamp(self.header_index, 0, self.headers.length() - 1)
+  ignore(self.headers.remove(index))
+  self.header_index = clamp(index, 0, self.headers.length() - 1)
   if self.headers.is_empty() {
     self.active = EditField::Tab
+  } else if self.active == EditField::HeaderDelete {
+    self.active = EditField::HeaderKey
   }
+}
+
+///|
+/// 删除当前 header 行（`Ctrl+D`；空行不落盘）。
+pub fn EditorState::remove_current_header(self : EditorState) -> Unit {
+  self.remove_header_at(self.header_index)
 }
 
 ///|
@@ -1779,21 +1795,23 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
       }
     HeaderCheck => self.active = EditField::HeaderKey
     HeaderKey => self.active = EditField::HeaderValue
-    HeaderValue => self.active = EditField::Tab
+    HeaderValue => self.active = EditField::HeaderDelete
+    HeaderDelete => self.active = EditField::HeaderAdd
+    HeaderAdd => self.active = EditField::Tab
     BuiltinHeaders => {
       let builtin = self.builtin_headers()
       if self.show_builtin_headers && !builtin.is_empty() {
         self.builtin_index = clamp(self.builtin_index, 0, builtin.length() - 1)
         self.active = EditField::BuiltinItem
       } else if self.headers.is_empty() {
-        self.active = EditField::Tab
+        self.active = EditField::HeaderAdd
       } else {
         self.active = EditField::HeaderKey
       }
     }
     BuiltinItem =>
       if self.headers.is_empty() {
-        self.active = EditField::Tab
+        self.active = EditField::HeaderAdd
       } else {
         self.active = EditField::HeaderKey
       }
@@ -1873,17 +1891,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
                 self.active = EditField::FormValue
               }
           }
-        Some(RequestTab::Headers) =>
-          if !self.headers.is_empty() {
-            self.active = EditField::HeaderValue
-          } else if self.show_builtin_headers && self.builtin_header_count() > 0 {
-            self.builtin_index = max(self.builtin_header_count() - 1, 0)
-            self.active = EditField::BuiltinItem
-          } else if self.builtin_header_count() > 0 {
-            self.active = EditField::BuiltinHeaders
-          } else {
-            self.active = EditField::Url
-          }
+        Some(RequestTab::Headers) => self.active = EditField::HeaderAdd
         Some(RequestTab::Params) =>
           if self.params.is_empty() {
             self.active = EditField::Url
@@ -1917,6 +1925,19 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
       } else {
         self.active = EditField::FormKey
       }
+    HeaderAdd =>
+      if !self.headers.is_empty() {
+        self.header_index = self.headers.length() - 1
+        self.active = EditField::HeaderDelete
+      } else if self.show_builtin_headers && self.builtin_header_count() > 0 {
+        self.builtin_index = max(self.builtin_header_count() - 1, 0)
+        self.active = EditField::BuiltinItem
+      } else if self.builtin_header_count() > 0 {
+        self.active = EditField::BuiltinHeaders
+      } else {
+        self.active = EditField::Url
+      }
+    HeaderDelete => self.active = EditField::HeaderValue
     HeaderCheck =>
       if self.show_builtin_headers && self.builtin_header_count() > 0 {
         self.builtin_index = max(self.builtin_header_count() - 1, 0)

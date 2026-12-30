@@ -87,8 +87,9 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
-  // 无括号当前页签 `▸ Body (raw)` + 两栏/三卡片圆角独立边框
-  assert_true(text.contains("Params   ▸ Body (raw)   Auth   Headers (7)"))
+  // 无括号当前页签 `▸ Body (raw)`，`Settings cURL` 居右对齐，两栏/三卡片圆角独立边框
+  assert_true(text.contains("Params ▸ Body (raw) Auth Headers (7)"))
+  assert_true(text.contains("Settings cURL"))
   assert_true(text.contains("Response"))
   let list_pane = frame.layout.pane(PaneId::List).unwrap()
   let req_pane = frame.layout.pane(PaneId::Request).unwrap()

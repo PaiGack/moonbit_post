@@ -484,15 +484,22 @@ pub fn editor_tree_cell_at_col(
     Some(tree) => tree
     None => return None
   }
-  let row_depth = match target {
-    JsonNodeRow(path) | XmlElementRow(path) | XmlTextRow(path) =>
-      tree_path_segments(path).length()
-    XmlAttrRow(path, _) => tree_path_segments(path).length()
-    _ => 0
+  let row_depth = match row_info_of(tree.rows(), target) {
+    Some(info) => info.depth
+    None =>
+      match target {
+        JsonNodeRow(path) | XmlElementRow(path) | XmlTextRow(path) =>
+          tree_path_segments(path).length()
+        XmlAttrRow(path, _) => tree_path_segments(path).length() + 1
+        _ => 0
+      }
   }
   let mark_w = 2
   let indent_w = row_depth * 2
-  let fold_w = 2
+  let fold_w = match target {
+    JsonNodeRow(_) | XmlElementRow(_) => 2
+    _ => 0
+  }
   let mut x = mark_w + indent_w + fold_w
   match (target, tree.data) {
     (JsonNodeRow(path), JsonTree(Some(root))) =>

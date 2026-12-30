@@ -198,6 +198,64 @@ fn draw_file_picker(
 }
 
 ///|
+/// env / globals 变量编辑器内部布局（渲染与鼠标命中共用）。
+fn env_editor_inner_layout(
+  pane : Pane,
+) -> (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32) {
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let val_col = left + max(min(width / 3, 20), 10)
+  let del_badge_col = left + width - 3
+  let sec_badge_col = left + width - 12
+  let list_top = top + 1
+  let list_last = max(bottom, list_top)
+  let vis_h = max(list_last - list_top + 1, 1)
+  (
+    left, top, bottom, width, val_col, sec_badge_col, del_badge_col, list_top, list_last,
+    vis_h,
+  )
+}
+
+///|
+/// 在固定列宽内渲染带可见光标块的单行单元格文本（空值也显示反白光标）。
+fn write_cell_with_caret(
+  screen : Screen,
+  col : Int32,
+  row : Int32,
+  text : String,
+  caret : Int32,
+  budget : Int32,
+  base_style : Style,
+) -> Unit {
+  if budget <= 0 {
+    return
+  }
+  let chars = text.to_array()
+  let pos = clamp(caret, 0, chars.length())
+  let (win_start, win_end) = uri_window(chars, pos, budget)
+  let spans : Array[Span] = []
+  if win_start > 0 {
+    spans.push(Span::new("‹", style_dim))
+  }
+  let before = slice_chars(chars, win_start, pos)
+  if before != "" {
+    spans.push(Span::new(before, base_style))
+  }
+  let at = slice_chars(chars, pos, pos + 1)
+  spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+  let after = slice_chars(chars, pos + 1, win_end)
+  if after != "" {
+    spans.push(Span::new(after, base_style))
+  }
+  if win_end < chars.length() {
+    spans.push(Span::new("›", style_dim))
+  }
+  write_spans(screen, col, row, budget, spans)
+}
+
+///|
 /// 结构化 env / globals 变量编辑器（Key / Value / [secret] 表格，70×14 自适应钳位）。
 fn draw_env_editor(
   screen : Screen,
@@ -215,10 +273,18 @@ fn draw_env_editor(
   }
   clear_pane(screen, pane)
   paint_pane_styled(screen, pane, true, ascii=frame.accessible)
-  let width = pane.inner_width()
-  let left = pane.inner_left()
-  let top = pane.inner_top()
-  let bottom = pane.inner_bottom()
+  let (
+    left,
+    top,
+    bottom,
+    width,
+    val_col,
+    sec_badge_col,
+    del_badge_col,
+    list_top,
+    list_last,
+    vis_h,
+  ) = env_editor_inner_layout(pane)
   if width < 10 || bottom < top {
     return
   }
@@ -228,19 +294,14 @@ fn draw_env_editor(
     "[show secrets]"
   }
   screen.write_styled(left, top, "Key", style_dim)
-  let val_col = left + max(min(width / 3, 20), 10)
   screen.write_styled(val_col, top, "Value", style_dim)
   let sec_w = display_width(sec_label)
   if width > sec_w + 18 {
     screen.write_styled(left + width - sec_w, top, sec_label, style_title)
   }
-  let list_top = top + 1
-  let list_last = max(bottom, list_top)
-  let vis_h = max(list_last - list_top + 1, 1)
   let total_rows = editor.rows.length() + 1
   let start = if editor.cursor >= vis_h { editor.cursor - vis_h + 1 } else { 0 }
   let key_budget = max(val_col - left - 3, 4)
-  let sec_badge_col = left + width - 10
   let val_budget = max(sec_badge_col - val_col - 1, 4)
   let mut row = list_top
   let mut idx = start
@@ -273,7 +334,7 @@ fn draw_env_editor(
       }
       let key_style = if selected && editor.col == 0 {
         if editor.editing_cell {
-          style_cursor
+          style_active
         } else {
           style_selected
         }
@@ -282,25 +343,50 @@ fn draw_env_editor(
       }
       let val_style = if selected && editor.col == 1 {
         if editor.editing_cell {
-          style_cursor
+          style_active
         } else {
           style_selected
         }
       } else {
         style_default
       }
-      screen.write_styled(
-        left,
-        row,
-        mark + truncate_to_width(key_text, key_budget, ascii=frame.accessible),
-        key_style,
-      )
-      screen.write_styled(
-        val_col,
-        row,
-        truncate_to_width(val_text, val_budget, ascii=frame.accessible),
-        val_style,
-      )
+      if selected && editor.editing_cell && editor.col == 0 {
+        screen.write_styled(left, row, mark, style_title)
+        write_cell_with_caret(
+          screen,
+          left + 2,
+          row,
+          key_text,
+          item.key.caret,
+          key_budget,
+          key_style,
+        )
+      } else {
+        screen.write_styled(
+          left,
+          row,
+          mark + truncate_to_width(key_text, key_budget, ascii=frame.accessible),
+          key_style,
+        )
+      }
+      if selected && editor.editing_cell && editor.col == 1 {
+        write_cell_with_caret(
+          screen,
+          val_col,
+          row,
+          val_text,
+          item.value.caret,
+          val_budget,
+          val_style,
+        )
+      } else {
+        screen.write_styled(
+          val_col,
+          row,
+          truncate_to_width(val_text, val_budget, ascii=frame.accessible),
+          val_style,
+        )
+      }
       if sec_badge_col > val_col {
         let sec_tag = if item.secret { "[secret]" } else { "[plain] " }
         let sec_style = if selected && editor.col == 2 {
@@ -312,12 +398,20 @@ fn draw_env_editor(
         }
         screen.write_styled(sec_badge_col, row, sec_tag, sec_style)
       }
+      if del_badge_col > sec_badge_col {
+        let del_style = if selected && editor.col == 3 {
+          style_cursor
+        } else {
+          style_dim
+        }
+        screen.write_styled(del_badge_col, row, "[-]", del_style)
+      }
     } else {
       let add_mark = if selected { "> " } else { "  " }
       screen.write_styled(
         left,
         row,
-        add_mark + "+ add variable",
+        add_mark + "+ Add",
         if selected {
           style_title
         } else {
@@ -327,6 +421,60 @@ fn draw_env_editor(
     }
     row = row + 1
     idx = idx + 1
+  }
+}
+
+///|
+/// 环境管理器左侧 `[+ new]` 按钮的列区间 `[start, end)`（渲染与鼠标命中共用）。
+fn env_manager_new_btn_bounds(left : Int32, left_w : Int32) -> (Int32, Int32)? {
+  let btn_w = display_width("[+ new]")
+  if left_w >= 20 {
+    Some((left + left_w - btn_w, left + left_w))
+  } else {
+    None
+  }
+}
+
+///|
+/// 环境管理器右侧当前 env `[edit]` 按钮的列区间 `[start, end)`（紧贴 `[show secrets]` 左侧）。
+fn env_manager_env_edit_bounds(
+  right_left : Int32,
+  right_w : Int32,
+  mask_btn_w : Int32,
+) -> (Int32, Int32)? {
+  let edit_w = display_width("[edit]")
+  if right_w > mask_btn_w + edit_w + 8 {
+    let end = right_left + right_w - mask_btn_w - 1
+    Some((end - edit_w, end))
+  } else {
+    None
+  }
+}
+
+///|
+/// 环境管理器右侧 `Workspace Globals` `[edit]` 按钮的列区间 `[start, end)`。
+fn env_manager_globals_edit_bounds(
+  right_left : Int32,
+  right_w : Int32,
+) -> (Int32, Int32)? {
+  let edit_w = display_width("[edit]")
+  if right_w >= 26 {
+    Some((right_left + right_w - edit_w, right_left + right_w))
+  } else {
+    None
+  }
+}
+
+///|
+/// 当前选中的环境行是否可编辑（存在且没有加载错误）。
+fn env_manager_editable_env(manager : EnvManagerState) -> String? {
+  match manager.selected_row() {
+    EnvRow::Env(name) =>
+      match manager.envs.entry_for(name) {
+        Some(entry) if entry.load_error is None => Some(name)
+        _ => None
+      }
+    _ => None
   }
 }
 
@@ -397,8 +545,12 @@ fn draw_env_manager(
           None => ()
         }
       }
+      if top + 2 <= bottom {
+        screen.write_styled(left + 2, top + 2, "[Create]", style_selected)
+        screen.write_styled(left + 14, top + 2, "[Cancel]", style_dim)
+      }
     }
-    EnvManagerMode::ConfirmDelete(name) =>
+    EnvManagerMode::ConfirmDelete(name) => {
       screen.write_text(
         left,
         top,
@@ -408,6 +560,11 @@ fn draw_env_manager(
           ascii=frame.accessible,
         ),
       )
+      if top + 2 <= bottom {
+        screen.write_styled(left + 2, top + 2, "[y] Delete", style_dim)
+        screen.write_styled(left + 18, top + 2, "[ Cancel ]", style_selected)
+      }
+    }
     EnvManagerMode::Browse =>
       if !manager.envs.loaded {
         screen.write_styled(
@@ -426,24 +583,39 @@ fn draw_env_manager(
           pane,
           manager.error is Some(_),
         )
-        // 左栏标题
+        // 左栏标题 + `[+ new]` 按钮
+        let new_bounds = env_manager_new_btn_bounds(left, left_w)
+        let left_title_cap = match new_bounds {
+          Some((start, _)) => max(start - left - 1, 4)
+          None => left_w
+        }
         screen.write_styled(
           left,
           top,
-          truncate_to_width("Environments", left_w, ascii=frame.accessible),
+          truncate_to_width(
+            "Environments",
+            left_title_cap,
+            ascii=frame.accessible,
+          ),
           if !manager.focus_globals {
             style_title
           } else {
             style_dim
           },
         )
+        match new_bounds {
+          Some((start, _)) =>
+            screen.write_styled(start, top, "[+ new]", style_key)
+          None => ()
+        }
         if right_w >= 14 {
           for r = top; r <= last; r = r + 1 {
             screen.set_styled(split_col, r, "│", style_dim)
           }
+          let editable_env = env_manager_editable_env(manager)
           let preview_title = match manager.selected_row() {
             EnvRow::Env(name) | EnvRow::MissingEnv(name) =>
-              "Variables in \"\{name}\""
+              "Variables in \{name}"
             EnvRow::NoEnv => "Environment (none)"
           }
           let mask_btn = if manager.show_secrets {
@@ -452,13 +624,25 @@ fn draw_env_manager(
             "[show secrets]"
           }
           let mb_w = display_width(mask_btn)
-          let title_cap = max(right_w - mb_w - 1, 4)
+          let env_edit_bounds = match editable_env {
+            Some(_) => env_manager_env_edit_bounds(right_left, right_w, mb_w)
+            None => None
+          }
+          let title_cap = match env_edit_bounds {
+            Some((edit_start, _)) => max(edit_start - right_left - 1, 4)
+            None => max(right_w - mb_w - 1, 4)
+          }
           screen.write_styled(
             right_left,
             top,
             truncate_to_width(preview_title, title_cap, ascii=frame.accessible),
             style_title,
           )
+          match env_edit_bounds {
+            Some((edit_start, _)) =>
+              screen.write_styled(edit_start, top, "[edit]", style_key)
+            None => ()
+          }
           if right_w > mb_w + 6 {
             screen.write_styled(
               right_left + right_w - mb_w,
@@ -573,6 +757,7 @@ fn draw_env_manager(
               ])
           }
           preview_lines.push([])
+          let globals_row_idx = preview_lines.length()
           preview_lines.push([
             Span::new(
               if manager.focus_globals {
@@ -644,6 +829,16 @@ fn draw_env_manager(
               right_w,
               preview_lines[ri],
             )
+          }
+          match env_manager_globals_edit_bounds(right_left, right_w) {
+            Some((edit_start, _)) if list_top + globals_row_idx <= last =>
+              screen.write_styled(
+                edit_start,
+                list_top + globals_row_idx,
+                "[edit]",
+                style_key,
+              )
+            _ => ()
           }
         }
         match manager.error {
@@ -1118,14 +1313,15 @@ fn draw_curl_preview(
   } else {
     "[secrets redacted]"
   }
+  let toggle_btn = if preview.show_secrets {
+    "[hide secrets (m)]"
+  } else {
+    "[show secrets (m)]"
+  }
   screen.write_styled(
     x,
     y,
-    truncate_to_width(
-      badge + "   [show secrets (m)]",
-      w,
-      ascii=frame.accessible,
-    ),
+    truncate_to_width(badge + "   " + toggle_btn, w, ascii=frame.accessible),
     if preview.show_secrets {
       style_warn
     } else {

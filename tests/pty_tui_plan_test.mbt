@@ -520,7 +520,7 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
           let _ = pty_read_until(pty, "Environments")
           let _ = pty_drain(pty)
           pty_write(pty, "\u{9}e")
-          let _ = pty_read_until(pty, "+ add variable")
+          let _ = pty_read_until(pty, "+ Add")
           let _ = pty_drain(pty)
           pty_write(pty, "aBASE\u{9}\rhttp://127.0.0.1:\{port}\r")
           let _ = pty_drain(pty)
