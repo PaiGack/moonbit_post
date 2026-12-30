@@ -133,4 +133,29 @@ moon info && moon fmt                     # 接口与格式，检查 .mbti / 格
 
 ## 五、验证记录
 
-（执行后填写：日期、工具链版本、各门槛结果、用例统计、缺口与结论。）
+- 日期：2026-12-30；工具链：`moon 0.1.20261218 (6ec65ea 2026-12-18)`；target：native（preferred）。
+- 缺口补齐：`cmd/mpost/backend_wbtest.mbt` 新增「read_import_file rejects oversized files
+  before reading」，覆盖导入文件 32MB 读前查大小分支（此前只测了合法文件与缺失文件）。
+
+| 门槛 | 命令 | 结果 |
+|---|---|---|
+| SB-601 | `moon check --deny-warn` | 通过，零警告 |
+| SB-602 | `moon test --target native` | 801 测试，782 过，19 败（全部为 PTY TUI 交互用例，见下） |
+| SB-603 | `moon test --target native --release` | 801 测试，782 过，19 败，失败清单与 debug 完全一致（确定性失败，非计时抖动） |
+| SB-604 | `moon fmt` | 不引入新 diff（fmt 后工作树干净） |
+| SB-605 | `moon info` | 无 `.mbti` 漂移（no work to do） |
+| SB-606 | CI 覆盖 | `.cnb.yml` 已含 check / build / fmt diff / test / test --release |
+| 模糊回归 | `moon test --target native --filter "*fuzz*"` | 16/16 通过 |
+| 导入限额 | `moon test --target native --filter "*read_import_file*"` | 2/2 通过（含新增 32MB 用例） |
+
+**安全/边界判定（P1–P5）：全部通过。** SB-101…SB-411 对应的自动化证据
+（http_client / collection / workspace / cmd/mpost / tui / openapi / runner 各包）全绿，
+含 16 个固定种子 fuzz 用例与 httpbin 公网 live 用例。
+
+**未决项（不影响 P1–P5，阻塞 P6 全绿门槛）：** 19 个失败全部集中在 PTY 驱动的 TUI
+交互层——`tests/workspace_cli_test.mbt` 10 个、`tests/pty_tui_test.mbt` 4 个、
+`tests/pty_tui_plan_test.mbt` 5 个。失败原因是交互期望（提示文案 / 编辑态标记 / 浮层打开 /
+窄屏布局 / 鼠标折叠），不是数据丢失或限额失效；其中涉及保存 / 设置落盘的 PTY 用例，
+其底层持久化完整性已由 SB-101…SB-109 后端用例验证通过。前两个文件含对新版 TUI 行为
+（`y` 确认退出、`(editing)` 标记、`Ctrl+S`、Tab 切焦点）的适配改动，已随 `87355ef` 提交；
+失败在 debug / release 下确定性复现，属 TUI 交互回归（todo 第 1–7 项范畴），需另行修复。
