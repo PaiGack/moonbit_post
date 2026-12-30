@@ -80,7 +80,7 @@
 **浏览态**（`workspace` 22 列，直角框 `┌ ┬ │ └ ┴` 贯穿全高；右侧 57 列，请求与响应都使用 `[- 已显示] [+ 未显示]` 标签，点击切换并显示其下方内容）：
 
 ```
-行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev
+行 0   mpost v0.1.0  │  workspace: ~/repo/.mpost  │  env: dev
 行 1   ┌─ workspace ────────┬ ── request · /auth/login ─────────────────────────────────
 行 2   │ > - auth           │  [POST] http://127.0.0.1:8080/auth/login     [SEND]
 行 3   │     > login        │  [- body]  [+ headers (2)]
@@ -112,7 +112,7 @@
 **编辑态（`i`）**：行 0 右侧出现小写 `[edit]`（非编辑态不显示），请求 URL 行末尾 `[SEND]` 始终显示且可点击；顶线保持 `── request · /auth/login ──`，下一行变为 `[GET] > https://...`，标签语义不变；`headers` 显示时是结构化 k/v 表，`── response ───` 之下响应独立维持自己的标签选择：
 
 ```
-行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev [edit]
+行 0   mpost v0.1.0  │  workspace: ~/repo/.mpost  │  env: dev [edit]
 行 1   ┌─ workspace ────────┬ ── request · /auth/login ─────────────────────────────────
 行 2   │ > - auth           │  [GET] > https://api.example.com/auth/login  [SEND]
 行 3   │     > login        │  [+ body]  [- headers (2)]
@@ -135,7 +135,7 @@
 
 | 区域 | 职责 | 信息寿命 |
 |---|---|---|
-| **命令带（行 0）** | 左：`mpost v0.1.0  │  workspace: <.mpost 目录>  │  env: <激活 env 路径>`（彩色标签 + `│` 分段）；右：仅编辑态显示 `[edit]` | 固定 / 随模式变 |
+| **命令带（行 0）** | 左：`mpost v0.1.0  │  workspace: <.mpost 目录>  │  env: <激活 env 名称>`（彩色标签 + `│` 分段，workspace 走 auto/cwd/home/abs 路径显示）；右：仅编辑态显示 `[edit]` | 固定 / 随模式变 |
 | **请求 URL 行末尾** | `[SEND]` 始终显示且可点击（编辑态点击=保存并发送） | 固定 |
 | **左栏 `workspace`（PaneId::List）** | 定位请求：树形层级、方法徽标、过滤 | 跟随 collection；光标常驻 |
 | **右侧上段 `request`（PaneId::Request）** | 要发出去的内容：请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前标签内容；编辑态就地成表单 | 随选中项 / 当前标签变；可就地编辑（`i`） |
@@ -146,7 +146,7 @@
 
 ### 3.3 命令带（行 0）
 
-- 左：用 `│` 分段的彩色三段 —— `mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 路径>`（蓝色标签，未激活整段暗色 `(none)`）；不显示 `workspace.json` / `.json` 后缀；路径过长时在保住标签前提下保留尾部，一次性文件入口只显示版本号。
+- 左：用 `│` 分段的彩色三段 —— `mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 名称>`（蓝色标签，未激活整段暗色 `(none)`）；`workspace` 默认 `auto` 在 cwd 相对 / `~/` 相对 / 绝对路径中取最短，`env` 只显示激活名；路径过长时在保住标签前提下保留尾部，一次性文件入口只显示版本号；`P` 打开路径浮层查看完整绝对路径并切换显示模式（`auto` / `cwd` / `home` / `abs`）。
 - 右：编辑态显示 `[edit]`（modified 黄加粗），非编辑态**不显示**；`Esc` 保存退出后 `[edit]` 消失。
 - `[SEND]`：移到右侧 `request` 面板的 URL 行（`[METHOD] URL`）末尾，**始终显示且始终可点击**（非编辑态高亮/加粗；编辑态里点击即「保存并立刻发送」，等同 `Ctrl+Enter`）；键盘 `Enter` / `Space` 在非编辑态触发发送。
 - 请求路径（`/<path>`）在顶线左侧，行 0 不再重复工作区名。

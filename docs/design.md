@@ -273,7 +273,7 @@ Postman 的坑都在这里：
 80×24 主目标画面（设计方案见 [tui-redesign.md](tui-redesign.md)）：
 
 ```
-行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev
+行 0   mpost v0.1.0  │  workspace: ~/repo/.mpost  │  env: dev
 行 1   ┌─ >workspace───────┬ ── request · /auth/login ─────────────────────────────────
 行 2   │  - auth            │ [POST] http://127.0.0.1:8080/auth/login     [SEND]
 行 3   │>     login     POST│ ─────────────────────────────────────────────────────────
@@ -292,7 +292,7 @@ Postman 的坑都在这里：
 - 左栏 22 列（外层，内容 20 列，占 27%），画直角框 `┌ ┬ │ └ ┴ ─`，框标题显示当前工作区名（工作区即唯一根，树里不再有根节点）；右侧主体 57 列（71%），用横线分节替代双层方框
 - `PaneId` / `Focus` 均有 `List / Request / Response` 三格（`Detail` 保留为 `Request` 兼容别名）；右栏在 `Layout` 里按固定行数切分（80×24 下请求 6 行、响应 16 行，浏览态与编辑态一致），`── response ───` 锚点绝对不漂移
 - 请求与响应共用 `[- 当前显示] [+ 未显示]` 单选标签语法；请求编辑态 `method / protocol / uri` 同行，`headers` 为结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），`Esc` 保存退出、`Ctrl+Enter` 保存并发送
-- 命令带行 0 用 `│` 分段：`mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 路径>`（蓝色标签，未激活暗色显示 `(none)`）；不显示文件名后缀，路径太长在保住标签前提下保留尾部；编辑态右端显示 `[edit]`；状态行 80 列内完整可读，临时消息占前缀而不抹掉键位提示
+- 命令带行 0 用 `│` 分段：`mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 名称>`（蓝色标签，未激活暗色显示 `(none)`）；`workspace` 路径默认 `auto` 显示（cwd 相对 / `~/` 相对 / 绝对路径最短优先，cwd 相对不允许 `../..`，并列 cwd 优先），`env` 只显示激活名；路径太长在保住标签前提下保留尾部；编辑态右端显示 `[edit]`；`P` 打开路径浮层查看完整路径并切换显示模式（`auto` / `cwd` / `home` / `abs`）；状态行 80 列内完整可读，临时消息占前缀而不抹掉键位提示
 - 请求区顶线显示 `── request · /<path> ──`（请求在工作区树里的路径，顶层请求为 `/name`，嵌套请求为 `/folder/.../name`；无请求占位为 `── request ──`）；下一行 `[METHOD] URL` 末尾固定 `[SEND]`（始终可见且可点击；编辑态点击=保存并立刻发送）
 - 窄屏（< 57 列）退化成单栏：左栏占满，`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图；删除确认改小居中框且默认高亮 `cancel`
 
@@ -390,8 +390,9 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 新列表里就补回末尾。
 
 **请求限制（`cmd/mpost/limits.mbt`）**：总超时 / 连接超时 / 响应体上限 / 是否校验 TLS /
-是否跟随重定向五项，优先级 **CLI flag（`--timeout` / `--connect-timeout` / `--max-body` /
-`--verify-tls` / `--no-verify-tls` / `--follow-redirects` / `--no-redirect`）> 环境变量
+是否跟随重定向五项，优先级 **单请求 `x-mpost-settings`（`Request.extra`，随请求文件落盘）>
+CLI flag（`--timeout` / `--connect-timeout` / `--max-body` / `--verify-tls` /
+`--no-verify-tls` / `--follow-redirects` / `--no-redirect`）> 环境变量
 （`MPOST_TIMEOUT_MS` / `MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES` /
 `MPOST_VERIFY_TLS` / `MPOST_FOLLOW_REDIRECTS`）> `workspace.json` 的 `settings` 段 > 默认
 （30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true）**。非法值（非整数、<=0、
@@ -399,13 +400,18 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 `connect_timeout_ms` / `max_head_bytes` / `verify_tls` / `follow_redirects`，连接段单独套超时
 （超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 开头把生效设置都打出来。
 
-**TUI 设置浮层（`s`，`tui/settings_editor.mbt`）**：界面里改这五项，省得退出去改文件。
-`↑↓` / `Tab` 换字段；前三个数值字段只吃数字，后两个布尔开关用 `Space` / `Enter` / `←→`
-切换；校验不通过就在浮层里给一行红字，**不关浮层、不挂副作用**（不静默回退）。`Ctrl+S` 挂
-`Effect::SaveSettings`，后端只换 `settings` 段的已知字段（未知字段 / `extra` 原样带走）；
-`AppState.limits` 同时更新，**当次会话内立刻生效**——`Sender` 多带一个 `RequestLimits`
-参数，每次发送现取（HTTP、SSE、WS 都按当前值组 `RequestOptions`）。优先级不变：环境变量仍
-压过 `workspace.json.settings`，浮层底部提示行写着这一句。
+**TUI 设置（`tui/settings_editor.mbt`）**：分两层——req 页的 `[+ settings]` 标签展示当前
+请求的单请求设置（浏览态只读，标签下按 `i` 或直接按 `s` 打开标题为 `request settings · /<path>`
+的浮层），保存挂 `Effect::SaveRequestSettings(path, id, draft)`，后端只改该请求文件的
+`x-mpost-settings`；左侧 workspace 面板底部固定一行 `[settings]` 入口（也可按 `S`）
+打开 `workspace settings` 浮层，保存挂 `Effect::SaveSettings` 写 `workspace.json` 的
+`settings` 段作为整个 workspace 的默认值。两个浮层共用 `SettingsEditorState`
+（`SettingsTarget::Workspace | Request(path, id?)`）：`↑↓` / `Tab` 换字段；前三个数值字段只
+吃数字，后两个布尔开关用 `Space` / `Enter` / `←→` 切换；校验不通过就在浮层里给一行红字，
+**不关浮层、不挂副作用**。保存后**当次会话内立刻生效**：`AppState.request_settings_by_path`
+先覆盖当前详情，`Sender` 每次发送把 `SendRequest.request_settings` 叠在 `RequestLimits` 上
+（HTTP、SSE、WS 都按当前值组 `RequestOptions`），后端回执带回新 collection；批量跑
+`runner.run_one` 也逐请求应用 `x-mpost-settings`。
 
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求与各导入源的请求合并在同一棵工作区树里），变量取 `workspace.json` 的

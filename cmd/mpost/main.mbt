@@ -53,6 +53,8 @@ async fn main {
           return
         }
       }
+      let cwd = @env.current_dir()
+      let home = home_directory()
       try open_workspace_at(root) catch {
         err => {
           eprintln(@workspace.error_text(err))
@@ -70,6 +72,8 @@ async fn main {
                 Some(name) => Some(@workspace.env_file_path(root, name))
                 None => None
               },
+              cwd~,
+              home~,
             ),
           )
       }
@@ -113,6 +117,23 @@ async fn main {
     }
   } noraise {
     code => exit_process(code)
+  }
+}
+
+///|
+/// 用户主目录：优先 `USERPROFILE`（Windows 原生态），再 `HOME`，最后
+/// `HOMEDRIVE` + `HOMEPATH`。拿不到返回 `None`（命令带退回绝对路径）。
+fn home_directory() -> String? {
+  for key in ["USERPROFILE", "HOME"] {
+    match @env.get_env_var(key) {
+      Some(value) if value.trim() != "" => return Some(value)
+      _ => ()
+    }
+  }
+  match (@env.get_env_var("HOMEDRIVE"), @env.get_env_var("HOMEPATH")) {
+    (Some(drive), Some(rest)) if drive.trim() != "" && rest.trim() != "" =>
+      Some(@path.Path::normalize(@path.Path(drive + rest)).to_string())
+    _ => None
   }
 }
 
@@ -218,6 +239,8 @@ async fn send_request(
   on_update : (@tui.StreamUpdate) -> Unit,
   outbox : @tui.WsOutbox,
 ) -> @tui.StreamEnd {
+  // 单请求设置（req 页配置）盖在 workspace / 环境限制之上，只影响这一次发送。
+  let limits = limits.with_request_settings(request.request_settings)
   async fn build() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
     let http_request = @http_client.HttpRequest::new(request.http_method, url)
@@ -323,6 +346,7 @@ async fn send_ws_request(
   on_update : (@tui.StreamUpdate) -> Unit,
   outbox : @tui.WsOutbox,
 ) -> @tui.StreamEnd {
+  let limits = limits.with_request_settings(request.request_settings)
   let options = @http_client.RequestOptions::default()
     .with_timeout(limits.timeout_ms)
     .with_connect_timeout(limits.connect_timeout_ms)

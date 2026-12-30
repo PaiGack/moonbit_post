@@ -147,10 +147,12 @@ pub(all) struct AppState {
   mut env_info : EnvInfo
   /// 环境类 effect 在途（同一时刻只允许一个）
   mut env_busy : Bool
-  /// 设置浮层（`s` 打开）：请求限制与 TLS / 重定向选项
+  /// 设置浮层（`s` 打开单请求设置；workspace 面板底部入口打开 workspace 设置）
   mut settings_editor : SettingsEditorState?
-  /// 当前生效的请求限制与安全选项（后端回执 / 浮层保存都会更新）
+  /// 当前生效的 workspace 请求限制与安全选项（后端回执 / 浮层保存都会更新）
   mut limits : RequestLimits
+  /// 单请求设置的内存覆盖（按路径）：浮层保存后立即生效，后端回执/换数据源时清理
+  mut request_settings_by_path : Map[String, @collection.RequestSettings]
   /// collection 与插值作用域：选中项变化时重建 `details`
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
@@ -243,6 +245,7 @@ pub fn AppState::new(
     env_busy: false,
     settings_editor: None,
     limits,
+    request_settings_by_path: Map([]),
     collection,
     vars,
   }
@@ -330,9 +333,9 @@ fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
-  self.details = self.apply_disabled_builtins(
-    apply_draft(next, self.draft, self.vars),
-  )
+  let next = apply_draft(next, self.draft, self.vars)
+  let next = self.apply_request_settings_override(next)
+  self.details = self.apply_disabled_builtins(next)
   self.sync_response()
   self.request_tab = Some(RequestTab::Body)
   self.request_scroll.to_top()
@@ -343,6 +346,29 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   self.response_preview_bytes = max_body_preview_bytes
   self.detail_scroll.to_top()
   self.detail_cursor = 0
+}
+
+///|
+/// 把单请求设置的内存覆盖套到当前详情上（后端回执前 / 一次性会话都用它）。
+fn AppState::apply_request_settings_override(
+  self : AppState,
+  details : DetailSource?,
+) -> DetailSource? {
+  match details {
+    Some(d) =>
+      match self.request_settings_by_path.get(d.path) {
+        Some(settings) =>
+          Some({
+            ..d,
+            request: match d.request {
+              Some(req) => Some({ ..req, request_settings: settings, })
+              None => None
+            },
+          })
+        None => Some(d)
+      }
+    None => None
+  }
 }
 
 ///|
@@ -1092,6 +1118,10 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
 /// 编辑是**就地**的（#53）：表单画在右栏 `request` 面板里，所以右栏得在
 /// （窄屏退化时右栏被藏掉，表单看不见 → 不进编辑态，只在状态行说一句）。
 pub fn AppState::open_editor(self : AppState) -> Unit {
+  if self.request_tab == Some(RequestTab::Settings) {
+    self.open_request_settings_editor()
+    return
+  }
   if !self.editor_pane_fits() {
     self.refuse_small_terminal("edit")
     return
@@ -1391,6 +1421,7 @@ pub fn AppState::replace_collection(
   self.responses.clear()
   self.draft = None
   self.disabled_builtins_by_path.clear()
+  self.request_settings_by_path.clear()
   self.folds.clear()
   self.folds_version = self.folds_version + 1
   self.response_version = self.response_version + 1
@@ -1715,7 +1746,9 @@ pub fn AppState::confirm_file_picker(self : AppState) -> Unit {
 /// - env 编辑器开着：追加到变量文本
 /// - 哪个模态都没有：整段是 curl 命令 → 直接开导入选择器并填进去
 pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
-  if self.confirm_quit || self.confirm_delete is Some(_) {
+  if self.confirm_quit ||
+    self.confirm_delete is Some(_) ||
+    self.workspace_paths.show_paths {
     return
   }
   // 环境管理器模态：只有 NewName 输入框接受粘贴（去掉换行），其余模式吞掉，
@@ -1948,33 +1981,120 @@ pub fn AppState::confirm_env(self : AppState) -> Unit {
 }
 
 ///|
-/// `s` 打开设置浮层：把当前生效的限制与 TLS / 重定向开关铺成五个字段。
+/// workspace 设置浮层：把当前生效的默认限制铺成五个字段（
+/// 入口在左侧 workspace 面板底部，也可按 `S`）。
 pub fn AppState::open_settings_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
-    self.refuse_no_workspace("settings")
+    self.refuse_no_workspace("workspace settings")
     return
   }
   if !self.modal_fits() {
-    self.refuse_small_terminal("settings")
+    self.refuse_small_terminal("workspace settings")
     return
   }
   self.settings_editor = Some(SettingsEditorState::from_limits(self.limits))
 }
 
 ///|
-/// 设置浮层保存：校验通过才挂 `SaveSettings`；不合法留在浮层里给一行红字。
+/// `s`（或 req 页 settings 标签下按 `i`）打开**当前请求**的设置浮层。
+pub fn AppState::open_request_settings_editor(self : AppState) -> Unit {
+  let details = match self.details {
+    Some(details) => details
+    None => {
+      self.set_status("no request selected for settings", error=true)
+      return
+    }
+  }
+  let request = match details.request {
+    Some(request) => request
+    None => {
+      self.set_status("select a request to edit its settings", error=true)
+      return
+    }
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("request settings")
+    return
+  }
+  self.settings_editor = Some(
+    SettingsEditorState::from_request(
+      details.path,
+      details.id,
+      request.request_settings,
+      self.limits,
+    ),
+  )
+}
+
+///|
+/// 设置浮层保存：校验通过才挂对应的保存副作用；不合法留在浮层里给一行红字。
 pub fn AppState::confirm_settings(self : AppState) -> Unit {
   guard self.settings_editor is Some(editor) else { return }
   match editor.to_draft() {
-    Ok(draft) => {
-      self.settings_editor = None
-      // 当次会话内立刻生效（下一次发送就按新限制走）
-      self.limits = draft.to_limits()
-      self.pending_effect = Some(Effect::SaveSettings(draft))
-      self.set_status_now("saving settings...")
-    }
+    Ok(draft) =>
+      match editor.target {
+        SettingsTarget::Workspace => {
+          self.settings_editor = None
+          // 当次会话内立刻生效（下一次发送就按新限制走）
+          self.limits = draft.to_limits()
+          self.pending_effect = Some(Effect::SaveSettings(draft))
+          self.set_status_now("saving settings...")
+        }
+        SettingsTarget::Request(path, id) => {
+          self.settings_editor = None
+          self.request_settings_by_path.set(path, draft.to_request_settings())
+          // 立即刷详情（保留当前标签 / 光标 / 滚动），下一次发送就是新设置
+          let saved_tab = self.request_tab
+          let saved_cursor = self.request_cursor
+          let saved_offset = self.request_scroll.offset
+          self.refresh_details()
+          self.request_tab = saved_tab
+          self.request_cursor = saved_cursor
+          self.request_scroll.offset = saved_offset
+          self.request_scroll.clamp()
+          if self.backend is Some(_) && id is Some(_) {
+            self.pending_effect = Some(
+              Effect::SaveRequestSettings(path, id, draft),
+            )
+            self.set_status_now("saving request settings...")
+          } else {
+            self.set_status_now("request settings saved in memory only")
+          }
+        }
+      }
     Err(message) => editor.error = Some(message)
   }
+}
+
+///|
+/// `P`：打开路径浮层（完整路径 + 显示模式切换）。没有工作区路径 / 终端太小时
+/// 只在状态行说一句，不进模态态。
+pub fn AppState::open_paths_popup(self : AppState) -> Unit {
+  if self.workspace_paths.config is None {
+    self.set_status("no workspace paths", error=true)
+    return
+  }
+  if !self.modal_fits() {
+    self.refuse_small_terminal("paths")
+    return
+  }
+  self.workspace_paths = { ..self.workspace_paths, show_paths: true, }
+}
+
+///|
+pub fn AppState::close_paths_popup(self : AppState) -> Unit {
+  self.workspace_paths = { ..self.workspace_paths, show_paths: false, }
+}
+
+///|
+/// 在 `auto / cwd / home / abs` 之间循环切换命令带路径显示模式。
+pub fn AppState::cycle_path_mode(self : AppState, delta : Int32) -> Unit {
+  let mode = if delta >= 0 {
+    self.workspace_paths.mode.next()
+  } else {
+    self.workspace_paths.mode.prev()
+  }
+  self.workspace_paths = { ..self.workspace_paths, mode, }
 }
 
 ///|
@@ -2517,7 +2637,8 @@ fn is_write_effect(effect : Effect) -> Bool {
     | ActivateEnv(_)
     | SaveEnv(_, _, _)
     | DeleteEnv(_)
-    | SaveSettings(_) => true
+    | SaveSettings(_)
+    | SaveRequestSettings(_, _, _) => true
   }
 }
 
@@ -3046,6 +3167,7 @@ fn handle_browse_body_click(
 /// 内容标签点击走组内单选展开，命中即消费这次点击。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
+    state.workspace_paths.show_paths ||
     state.importer is Some(_) ||
     state.file_picker is Some(_) ||
     state.env_editor is Some(_) ||
@@ -3238,7 +3360,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
-            Some(RequestTab::Curl) => ()
+            Some(RequestTab::Settings) | Some(RequestTab::Curl) => ()
             Some(RequestTab::Ws) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
@@ -3461,6 +3583,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     Some(layout) => layout
     None => return false
   }
+  // 点顶部命令带：打开路径浮层（查看完整路径 / 切换显示模式）
+  if action == MouseAction::Select && event.row - 1 == layout.header_row {
+    state.open_paths_popup()
+    return false
+  }
   // 请求顶线末尾 `[SEND]` 按钮：始终显示且可点击
   if action == MouseAction::Select {
     match send_button_rect(layout, state.focus.canonical()) {
@@ -3542,12 +3669,32 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       state.select_request_tab_at_col(event.col) {
       return false
     }
+    if pane_id == PaneId::Request &&
+      state.request_tab == Some(RequestTab::Settings) &&
+      row_in_pane >= req_hdr {
+      // req 页 settings 标签内容：点击直接打开当前请求的设置浮层
+      state.open_request_settings_editor()
+      return false
+    }
     if pane_id == PaneId::Response &&
       row_in_pane == resp_tab_row &&
       state.select_response_tab_at_col(event.col) {
       return false
     }
     if pane_id == PaneId::List {
+      // workspace 面板底部固定入口：点击打开 workspace 设置（不穿透到树）
+      let footer_clicked = match layout.pane(PaneId::List) {
+        Some(list_pane) =>
+          list_pane.inner_height() >= 2 &&
+          row_in_pane == list_pane.inner_height() - 1
+        None => false
+      }
+      if footer_clicked {
+        state.focus = Focus::List
+        state.single_view = Tree
+        state.open_settings_editor()
+        return false
+      }
       let filter_rows = if state.view.has_query() { 1 } else { 0 }
       if state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows) {
         state.focus = Focus::List
@@ -3965,7 +4112,8 @@ fn request_tab_index(tab : RequestTab, has_ws_tab : Bool) -> Int32 {
     Auth => 2
     Headers => 3
     Ws => if has_ws_tab { 4 } else { -1 }
-    Curl => if has_ws_tab { 5 } else { 4 }
+    Settings => if has_ws_tab { 5 } else { 4 }
+    Curl => if has_ws_tab { 6 } else { 5 }
   }
 }
 

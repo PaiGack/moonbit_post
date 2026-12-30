@@ -1071,10 +1071,10 @@ async test "ws: 启动同步导入源（重导 / 跳过 / 源丢失兜底）" {
 }
 
 ///|
-/// 设置浮层（#89）：`s` 打开 → 改 `timeout_ms` → `Ctrl+S` → 退出后
+/// workspace 设置浮层（`S`）：打开 → 改 `timeout_ms` → `Ctrl+S` → 退出后
 /// `workspace.json` 的 `settings` 段真写进去，未知字段不丢；再启动一次时浮层
 /// 里铺出来的是刚存的值（不是默认值）。
-async test "ws: 设置浮层 s 改 timeout 并落盘 settings 段" {
+async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostws")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -1104,10 +1104,11 @@ async test "ws: 设置浮层 s 改 timeout 并落盘 settings 段" {
           fail("planted request not drawn: \{first}")
         }
         ignore(ws_drain(pty))
-        ws_send(pty, "s")
+        ws_send(pty, "S")
         let overlay = ws_read_until(pty, "timeout_ms")
-        if !overlay.contains("timeout_ms") {
-          fail("s did not open the settings overlay: \{overlay}")
+        if !overlay.contains("timeout_ms") ||
+          !overlay.contains("workspace settings") {
+          fail("S did not open the workspace settings overlay: \{overlay}")
         }
         // 光标在第一行字段上：退格清掉默认值 30000，敲新值
         for _ in 0..<5 {
@@ -1150,7 +1151,7 @@ async test "ws: 设置浮层 s 改 timeout 并落盘 settings 段" {
       pty => {
         ignore(ws_read_until(pty, "uptop"))
         ignore(ws_drain(pty))
-        ws_send(pty, "s")
+        ws_send(pty, "S")
         let overlay = ws_read_until(pty, "timeout_ms")
         if !overlay.contains("timeout_ms: 1500") {
           fail("saved timeout_ms not prefilled: \{overlay}")
@@ -1431,9 +1432,10 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
 }
 
 ///|
-/// 设置浮层（`s`）的布尔开关：`j` 移到 `verify_tls` / `follow_redirects`，
-/// `Space` 切换成 false，`Ctrl+S` 写回 `workspace.json` 的 `settings` 段。
-async test "ws: 设置浮层 s 切换 verify_tls / follow_redirects 并落盘" {
+/// 单请求设置浮层（`s`）：`j` 移到 `verify_tls` / `follow_redirects`，
+/// `Space` 切换成 false，`Ctrl+S` 写回该请求文件的 `x-mpost-settings`，
+/// workspace.json 的 settings 不被改动。
+async test "ws: 设置浮层 s 切换当前请求 verify_tls / follow_redirects 并落盘" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostwsbool")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -1454,9 +1456,11 @@ async test "ws: 设置浮层 s 切换 verify_tls / follow_redirects 并落盘" {
         ignore(ws_drain(pty))
         ws_send(pty, "s")
         let overlay = ws_read_until(pty, "verify_tls")
-        if !overlay.contains("verify_tls") ||
-          !overlay.contains("follow_redirects") || !overlay.contains("true") {
-          fail("settings bool fields missing: \{overlay}")
+        if !overlay.contains("settings · /uptop") ||
+          !overlay.contains("verify_tls") ||
+          !overlay.contains("follow_redirects") ||
+          !overlay.contains("true") {
+          fail("request settings bool fields missing: \{overlay}")
         }
         // 三次向下到 verify_tls，空格切 false；再下一次到 follow_redirects，空格切 false
         ws_send(pty, "jjj")
@@ -1465,8 +1469,7 @@ async test "ws: 设置浮层 s 切换 verify_tls / follow_redirects 并落盘" {
         ws_send(pty, " ")
         ws_send(pty, "\u{13}")
         let saved = ws_read_until(pty, "verify_tls=false")
-        if !saved.contains("verify_tls=false") ||
-          !saved.contains("follow_redirects=false") {
+        if !saved.contains("verify_tls=false") {
           fail("settings bool values not saved in status: \{saved}")
         }
         ignore(ws_drain(pty))
@@ -1475,17 +1478,29 @@ async test "ws: 设置浮层 s 切换 verify_tls / follow_redirects 并落盘" {
       },
     )
   })
-  let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+  let text = @fs.read_file("\{root}/.mpost/requests/req-planted0000000a.json").text()
   guard @json.parse(text[:]) is Object(m) else {
-    fail("workspace.json is not an object: \{text}")
+    fail("request json is not an object: \{text}")
   }
-  guard m.get("settings") is Some(Object(settings)) else {
-    fail("settings section missing: \{text}")
+  guard m.get("request") is Some(Object(request)) else {
+    fail("request object missing: \{text}")
+  }
+  guard request.get("x-mpost-settings") is Some(Object(settings)) else {
+    fail("x-mpost-settings section missing: \{text}")
   }
   if settings.get("verify_tls") != Some(Json::boolean(false)) {
     fail("verify_tls=false not written: \{text}")
   }
   if settings.get("follow_redirects") != Some(Json::boolean(false)) {
     fail("follow_redirects=false not written: \{text}")
+  }
+  // workspace.json 的全局 settings 不该被单请求设置改动
+  let ws_text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+  guard @json.parse(ws_text[:]) is Object(ws) else {
+    fail("workspace.json is not an object: \{ws_text}")
+  }
+  if ws.get("settings") is Some(Object(ws_settings)) &&
+    ws_settings.contains("verify_tls") {
+    fail("workspace settings were unexpectedly modified: \{ws_text}")
   }
 }

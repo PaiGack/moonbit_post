@@ -1142,8 +1142,8 @@ async test "list badge widens for custom methods and keeps alignment" {
 }
 
 ///|
-/// 命令带显示当前 `.mpost` 目录与激活 env 路径（不显示文件名后缀），`[SEND]`
-/// 在请求顶线末尾；没有 active env 显示 `(none)`，一次性文件入口不显示路径。
+/// 命令带显示当前 `.mpost` 目录与激活 env 名称（只显示激活名、不显示路径与后缀），
+/// `[SEND]` 在请求顶线末尾；没有 active env 显示 `(none)`，一次性文件入口不显示路径。
 async test "header shows workspace config and env file paths" {
   let (screen, frame) = frame_fixture()
   let paths = WorkspacePaths::new(
@@ -1154,7 +1154,8 @@ async test "header shows workspace config and env file paths" {
   let row = screen.row_string(0)
   assert_true(row.contains("mpost v0.1.0"))
   assert_true(row.contains("  │  workspace: /work/demo/.mpost"))
-  assert_true(row.contains("  │  env: /work/demo/.mpost/env/dev"))
+  assert_true(row.contains("  │  env: dev"))
+  assert_false(row.contains("/env/dev"))
   assert_false(row.contains("workspace.json"))
   assert_false(row.contains("dev.json"))
   assert_false(row.contains("[SEND]"))
@@ -1196,8 +1197,18 @@ async test "header shows workspace config and env file paths" {
   let row4 = screen4.row_string(0)
   assert_true(row4.contains("mpost v0.1.0"))
   assert_true(row4.contains(".mpost"))
-  assert_true(row4.contains("production"))
+  assert_true(row4.contains("  │  env: production"))
   assert_false(row4.contains("production.json"))
+  assert_false(row4.contains("/env/production"))
   assert_false(row4.contains("[SEND]"))
   assert_true(screen4.row_string(2).contains("[SEND]"))
+}
+
+///|
+/// workspace 面板底部固定显示 workspace 设置入口 `[settings]`。
+async test "workspace pane footer shows settings entry" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let pane = frame.layout.pane(PaneId::List).unwrap()
+  assert_true(screen.row_string(pane.inner_bottom()).contains("[settings]"))
 }

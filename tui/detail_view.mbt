@@ -36,8 +36,8 @@ pub fn ResponseView::label(self : ResponseView) -> String {
 }
 
 ///|
-/// 请求内容标签：`params` / `body` / `auth` / `headers` 浏览态与编辑态共用同一组
-/// 单选展开；`curl` 只在浏览态出现（编辑态表单里没有它）。
+/// 请求内容标签：`params` / `body` / `auth` / `headers` / `settings` 浏览态与编辑态
+/// 共用同一组单选展开；`curl` 只在浏览态出现（编辑态表单里没有它）。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
   Params
@@ -45,6 +45,7 @@ pub(all) enum RequestTab {
   Auth
   Headers
   Ws
+  Settings
   Curl
 }
 
@@ -56,8 +57,16 @@ pub fn RequestTab::label(self : RequestTab) -> String {
     Auth => "auth"
     Headers => "headers"
     Ws => "ws"
+    Settings => "settings"
     Curl => "curl"
   }
+}
+
+///|
+/// settings 标签文本：`[+ settings]` / `[- settings]`。
+pub fn settings_tab_label(shown : Bool) -> String {
+  let mark = if shown { "-" } else { "+" }
+  "[\{mark} settings]"
 }
 
 ///|
@@ -193,7 +202,7 @@ pub fn request_tab_labels(
       ),
     ),
   ]
-  // 只有 ws 请求才有 `ws` 标签，排在 `curl` 前面
+  // 只有 ws 请求才有 `ws` 标签，排在 `settings` 前面
   if request.is_websocket() {
     out.push(
       (
@@ -205,6 +214,12 @@ pub fn request_tab_labels(
       ),
     )
   }
+  out.push(
+    (
+      RequestTab::Settings,
+      settings_tab_label(tab == Some(RequestTab::Settings)),
+    ),
+  )
   out.push((RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))))
   out
 }
@@ -881,6 +896,70 @@ pub fn request_lines_for(
               )
             }
           }
+        }
+        Some(RequestTab::Settings) => {
+          lines.push(separator_line(1))
+          let settings = request.request_settings
+          let defaults = RequestLimits::default()
+          let rows : Array[(String, String, Bool)] = [
+            (
+              "timeout_ms",
+              settings.timeout_ms.unwrap_or(defaults.timeout_ms).to_string(),
+              settings.timeout_ms is Some(_),
+            ),
+            (
+              "connect_timeout_ms",
+              settings.connect_timeout_ms
+              .unwrap_or(defaults.connect_timeout_ms)
+              .to_string(),
+              settings.connect_timeout_ms is Some(_),
+            ),
+            (
+              "max_body_bytes",
+              settings.max_body_bytes
+              .unwrap_or(defaults.max_body_bytes)
+              .to_string(),
+              settings.max_body_bytes is Some(_),
+            ),
+            (
+              "verify_tls",
+              settings.verify_tls.unwrap_or(defaults.verify_tls).to_string(),
+              settings.verify_tls is Some(_),
+            ),
+            (
+              "follow_redirects",
+              settings.follow_redirects
+              .unwrap_or(defaults.follow_redirects)
+              .to_string(),
+              settings.follow_redirects is Some(_),
+            ),
+          ]
+          for (label, value, overridden) in rows {
+            let spans : Array[Span] = [
+              Span::new("\{label}: ", style_key),
+              Span::new(
+                value,
+                if overridden {
+                  style_active
+                } else {
+                  style_dim
+                },
+              ),
+            ]
+            if !overridden {
+              spans.push(Span::new("  (default)", style_dim))
+            }
+            lines.push(DetailLine::new(spans, None))
+          }
+          lines.push(
+            DetailLine::new(
+              [
+                Span::new("s", style_key),
+                Span::new(" edit request settings", style_dim),
+              ],
+              None,
+            ),
+          )
         }
         Some(RequestTab::Curl) => {
           lines.push(separator_line(1))

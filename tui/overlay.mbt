@@ -503,6 +503,85 @@ fn draw_quit_confirm(
 }
 
 ///|
+/// 路径浮层（`P`）：显示 `workspace` / `env` 的完整绝对路径，并可在
+/// `[auto] [cwd] [home] [abs]` 四种命令带显示模式间切换（`←→` / `Tab`，`Esc` 关闭）。
+fn draw_paths_popup(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  let paths = frame.workspace_paths
+  let pane = match popup_pane(layout, "paths · " + paths.mode.label()) {
+    Some(pane) => pane
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let mode_spans : Array[Span] = [Span::new("mode: ", style_title)]
+  for
+    mode in [
+      PathDisplayMode::Auto,
+      PathDisplayMode::Cwd,
+      PathDisplayMode::Home,
+      PathDisplayMode::Absolute,
+    ] {
+    let text = "[" + mode.label() + "]"
+    mode_spans.push(
+      Span::new(text, if mode == paths.mode { style_active } else { style_dim }),
+    )
+    mode_spans.push(Span::new("  ", style_default))
+  }
+  write_spans(screen, left, top, width, mode_spans)
+  let ws_row = top + 2
+  if ws_row <= bottom {
+    let raw_ws = match paths.config {
+      Some(config) => absolute_display(config)
+      None => "(none)"
+    }
+    let label = "workspace: "
+    let spans : Array[Span] = [
+      Span::new(label, style_key),
+      Span::new(
+        truncate_keep_tail(raw_ws, max(width - display_width(label), 1)),
+        style_default,
+      ),
+    ]
+    write_spans(screen, left, ws_row, width, spans)
+  }
+  let env_row = top + 3
+  if env_row <= bottom {
+    let label = "env: "
+    let (raw_env, env_style) = match paths.env {
+      Some(path) => (absolute_display(path), style_default)
+      None => ("(none)", style_dim)
+    }
+    let spans : Array[Span] = [
+      Span::new(
+        label,
+        if paths.env is Some(_) {
+          style_active
+        } else {
+          style_dim
+        },
+      ),
+      Span::new(
+        truncate_keep_tail(raw_env, max(width - display_width(label), 1)),
+        env_style,
+      ),
+    ]
+    write_spans(screen, left, env_row, width, spans)
+  }
+  if bottom > top {
+    screen.write_styled(
+      left,
+      bottom,
+      truncate_to_width("←→ change mode  esc close", width),
+      style_dim,
+    )
+  }
+}
+
+///|
 /// 设置浮层：五行字段（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS / 是否跟随重定向），
 /// `↑↓` 换行、数字输入 / 布尔开关切换、`Ctrl+S` 保存、`Esc` 取消。
 /// 光标行用 `style_cursor` 标出，非法值在底部一行红字。
@@ -512,7 +591,7 @@ fn draw_settings_editor(
   frame : Frame,
   editor : SettingsEditorState,
 ) -> Unit {
-  let pane = match popup_pane(layout, "settings · request limits") {
+  let pane = match popup_pane(layout, editor.title()) {
     Some(pane) => pane
     None => return
   }
@@ -569,7 +648,11 @@ fn draw_settings_editor(
         left,
         bottom,
         truncate_to_width(
-          "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)",
+          if editor.target is SettingsTarget::Request(_, _) {
+            "↑↓ field  space/digits  ctrl+s save  esc cancel  (per-request)"
+          } else {
+            "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)"
+          },
           width,
         ),
         style_dim,

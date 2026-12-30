@@ -243,6 +243,28 @@ async fn run_one(
   let request = item.request.unwrap()
   let http_method = request.http_method
   let url = request.url.to_string()
+  // 单请求设置（x-mpost-settings）盖在批量跑的 RunOptions 之上。
+  let overrides = request.request_settings()
+  let http_opts = match overrides.timeout_ms {
+    Some(ms) => http_opts.with_timeout(ms)
+    None => http_opts
+  }
+  let http_opts = match overrides.connect_timeout_ms {
+    Some(ms) => http_opts.with_connect_timeout(ms)
+    None => http_opts
+  }
+  let http_opts = match overrides.max_body_bytes {
+    Some(n) => http_opts.with_max_body_bytes(n)
+    None => http_opts
+  }
+  let http_opts = match overrides.verify_tls {
+    Some(v) => http_opts.with_verify_tls(v)
+    None => http_opts
+  }
+  let http_opts = match overrides.follow_redirects {
+    Some(v) => http_opts.with_follow_redirects(v)
+    None => http_opts
+  }
   let empty_assert : CaseAssert = { results: [], warnings: [], }
   let built : Result[@http_client.HttpRequest, @http_client.HttpError] = Ok(
     @http_client.HttpRequest::from_collection_async(request, scope),

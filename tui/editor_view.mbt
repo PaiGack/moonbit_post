@@ -670,7 +670,7 @@ pub fn editor_lines(
       lines.push(separator_line(1))
       emit_editor_ws_lines(lines, editor)
     }
-    Some(RequestTab::Curl) | None => ()
+    Some(RequestTab::Settings) | Some(RequestTab::Curl) | None => ()
   }
   lines
 }

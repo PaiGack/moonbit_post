@@ -1,13 +1,18 @@
 ///|
-/// 设置浮层（`s`）：打开 / 换字段 / 数字输入 / 非法值不关浮层 / 保存 / 取消。
+/// 设置浮层：`s` 打开单请求设置（req 页），`S` 打开 workspace 设置；
+/// 换字段 / 数字输入 / 布尔切换 / 非法值不关浮层 / 保存 / 取消。
 
 ///|
-async test "s maps to EditSettings" {
+async test "s maps to EditSettings and S maps to EditWorkspaceSettings" {
   assert_eq(action_of_key(key(@input.KeyCode::Char('s'))), Action::EditSettings)
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('S'))),
+    Action::EditWorkspaceSettings,
+  )
 }
 
 ///|
-async test "s opens the settings overlay prefilled with the live limits" {
+async test "s opens request settings prefilled with request override or workspace limits" {
   let state = AppState::new(
     workspace_collection(),
     start=StartConfig::new(),
@@ -22,19 +27,37 @@ async test "s opens the settings overlay prefilled with the live limits" {
   )
   ignore(apply_action(Action::EditSettings, state))
   let editor = state.settings_editor.unwrap()
+  assert_eq(editor.title(), "request settings · /one")
   assert_eq(editor.fields.map(fn(b) { b.text() }), [
     "1234", "567", "4321", "false", "false",
   ])
   assert_eq(editor.active, 0)
+  assert_true(state.limits.verify_tls == false)
 }
 
 ///|
-async test "s without a workspace only reports a message" {
+async test "S without a workspace only reports a message" {
   let state = AppState::new(test_collection(), start=StartConfig::new())
-  ignore(apply_action(Action::EditSettings, state))
+  ignore(apply_action(Action::EditWorkspaceSettings, state))
   assert_true(state.settings_editor is None)
   assert_true(state.status.unwrap().contains("no workspace"))
   assert_true(state.status_error)
+}
+
+///|
+async test "S opens workspace settings and saving updates workspace limits" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  let editor = state.settings_editor.unwrap()
+  assert_eq(editor.title(), "workspace settings")
+  editor.fields[0].set_text("2500")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.settings_editor is None)
+  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
+    fail("expected SaveSettings effect")
+  }
+  assert_eq(draft.timeout_ms, 2500)
+  assert_eq(state.limits.timeout_ms, 2500)
 }
 
 ///|
@@ -66,15 +89,20 @@ async test "settings overlay: arrows pick a field, digits only, ctrl+s saves" {
   assert_eq(editor.fields[0].text(), "30005")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
-    fail("expected SaveSettings effect")
+  guard state.pending_effect
+    is Some(Effect::SaveRequestSettings(path, id, draft)) else {
+    fail("expected SaveRequestSettings effect")
   }
+  assert_eq(path, "one")
+  assert_eq(id, Some("req-1"))
   assert_eq(draft.timeout_ms, 30005)
   assert_eq(draft.connect_timeout_ms, 2500)
   assert_eq(draft.max_body_bytes, 4194304)
-  // 当次会话内立刻生效
-  assert_eq(state.limits.timeout_ms, 30005)
-  assert_eq(state.limits.connect_timeout_ms, 2500)
+  // 单请求覆盖当次会话内立刻生效，workspace 默认限制不变
+  assert_eq(state.limits.timeout_ms, 30_000)
+  let req = state.details.unwrap().request.unwrap()
+  assert_eq(req.request_settings.timeout_ms, Some(30005))
+  assert_eq(req.request_settings.connect_timeout_ms, Some(2500))
 }
 
 ///|
@@ -96,8 +124,15 @@ async test "settings overlay: an invalid value keeps the overlay open" {
   editor.fields[0].set_text("15")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  assert_true(state.pending_effect is Some(Effect::SaveSettings(_)))
-  assert_eq(state.limits.timeout_ms, 15)
+  guard state.pending_effect is Some(Effect::SaveRequestSettings(_, _, draft)) else {
+    fail("expected SaveRequestSettings effect")
+  }
+  assert_eq(draft.timeout_ms, 15)
+  assert_eq(state.limits.timeout_ms, 30_000)
+  assert_eq(
+    state.details.unwrap().request.unwrap().request_settings.timeout_ms,
+    Some(15),
+  )
 }
 
 ///|
@@ -134,11 +169,7 @@ async test "paste into the settings overlay keeps digits only" {
 
 ///|
 async test "settings overlay draws three labelled rows and the hint line" {
-  let state = AppState::new(
-    test_collection(),
-    start=StartConfig::new(),
-    backend=Some(noop_backend),
-  )
+  let state = workspace_state()
   ignore(apply_action(Action::EditSettings, state))
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
@@ -182,7 +213,7 @@ async test "settings overlay draws three labelled rows and the hint line" {
     settings_editor: state.settings_editor,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("settings · request limits"))
+  assert_true(text.contains("request settings · /one"))
   assert_true(text.contains("timeout_ms: 30000"))
   assert_true(text.contains("connect_timeout_ms: 10000"))
   assert_true(text.contains("max_body_bytes: 4194304"))
@@ -219,13 +250,17 @@ async test "settings overlay: bool fields toggle with space/enter/arrows and sav
   assert_eq(editor.fields[4].text(), "false")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
-    fail("expected SaveSettings effect")
+  guard state.pending_effect is Some(Effect::SaveRequestSettings(_, _, draft)) else {
+    fail("expected SaveRequestSettings effect")
   }
   assert_true(draft.verify_tls == false)
   assert_true(draft.follow_redirects == false)
-  assert_false(state.limits.verify_tls)
-  assert_false(state.limits.follow_redirects)
+  // workspace 默认限制不变，请求自己的覆盖生效
+  assert_true(state.limits.verify_tls)
+  assert_true(state.limits.follow_redirects)
+  let settings = state.details.unwrap().request.unwrap().request_settings
+  assert_true(settings.verify_tls == Some(false))
+  assert_true(settings.follow_redirects == Some(false))
 }
 
 ///|
@@ -242,8 +277,14 @@ async test "settings overlay: invalid bool keeps overlay open and reports field"
   editor.fields[3].set_text("false")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.settings_editor is None)
-  assert_true(state.pending_effect is Some(Effect::SaveSettings(_)))
-  assert_false(state.limits.verify_tls)
+  assert_true(
+    state.pending_effect is Some(Effect::SaveRequestSettings(_, _, _)),
+  )
+  assert_true(state.limits.verify_tls)
+  assert_true(
+    state.details.unwrap().request.unwrap().request_settings.verify_tls
+    is Some(false),
+  )
 }
 
 ///|
@@ -260,4 +301,74 @@ async test "settings overlay: paste into bool field accepts true/false spellings
   assert_eq(editor.fields[3].text(), "false")
   state.handle_paste("yes")
   assert_eq(editor.fields[3].text(), "true")
+}
+
+///|
+async test "req settings tab renders per-request overrides and defaults" {
+  let state = workspace_state()
+  state.request_settings_by_path.set(
+    "one",
+    @collection.RequestSettings::empty()
+    .with_timeout(1500)
+    .with_verify_tls(false)
+    .with_follow_redirects(false),
+  )
+  state.refresh_details()
+  let text = request_lines_for(
+      state.details.unwrap(),
+      tab=Some(RequestTab::Settings),
+      max_width=80,
+    )
+    .map(fn(line) { line.text() })
+    .join("\n")
+  assert_true(text.contains("timeout_ms: 1500"))
+  assert_true(text.contains("verify_tls: false"))
+  assert_true(text.contains("follow_redirects: false"))
+  assert_true(text.contains("connect_timeout_ms: 10000"))
+  assert_true(text.contains("(default)"))
+  assert_true(text.contains("edit request settings"))
+}
+
+///|
+async test "req settings tab i opens request settings overlay" {
+  let state = workspace_state()
+  state.request_tab = Some(RequestTab::Settings)
+  ignore(apply_action(Action::Edit, state))
+  assert_true(state.editor is None)
+  let editor = state.settings_editor.unwrap()
+  assert_eq(editor.title(), "request settings · /one")
+  assert_eq(editor.fields[0].text(), "30000")
+}
+
+///|
+async test "request settings stay per request and do not leak to others" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditSettings, state))
+  let editor = state.settings_editor.unwrap()
+  editor.fields[0].set_text("1111")
+  editor.fields[3].set_text("false")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  guard state.pending_effect
+    is Some(Effect::SaveRequestSettings("one", Some("req-1"), _)) else {
+    fail("expected SaveRequestSettings for req-1")
+  }
+  // 切到另一条请求：没有覆盖，回落到 workspace 默认
+  state.view.move_to(1)
+  state.refresh_details()
+  let other = state.details.unwrap()
+  assert_eq(other.path, "two")
+  assert_true(other.request.unwrap().request_settings.is_empty())
+  ignore(apply_action(Action::EditSettings, state))
+  let other_editor = state.settings_editor.unwrap()
+  assert_eq(other_editor.title(), "request settings · /two")
+  assert_eq(other_editor.fields[0].text(), "30000")
+  assert_eq(other_editor.fields[3].text(), "true")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  // 切回第一条：之前的单请求设置还在
+  state.view.move_to(0)
+  state.refresh_details()
+  let first = state.details.unwrap()
+  let settings = first.request.unwrap().request_settings
+  assert_eq(settings.timeout_ms, Some(1111))
+  assert_eq(settings.verify_tls, Some(false))
 }

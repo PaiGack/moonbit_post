@@ -58,8 +58,10 @@ pub(all) enum Effect {
   SaveEnv(String, Array[(String, String)], Array[String])
   /// 删一个环境文件（删 active 环境时同时清 `active_env`）
   DeleteEnv(String)
-  /// 写 `workspace.json` 的 `settings` 段（设置浮层）
+  /// 写 `workspace.json` 的 `settings` 段（workspace 设置浮层）
   SaveSettings(SettingsDraft)
+  /// 写某条请求文件的 `x-mpost-settings`（单请求设置浮层）：path, id?, draft
+  SaveRequestSettings(String, String?, SettingsDraft)
   /// 写剪贴板（`y` 复制 curl 命令）：`run_app` 就地消费，不落到后端
   CopyText(String)
 }
@@ -175,21 +177,40 @@ pub fn EffectOutcome::listing_in(
 pub(all) struct WorkspacePaths {
   /// 当前 `.mpost` 目录路径；一次性文件入口为 `None`
   config : String?
-  /// 当前激活环境文件路径（展示时去掉 `.json` 后缀）；未激活 / 无工作区为 `None`
+  /// 当前激活环境文件路径（命令带只显示激活名）；未激活 / 无工作区为 `None`
   env : String?
+  /// 启动时进程当前工作目录（cwd 相对路径显示用）
+  cwd : String?
+  /// 用户主目录（`~/...` 显示用）
+  home : String?
+  /// 命令带路径显示模式（auto / cwd / home / abs）
+  mode : PathDisplayMode
+  /// `P` 路径浮层是否展开（查看完整路径 / 切换模式）
+  show_paths : Bool
 }
 
 ///|
 pub fn WorkspacePaths::empty() -> WorkspacePaths {
-  { config: None, env: None, }
+  {
+    config: None,
+    env: None,
+    cwd: None,
+    home: None,
+    mode: PathDisplayMode::Auto,
+    show_paths: false,
+  }
 }
 
 ///|
 pub fn WorkspacePaths::new(
   config~ : String? = None,
   env~ : String? = None,
+  cwd~ : String? = None,
+  home~ : String? = None,
+  mode~ : PathDisplayMode = PathDisplayMode::Auto,
+  show_paths~ : Bool = false,
 ) -> WorkspacePaths {
-  { config, env, }
+  { config, env, cwd, home, mode, show_paths, }
 }
 
 ///|

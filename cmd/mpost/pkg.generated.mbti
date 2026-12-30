@@ -47,6 +47,7 @@ pub struct RequestLimits {
   verify_tls : Bool
   follow_redirects : Bool
 }
+pub fn RequestLimits::with_request_settings(Self, @collection.RequestSettings) -> Self
 
 // Type aliases
 

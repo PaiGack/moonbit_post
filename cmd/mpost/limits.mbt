@@ -104,6 +104,23 @@ pub fn resolve_limits(layers : Array[LimitsLayer]) -> RequestLimits {
 }
 
 ///|
+/// 单请求设置覆盖在生效限制之上：请求自己写了的字段优先，其余仍走 workspace / 环境。
+pub fn RequestLimits::with_request_settings(
+  self : RequestLimits,
+  settings : @collection.RequestSettings,
+) -> RequestLimits {
+  {
+    timeout_ms: settings.timeout_ms.unwrap_or(self.timeout_ms),
+    connect_timeout_ms: settings.connect_timeout_ms.unwrap_or(
+      self.connect_timeout_ms,
+    ),
+    max_body_bytes: settings.max_body_bytes.unwrap_or(self.max_body_bytes),
+    verify_tls: settings.verify_tls.unwrap_or(self.verify_tls),
+    follow_redirects: settings.follow_redirects.unwrap_or(self.follow_redirects),
+  }
+}
+
+///|
 /// 从环境变量读一层。给了但不合法 → `Err(一句话)`，让调用方报到 stderr。
 pub fn limits_from_env() -> Result[LimitsLayer, String] {
   let timeout_ms = match limit_env("MPOST_TIMEOUT_MS") {

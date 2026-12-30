@@ -61,6 +61,8 @@ pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> D
 
 pub fn detect_body_content_type(String?) -> String?
 
+pub fn display_path(String, cwd? : String?, home? : String?, mode? : PathDisplayMode) -> String
+
 pub fn display_width(StringView) -> Int32
 
 pub fn displayed_header_entry(HeaderEntry, AuthConfig, Bool) -> (String, String)
@@ -273,6 +275,8 @@ pub fn settings_field_is_bool(Int32) -> Bool
 
 pub fn settings_field_name(Int32) -> String
 
+pub fn settings_tab_label(Bool) -> String
+
 pub fn sgr_reset() -> String
 
 pub fn single_view_focus(SingleView) -> Focus
@@ -403,6 +407,7 @@ pub(all) enum Action {
   FocusDetail
   FocusResponse
   ToggleHelp
+  ShowPaths
   Edit
   NewRequest
   DeleteRequest
@@ -412,6 +417,7 @@ pub(all) enum Action {
   EditEnv
   ManageEnvs
   EditSettings
+  EditWorkspaceSettings
   SwitchView
   StartFilter
   RequestTabBody
@@ -501,6 +507,7 @@ pub(all) struct AppState {
   mut env_busy : Bool
   mut settings_editor : SettingsEditorState?
   mut limits : RequestLimits
+  mut request_settings_by_path : Map[String, @collection.RequestSettings]
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
@@ -508,6 +515,7 @@ pub fn AppState::activate_env_selected(Self) -> Unit
 pub fn AppState::active_stream_path(Self) -> String?
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
+pub fn AppState::close_paths_popup(Self) -> Unit
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_env_delete(Self, String) -> Unit
@@ -515,6 +523,7 @@ pub fn AppState::confirm_file_picker(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::confirm_settings(Self) -> Unit
 pub fn AppState::copy_current_curl(Self) -> Unit
+pub fn AppState::cycle_path_mode(Self, Int32) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
 pub fn AppState::ensure_pane_cursor_visible(Self, PaneId) -> Unit
@@ -545,6 +554,8 @@ pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_named_env_editor(Self, String) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
+pub fn AppState::open_paths_popup(Self) -> Unit
+pub fn AppState::open_request_settings_editor(Self) -> Unit
 pub fn AppState::open_settings_editor(Self) -> Unit
 pub fn AppState::pane_content_length(Self, PaneId) -> Int32
 pub fn AppState::pane_cursor(Self, PaneId) -> Int32
@@ -868,6 +879,7 @@ pub(all) struct EditorState {
   mut show_auth_secrets : Bool
   ws_message : TextBuffer
   ws_presets : Array[String]
+  request_settings : @collection.RequestSettings
   mut ws_preset_index : Int32
   mut active : EditField
   mut method_menu_open : Bool
@@ -988,6 +1000,7 @@ pub(all) enum Effect {
   SaveEnv(String, Array[(String, String)], Array[String])
   DeleteEnv(String)
   SaveSettings(SettingsDraft)
+  SaveRequestSettings(String, String?, SettingsDraft)
   CopyText(String)
 }
 
@@ -1410,6 +1423,17 @@ pub fn PaneId::not_equal(Self, Self) -> Bool
 pub fn PaneId::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PathDisplayMode {
+  Auto
+  Cwd
+  Home
+  Absolute
+}
+pub fn PathDisplayMode::label(Self) -> String
+pub fn PathDisplayMode::next(Self) -> Self
+pub fn PathDisplayMode::prev(Self) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PreparedRequest {
   http_method : String
   url : String
@@ -1423,6 +1447,7 @@ pub(all) struct PreparedRequest {
   description : String?
   ws_message : String
   ws_presets : Array[String]
+  request_settings : @collection.RequestSettings
 }
 pub fn PreparedRequest::custom_header_items(Self) -> Array[HeaderItem]
 pub fn PreparedRequest::effective_header_entries(Self) -> Array[HeaderEntry]
@@ -1480,6 +1505,7 @@ pub(all) struct RequestLimits {
   follow_redirects : Bool
 }
 pub fn RequestLimits::default() -> Self
+pub fn RequestLimits::with_request_settings(Self, @collection.RequestSettings) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum RequestTab {
@@ -1488,6 +1514,7 @@ pub(all) enum RequestTab {
   Auth
   Headers
   Ws
+  Settings
   Curl
 }
 pub fn RequestTab::label(Self) -> String
@@ -1591,6 +1618,7 @@ pub(all) struct SendRequest {
   disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
+  request_settings : @collection.RequestSettings
 }
 pub fn SendRequest::equal(Self, Self) -> Bool
 pub fn SendRequest::not_equal(Self, Self) -> Bool
@@ -1605,25 +1633,36 @@ pub(all) struct SettingsDraft {
   follow_redirects : Bool
 }
 pub fn SettingsDraft::to_limits(Self) -> RequestLimits
+pub fn SettingsDraft::to_request_settings(Self) -> @collection.RequestSettings
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SettingsEditorState {
   fields : Array[TextBuffer]
   mut active : Int32
   mut error : String?
+  target : SettingsTarget
 }
 pub fn SettingsEditorState::active_buffer(Self) -> TextBuffer
 pub fn SettingsEditorState::active_is_bool(Self) -> Bool
 pub fn SettingsEditorState::equal(Self, Self) -> Bool
 pub fn SettingsEditorState::from_limits(RequestLimits) -> Self
+pub fn SettingsEditorState::from_request(String, String?, @collection.RequestSettings, RequestLimits) -> Self
 pub fn SettingsEditorState::insert_digits(Self, String) -> Unit
 pub fn SettingsEditorState::insert_text(Self, String) -> Unit
 pub fn SettingsEditorState::move_field(Self, Int32) -> Unit
 pub fn SettingsEditorState::not_equal(Self, Self) -> Bool
 pub fn SettingsEditorState::set_active_bool(Self, Bool) -> Unit
+pub fn SettingsEditorState::target(Self) -> SettingsTarget
+pub fn SettingsEditorState::title(Self) -> String
 pub fn SettingsEditorState::to_draft(Self) -> Result[SettingsDraft, String]
 pub fn SettingsEditorState::to_repr(Self) -> @debug.Repr
 pub fn SettingsEditorState::toggle_active(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SettingsTarget {
+  Workspace
+  Request(String, String?)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SingleView {
@@ -1817,9 +1856,13 @@ pub fn WindowSize::to_repr(Self) -> @debug.Repr
 pub(all) struct WorkspacePaths {
   config : String?
   env : String?
+  cwd : String?
+  home : String?
+  mode : PathDisplayMode
+  show_paths : Bool
 }
 pub fn WorkspacePaths::empty() -> Self
-pub fn WorkspacePaths::new(config? : String?, env? : String?) -> Self
+pub fn WorkspacePaths::new(config? : String?, env? : String?, cwd? : String?, home? : String?, mode? : PathDisplayMode, show_paths? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct WsFrame {

@@ -451,6 +451,8 @@ pub(all) struct EditorState {
   ws_message : TextBuffer
   /// WebSocket 预设消息（编辑态里存下来的）
   ws_presets : Array[String]
+  /// 单请求设置（由 req 页设置浮层单独编辑，编辑器只原样保留）
+  request_settings : @collection.RequestSettings
   /// 当前选中的预设行下标；`== ws_presets.length()` 表示末行的 `[+ save as preset]`
   mut ws_preset_index : Int32
   mut active : EditField
@@ -575,6 +577,7 @@ pub fn EditorState::from_prepared(
     show_auth_secrets: false,
     ws_message: TextBuffer::from_string(request.ws_message),
     ws_presets: request.ws_presets.copy(),
+    request_settings: request.request_settings,
     ws_preset_index: 0,
     active,
     method_menu_open: false,
@@ -631,6 +634,7 @@ pub fn EditorState::blank(name_prefix~ : String = "") -> EditorState {
     show_auth_secrets: false,
     ws_message: TextBuffer::from_string(""),
     ws_presets: [],
+    request_settings: @collection.RequestSettings::empty(),
     ws_preset_index: 0,
     active: EditField::Url,
     method_menu_open: false,
@@ -1635,7 +1639,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         Some(RequestTab::Body) => self.active = EditField::BodyMode
         Some(RequestTab::Auth) => self.active = EditField::AuthType
         Some(RequestTab::Ws) => self.active = EditField::WsMessage
-        Some(RequestTab::Curl) | None => self.active = EditField::Tab
+        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None =>
+          self.active = EditField::Tab
       }
     HeaderCheck => self.active = EditField::HeaderKey
     HeaderKey => self.active = EditField::HeaderValue
@@ -1752,7 +1757,8 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
             ApiKey => self.active = EditField::AuthIn
           }
         Some(RequestTab::Ws) => self.active = EditField::WsPreset
-        Some(RequestTab::Curl) | None => self.active = EditField::Url
+        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None =>
+          self.active = EditField::Url
       }
     Method => self.active = EditField::Name
     Name => self.active = EditField::Tab
@@ -1916,6 +1922,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     description: None,
     ws_message: self.ws_message.text(),
     ws_presets: self.ws_presets.copy(),
+    request_settings: self.request_settings,
   }
   prepared.to_send_request()
 }
@@ -2171,6 +2178,10 @@ pub fn apply_draft(
             description: None,
             ws_message,
             ws_presets,
+            request_settings: match details.request {
+              Some(request) => request.request_settings
+              None => @collection.RequestSettings::empty()
+            },
           }),
           undefined_vars: undefined,
           message: None,

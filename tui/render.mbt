@@ -134,6 +134,9 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     Some(editor) => draw_settings_editor(screen, layout, frame, editor)
     None => ()
   }
+  if frame.workspace_paths.show_paths {
+    draw_paths_popup(screen, layout, frame)
+  }
   match frame.confirm_delete {
     Some(_) => draw_delete_confirm(screen, layout, frame)
     None => ()
@@ -192,8 +195,9 @@ fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
 ///|
 /// 命令带（行 0）：左为 `mpost v0.1.0` + 用 `│` 分段的 `workspace:` / `env:` 路径，
 /// 编辑态右端额外显示小写 `[edit]`；`[SEND]` 在请求顶线末尾（见
-/// `draw_request_pane`）。`workspace:` 标签青色、`env:` 标签蓝色、路径默认色、
-/// 分隔符暗色，和版本号一眼区分；空间不足时在保住标签的前提下保留路径尾部。
+/// `draw_request_pane`）。`workspace:` 走 `display_path`（auto/cwd/home/abs，
+/// 默认最短优先）；`env:` 只显示激活名。标签青色 / 蓝色、路径默认色、分隔符暗色，
+/// 空间不足时在保住标签的前提下保留路径尾部。
 pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   screen.clear_row(layout.header_row)
   let cols = layout.cols
@@ -245,6 +249,9 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::List
+  // 底部固定留一行给 workspace 设置入口（点击打开 workspace 设置，等价于 `S`）
+  let footer_rows = if height >= 2 { 1 } else { 0 }
+  let tree_height = height - footer_rows
   if view.has_query() {
     let filter_line = "/ filter: \{view.query}   \{view.visible.length()} matches"
     screen.write_styled(
@@ -264,7 +271,9 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       )
     }
   }
-  for row = (if view.has_query() { 1 } else { 0 }); row < height; row = row + 1 {
+  for row = (if view.has_query() { 1 } else { 0 })
+      row < tree_height
+      row = row + 1 {
     let index = view.offset + (if view.has_query() { row - 1 } else { row })
     if index < 0 || index >= view.visible.length() {
       continue
@@ -290,9 +299,18 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_overflow_hint(
     screen,
     pane,
-    view.offset + height - (if view.has_query() { 1 } else { 0 }),
+    view.offset + tree_height - (if view.has_query() { 1 } else { 0 }),
     view.visible.length(),
   )
+  if footer_rows > 0 {
+    let footer_row = origin_row + height - 1
+    screen.write_styled(
+      origin_col,
+      footer_row,
+      truncate_to_width("[settings]", width),
+      style_active,
+    )
+  }
 }
 
 ///|
@@ -1079,7 +1097,9 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
 ///|
 /// 状态行左侧的上下文提示（按模式、编辑字段与焦点切换，按键着色，80 列内完整可读）。
 fn status_hint_spans(frame : Frame) -> Array[Span] {
-  let pairs : Array[(String, String)] = if frame.env_manager is Some(manager) {
+  let pairs : Array[(String, String)] = if frame.workspace_paths.show_paths {
+    [("←→", "mode"), ("esc", "close")]
+  } else if frame.env_manager is Some(manager) {
     match manager.mode {
       EnvManagerMode::NewName(_) => [("enter", "create"), ("esc", "cancel")]
       EnvManagerMode::ConfirmDelete(_) => [("y", "delete"), ("esc", "cancel")]
@@ -1321,7 +1341,7 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     "esc close (never quits)   ? toggle help", "tree     ↑↓/jk move  ←→/hl fold  z/Z fold all  / filter",
     "request  2 focus  i edit  p/b/A/H tab  c curl  W ws  y copy curl  B builtin  ↵/space send",
     "response 3 focus  ↑↓ move  ←→ fold/hscroll  w wrap  m more  r view  x stop stream/ws",
-    "work     a new  d delete  o import  v env  V envs  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit",
+    "work     a new  d delete  o import  v env  V envs  s settings", "global   1/2/3 pane  tab rotate  ↵/space send  q quit  P paths",
     "edit     tab field  ←→ pick  esc save  ctrl+enter send", "mouse    click tab  wheel scroll  ctrl+click focus",
   ]
   let height = pane.inner_height()
@@ -1706,14 +1726,6 @@ fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
 }
 
 ///|
-/// env 路径展示时去掉 `.json` 文件名后缀：`.../env/dev.json` → `.../env/dev`。
-fn env_display_path(path : String) -> String {
-  if path.has_suffix(".json") {
-    path[:path.length() - 5].to_owned()
-  } else {
-    path
-  }
-}
 
 ///|
 /// 命令带左侧的分段 spans：`mpost v0.1.0  │  workspace: <path>  │  env: <path|(none)>`。
@@ -1739,16 +1751,22 @@ fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
       }
       let env_active = frame.workspace_paths.env is Some(_)
       let env_text = match frame.workspace_paths.env {
-        Some(path) => env_display_path(path)
+        Some(path) => env_display_name(path)
         None => "(none)"
       }
-      let full_paths = display_width(config) + display_width(env_text)
+      let config_shown = display_path(
+        config,
+        cwd=frame.workspace_paths.cwd,
+        home=frame.workspace_paths.home,
+        mode=frame.workspace_paths.mode,
+      )
+      let full_paths = display_width(config_shown) + display_width(env_text)
       let cfg = if full_paths <= avail {
-        config
+        config_shown
       } else {
         let env_cap = max(min(display_width(env_text), avail / 2), 8)
         let config_cap = max(avail - env_cap - 1, 8)
-        truncate_keep_tail(config, config_cap)
+        truncate_keep_tail(config_shown, config_cap)
       }
       let env_s = if full_paths <= avail {
         env_text
@@ -1819,6 +1837,7 @@ pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
 /// 太小放不下按钮时退回命令带右侧；坐标总会被夹进屏幕内。
 pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
   let overlay_open = frame.help_visible ||
+    frame.workspace_paths.show_paths ||
     frame.importer is Some(_) ||
     frame.file_picker is Some(_) ||
     frame.env_editor is Some(_) ||

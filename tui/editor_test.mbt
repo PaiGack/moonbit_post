@@ -610,6 +610,7 @@ async test "long url shows overflow indicators and maps click col to caret" {
     description: None,
     ws_message: "",
     ws_presets: [],
+    request_settings: @collection.RequestSettings::empty(),
   })
   editor.active = EditField::Url
   // 光标在末尾时左侧应有 ‹

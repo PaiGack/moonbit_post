@@ -39,6 +39,8 @@ pub fn parse_script(Array[String]) -> ScriptParse
 
 pub fn request_from_json(@json.Json) -> Request?
 
+pub let request_settings_extra_key : String
+
 pub fn test_script_lines(Map[String, @json.Json]) -> Array[String]
 
 pub fn variable_from_json(@json.Json) -> Variable?
@@ -176,6 +178,7 @@ pub struct Request {
 }
 pub fn Request::disabled_builtins(Self) -> Array[String]
 pub fn Request::new(String, Url) -> Self
+pub fn Request::request_settings(Self) -> RequestSettings
 pub fn Request::to_json(Self) -> @json.Json
 pub fn Request::updated(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], body~ : String?) -> Self
 pub fn Request::with_auth(Self, Auth) -> Self
@@ -184,10 +187,27 @@ pub fn Request::with_description(Self, String) -> Self
 pub fn Request::with_disabled_builtins(Self, Array[String]) -> Self
 pub fn Request::with_editor_fields(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], query~ : Array[Param], body~ : Body?, auth~ : Auth?) -> Self
 pub fn Request::with_headers(Self, Array[Header]) -> Self
+pub fn Request::with_request_settings(Self, RequestSettings) -> Self
 pub fn Request::with_ws_message(Self, String) -> Self
 pub fn Request::with_ws_presets(Self, Array[String]) -> Self
 pub fn Request::ws_message(Self) -> String
 pub fn Request::ws_presets(Self) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RequestSettings {
+  timeout_ms : Int32?
+  connect_timeout_ms : Int32?
+  max_body_bytes : Int32?
+  verify_tls : Bool?
+  follow_redirects : Bool?
+}
+pub fn RequestSettings::empty() -> Self
+pub fn RequestSettings::is_empty(Self) -> Bool
+pub fn RequestSettings::with_connect_timeout(Self, Int32) -> Self
+pub fn RequestSettings::with_follow_redirects(Self, Bool) -> Self
+pub fn RequestSettings::with_max_body_bytes(Self, Int32) -> Self
+pub fn RequestSettings::with_timeout(Self, Int32) -> Self
+pub fn RequestSettings::with_verify_tls(Self, Bool) -> Self
 
 pub struct Resolution {
   text : String

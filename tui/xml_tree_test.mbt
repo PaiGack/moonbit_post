@@ -47,6 +47,7 @@ async test "xml request body renders foldable tree" {
       description: None,
       ws_message: "",
       ws_presets: [],
+      request_settings: @collection.RequestSettings::empty(),
     }),
     undefined_vars: [],
     message: None,
@@ -93,6 +94,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
     description: None,
     ws_message: "",
     ws_presets: [],
+    request_settings: @collection.RequestSettings::empty(),
   }
   assert_true(
     json_req.effective_headers().contains(("Content-Type", "application/json")),
@@ -115,6 +117,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
     description: None,
     ws_message: "",
     ws_presets: [],
+    request_settings: @collection.RequestSettings::empty(),
   }
   assert_true(
     xml_req.effective_headers().contains(("Content-Type", "application/xml")),
@@ -137,6 +140,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
     description: None,
     ws_message: "",
     ws_presets: [],
+    request_settings: @collection.RequestSettings::empty(),
   }
   let ct_headers = explicit_req
     .effective_headers()

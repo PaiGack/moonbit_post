@@ -5,7 +5,7 @@
 ## 页面骨架（80×24）
 
 ```
-行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev
+行 0   mpost v0.1.0  │  workspace: ~/repo/.mpost  │  env: dev
 行 1   ┌─ >workspace───────┬ ── request · /auth/login ─────────────────────────────────
 行 2   │  - auth            │ [POST] http://127.0.0.1:8080/auth/login     [SEND]
 行 3   │>     login     POST│ [- body]  [+ headers (1)]
@@ -23,7 +23,7 @@
 ```
 
 - 左栏 22 列（外层，内容 20 列，占 27%），画直角框 `┌ ┬ │ └ ┴ ─`；框标题显示当前工作区名（图中以 `workspace` 为例），工作区本身就是唯一根，树里没有「workspace」根节点，也不给导入源套源文件名节点；右侧主体 57 列（71%），用横线分节，省下双层方框的行高
-- 命令带行 0 用 `│` 分成三段：`mpost v0.1.0`、`workspace: <.mpost 目录>`（标签青色）、`env: <激活 env 路径>`（标签蓝色；未激活整段暗色显示 `(none)`）；不显示 `workspace.json` / `.json` 后缀，一次性文件入口只显示版本号；路径太长时在保住标签的前提下保留尾部
+- 命令带行 0 用 `│` 分成三段：`mpost v0.1.0`、`workspace: <.mpost 目录>`（标签青色）、`env: <激活 env 名称>`（标签蓝色；未激活整段暗色显示 `(none)`）；一次性文件入口只显示版本号；路径显示默认 `auto`：在「相对进程 cwd（仅目标在 cwd 下，不出现 `../..`）/ 相对用户目录 `~/...` / 绝对路径」三种候选中取显示最短的，并列时 cwd 优先；`env` 只显示激活名（去掉 `.json`），不重复 workspace 路径；路径太长时在保住标签的前提下保留尾部
 - `[SEND]` 固定在请求 URL 行（`[METHOD] URL`）末尾（可点击；编辑态点击=保存并立刻发送）；编辑态 `[edit]` 仍在命令带右端
 - 请求区行数由 `Layout` 固定（80×24 下 6 行，浏览态与编辑态一致），`── response ───` 落在固定行，不随任一区的标签选择或 headers 数量漂移
 - 请求区与响应区共用一套 `[- 当前显示] [+ 未显示]` 单选标签语法：`-` = 已显示、`+` = 未显示，点其中一个即显示它、隐藏同组其它项
@@ -48,7 +48,8 @@
 | `o` | 导入文件（collection / OpenAPI / curl 脚本）：敲路径，或 `↑↓` 挑候选后 `Enter`；候选里的目录行（`../` / `dir/`）回车切换目录，文件行回车导入；输入框里粘贴一段 `curl ...` 回车即按 curl 命令导入 |
 | `v` | 编辑工作区变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `V` | 环境管理器：新建 / 编辑 / 激活 / 删除 `.mpost/env/<name>.json`，可切回 `(none)` 清除 `active_env`；`↑↓` 选、`Enter` 激活、`e` 编辑、`a` 新建、`d` 删除确认、`Esc` 关闭 |
-| `s` | 设置浮层：改请求限制与安全选项（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes` / `verify_tls` / `follow_redirects`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
+| `s` | 当前请求的设置浮层（req 页的 `[+ settings]` 标签展示同样内容，标签下按 `i` 也打开它）：改 `timeout_ms` / `connect_timeout_ms` / `max_body_bytes` / `verify_tls` / `follow_redirects`，`Ctrl+S` 写回该请求文件的 `x-mpost-settings` |
+| `S` / 点 workspace 底部 `[settings]` | workspace 默认设置浮层：五项作为整个 workspace 的默认值，`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
 | `x` | 停掉当前这条 SSE 流 / 断开 WS 连接（只影响选中的那条；没有在跑时状态行提示 `no running stream`） |
 | `W` | 展开 / 收起 `ws` 标签（只有 `ws://` / `wss://` 请求才有这个标签；非 ws 请求提示 `no ws request selected`） |
@@ -57,6 +58,7 @@
 | `y` | 把当前请求的 curl 命令写进剪贴板（OSC 52，状态行提示 `copied curl command`） |
 | `/` | 过滤请求（`Enter` 保留过滤、`Esc` 清空；非空时左栏顶部显示过滤条） |
 | `?` | 帮助浮层（分组两列，`Esc` / `q` 关闭） |
+| `P` | 路径浮层：显示 `workspace` / `env` 的完整绝对路径，`←→` / `Tab` 切换命令带路径显示模式（`auto` / `cwd` / `home` / `abs`），`Esc` / `P` 关闭；点击顶部命令带也能打开 |
 | `q` / `Ctrl+C` / `Esc` | 退出（`Esc` 层级化：有浮层/确认/过滤/编辑态时只退最内层；编辑态里 `Esc` 是**保存并退出**） |
 
 键位按 vim 的直觉：`i` 进编辑模式（insert）、`Esc` 保存并退出（退出后 `Enter` 就是发送）、`a` 新增、`d` 删除、`o` 导入、`v` 变量。编辑模式里 `Ctrl+S` 与 `Esc` 等价，`Ctrl+Enter` 提交后立刻发一次；`n` 不绑定。
@@ -65,7 +67,7 @@
 
 - 双栏（≥ 57 列）：`1` 请求树、`2` 请求区、`3` 响应区；树上光标不动
 - 单栏（< 57 列）：左栏占满，`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图，状态行显示 `1 tree  2 req  3 resp`；`Esc` 从全屏响应视图回树
-- 模态态（`i` / `a` 编辑、`o` 导入、`v` 工作区变量、`V` 环境管理器、`s` 设置、`d` 删除确认）里数字键是普通输入字符，不切焦点
+- 模态态（`i` / `a` 编辑、`o` 导入、`v` 工作区变量、`V` 环境管理器、`s` 单请求设置、`S` workspace 设置、`d` 删除确认）里数字键是普通输入字符，不切焦点
 - 帮助浮层开着时：先关浮层，再执行这一下（不吞键；`?` / `Esc` / `q` 只关浮层）
 
 `mpost <file>` 一次性入口没有工作区：`a` / `d` / `o` / `v` / `V` 都不落盘，只在状态行说一句。
@@ -136,5 +138,6 @@
 | 文件选择器（编辑态 `file` / `formdata [file]` 路径格 `Enter`） | 与导入选择器相同：手输路径 / `{{var}}` 优先，列表支持 `↑↓` 选择、目录行 `Enter` 切换目录、`../` 返回上级（盘符根的 `../` 留在本盘）、Windows 盘符根可选 `C:/` / `D:/` 切盘、文件行 `Enter` 写回路径；标题显示当前目录绝对路径；目录本身不能作为最终选择 |
 | env 编辑器（`v` / 环境管理器 `e`） | 多行文本（`KEY=VALUE`，值含空格 / 引号 / 换行时自动加引号转义）、`Enter` 换行、`Ctrl+S` 保存、`Esc` 取消；`v` 改工作区变量，从管理器 `e` 打开时标题为 `env / <name>` 并保存到环境文件 |
 | env 管理器（`V`） | `↑↓` / `j k` 选行（`(none)`、环境文件、`[missing]` / `[error]` 标记）、`Enter` / `Space` 激活选中项、`e` 编辑环境文件、`a` 新建（名字限小写 `[a-z0-9_-]`）、`d` + `y` 删除环境、`Esc` 关闭；首次加载或环境操作在途时忽略提交并提示，不误清 `active_env` |
-| 设置浮层（`s`） | `↑↓` / `Tab` 换字段；数值字段只吃数字、`Backspace` 删；布尔字段 `Space` / `Enter` / `←→` 切换 true/false（也可按 `t`/`f`）；`Ctrl+S` 保存、`Esc` 取消。非法值（空 / 0 / 超 Int32 / 非 true/false）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**，优先级不变：`MPOST_*` 环境变量 > `workspace.json` 的 `settings` > 默认值（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true） |
+| 单请求设置浮层（`s` / req 页 `settings` 标签 + `i`） | 标题 `request settings · /<path>`；`↑↓` / `Tab` 换字段；数值字段只吃数字、`Backspace` 删；布尔字段 `Space` / `Enter` / `←→` 切换 true/false（也可按 `t`/`f`）；`Ctrl+S` 保存、`Esc` 取消。非法值（空 / 0 / 超 Int32 / 非 true/false）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**并写回请求文件的 `x-mpost-settings`；优先级：单请求设置 > `MPOST_*` 环境变量 > workspace 设置 > 默认值（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true） |
+| workspace 设置浮层（`S` / 底部 `[settings]`） | 标题 `workspace settings`；字段操作同单请求设置；保存后写回 `workspace.json` 的 `settings` 段，作为整个 workspace 的默认值，当次会话内立刻生效 |
 | 删除确认（`d`） | 小居中确认框，默认高亮 `[cancel]`；`Enter` / `Esc` / 任意非 `y` 键取消，仅 `y` 确认删除 |

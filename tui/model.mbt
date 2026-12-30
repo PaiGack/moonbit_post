@@ -30,6 +30,8 @@ pub(all) struct SendRequest {
   disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig
+  /// 单请求设置覆盖（未设置的字段按 workspace 限制 / 默认值走）
+  request_settings : @collection.RequestSettings
 }
 
 ///|
@@ -1149,6 +1151,8 @@ pub(all) struct PreparedRequest {
   ws_message : String
   /// 预设消息（编辑态里存下来的）
   ws_presets : Array[String]
+  /// 单请求设置（存在请求文件 `x-mpost-settings` 里，未设置走 workspace 默认）
+  request_settings : @collection.RequestSettings
 }
 
 ///|
@@ -1250,6 +1254,7 @@ pub fn raw_request_of(
         description: request.description,
         ws_message: request.ws_message(),
         ws_presets: request.ws_presets(),
+        request_settings: request.request_settings(),
       })
     }
   }
@@ -1362,6 +1367,7 @@ fn prepare_request(
       description: request.description,
       ws_message,
       ws_presets,
+      request_settings: request.request_settings(),
     },
     undefined,
   )
@@ -1789,6 +1795,7 @@ pub fn PreparedRequest::to_send_request(self : PreparedRequest) -> SendRequest {
     disabled_builtins,
     body: self.body,
     body_config: self.body_config,
+    request_settings: self.request_settings,
   }
 }
 

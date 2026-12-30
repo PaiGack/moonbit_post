@@ -375,3 +375,58 @@ async test "save_settings writes verify_tls and follow_redirects, keeping unknow
   }
   assert_eq(m.get("note"), Some(Json::string("keep me")))
 }
+
+///|
+async test "save_request_settings writes x-mpost-settings and preserves request fields" {
+  let root = @async_fs.tmpdir(prefix="mpostreqset")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let _ws = @workspace.ensure_workspace(root) catch {
+    err => fail("ensure_workspace failed: \{@workspace.error_text(err)}")
+  }
+  let id = "req-reqset000000001"
+  let path = @workspace.request_path(root, id) catch {
+    err => fail("request_path failed: \{@workspace.error_text(err)}")
+  }
+  let native_json : Json = {
+    "id": Json::string(id),
+    "name": Json::string("demo"),
+    "x_top": Json::string("keep top"),
+    "request": {
+      "method": Json::string("POST"),
+      "url": { "raw": Json::string("https://example.test/api") },
+      "description": Json::string("keep desc"),
+      "x_req": Json::string("keep req"),
+    },
+  }
+  @async_fs.write_file(path, native_json.stringify())
+  let draft : @tui.SettingsDraft = {
+    timeout_ms: 1234,
+    connect_timeout_ms: 567,
+    max_body_bytes: 4321,
+    verify_tls: false,
+    follow_redirects: false,
+  }
+  let outcome = save_request_settings(root, "demo", Some(id), draft) catch {
+    err => fail("save_request_settings failed: \{@workspace.error_text(err)}")
+  }
+  assert_false(outcome.error is Some(_))
+  assert_true(outcome.message.contains("saved request settings"))
+  assert_eq(outcome.focus_id, Some(id))
+  let loaded = @workspace.load_request(root, id) catch {
+    err => fail("load_request failed: \{@workspace.error_text(err)}")
+  }
+  assert_eq(loaded.name, "demo")
+  assert_true(loaded.extra.get("x_top") is Some(_))
+  assert_eq(loaded.request.description, Some("keep desc"))
+  assert_true(loaded.request.extra.get("x_req") is Some(_))
+  let settings = loaded.request.request_settings()
+  assert_eq(settings.timeout_ms, Some(1234))
+  assert_eq(settings.connect_timeout_ms, Some(567))
+  assert_eq(settings.max_body_bytes, Some(4321))
+  assert_eq(settings.verify_tls, Some(false))
+  assert_eq(settings.follow_redirects, Some(false))
+}

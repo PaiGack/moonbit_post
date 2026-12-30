@@ -302,7 +302,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(body_texts[1], "[POST] http://127.0.0.1:8080/auth/login")
   assert_eq(
     body_texts[2],
-    "[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]  [+ curl]",
+    "[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]  [+ settings]  [+ curl]",
   )
   assert_true(body_texts[3].contains("─"))
   // raw body 首行是只读语言徽标（点开标签才看得到类型）
@@ -321,7 +321,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(headers_texts[1], body_texts[1])
   assert_eq(
     headers_texts[2],
-    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ settings]  [+ curl]",
   )
   assert_eq(headers_texts[3], body_texts[3])
   // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
@@ -350,7 +350,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   let shown_texts = shown_lines.map(fn(line) { line.text() })
   assert_eq(
     shown_texts[2],
-    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [- headers (1+6)]  [+ settings]  [+ curl]",
   )
   assert_eq(shown_texts[4], "[- builtin (7)]")
   assert_true(shown_texts[5].contains("Content-Type"))
@@ -369,7 +369,7 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(collapsed_texts.length(), 3)
   assert_eq(
     collapsed_texts[2],
-    "[+ params]  [+ body (raw)]  [+ auth]  [+ headers (1+6)]  [+ curl]",
+    "[+ params]  [+ body (raw)]  [+ auth]  [+ headers (1+6)]  [+ settings]  [+ curl]",
   )
 }
 
@@ -416,7 +416,7 @@ async test "empty headers and body collapse to placeholders" {
   assert_eq(texts[1], "[GET] https://example.com/bare")
   assert_eq(
     texts[2],
-    "[+ params]  [- body (none)]  [+ auth]  [+ headers (0+5)]  [+ curl]",
+    "[+ params]  [- body (none)]  [+ auth]  [+ headers (0+5)]  [+ settings]  [+ curl]",
   )
   assert_eq(texts[4], "- body (none)")
 }

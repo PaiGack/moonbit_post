@@ -1201,3 +1201,28 @@ async test "click auth secrets toggle in browse and edit modes" {
   assert_true(edit_shown.contains("[hide secrets]"))
   assert_true(edit_shown.contains("sec-123"))
 }
+
+///|
+/// 点左侧 workspace 面板底部 `[settings]` 入口 → 打开 workspace 设置浮层。
+async test "click workspace footer settings opens workspace settings" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let pane = layout.pane(PaneId::List).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_bottom() + 1,
+        pane.inner_left() + 1,
+      ),
+      state,
+    ),
+  )
+  let editor = state.settings_editor.unwrap()
+  assert_eq(editor.title(), "workspace settings")
+}

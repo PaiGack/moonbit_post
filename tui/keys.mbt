@@ -40,6 +40,8 @@ pub(all) enum Action {
   FocusResponse
   /// 开关帮助浮层（`?`）
   ToggleHelp
+  /// 打开路径浮层（`P`）：查看完整路径并切换显示模式
+  ShowPaths
   /// 进入请求编辑模式（`i`）：右栏 `request` 面板就地变成表单
   Edit
   /// 新建请求（`a`）
@@ -56,8 +58,10 @@ pub(all) enum Action {
   EditEnv
   /// 打开环境管理器（`V`）
   ManageEnvs
-  /// 打开设置浮层，改请求限制与 TLS / 重定向选项（`s`）
+  /// 打开当前请求的设置浮层（`s`，或 req 页 settings 标签下按 `i`）
   EditSettings
+  /// 打开 workspace 设置浮层（`S`，或点左侧 workspace 面板底部的 settings 入口）
+  EditWorkspaceSettings
   /// 切换响应视图 body / headers / raw（`r`）
   SwitchView
   /// 进入过滤输入（`/`）
@@ -128,6 +132,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('g') => Action::Home
     @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
+    @input.KeyCode::Char('P') => Action::ShowPaths
     @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::Edit
@@ -135,6 +140,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('v') => Action::EditEnv
     @input.KeyCode::Char('V') => Action::ManageEnvs
     @input.KeyCode::Char('s') => Action::EditSettings
+    @input.KeyCode::Char('S') => Action::EditWorkspaceSettings
     @input.KeyCode::Char('1') => Action::FocusList
     @input.KeyCode::Char('2') => Action::FocusDetail
     @input.KeyCode::Char('3') => Action::FocusResponse
@@ -199,6 +205,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.help_visible = !state.help_visible
       return false
     }
+    Action::ShowPaths => {
+      state.open_paths_popup()
+      return false
+    }
     Action::Edit => {
       state.open_editor()
       return false
@@ -224,6 +234,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       return false
     }
     Action::EditSettings => {
+      state.open_request_settings_editor()
+      return false
+    }
+    Action::EditWorkspaceSettings => {
       state.open_settings_editor()
       return false
     }
@@ -560,6 +574,26 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     let confirmed = event.code == @input.KeyCode::Char('y') &&
       !event.modifiers.ctrl()
     state.resolve_delete_confirm(confirmed)
+    return Some(false)
+  }
+  // 路径浮层（`P`）：查看完整路径，`←→` 切换显示模式，`Esc` / `P` 关闭
+  if state.workspace_paths.show_paths {
+    match event.code {
+      @input.KeyCode::Escape | @input.KeyCode::Char('P') =>
+        state.close_paths_popup()
+      @input.KeyCode::Left
+      | @input.KeyCode::Char('h')
+      | @input.KeyCode::Up
+      | @input.KeyCode::Char('k') => state.cycle_path_mode(-1)
+      @input.KeyCode::Right
+      | @input.KeyCode::Char('l')
+      | @input.KeyCode::Down
+      | @input.KeyCode::Char('j')
+      | @input.KeyCode::Enter
+      | @input.KeyCode::Char(' ')
+      | @input.KeyCode::Tab => state.cycle_path_mode(1)
+      _ => ()
+    }
     return Some(false)
   }
   // 环境管理器（`V`）：在 env 编辑器之前处理
@@ -1118,8 +1152,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               Some(RequestTab::Body) => Some(RequestTab::Params)
               Some(RequestTab::Auth) => Some(RequestTab::Body)
               Some(RequestTab::Ws) => Some(RequestTab::Auth)
-              Some(RequestTab::Headers) | Some(RequestTab::Curl) | None =>
-                Some(RequestTab::Auth)
+              Some(RequestTab::Headers)
+              | Some(RequestTab::Settings)
+              | Some(RequestTab::Curl)
+              | None => Some(RequestTab::Auth)
             }
           } else {
             editor.active_buffer().move_left()
@@ -1131,6 +1167,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Body)
               Some(RequestTab::Body)
+              | Some(RequestTab::Settings)
               | Some(RequestTab::Curl)
               | Some(RequestTab::Ws)
               | None => Some(RequestTab::Auth)
@@ -1388,7 +1425,7 @@ fn editor_move_down(editor : EditorState) -> Unit {
         Some(RequestTab::Body) => editor.active = EditField::BodyMode
         Some(RequestTab::Auth) => editor.active = EditField::AuthType
         Some(RequestTab::Ws) => editor.active = EditField::WsMessage
-        Some(RequestTab::Curl) | None => ()
+        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None => ()
       }
     EditField::BodyMode =>
       match editor.body_mode {

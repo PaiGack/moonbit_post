@@ -26,18 +26,23 @@
 
 请求限制与安全选项：
 
-**CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
+**单请求 `x-mpost-settings` > CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
 
-| 项 | CLI flag | 环境变量 | `settings` 字段 |
-|---|---|---|---|
-| 总超时 | `--timeout <ms>` | `MPOST_TIMEOUT_MS` | `timeout_ms` |
-| 连接超时 | `--connect-timeout <ms>` | `MPOST_CONNECT_TIMEOUT_MS` | `connect_timeout_ms` |
-| 响应体上限 | `--max-body <bytes>` | `MPOST_MAX_BODY_BYTES` | `max_body_bytes` |
-| 校验 TLS 证书 | `--no-verify-tls` / `--verify-tls` | `MPOST_VERIFY_TLS` | `verify_tls` |
-| 跟随重定向 | `--no-redirect` / `--follow-redirects` | `MPOST_FOLLOW_REDIRECTS` | `follow_redirects` |
+单请求设置存在请求文件（`.mpost/requests/<id>.json`）的 `request.x-mpost-settings` 里，
+由 TUI 的 req 页 settings 标签 / `s` 设置浮层编辑；workspace 级默认值由左侧 workspace
+面板底部的 `[settings]` 入口（或 `S`）编辑并写入 `workspace.json` 的 `settings` 段。
+批量跑（`mpost run`）同样逐请求应用 `x-mpost-settings` 覆盖。
+
+| 项 | 单请求字段 | CLI flag | 环境变量 | workspace `settings` 字段 |
+|---|---|---|---|---|
+| 总超时 | `timeout_ms` | `--timeout <ms>` | `MPOST_TIMEOUT_MS` | `timeout_ms` |
+| 连接超时 | `connect_timeout_ms` | `--connect-timeout <ms>` | `MPOST_CONNECT_TIMEOUT_MS` | `connect_timeout_ms` |
+| 响应体上限 | `max_body_bytes` | `--max-body <bytes>` | `MPOST_MAX_BODY_BYTES` | `max_body_bytes` |
+| 校验 TLS 证书 | `verify_tls` | `--no-verify-tls` / `--verify-tls` | `MPOST_VERIFY_TLS` | `verify_tls` |
+| 跟随重定向 | `follow_redirects` | `--no-redirect` / `--follow-redirects` | `MPOST_FOLLOW_REDIRECTS` | `follow_redirects` |
 
 非法值（非整数、`<= 0`、超 Int32；布尔不是 true/false/1/0/yes/no/on/off）**不静默回退**：CLI / 环境变量给一行明确报错、退出码 2；
-`settings` 里的非正值 / 非布尔值当缺省（写到磁盘上的值不可信，宁可退回默认）。
+`settings` / `x-mpost-settings` 里的非正值 / 非布尔值当缺省（写到磁盘上的值不可信，宁可退回默认）。
 
 `$MPOST_WORKSPACE` 是工作区定位的唯一旁路（给了就不再向上找 `.mpost/`）。
 
@@ -86,7 +91,8 @@
   `extra`、同 mode body 的 `extra`（v2.1 的 `options`）、编辑器不认识的 body mode / auth
   类型（如 `graphql` / `oauth2`）原样保留；老的禁用项不在新列表里就补回末尾。
 - `NativeRequest::updated` 保留 `assertions` / `source` / 顶层 `extra`；`save_variables` 按 key
-  合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 `settings` 的已知字段（含 `verify_tls` / `follow_redirects`），
+  合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 workspace `settings` 的已知字段（含 `verify_tls` / `follow_redirects`），
+  `save_request_settings` 只换该请求的 `request.x-mpost-settings`（请求其它字段 / 嵌套未知字段照旧），
   未知字段照旧。
 - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
 - 写盘动作在退出时受取消保护（`protect_from_cancel`），`Ctrl+S` 后马上 `q` 不会把写盘掐断。
