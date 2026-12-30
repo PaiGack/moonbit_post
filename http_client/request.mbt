@@ -112,9 +112,21 @@ pub fn RequestOptions::with_max_redirects(
 }
 
 ///|
+/// 归一化 HTTP 方法名：去首尾空白 + 转大写（保留任意方法名，供自定义方法用）。
+pub fn normalize_http_method(raw : String) -> String {
+  @collection.normalize_http_method(raw)
+}
+
+///|
+/// 方法名是否可用：1..=32 个 RFC 7230 tchar，不含空格 / 控制字符 / 换行。
+pub fn is_valid_http_method(verb : String) -> Bool {
+  @collection.is_valid_http_method(verb)
+}
+
+///|
 pub fn HttpRequest::new(verb : String, url : HttpUrl) -> HttpRequest {
   {
-    verb: verb.to_upper(),
+    verb: normalize_http_method(verb),
     url,
     headers: [],
     suppressed_headers: [],

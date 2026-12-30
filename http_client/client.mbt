@@ -441,23 +441,9 @@ fn has_crlf_or_nul(text : String) -> Bool {
 }
 
 ///|
-fn is_valid_method_token(verb : String) -> Bool {
-  if verb == "" {
-    return false
-  }
-  for ch in verb {
-    let code = ch.to_int()
-    if code <= 32 || code >= 127 {
-      return false
-    }
-  }
-  true
-}
-
-///|
 fn validate_request_head(req : HttpRequest) -> Unit raise HttpError {
-  if !is_valid_method_token(req.verb) {
-    raise Io("invalid request method")
+  if !is_valid_http_method(req.verb) {
+    raise InvalidMethod(req.verb)
   }
   if !is_valid_host(req.url.host) {
     raise InvalidUrl("invalid host: " + req.url.host)

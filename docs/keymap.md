@@ -73,7 +73,7 @@
 
 ## 编辑模式（`i` / `a`）
 
-- 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是下拉选择框（点击或按 `Space` / `Enter` / `↓` 展开菜单选择，`←→` 也可快速轮转），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
+- 顶线显示 `── request · <workspace>/<name> ──`；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是**可输入的下拉**（直接键入任意方法名如 `PROPFIND`，只收 RFC 7230 tchar、自动转大写、≤32 位；`←→` 在输入框内移光标，`Space` / `Enter` / `↓` 展开 7 项标准方法菜单，当前是自定义方法时菜单项不高亮、回车不改值；`Ctrl+U` 清空方法），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
 - `ws` 标签（只有 ws 请求有）：常驻的发送输入行（多行文本，`Enter` 换行）+ 预设消息列表；`↑↓` 选预设行、`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息成预设、`Ctrl+D` 删当前预设。发送内容与预设在编辑态保存时写回请求文件（`x-mpost-ws`），浏览态 `Enter` 建连 / 发一帧
@@ -82,8 +82,8 @@
 | 键 | 动作 |
 |---|---|
 | `Tab` / `Shift+Tab` / `Alt+←` / `Alt+→` | 在标签行、标题行 `name`、请求行 `method → url`、当前 header 的 `key → value` 间移动焦点（顺序 `Tab → Name → Method → Url`） |
-| `←→` | 下拉里轮转 method 候选；文本字段里移动光标 |
-| `Space` | 下拉里轮转下一个候选；文本字段（`headers` / `body`）里插入空格（`url` 字段忽略空格） |
+| `←→` | 下拉字段里轮转候选；文本字段（含 `method` / `url`）里移动光标 |
+| `Space` | 下拉字段里轮转下一个候选；`method` 字段展开方法菜单；文本字段（`headers` / `body`）里插入空格（`url` 字段忽略空格） |
 | 树导航 `↑↓` / `←→` | 选节点 / 属性 / 动作行；同行内切格（JSON：key / type / value，XML：tag / attr name / attr value / text） |
 | 树导航 `Enter` | 动作行新增节点；文本格进入内联编辑；type 格开类型菜单；boolean 值格切换 true/false |
 | 树导航 `Space` | 容器折叠 / 展开；动作行执行；type 格开类型菜单 |

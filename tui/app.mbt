@@ -1219,6 +1219,14 @@ pub fn AppState::commit_editor(
     self.set_status(message, error=true)
     return
   }
+  match editor.verb_error() {
+    Some(message) => {
+      self.set_status(message, error=true)
+      editor.active = EditField::Method
+      return
+    }
+    None => ()
+  }
   self.editor = None
   ignore(editor.absorb_curl_in_url())
   self.show_builtin_headers = editor.show_builtin_headers
@@ -1672,6 +1680,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       }
     }
     match editor.active {
+      EditField::Method => editor.insert_verb_text(text)
       EditField::Body => editor.body.insert_text(text)
       EditField::GraphQLQuery => editor.graphql_query.insert_text(text)
       EditField::GraphQLVariables => editor.graphql_variables.insert_text(text)
@@ -2969,7 +2978,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           editor.active = EditField::Name
           editor.name.move_end()
         } else if row_in_pane == 1 {
-          let method_end = 1 + display_width(editor.verb) + 1
+          let method_end = 1 + display_width(editor.verb()) + 1
           if col_in_pane < method_end {
             editor.active = EditField::Method
             editor.toggle_method_menu()

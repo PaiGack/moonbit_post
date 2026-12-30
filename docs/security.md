@@ -17,6 +17,7 @@
 | 请求体文件（`file` / `formdata`） | 8 MB | 读文件之前先查大小，超了报 `Io` | `http_client::max_request_body_bytes_default` |
 | TUI 响应预览初始窗口 | 64 KB | 按 `m` 每次 +64 KB | `tui::max_body_preview_bytes` |
 | 文件名 / id | `[A-Za-z0-9_-]{1,64}` | 其余一律 `InvalidId`（堵路径穿越） | `workspace::is_valid_id` |
+| 请求方法名 | 任意 7 项标准方法或自定义方法 | 1..=32 个 RFC 7230 tchar，含空格 / 控制字符 / 换行一律拒绝，自动转大写；非法 / 超长报 `InvalidMethod`，文案 `invalid method: <值>`；TUI 编辑态拦在保存前（状态行红字，留在编辑态） | `collection::is_valid_http_method` / `http_client::validate_request_head` / `tui::EditorState::verb_error` |
 
 ## 二、配置优先级
 
@@ -53,6 +54,7 @@
 | 重定向到非 http(s) scheme | 拒绝跟随 | `UnsupportedScheme("redirect to unsupported scheme: file")` |
 | 跨源重定向 | 剥掉 `Authorization` / `Cookie` / `Host` / `Content-Length` / `Transfer-Encoding` | — |
 | 301/302/303 降级为 GET | 只有 307 / 308 或 GET / HEAD 保留方法与 body | — |
+| 方法名注入（空格 / `\r\n` / 控制字符） | 发送前按 tchar 校验，非法不产出字节流 | `InvalidMethod("GET /evil")` |
 
 纯字节入口（`parse_response_bytes` / `body_mode` / `decode_chunked_step`）刻意**不抛
 「提前 EOF」**：那是「数据还没收齐」，由网络路径决定是继续等还是判失败。所以单测喂一段短

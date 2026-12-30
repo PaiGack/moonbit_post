@@ -60,8 +60,7 @@ pub fn edit_field_order() -> Array[EditField] {
 /// 这个字段是不是下拉/切换选择（不是文本输入）。
 pub fn EditField::is_select(self : EditField) -> Bool {
   match self {
-    Method
-    | AuthType
+    AuthType
     | AuthIn
     | BodyMode
     | FormKind
@@ -70,6 +69,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | HeaderCheck => true
     Tab
     | Name
+    | Method
     | Url
     | HeaderKey
     | HeaderValue
@@ -396,7 +396,8 @@ pub(all) struct EditorState {
   is_new : Bool
   /// `name` 保留给 `to_request_draft` 用（新建请求的名称从 URI 末段派生）
   name : TextBuffer
-  mut verb : String
+  /// 请求方法（Issue #92）：可键入任意方法名，光标可编辑；`verb()` 取归一化后的大写值
+  verb_buf : TextBuffer
   /// 完整 URL（含协议或环境变量前缀，例如 `https://...` / `{{baseUrl}}/login`）
   url : TextBuffer
   /// 当前显示的内容标签（支持全部折叠：`None` 表示内容区收起）
@@ -539,7 +540,9 @@ pub fn EditorState::from_prepared(
     id,
     is_new,
     name: TextBuffer::from_string(name),
-    verb: request.http_method.to_upper(),
+    verb_buf: TextBuffer::from_string(
+      @collection.normalize_http_method(request.http_method),
+    ),
     url: TextBuffer::from_string(request.url),
     tab,
     headers,
@@ -592,7 +595,7 @@ pub fn EditorState::blank() -> EditorState {
     id: None,
     is_new: true,
     name: TextBuffer::from_string(""),
-    verb: "GET",
+    verb_buf: TextBuffer::from_string("GET"),
     url: TextBuffer::from_string("https://"),
     tab: Some(RequestTab::Body),
     headers: [],
@@ -734,7 +737,7 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
   let disabled_sorted = self.disabled_builtins.copy()
   disabled_sorted.sort()
   let disabled_part = disabled_sorted.join("\u{1}")
-  "\{self.name.text()}\n\{self.verb}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}\n\{disabled_part}"
+  "\{self.name.text()}\n\{self.verb_buf.text()}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}\n\{disabled_part}"
 }
 
 ///|
@@ -750,7 +753,7 @@ pub fn EditorState::select_value(
   field : EditField,
 ) -> String {
   match field {
-    Method => self.verb
+    Method => self.verb()
     AuthType => self.auth_type.label()
     AuthIn => self.auth_in
     BodyMode => self.body_mode.label()
@@ -835,7 +838,7 @@ pub fn EditorState::toggle_current_header_enabled(self : EditorState) -> Unit {
 /// 下一个候选（`→` / `Space`）：只对下拉/切换字段有意义。
 pub fn EditorState::cycle_next(self : EditorState) -> Unit {
   match self.active {
-    Method => self.verb = cycle_option(http_method_options(), self.verb, 1)
+    Method => self.cycle_method(1)
     AuthType =>
       self.auth_type = AuthType::from_label(
         cycle_option(auth_type_options(), self.auth_type.label(), 1),
@@ -864,7 +867,7 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
 /// 上一个候选（`←`）：只对下拉/切换字段有意义。
 pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
   match self.active {
-    Method => self.verb = cycle_option(http_method_options(), self.verb, -1)
+    Method => self.cycle_method(-1)
     AuthType =>
       self.auth_type = AuthType::from_label(
         cycle_option(auth_type_options(), self.auth_type.label(), -1),
@@ -890,50 +893,107 @@ pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
 }
 
 ///|
-/// 清空请求方法，方便直接键入自定义方法名。
-pub fn EditorState::clear_verb(self : EditorState) -> Unit {
-  self.verb = ""
-}
-
-///|
-/// 删除请求方法末尾一个字符。
-pub fn EditorState::backspace_verb(self : EditorState) -> Unit {
-  let chars = self.verb.to_array()
-  if !chars.is_empty() {
-    let sb = StringBuilder()
-    for i = 0; i < chars.length() - 1; i = i + 1 {
-      sb.write_char(chars[i])
-    }
-    self.verb = sb.to_string()
+/// 请求方法归一化后的大写值（空串按 `GET` 兜底，与 collection 默认一致）。
+pub fn EditorState::verb(self : EditorState) -> String {
+  let raw = self.verb_buf.text().trim().to_owned()
+  if raw == "" {
+    "GET"
+  } else {
+    raw.to_upper()
   }
 }
 
 ///|
-/// 向请求方法追加一个合法字符（字母/数字/`-`/`_`，自动转大写）。
-pub fn EditorState::append_verb_char(self : EditorState, ch : Char) -> Unit {
-  let ok = (ch >= 'a' && ch <= 'z') ||
-    (ch >= 'A' && ch <= 'Z') ||
-    (ch >= '0' && ch <= '9') ||
-    ch == '-' ||
-    ch == '_'
-  if !ok {
-    return
+/// 请求方法校验错误文案；空串（回退 `GET`）与合法值都给 `None`。
+pub fn EditorState::verb_error(self : EditorState) -> String? {
+  let raw = self.verb_buf.text().trim().to_owned()
+  if raw == "" {
+    return None
+  }
+  if @collection.is_valid_http_method(raw) {
+    return None
+  }
+  Some(
+    "invalid method: \{raw}（只能 tchar 字符且 ≤\{@collection.max_http_method_len()} 位）",
+  )
+}
+
+///|
+/// 清空请求方法，方便直接键入自定义方法名（`Ctrl+U`）。
+pub fn EditorState::clear_verb(self : EditorState) -> Unit {
+  self.verb_buf.set_text("")
+}
+
+///|
+/// 删除请求方法里光标前一个字符（`Backspace`）。
+pub fn EditorState::backspace_verb(self : EditorState) -> Unit {
+  self.verb_buf.backspace()
+}
+
+///|
+/// 向请求方法插入一个字符：只收 RFC 7230 tchar（空间 / 控制符丢弃），小写自动转大写，
+/// 超过 32 位上限丢弃。
+pub fn EditorState::append_verb_char(self : EditorState, ch : Char) -> Bool {
+  if !@collection.is_http_method_tchar(ch) {
+    return false
+  }
+  if self.verb_buf.length() >= @collection.max_http_method_len() {
+    return false
   }
   let upper = if ch >= 'a' && ch <= 'z' {
     (ch.to_int() - 32).unsafe_to_char()
   } else {
     ch
   }
-  self.verb = "\{self.verb}\{upper}"
+  self.verb_buf.insert(upper)
+  true
 }
 
 ///|
-/// 展开请求方法下拉菜单，高亮当前选中的方法。
+/// 整段替换请求方法（curl 导入 / draft 回填用）：只保留合法 tchar，转大写，截到 32 位。
+pub fn EditorState::set_verb_text(self : EditorState, text : String) -> Unit {
+  self.verb_buf.set_text("")
+  self.insert_verb_text(text)
+}
+
+///|
+/// 在光标处插入一段文本（粘贴用）：只收合法 tchar（空格 / 控制符 / 换行丢弃），
+/// 小写转大写，总长截到 32 位。
+pub fn EditorState::insert_verb_text(self : EditorState, text : String) -> Unit {
+  for ch in text {
+    ignore(self.append_verb_char(ch))
+  }
+}
+
+///|
+/// `←→` 在方法字段上：在 7 项标准方法里找当前值的下标轮转；
+/// 当前是自定义方法（不在候选里）时**保持原值不动**，绝不回退成 `GET`。
+fn EditorState::cycle_method(self : EditorState, delta : Int32) -> Unit {
+  let options = http_method_options()
+  let current = self.verb()
+  let mut found : Int32 = -1
+  for i, option in options {
+    if option == current {
+      found = i
+      break
+    }
+  }
+  if found < 0 {
+    return
+  }
+  let n = options.length()
+  self.verb_buf.set_text(options[((found + delta) % n + n) % n])
+}
+
+///|
+/// 展开请求方法下拉菜单：高亮当前选中的标准方法；当前是自定义方法时
+/// 索引给 -1（菜单里无高亮，回车不动作，也不改值）。
 pub fn EditorState::open_method_menu(self : EditorState) -> Unit {
   let options = http_method_options()
-  let mut idx : Int32 = 0
+  let current = self.verb()
+  let mut idx : Int32 = -1
   for i, option in options {
-    if option == self.verb {
+    if option == current {
       idx = i
       break
     }
@@ -959,24 +1019,29 @@ pub fn EditorState::toggle_method_menu(self : EditorState) -> Unit {
 }
 
 ///|
-/// 在请求方法下拉菜单中上下移动高亮项（循环）。
+/// 在请求方法下拉菜单中上下移动高亮项（循环）；菜单无高亮时从首 / 末项起。
 pub fn EditorState::move_method_menu(self : EditorState, delta : Int32) -> Unit {
   let n = http_method_options().length()
   if n == 0 {
+    return
+  }
+  if self.method_menu_index < 0 || self.method_menu_index >= n {
+    self.method_menu_index = if delta >= 0 { 0 } else { n - 1 }
     return
   }
   self.method_menu_index = ((self.method_menu_index + delta) % n + n) % n
 }
 
 ///|
-/// 选中请求方法下拉菜单中的第 `index` 项，收起菜单并把焦点移到 URL。
+/// 选中请求方法下拉菜单中的第 `index` 项，收起菜单并把焦点移到 URL；
+/// 下标越界（自定义方法开着菜单直接回车）时**不动方法值**。
 pub fn EditorState::select_method_index(
   self : EditorState,
   index : Int32,
 ) -> Unit {
   let options = http_method_options()
   if index >= 0 && index < options.length() {
-    self.verb = options[index]
+    self.verb_buf.set_text(options[index])
   }
   self.method_menu_open = false
   self.active = EditField::Url
@@ -1139,8 +1204,8 @@ pub fn EditorState::can_pick_file(self : EditorState) -> Bool {
 /// 取某个文本字段的缓冲。下拉字段与标签行没有文本缓冲，给一个空缓冲兜底。
 pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer {
   match field {
-    Method
-    | Tab
+    Method => self.verb_buf
+    Tab
     | AuthType
     | AuthIn
     | BodyMode
@@ -1262,7 +1327,7 @@ pub fn EditorState::apply_curl(self : EditorState, text : String) -> Bool {
   }
   guard items[0].request is Some(request) else { return false }
   let (url, _) = merge_url_and_query(request.url.to_string(), request.url.query)
-  self.verb = request.http_method
+  self.verb_buf.set_text(@collection.normalize_http_method(request.http_method))
   self.url.set_text(url)
   self.sync_params_from_url()
   self.headers.clear()
@@ -1787,11 +1852,7 @@ pub fn EditorState::effective_header_entries(
     body_cfg,
     body_cfg.summary_text(),
     self.url_text(),
-    if self.verb.trim() == "" {
-      "GET"
-    } else {
-      self.verb
-    },
+    self.verb(),
     disabled_builtins=self.disabled_builtins,
   )
 }
@@ -1831,11 +1892,7 @@ pub fn EditorState::headers_tab_label(
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_cfg = self.body_config()
   let prepared : PreparedRequest = {
-    http_method: if self.verb.trim() == "" {
-      "GET"
-    } else {
-      self.verb
-    },
+    http_method: self.verb(),
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
@@ -1870,11 +1927,7 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     } else {
       "untitled"
     },
-    http_method: if self.verb.trim() == "" {
-      "GET"
-    } else {
-      self.verb
-    },
+    http_method: self.verb(),
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
@@ -1895,11 +1948,7 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
   {
     path: self.path,
     name: self.name.text().trim().to_owned(),
-    http_method: if self.verb.trim() == "" {
-      "GET"
-    } else {
-      self.verb
-    },
+    http_method: self.verb(),
     url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
@@ -1946,7 +1995,7 @@ pub fn EditorState::apply_draft(self : EditorState, draft : Draft) -> Unit {
   if draft.name != "" {
     self.name.set_text(draft.name)
   }
-  self.verb = draft.http_method
+  self.verb_buf.set_text(@collection.normalize_http_method(draft.http_method))
   self.url.set_text(draft.url)
   self.params.clear()
   for (k, v) in draft.query_params {

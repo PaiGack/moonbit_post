@@ -986,3 +986,75 @@ async test "resting cursor sits on new-request a or SEND" {
   let (hrow, hcol) = cursor_cell_for(help_frame.layout, help_frame)
   assert_eq(help_screen.get(hcol, hrow), "S")
 }
+
+///|
+/// Issue #92：列表方法徽标按最长方法放宽（`PROPFIND` 不再把整行挤错位）。
+async test "list badge widens for custom methods and keeps alignment" {
+  let json = @json.parse(
+    (
+      #|{
+      #|  "info": { "name": "cm" },
+      #|  "item": [
+      #|    { "name": "prop", "request": { "method": "PROPFIND", "header": [], "url": { "raw": "https://a.example.com/x" } } },
+      #|    { "name": "get", "request": { "method": "GET", "header": [], "url": { "raw": "https://a.example.com/y" } } }
+      #|  ]
+      #|}
+    ),
+  ) catch {
+    _ => abort("bad fixture json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad fixture collection")
+  }
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let layout = Layout::compute(80, 24)
+  state.view.page_height = max(layout.body_height() - 1, 1)
+  state.last_layout = Some(layout)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    details: state.details,
+    response: state.response,
+    focus: Focus::List,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: Some(ResponseView::Body),
+    request_tab: state.request_tab,
+    show_builtin_headers: false,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    settings_editor: None,
+  })
+  let all = rows_text(screen)
+  assert_true(all.contains("PROPFIND"))
+  // 两条请求的方法徽标结束列相同（定宽对齐到最长方法 8 列）
+  let prop_row = screen.row_string(2)
+  let get_row = screen.row_string(3)
+  assert_true(prop_row.contains("PROPFIND"))
+  assert_true(get_row.contains("GET"))
+  // 徽标左边界同列（`GET` 补空格到 8 列），两条行宽一致
+  assert_eq(prop_row.find("PROPFIND").unwrap(), get_row.find("GET").unwrap())
+  assert_eq(display_width(prop_row), display_width(get_row))
+}

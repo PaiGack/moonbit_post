@@ -32,6 +32,8 @@ pub suberror HttpError {
   UnsupportedBody(String)
   /// `graphql` body 的 variables 不是合法 JSON（对象 / 数组），参数是那段文本
   InvalidGraphQLVariables(String)
+  /// 请求方法名不合法（空串 / 非 tchar / 超过 32 位），参数是原始值
+  InvalidMethod(String)
 }
 
 ///|
@@ -51,6 +53,7 @@ pub impl Show for HttpError with fn to_string(self) {
     UnsupportedBody(mode) => "unsupported body mode: " + mode
     InvalidGraphQLVariables(text) =>
       "graphql variables is not a valid JSON object: " + clip_text(text, 60)
+    InvalidMethod(verb) => "invalid method: " + clip_text(verb, 60)
   }
 }
 

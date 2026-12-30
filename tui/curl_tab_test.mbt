@@ -169,7 +169,7 @@ async test "paste curl into editor url fills the form" {
     #|  --form '122111=232324'
   state.handle_paste(text)
   let editor = state.editor.unwrap()
-  assert_eq(editor.verb, "POST")
+  assert_eq(editor.verb(), "POST")
   assert_eq(editor.url_text(), "https://12306.cn?1232344=1232333444")
   assert_eq(editor.params.length(), 1)
   assert_eq(editor.params[0].key.text(), "1232344")
@@ -194,7 +194,7 @@ async test "paste plain text into editor url still inserts text" {
   state.handle_paste("curl-free.example.com/x")
   let editor = state.editor.unwrap()
   assert_eq(editor.url_text(), "https://curl-free.example.com/x")
-  assert_eq(editor.verb, "GET")
+  assert_eq(editor.verb(), "GET")
   assert_true(editor.headers.is_empty())
 }
 
@@ -205,7 +205,7 @@ async test "broken curl paste falls back to plain text" {
   ignore(apply_action(Action::NewRequest, state))
   state.handle_paste("curl -X POST 'https://a.example.com/x")
   let editor = state.editor.unwrap()
-  assert_eq(editor.verb, "GET")
+  assert_eq(editor.verb(), "GET")
   assert_true(editor.url_text().contains("https://a.example.com/x"))
 }
 
@@ -239,7 +239,7 @@ async test "plain url in editor is not treated as curl" {
   let editor = state.editor.unwrap()
   editor.url.set_text("https://curl.example.com/x")
   assert_false(editor.absorb_curl_in_url())
-  assert_eq(editor.verb, "GET")
+  assert_eq(editor.verb(), "GET")
 }
 
 ///|

@@ -764,10 +764,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Char('u') => {
         match state.editor {
           Some(editor) =>
-            if editor.active == EditField::Method {
-              editor.clear_verb()
-            } else if editor.active != EditField::Tab &&
-              !editor.active.is_select() {
+            if editor.active != EditField::Tab && !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
               sync_editor_url_params(editor)
             }
@@ -843,12 +840,25 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.close_method_menu()
             editor.active = EditField::Url
           }
-          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-            editor.move_method_menu(-1)
-          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-            editor.move_method_menu(1)
+          // 只认 ↑↓：`j` / `k` 是方法名里的合法字母，不能当导航键抢走
+          @input.KeyCode::Up => editor.move_method_menu(-1)
+          @input.KeyCode::Down => editor.move_method_menu(1)
           @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
             editor.select_method_index(editor.method_menu_index)
+          @input.KeyCode::Backspace => {
+            editor.close_method_menu()
+            editor.backspace_verb()
+          }
+          // 菜单开着直接键入字符：关掉菜单并把字符插进方法缓冲（不再整键吞掉）
+          @input.KeyCode::Char(ch) => {
+            editor.close_method_menu()
+            if !editor.append_verb_char(ch) {
+              state.set_status(
+                "invalid method: 只能 tchar 字符且 ≤32 位",
+                error=true,
+              )
+            }
+          }
           _ => ()
         }
         return Some(false)
@@ -1013,13 +1023,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.active_buffer().insert(' ')
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Backspace =>
-          if editor.active == EditField::Method {
-            editor.backspace_verb()
-          } else {
-            editor.active_buffer().backspace()
-            sync_editor_url_params(editor)
-          }
+        @input.KeyCode::Backspace => {
+          editor.active_buffer().backspace()
+          sync_editor_url_params(editor)
+        }
         @input.KeyCode::Delete => {
           editor.active_buffer().delete()
           sync_editor_url_params(editor)
@@ -1028,7 +1035,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
           if editor.active == EditField::Method {
-            editor.append_verb_char(ch)
+            if !editor.append_verb_char(ch) {
+              state.set_status(
+                "invalid method: 只能 tchar 字符且 ≤32 位",
+                error=true,
+              )
+            }
           } else if editor.active != EditField::Tab &&
             !editor.active.is_select() {
             let is_single_line = match editor.active {

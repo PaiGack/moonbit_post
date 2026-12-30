@@ -376,7 +376,7 @@ async test "click method pill opens dropdown and click item selects method" {
     ),
   )
   assert_false(editor.method_menu_open)
-  assert_eq(editor.verb, "DELETE")
+  assert_eq(editor.verb(), "DELETE")
   assert_eq(editor.active, EditField::Url)
 }
 

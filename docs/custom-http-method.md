@@ -221,3 +221,26 @@ pub fn EditorState::verb(self : EditorState) -> String {
 - **列表错位**：4 列徽标假设，不改会随自定义方法出现错行。
 - **重定向语义变更**：只放宽「非标准方法」，标准方法保持原状，避免破坏现有用例。
 - **`verb` 字段重命名**：约 30 处调用点，机械替换，`moon info` 看 `.mbti` 变化确认无外部影响。
+
+---
+
+## 6. 落地记录（收口那轮）
+
+按 §3 把剩余 4 处边界补完，实际落地与上面方案的差异记在这里：
+
+| 项 | 落地结果 |
+|---|---|
+| 方法名校验 | 新增 `collection/method.mbt`（`max_http_method_len` / `is_http_method_tchar` / `normalize_http_method` / `is_valid_http_method`），`http_client` 与 `tui` 各 re-export 一份，口径只此一处 |
+| `http_client` | `normalize_http_method` / `is_valid_http_method` 成为公开函数；`HttpRequest::new` 走 normalize；`validate_request_head` 非法时抛新增 `HttpError::InvalidMethod(String)`，`Show` 文案 `invalid method: <值>` |
+| `tui` 字段 | `EditorState.verb : String` → `verb_buf : TextBuffer`，新增 `verb()`（空串兜底 `GET`、大写）/ `verb_error()`；`is_select()` 去掉 `Method`，`buffer(Method)` 返回真实缓冲 |
+| `←→` | 不再轮转：`Method` 已是文本字段，`←→` 走 `active_buffer().move_left/right`（光标可编辑）；`cycle_next/prev` 的 Method 分支改为 `cycle_method`：当前值不在 7 项候选里就**不动** |
+| 方法菜单 | `open_method_menu` 找不到下标给 `-1`（无高亮），`select_method_index` 越界不动值；菜单打开时键入字符 **关闭菜单并把字符插进缓冲**，Backspace 关菜单并删一个字符；`j/k` 不再当菜单导航（方法名里的合法字母） |
+| 粘贴 | `handle_paste` 增加 `EditField::Method` 分支 → `insert_verb_text`（只留 tchar、转大写、截 32 位） |
+| 保存校验 | `commit_editor` 前置 `verb_error()`：非法 / 超长 **留在编辑态** + 状态行红字（`invalid method: <值>（只能 tchar 字符且 ≤32 位）`）并把焦点挪回 `method`；空串仍回退 `GET` 不报错 |
+| 列表徽标 | `method_badge_width(view)`：标准方法 4 列，出现自定义方法时整列放宽到最长那条（上限 8 列，超长截断），同列对齐 |
+| 渲染 | 聚焦 `Method` 时按缓冲 + 光标画（与 `url` / `name` 一致），`url_caret_at_col` 用实际方法宽度算预算 |
+| 文档 | `docs/keymap.md` 的 method 说明与 `←→` / `Space` 行同步；`docs/security.md` 新增方法名上限行与注入行 |
+
+语义口径**未改**（仍是保守版本）：`Content-Length: 0` 只给 POST/PUT/PATCH；301/302/303 重定向自定义方法降级 GET。
+
+测试：`tui/editor_test.mbt`（键入自定义方法 / 非法字符丢弃 / `←→`+菜单不改值 / 粘贴进缓冲 / 保存前拦截 / `append_verb_char` 边界）、`tui/render_test.mbt`（列表徽标对齐）、`http_client/request_test.mbt` + `client_test.mbt`（`PROPFIND` 请求行、无 body 不补 `Content-Length: 0`、`InvalidMethod`、32 位上限）、`curl/curl_test.mbt`、`collection/parse_test.mbt`。

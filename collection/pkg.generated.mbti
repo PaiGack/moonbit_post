@@ -17,9 +17,17 @@ pub fn interpolate(StringView, VarScope) -> Resolution raise VarError
 
 pub fn interpolate_strict(StringView, VarScope) -> String raise VarError
 
+pub fn is_http_method_tchar(Char) -> Bool
+
+pub fn is_valid_http_method(String) -> Bool
+
 pub fn json_path(@json.Json, String) -> @json.Json?
 
+pub fn max_http_method_len() -> Int32
+
 pub fn merge_variables(Array[Variable], Array[(String, String)]) -> Array[Variable]
+
+pub fn normalize_http_method(String) -> String
 
 pub fn parse_collection(@json.Json) -> Collection raise ParseError
 

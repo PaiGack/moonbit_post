@@ -229,9 +229,17 @@ fn uri_window(
 }
 
 ///|
-/// `[METHOD] ` 占用的列宽。
-fn method_pill_width(verb : String) -> Int32 {
-  1 + display_width(verb) + 2
+/// 方法字段实际画出来的文本宽度（聚焦时按缓冲原文，空缓冲留 1 格光标）。
+fn editor_method_width(editor : EditorState) -> Int32 {
+  if editor.active == EditField::Method {
+    let raw = editor.verb_buf.text()
+    if raw == "" {
+      return 1
+    }
+    display_width(raw)
+  } else {
+    display_width(editor.verb())
+  }
 }
 
 ///|
@@ -244,7 +252,7 @@ pub fn url_caret_at_col(
   let chars = editor.url.text().to_array()
   let len = chars.length()
   let caret = clamp(editor.url.caret, 0, len)
-  let prefix_w = method_pill_width(editor.verb)
+  let prefix_w = 3 + editor_method_width(editor)
   let budget = max(max_width - prefix_w - 2, 4)
   let (win_start, win_end) = uri_window(chars, caret, budget)
   let mut x : Int32 = prefix_w + 2 + (if win_start > 0 { 1 } else { 0 })
@@ -366,10 +374,26 @@ pub fn editor_lines(
     editor_title_line(workspace, editor.path, editor.name, name_sel, max_width~),
   )
   // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
-  let uri_spans : Array[Span] = [
-    Span::new("[", style_title),
-    Span::new(editor.verb, if method_sel { style_cursor } else { style_active }),
-    Span::new("] ", style_title),
+  let uri_spans : Array[Span] = [Span::new("[", style_title)]
+  if method_sel {
+    // 聚焦 method 时按光标拆成「前 / 光标格 / 后」，与 url 输入框一致
+    let chars = editor.verb_buf.text().to_array()
+    let caret = clamp(editor.verb_buf.caret, 0, chars.length())
+    let before = slice_chars(chars, 0, caret)
+    let at = slice_chars(chars, caret, caret + 1)
+    let after = slice_chars(chars, caret + 1, chars.length())
+    if before != "" {
+      uri_spans.push(Span::new(before, style_active))
+    }
+    uri_spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
+    if after != "" {
+      uri_spans.push(Span::new(after, style_active))
+    }
+  } else {
+    uri_spans.push(Span::new(editor.verb(), style_active))
+  }
+  uri_spans.push(Span::new("] ", style_title))
+  uri_spans.push(
     Span::new(
       if url_sel {
         "> "
@@ -382,10 +406,10 @@ pub fn editor_lines(
         style_dim
       },
     ),
-  ]
+  )
   let uri_chars = editor.url.text().to_array()
   let url_caret = clamp(editor.url.caret, 0, uri_chars.length())
-  let prefix_w = method_pill_width(editor.verb)
+  let prefix_w = 3 + editor_method_width(editor)
   let uri_budget = max(max_width - prefix_w - 2, 4)
   if url_sel {
     let (win_start, win_end) = uri_window(uri_chars, url_caret, uri_budget)

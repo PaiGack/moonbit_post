@@ -966,17 +966,80 @@ async test "client: chunked 服务端注水无 CRLF 时在 1KB 级立即拦截" 
 }
 
 ///|
-async test "client: 请求方法含空格被拦截报 Io" {
+async test "client: 请求方法含空格被拦截报 InvalidMethod" {
   let url = @http_client.HttpUrl::parse("http://127.0.0.1:1/x")
   let req = @http_client.HttpRequest::new("GET /evil", url)
   let outcome = try {
     ignore(@http_client.send(req))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    @http_client.InvalidMethod(verb) => verb
     _ => "other"
   }
-  assert_true(outcome.contains("invalid request method"))
+  assert_eq(outcome, "GET /EVIL")
+}
+
+///|
+async test "client: 超长方法名被拦截报 InvalidMethod（32 位上限）" {
+  let url = @http_client.HttpUrl::parse("http://127.0.0.1:1/x")
+  let req = @http_client.HttpRequest::new(
+    "A" + "BCDEFGHIJKLMNOPQRSTUVWXYZ0123456",
+    url,
+  )
+  let outcome = try {
+    ignore(@http_client.send(req))
+    "no-error"
+  } catch {
+    @http_client.InvalidMethod(_) => "invalid-method"
+    _ => "other"
+  }
+  assert_eq(outcome, "invalid-method")
+}
+
+///|
+async test "client: normalize/is_valid 方法名口径" {
+  assert_eq(@http_client.normalize_http_method("  propfind "), "PROPFIND")
+  assert_true(@http_client.is_valid_http_method("PROPFIND"))
+  assert_true(@http_client.is_valid_http_method("X-CUSTOM_1"))
+  assert_false(@http_client.is_valid_http_method(""))
+  assert_false(@http_client.is_valid_http_method("BAD VERB"))
+  assert_false(@http_client.is_valid_http_method("BAD\r\nVERB"))
+  let long33 = "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A" +
+    "A"
+  assert_eq(long33.length(), 33)
+  assert_false(@http_client.is_valid_http_method(long33))
+  assert_true(@http_client.is_valid_http_method(long33[:32].to_owned()))
 }
 
 ///|

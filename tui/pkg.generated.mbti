@@ -804,7 +804,7 @@ pub(all) struct EditorState {
   id : String?
   is_new : Bool
   name : TextBuffer
-  mut verb : String
+  verb_buf : TextBuffer
   url : TextBuffer
   mut tab : RequestTab?
   headers : Array[HeaderRow]
@@ -850,7 +850,7 @@ pub fn EditorState::active_form_rows(Self) -> Array[FormRow]
 pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::add_param(Self) -> Unit
-pub fn EditorState::append_verb_char(Self, Char) -> Unit
+pub fn EditorState::append_verb_char(Self, Char) -> Bool
 pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
@@ -875,6 +875,7 @@ pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
 pub fn EditorState::headers_tab_label(Self, Bool) -> String
 pub fn EditorState::init_body_tree_for_mode(Self) -> Unit
+pub fn EditorState::insert_verb_text(Self, String) -> Unit
 pub fn EditorState::is_dirty(Self) -> Bool
 pub fn EditorState::load_current_ws_preset(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
@@ -897,6 +898,7 @@ pub fn EditorState::select_body_index(Self, Int32) -> Unit
 pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
+pub fn EditorState::set_verb_text(Self, String) -> Unit
 pub fn EditorState::snapshot(Self) -> String
 pub fn EditorState::switch_body_mode(Self, BodyMode) -> Unit
 pub fn EditorState::sync_body_from_tree(Self) -> Unit
@@ -932,6 +934,8 @@ pub fn EditorState::tree_select_kind_index(Self, Int32) -> Bool
 pub fn EditorState::tree_set_selected(Self, TreeRowTarget) -> Unit
 pub fn EditorState::tree_toggle_fold(Self) -> Unit
 pub fn EditorState::url_text(Self) -> String
+pub fn EditorState::verb(Self) -> String
+pub fn EditorState::verb_error(Self) -> String?
 pub fn EditorState::ws_message_text(Self) -> String
 pub fn EditorState::ws_preset_row_count(Self) -> Int32
 
