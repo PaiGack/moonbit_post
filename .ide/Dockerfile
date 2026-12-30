@@ -27,4 +27,5 @@ RUN code-server --install-extension tamasfe.even-better-toml \
      && code-server --install-extension usernamehw.errorlens \
      && code-server --install-extension chanhx.crabviz \
      && code-server --install-extension moonbit.moonbit-lang \
-     && code-server --install-extension Anthropic.claude-code
+     && code-server --install-extension Anthropic.claude-code \
+     && code-server --install-extension openai.chatgpt

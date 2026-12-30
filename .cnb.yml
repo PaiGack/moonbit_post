@@ -61,6 +61,24 @@
         - vscode
         - docker
       stages:
+        - name: CNB_VSCODE_PROXY_URI
+          script:
+            - echo "# endpoints" >> CNB_VSCODE_PROXY_URI
+            - echo "$CNB_VSCODE_PROXY_URI" >> CNB_VSCODE_PROXY_URI
+            - mkdir -p ./logs
+        - name: nginx-webdav
+        # nginx webDAV 浏览器可浏览全部文件，webDAV 客户端不支持查看 . 开头的文件/文件夹
+          script:
+            - cp .ide/nginx.conf /etc/nginx/
+            - nginx
+            - echo "# nginx-webdav endpoint" >> CNB_VSCODE_PROXY_URI
+            - echo "$CNB_VSCODE_PROXY_URI" | sed "s/{{port}}/4450/" >> CNB_VSCODE_PROXY_URI
+        - name: rclone-wevdav
+        # reclone webDAV 支持全部文件
+          script:
+            - echo "# rclone-webdav endpoint" >> CNB_VSCODE_PROXY_URI
+            - echo "$CNB_VSCODE_PROXY_URI" | sed "s/{{port}}/4451/" >> CNB_VSCODE_PROXY_URI
+            - nohup rclone serve webdav /workspace --addr :4451 --vfs-cache-mode full -L > ./logs/rclone.log 2>&1 &
         - name: ps
           script:
             - ps -aux
