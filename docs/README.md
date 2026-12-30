@@ -6,6 +6,7 @@
 | [import.md](import.md) | 导入（Issue [#25](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/25)）：OpenAPI / Swagger 三版本转换、YAML 载入、底层数据抽象 |
 | [curl-import.md](curl-import.md) | curl 导入方案（[todo.md](todo.md) 1.7）：`curl/` 词法与参数映射、文件/stdin/TUI 粘贴三入口接入 |
 | [security.md](security.md) | 安全与边界：默认值 / 上限 / 报错文案对照表 |
+| [security-boundary-test-plan.md](security-boundary-test-plan.md) | 安全及边界测试用例与通过标准（abc2midi 兼容性基准）：P1–P6 判定、用例→测试映射、执行方式与验证记录 |
 | [keymap.md](keymap.md) | 键位与鼠标操作全表 |
 | [tui-redesign.md](tui-redesign.md) | TUI 页面重设计方案（取代旧稿 `tui-ergonomics.md`，已落地） |
 | [ctrl-enter-spec.md](ctrl-enter-spec.md) | `Ctrl+Enter` 保存并发送输入链路修复 Spec（[todo.md](todo.md) 6）：协议协商、行为契约、测试验收 |

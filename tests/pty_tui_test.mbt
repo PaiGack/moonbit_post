@@ -399,28 +399,23 @@ async test "pty: bare esc asks for confirmation before quitting" {
   @async.with_timeout(20000, () => {
     with_app(server.addr.port(), pty => {
       pty_write(pty, "\u{1b}")
-      let prompt = pty_read_until(pty, "[cancel]")
-      if !prompt.contains("[cancel]") || prompt.contains("\u{1b}[?1049l") {
+      let prompt = pty_read_until(pty, "Cancel")
+      if !prompt.contains("Cancel") || prompt.contains("\u{1b}[?1049l") {
         fail("esc should open quit confirm without quitting: \{prompt}")
       }
       // 再按 Esc 取消，不退出
       pty_write(pty, "\u{1b}")
-      let cancelled = pty_read_until(pty, "keys")
-      if !cancelled.contains("keys") || cancelled.contains("\u{1b}[?1049l") {
+      let cancelled = pty_read_until(pty, "help")
+      if !cancelled.contains("help") || cancelled.contains("\u{1b}[?1049l") {
         fail("second esc should cancel quit confirm: \{cancelled}")
       }
-      // 再按 Esc 弹确认，按方向键右键切到 [quit] 再按 Enter 退出
+      // 再按 Esc 弹确认，按 y 确认退出
       pty_write(pty, "\u{1b}")
-      ignore(pty_read_until(pty, "[cancel]"))
-      pty_write(pty, "\u{1b}[C")
-      let selected = pty_read_until(pty, "[quit]")
-      if !selected.contains("[quit]") {
-        fail("right arrow did not select quit: \{selected}")
-      }
-      pty_write(pty, "\r")
+      ignore(pty_read_until(pty, "Cancel"))
+      pty_write(pty, "y")
       let rest = pty_drain(pty)
       if !rest.contains("\u{1b}[?1049l") {
-        fail("enter on [quit] did not quit the app: \{rest}")
+        fail("y on quit confirm did not quit the app: \{rest}")
       }
     })
   })
@@ -488,8 +483,8 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
         // `i` 进编辑模式（右栏就地变表单），把 url 改成 /edited 再 `Esc` 保存退出
         // 命令带里只有编辑态才显示 `[edit]`，用它当标记。
         pty_write(pty, "i")
-        let editor = pty_read_until(pty, "[edit]")
-        if !editor.contains("[edit]") {
+        let editor = pty_read_until(pty, "(editing)")
+        if !editor.contains("(editing)") {
           fail("i did not open the editor: \{editor}")
         }
         // 光标默认在 uri 字段末尾：退格删掉 `/health` 再敲 `/edited`
@@ -497,7 +492,9 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
           pty_write(pty, "\u{7f}")
         }
         pty_write(pty, "/edited")
-        // `Esc` = 保存并退出编辑模式（#53），退出后 `Enter` 就是发送
+        // `Ctrl+S` 保存并留在编辑态，`Esc` 退出后 `Enter` 就是发送
+        pty_write(pty, "\u{13}")
+        ignore(pty_drain(pty))
         pty_write(pty, "\u{1b}")
         let saved = pty_read_until(pty, "draft saved")
         if !saved.contains("draft saved") {
@@ -578,18 +575,18 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
           fail("JSON response was not drawn: \{drawn}")
         }
         let _ = pty_drain(pty)
-        // `3` 焦点切到响应区：树上光标不动，响应光标从第 1 行起
-        pty_write(pty, "3")
+        // 两次 `Tab` 焦点切到响应区：树上光标不动，响应光标从第 1 行起
+        pty_write(pty, "\u{9}\u{9}")
         // 响应光标从第 1 行（JSON 根 `- {`）起，按 1 下 `↓` 落到 `"alpha": {` 那行，`h` 折叠它
         pty_write(pty, "\u{1b}[B")
         pty_write(pty, "h")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("...") {
-          fail("3 did not focus the response pane: \{folded}")
+          fail("tab did not focus the response pane: \{folded}")
         }
         let _ = pty_drain(pty)
-        // `1` 回请求树：`k` 移的是树上光标 → 从 health 抬到 login（POST）
-        pty_write(pty, "1")
+        // 再 `Tab` 回请求树：`k` 移的是树上光标 → 从 health 抬到 login（POST）
+        pty_write(pty, "\u{9}")
         pty_write(pty, "k")
         let _ = pty_drain(pty)
         pty_write(pty, "\r")
@@ -603,7 +600,7 @@ async test "pty: 1 and 2 switch panel focus and the key scope follows" {
           @async.sleep(50)
         }
         if !posted {
-          fail("1 did not bring focus back to the tree: \{sent.join(" | ")}")
+          fail("tab did not bring focus back to the tree: \{sent.join(" | ")}")
         }
         let _ = pty_drain(pty)
         pty_write(pty, "q")
@@ -648,8 +645,8 @@ async test "pty: ctrl+enter commits and sends via kitty keyboard protocol" {
         pty_write(pty, "\u{1b}[B")
         pty_write(pty, "\u{1b}[B")
         pty_write(pty, "i")
-        let editor = pty_read_until(pty, "[edit]")
-        if !editor.contains("[edit]") {
+        let editor = pty_read_until(pty, "(editing)")
+        if !editor.contains("(editing)") {
           fail("i did not open the editor: \{editor}")
         }
         pty_write(pty, "/ctrl")
@@ -665,8 +662,8 @@ async test "pty: ctrl+enter commits and sends via kitty keyboard protocol" {
         // Windows 侧由上面的 kitty CSI-u 端到端用例覆盖应用行为。
         if !on_conpty() {
           pty_write(pty, "i")
-          let editor2 = pty_read_until(pty, "[edit]")
-          if !editor2.contains("[edit]") {
+          let editor2 = pty_read_until(pty, "(editing)")
+          if !editor2.contains("(editing)") {
             fail("second i did not open the editor: \{editor2}")
           }
           pty_write(pty, "/win")
@@ -749,7 +746,7 @@ async test "pty: sse streams events incrementally and x stops it" {
         if !drawn.contains("alpha") || !drawn.contains("beta") {
           fail("sse events were not drawn: \{drawn}")
         }
-        if !drawn.contains("200 OK") {
+        if !drawn.contains("200 OK") || !drawn.contains("SSE") {
           fail("sse status was not drawn: \{drawn}")
         }
         // `x` 停流
@@ -832,7 +829,7 @@ async test "pty: ws connects, logs messages and sends the input line" {
           if !drawn.contains("↓ #1  text") {
             fail("ws message log was not drawn: \{drawn}")
           }
-          if !drawn.contains("◍ ws") {
+          if !drawn.contains("◍ WS") {
             fail("ws status line was not drawn: \{drawn}")
           }
           let full = drawn + pty_drain(pty)
@@ -894,23 +891,23 @@ async test "pty: narrow single column switches views with 1/2/3" {
         if !first.contains("health") {
           fail("narrow first frame not drawn: \{first}")
         }
-        // 挪到 health 并按 2 切到请求视图
+        // 挪到 health 并按 Tab 切到请求视图
         pty_write(pty, "\u{1b}[B\u{1b}[B")
-        pty_write(pty, "2")
+        pty_write(pty, "\u{9}")
         let req_view = pty_read_until(pty, "health")
         if !req_view.contains("GET") {
           fail("single-column request view not drawn: \{req_view}")
         }
-        // Enter 发送，再按 3 切到全屏响应视图
+        // Enter 发送，再按 Tab 切到响应视图
         pty_write(pty, "\r")
         @async.sleep(200)
-        pty_write(pty, "3")
+        pty_write(pty, "\u{9}")
         let resp_view = pty_read_until(pty, "narrow")
         if !resp_view.contains("narrow") {
           fail("single-column response view not drawn: \{resp_view}")
         }
-        // 按 1 回到树视图，q 退出
-        pty_write(pty, "1")
+        // 按 Tab 回到树视图，q 退出
+        pty_write(pty, "\u{9}")
         let _ = pty_drain(pty)
         pty_write(pty, "q")
         let _ = pty_drain(pty)
@@ -946,10 +943,10 @@ async test "pty: c toggles curl tab and y copies curl command" {
         if !curl_out.contains("curl") {
           fail("curl tab not drawn: \{curl_out}")
         }
-        // 按 y 复制 curl 命令，状态栏显示 copied curl command
+        // 浮层内按 y 所见即所得复制，状态栏显示脱敏提示
         pty_write(pty, "y")
-        let copied = pty_read_until(pty, "copied curl command")
-        if !copied.contains("copied curl command") {
+        let copied = pty_read_until(pty, "copied curl")
+        if !copied.contains("copied curl") {
           fail("copy status not drawn: \{copied}")
         }
         pty_write(pty, "q")

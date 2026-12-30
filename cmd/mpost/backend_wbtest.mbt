@@ -96,6 +96,27 @@ async test "read_import_file reads valid files and reports missing files" {
 }
 
 ///|
+/// 导入文件上限：超过 `max_import_file_bytes`（32MB）在读文件之前就报错，
+/// 不读进内存（对齐请求体文件 8MB 的读前查大小）。
+async test "read_import_file rejects oversized files before reading" {
+  let root = @async_fs.tmpdir(prefix="mpostimpbig")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let path = "\{root}/big.json"
+  @async_fs.write_file(path, "x".repeat(32 * 1024 * 1024 + 1))
+  match read_import_file(path) {
+    Ok(_) => fail("expected oversized import file error")
+    Err(msg) => {
+      assert_true(msg.contains("import file too large"))
+      assert_true(msg.contains("33554432"))
+    }
+  }
+}
+
+///|
 async test "save_draft: 编辑保存后所有字段完整保留" {
   let root = @async_fs.tmpdir(prefix="mpostsaved")
   defer @async.protect_from_cancel(() => {

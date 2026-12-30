@@ -1,8 +1,15 @@
+1. 浮动窗口内的按键提示和下方按键提示信息重复了
+2. req headers 的 builtin 出现了两个 >
+3. 现在点击切换req的tab不跟手，点击的a光标定位的却是b
+4. req 编辑名称时会出现 editing) nnamed) * (editing) --- 这种残留的阴影
+5. workspace settings 现在不支持点击切换编辑内容，点开好像也不能切换 env 或者新建 env
+6. Workspace 中的条目右侧会显示方法类型，而右边的 req 的内容的第一行就是 方法。两个是不是重复了？
+7. req 的 Headers 的 builtin 是小写的字母开头的这合理吗？而且下面的 custom 也是小写的。并且 builtin 没有括号 custom 有括号。
 
-需要我现在按这个计划开始执行实际测试吗（例如先跑通现有 tui 测试，再用 Python PTY 驱动真实 mpost + demo_server.py 逐场景验证）？
+
+按这个计划开始执行实际测试吗（例如先跑通现有 tui 测试，再用 Python PTY 驱动真实 mpost + demo_server.py 逐场景验证）？
 
 现在“python server 有“sse 和“ ws 的测试吗？有文件的测试吗？有“ json/xml/graphql 的测试吗？
-
 
 9. 增加启动动画 ASSI 字符动画？
 
@@ -18,26 +25,8 @@
 2.4 ...
 
 
-验收参照的 abc2midi 软件 https://github.com/Milky2018/abc2midi.git 的 readme 重新编写 readme
+验收参照的 abc2midi 软件 https://github.com/Milky2018/abc2midi.git
 
 
-gitthub ci windows fail
-https://github.com/PaiGack/moonbit_post/actions/runs/52552133597/job/162596946908
-
-watch_windows.c
-   Creating library D:\a\moonbit_post\moonbit_post\_build\curl_cli\native\debug\build\cmd\mpost\mpost.lib and object D:\a\moonbit_post\moonbit_post\_build\curl_cli\native\debug\build\cmd\mpost\mpost.exp
-Finished. moon: ran 96 tasks, now up to date
-Finished. moon: no work to do
-Finished. moon: no work to do
-[PaiGack/post] test tests/pty_tui_test.mbt:437 ("pty: p3 keys drive help, view switch, filter and edit") failed: tests/pty_tui_test.mbt:506:11-506:57@PaiGack/post FAILED: enter after edit did not send:                      Length: 5       ncion: close     ✓ draft saved in memory only (not a workspace request) Tip: /filter:healthescclear?keys25h2026h2026l2026h2026l2026h2026l2026h2026l25l● 200 OK1ms       5 B[+ headers (3)] [+ raw]  [- timeline]* Setting validate_certificates=true* Setting redirects=true* Setting timeout=30000ms* Setting connect_timeout=10000ms* Setting max_body_bytes=4194304> GET /edited> Host: 127.0.0.1:54075> Connection: close> Accept: */*> Accept-Encoding: gzip, deflate> User-Agent: mpost* Sending request to server< HTTP/1.1 200 OK< Content-Type: text/plain< Content-Length: 5< Connection: close* [5 B received]Tip: / filter: health  esc clear  ? keys                                25h
-[PaiGack/post] test tests/pty_tui_test.mbt:543 ("pty: 1 and 2 switch panel focus and the key scope follows") failed: tests/pty_tui_test.mbt:582:11-582:63@PaiGack/post FAILED: 3 did not focus the response pane: 2026h2026l25l:> - {↑↓ move ←→ fold  r view  ↵/spce send 1 tree1520025h2026h2026l2026h2026l2026h2026l25l● 200 OK2ms       20 B (3)] [+ raw] [+ tmline]- {  >   - "alpha":{"beta":1}}[2/5]  [200]25h
-[PaiGack/post] test workspace/workspace_test.mbt:56 ("find_root: 最近的 .mpost/ 优先") failed: workspace/workspace_test.mbt:64:3-64:53@PaiGack/post FAILED: `Some("C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wnear.5368.be0da36a\\sub") != Some("C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wnear.5368.be0da36a/sub")`
-diff:
-Some(
-  -"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wnear.5368.be0da36a\\sub"
-  +"C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wnear.5368.be0da36a/sub",
-)
-[PaiGack/post] test workspace/workspace_test.mbt:209 ("find_root: 相对路径也能命中上层 .mpost/") failed: workspace/workspace_test.mbt:217:7-217:45@PaiGack/post FAILED: `false` is not true
-Total tests: 683, passed: 679, failed: 4. [native]
-Error: Process completed with exit code 1.
+以 abc2midi https://github.com/Milky2018/abc2midi.git 为兼容性基准，整理安全及边界测试用例和通过标准。按照这个标准执行验证。
 

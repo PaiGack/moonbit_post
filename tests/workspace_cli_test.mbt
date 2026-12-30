@@ -115,16 +115,18 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_plain(pty, "[o] import")
-        if !first.contains("mpost") {
+        let first = ws_read_plain(pty, "Welcome to mpost")
+        if !first.contains("mpost v0.2.0") {
           fail("tui was not drawn: \{first}")
         }
-        // 空工作区：右栏请求区仍画出占位模板并提示新建 / 导入，且不显示 response 区域
-        if !first.contains("[a] new") || !first.contains("[o] import") {
+        // 全新空工作区：显示 Welcome 引导卡与轻量提示 `o import · a new`
+        if !first.contains("a new") ||
+          !first.contains("o import") ||
+          !first.contains("Welcome to mpost") {
           fail("empty workspace hint missing: \{first}")
         }
-        if first.contains("── response") {
-          fail("unexpected response pane on empty workspace: \{first}")
+        if !first.contains("Response") {
+          fail("Idle response anchor missing: \{first}")
         }
         pty.write("q") catch {
           _ => ()
@@ -163,7 +165,7 @@ async test "ws: 子目录启动命中上层 .mpost/" {
         if !first.contains("uptop") {
           fail("parent workspace request was not drawn: \{first}")
         }
-        if !first.contains("planted") {
+        if !first.contains(".mpost") {
           fail("workspace title was not drawn: \{first}")
         }
         pty.write("q") catch {
@@ -239,7 +241,7 @@ async test "ws: mpost <file> 只读打开，不写工作区" {
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
         let first = ws_read_until(pty, "ping")
-        if !first.contains("ping") || !first.contains("read only demo") {
+        if !first.contains("ping") || !first.contains("[read-only]") {
           fail("一次性入口的 TUI 画不出来: \{first}")
         }
         pty.write("q") catch {
@@ -316,7 +318,7 @@ async test "ws: 参数错误时 usage 提示可以不带参数" {
   if code != 2 {
     fail("expected exit code 2, got \{code}: \{text}")
   }
-  if !text.contains("usage: mpost [file]") {
+  if !text.contains("usage: mpost [--accessible] [file]") {
     fail("usage hint missing: \{text}")
   }
   if !text.contains("mpost run [file]") {
@@ -420,26 +422,25 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        // 右栏请求区占位模板：单 span 的 `(no request yet)` 不会被分段着色拆开
-        let first = ws_read_until(pty, "(no request yet)")
-        if !first.contains("(no request yet)") {
+        let first = ws_read_plain(pty, "o import")
+        if !first.contains("o import") || !first.contains("a new") {
           fail("empty workspace hint not drawn: \{first}")
         }
-        // `a` 新建：编辑表单就地开在右栏，光标在 name 字段。
-        // 增量重绘只吐变了的格子，框标题与旧的 `request` 有重叠格子会被拆开：
-        // 用命令带里只有编辑态才出现的 `[edit]` 当标记。
+        // `a` 新建：编辑表单就地开在右栏，光标在 Name 字段。
         ws_send(pty, "a")
-        let editor = ws_read_until(pty, "[edit]")
-        if !editor.contains("[edit]") {
+        let editor = ws_read_plain(pty, "(editing)")
+        if !editor.contains("(editing)") {
           fail("a did not open the editor: \{editor}")
         }
-        // 光标默认在 uri 上；Tab → 标签行 → body，Alt+← 回到 uri 更直接，
-        // 这里先填 uri，再按 Ctrl+S 保存（名称从 URI 末段派生）。
+        // 光标在 Name 字段；Tab → Method → Url，填 URL 再 Ctrl+S 保存并退出
+        ws_send(pty, "\u{9}\u{9}")
         ws_send(pty, "127.0.0.1:1/fresh")
         ws_send(pty, "\u{13}")
-        let saved = ws_read_until(pty, "fresh")
-        if !saved.contains("fresh") {
-          fail("new request was not drawn after save: \{saved}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\u{1b}")
+        let saved = ws_read_until(pty, "enter to send")
+        if !saved.contains("enter to send") {
+          fail("new request was not saved: \{saved}")
         }
         ignore(ws_drain(pty))
         ws_send(pty, "q")
@@ -497,12 +498,14 @@ async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
         ignore(ws_drain(pty))
         // 光标在第一条请求上：`i` 就地进编辑模式
         ws_send(pty, "i")
-        let editor = ws_read_until(pty, "[edit]")
-        if !editor.contains("[edit]") {
+        let editor = ws_read_plain(pty, "(editing)")
+        if !editor.contains("(editing)") {
           fail("i did not open the editor: \{editor}")
         }
-        // 光标默认在 url 末尾，追加 `/edited`；`Esc` = 保存并退出编辑模式
+        // 光标默认在 Url 末尾，追加 `/edited`，Ctrl+S 保存并留在编辑态，Esc 退出
         ws_send(pty, "/edited")
+        ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
         ws_send(pty, "\u{1b}")
         let saved = ws_read_until(pty, "enter to send")
         if !saved.contains("enter to send") {
@@ -551,16 +554,17 @@ async test "ws: i 后改请求名并写回原文件" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "i")
-        let editor = ws_read_until(pty, "[edit]")
-        if !editor.contains("[edit]") {
+        let editor = ws_read_plain(pty, "(editing)")
+        if !editor.contains("(editing)") {
           fail("i did not open the editor: \{editor}")
         }
-        // 默认焦点在 url 行；`↑` 到 method，再 `↑` 到标题行的 name
+        // 默认焦点在 Url 行；`↑` 直接到标题行的 Name
         ws_send(pty, "\u{1b}[A")
-        ws_send(pty, "\u{1b}[A")
-        // Ctrl+U 清空，敲新名字，`Esc` = 保存并退出编辑模式
+        // Ctrl+U 清空，敲新名字，Ctrl+S 保存并留在编辑态，Esc 退出
         ws_send(pty, "\u{15}")
         ws_send(pty, "renamed")
+        ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
         ws_send(pty, "\u{1b}")
         let saved = ws_read_until(pty, "enter to send")
         if !saved.contains("enter to send") {
@@ -620,8 +624,8 @@ async test "ws: d 确认后删掉工作区请求文件" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "d")
-        let confirm = ws_read_plain(pty, "[cancel]")
-        if !confirm.contains("[cancel]") {
+        let confirm = ws_read_plain(pty, "[ Cancel ]")
+        if !confirm.contains("[ Cancel ]") {
           fail("d did not ask for confirmation: \{confirm}")
         }
         ws_send(pty, "y")
@@ -664,16 +668,30 @@ async test "ws: v 编辑环境变量并写回 workspace.json" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "v")
-        // 增量重绘只吐变了的格子，一句话常被拆掉几个字：认「光标提示」这种
-        // 最长的整段（`KEY=VALUE` 那行是新画的）就够了
-        let env = ws_read_plain(pty, "KEY=VALUE")
-        if !env.contains("KEY=VALUE") {
-          fail("v did not open the env editor: \{env}")
+        let manager = ws_read_plain(pty, "Environments")
+        if !manager.contains("Environments") {
+          fail("v did not open the env manager: \{manager}")
         }
         ignore(ws_drain(pty))
-        // 编辑器是空的（工作区还没有变量）：写一行进去
-        ws_send(pty, "baseUrl=http://127.0.0.1:9")
+        // tab 切到右侧 Workspace Globals，e 打开结构化变量表
+        ws_send(pty, "\u{9}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "e")
+        let env = ws_read_plain(pty, "+ add variable")
+        if !env.contains("+ add variable") {
+          fail("v did not open the globals editor: \{env}")
+        }
+        ignore(ws_drain(pty))
+        // 结构化表格：`a` 新增一行并直接进 Key 格，Tab 切到 Value 格
+        ws_send(pty, "a")
+        ignore(ws_drain(pty))
+        ws_send(pty, "baseUrl")
+        ws_send(pty, "\u{9}")
         ws_send(pty, "\u{13}")
+        ws_send(pty, "http://127.0.0.1:9")
+        ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\u{11}")
         ignore(ws_drain(pty))
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
@@ -830,28 +848,32 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
               conn.close()
             }
           })
-          let first = ws_read_until(pty, "(no request yet)")
-          if !first.contains("(no request yet)") {
+          let first = ws_read_plain(pty, "o import")
+          if !first.contains("o import") || !first.contains("a new") {
             fail("empty workspace hint not drawn: \{first}")
           }
           ignore(ws_drain(pty))
-          // `a` 新增：编辑器里协议默认 https，光标在 uri
+          // `a` 新增：编辑器里协议默认 https，光标在 Name
           ws_send(pty, "a")
-          let editor = ws_read_until(pty, "[edit]")
-          if !editor.contains("[edit]") {
+          let editor = ws_read_plain(pty, "(editing)")
+          if !editor.contains("(editing)") {
             fail("a did not open the editor: \{editor}")
           }
-          // 增量重绘会把一格一格的文本拆开吐，所以只认 `https` 这个子串
           if !editor.contains("https") {
             fail("new request does not default to https: \{editor}")
           }
-          // Ctrl+P 把预填的 https:// 切成 http://（本地环回没 TLS），直接填地址
+          // 用命令面板 `Toggle http/https` 把预填的 https:// 切成 http://
           ws_send(pty, "\u{10}")
+          let palette = ws_read_plain(pty, "type search")
+          ignore(palette)
+          ws_send(pty, "Toggle http/https")
+          ws_send(pty, "\r")
+          ignore(ws_drain(pty))
+          // Tab → Method → Url 填写地址，Ctrl+S 保存并留在编辑态，Esc 退出
+          ws_send(pty, "\u{9}\u{9}")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
-          // `Esc` 提交并退出编辑模式，之后 `Enter` 就是发送。
-          // 等保存回执（状态行 `enter to send`）而不是等 `fresh`：编辑表单里
-          // 已经画着 URL，`fresh` 在保存前就出现；Windows 的 ConPTY 上紧接着
-          // 发 Enter 会和尚未处理完的 Esc 粘在一起，导致这键被吃掉。
+          ws_send(pty, "\u{13}")
+          ignore(ws_drain(pty))
           ws_send(pty, "\u{1b}")
           let saved = ws_read_until(pty, "enter to send")
           if !saved.contains("enter to send") {
@@ -910,13 +932,13 @@ async test "ws: 帮助浮层之后、窄窗口里按 o 都有反应" {
         ignore(ws_drain(pty))
         // 1. 开帮助再按 `o`：浮层关掉、选择器开出来
         ws_send(pty, "?")
-        let help = ws_read_plain(pty, "escclose")
-        if !help.contains("escclose") {
+        let help = ws_read_plain(pty, "Help")
+        if !help.contains("Help") {
           fail("help overlay was not drawn: \{help}")
         }
         ws_send(pty, "o")
-        let picker = ws_read_plain(pty, "path: ")
-        if !picker.contains("path: ") {
+        let picker = ws_read_plain(pty, "↑↓ pick")
+        if !picker.contains("↑↓ pick") {
           fail("o after help was swallowed: \{picker}")
         }
         ws_send(pty, "\u{1b}")
@@ -1104,21 +1126,25 @@ async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
           fail("planted request not drawn: \{first}")
         }
         ignore(ws_drain(pty))
-        ws_send(pty, "S")
-        let overlay = ws_read_until(pty, "timeout_ms")
-        if !overlay.contains("timeout_ms") ||
-          !overlay.contains("workspace settings") {
-          fail("S did not open the workspace settings overlay: \{overlay}")
+        ws_send(pty, "s")
+        let overlay = ws_read_plain(pty, "Workspace Settings")
+        if !overlay.contains("Workspace Settings") ||
+          !overlay.contains("timeout_ms") {
+          fail("s did not open the workspace settings overlay: \{overlay}")
         }
-        // 光标在第一行字段上：退格清掉默认值 30000，敲新值
+        // 光标在第一行字段上：退格清掉默认值 30000，敲新值，Ctrl+S 保存
         for _ in 0..<5 {
           ws_send(pty, "\u{7f}")
         }
         ws_send(pty, "1500")
-        ws_send(pty, "\u{13}")
-        let saved = ws_read_until(pty, "timeout=1500ms")
-        if !saved.contains("timeout=1500ms") {
-          fail("settings were not saved: \{saved}")
+        ws_send(pty, "\u{11}")
+        if !wait_until(async fn() {
+            ignore(ws_drain(pty))
+            let path = "\{root}/.mpost/workspace.json"
+            @fs.exists(path) &&
+            @fs.read_file(path).text().contains("\"timeout_ms\": 1500")
+          }) {
+          fail("settings were not saved")
         }
         ignore(ws_drain(pty))
         ws_send(pty, "q")
@@ -1151,9 +1177,9 @@ async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
       pty => {
         ignore(ws_read_until(pty, "uptop"))
         ignore(ws_drain(pty))
-        ws_send(pty, "S")
-        let overlay = ws_read_until(pty, "timeout_ms")
-        if !overlay.contains("timeout_ms: 1500") {
+        ws_send(pty, "s")
+        let overlay = ws_read_plain(pty, "Workspace Settings")
+        if !overlay.contains("1500") {
           fail("saved timeout_ms not prefilled: \{overlay}")
         }
         ws_send(pty, "\u{1b}")
@@ -1277,7 +1303,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         }
         ignore(ws_drain(pty))
         // 1. V 打开管理器（首次加载显示列表后才有 (none)），a 新建 dev
-        ws_send(pty, "V")
+        ws_send(pty, "v")
         let manager = ws_read_plain(pty, "(none)")
         if !manager.contains("(none)") {
           fail("env manager did not open: \{manager}")
@@ -1290,13 +1316,20 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         }
         ignore(ws_drain(pty))
         ws_send(pty, "dev\r")
-        let title = ws_read_plain(pty, "KEY=VALUE")
-        if !title.contains("KEY=VALUE") {
+        let title = ws_read_plain(pty, "+ add variable")
+        if !title.contains("+ add variable") {
           fail("env editor did not open: \{title}")
         }
         ignore(ws_drain(pty))
-        ws_send(pty, "baseUrl=http://127.0.0.1:4321")
+        ws_send(pty, "a")
+        ignore(ws_drain(pty))
+        ws_send(pty, "baseUrl")
+        ws_send(pty, "\u{9}")
         ws_send(pty, "\u{13}")
+        ws_send(pty, "http://127.0.0.1:4321")
+        ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\u{11}")
         // macOS 的 pty 输出缓冲很小：不持续读走重绘输出，主循环会卡在写字上，
         // 排在后面的 Ctrl+S 就永远处理不到。边轮询边把输出抽干。
         ignore(ws_drain(pty))
@@ -1311,9 +1344,9 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         @async.sleep(150)
         ignore(ws_drain(pty))
         // 2. 激活 dev：workspace.json 写 active_env，详情立即按 4321 插值
-        ws_send(pty, "V")
-        let list = ws_read_plain(pty, "↑↓ pick")
-        if !list.contains("↑↓ pick") {
+        ws_send(pty, "v")
+        let list = ws_read_plain(pty, "Environments")
+        if !list.contains("Environments") {
           fail("env manager list not ready: \{list}")
         }
         ignore(ws_drain(pty))
@@ -1330,8 +1363,8 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         @async.sleep(150)
         ignore(ws_drain(pty))
         // 3. 切回 (none)：清除 active_env
-        ws_send(pty, "V")
-        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ws_send(pty, "v")
+        ignore(ws_read_plain(pty, "Environments"))
         ignore(ws_drain(pty))
         ws_send(pty, "k")
         ignore(ws_drain(pty))
@@ -1346,8 +1379,8 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         @async.sleep(150)
         ignore(ws_drain(pty))
         // 4. 再激活 dev，新建 prod，删掉非 active 的 prod
-        ws_send(pty, "V")
-        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ws_send(pty, "v")
+        ignore(ws_read_plain(pty, "Environments"))
         ignore(ws_drain(pty))
         ws_send(pty, "j")
         ignore(ws_drain(pty))
@@ -1361,17 +1394,24 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         }
         @async.sleep(150)
         ignore(ws_drain(pty))
-        ws_send(pty, "V")
-        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ws_send(pty, "v")
+        ignore(ws_read_plain(pty, "Environments"))
         ignore(ws_drain(pty))
         ws_send(pty, "a")
         ignore(ws_read_plain(pty, "name: "))
         ignore(ws_drain(pty))
         ws_send(pty, "prod\r")
-        ignore(ws_read_plain(pty, "KEY=VALUE"))
+        ignore(ws_read_plain(pty, "+ add variable"))
         ignore(ws_drain(pty))
-        ws_send(pty, "x=1")
+        ws_send(pty, "a")
+        ignore(ws_drain(pty))
+        ws_send(pty, "x")
+        ws_send(pty, "\u{9}")
         ws_send(pty, "\u{13}")
+        ws_send(pty, "1")
+        ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\u{11}")
         ignore(ws_drain(pty))
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
@@ -1381,15 +1421,15 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         }
         @async.sleep(150)
         ignore(ws_drain(pty))
-        ws_send(pty, "V")
-        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ws_send(pty, "v")
+        ignore(ws_read_plain(pty, "Environments"))
         ignore(ws_drain(pty))
         // 缓存里 active dev 在第 1 行，光标默认在 active 行；下移到 prod
         ws_send(pty, "j")
         ignore(ws_drain(pty))
         ws_send(pty, "d")
         let confirm = ws_read_plain(pty, "y delete")
-        if !confirm.contains("delete env") {
+        if !confirm.contains("y delete") {
           fail("delete confirm for prod missing: \{confirm}")
         }
         ignore(ws_drain(pty))
@@ -1403,12 +1443,12 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         @async.sleep(150)
         ignore(ws_drain(pty))
         // 5. 删除 active 的 dev：文件消失且 active_env 被清空
-        ws_send(pty, "V")
-        ignore(ws_read_plain(pty, "↑↓ pick"))
+        ws_send(pty, "v")
+        ignore(ws_read_plain(pty, "Environments"))
         ignore(ws_drain(pty))
         ws_send(pty, "d")
         let confirm_dev = ws_read_plain(pty, "y delete")
-        if !confirm_dev.contains("delete env") {
+        if !confirm_dev.contains("y delete") {
           fail("delete confirm for dev missing: \{confirm_dev}")
         }
         ignore(ws_drain(pty))
@@ -1455,21 +1495,17 @@ async test "ws: settings 标签 s 内联切换当前请求 verify_tls / follow_r
         }
         ignore(ws_drain(pty))
         ws_send(pty, "s")
-        let screen = ws_read_until(pty, "verify_tls")
-        if !screen.contains("[- settings]") ||
-          !screen.contains("timeout_ms") ||
-          !screen.contains("verify_tls") ||
-          !screen.contains("follow_redirects") ||
-          !screen.contains("[true]") {
+        let screen = ws_read_plain(pty, "(editing)")
+        if !screen.contains("(editing)") || !screen.contains("Settings") {
           fail("inline request settings tab missing: \{screen}")
         }
-        // 三次向下（↓ 是编辑态导航键）到 verify_tls，空格切 false；再下一次到
-        // follow_redirects，空格切 false，Ctrl+S 保存
+        // Settings 标签已聚焦 SettingTimeout；三次向下到 verify_tls，空格切 false；
+        // 再下一次到 follow_redirects，空格切 false，Ctrl+S 保存
         ws_send(pty, "\u{1b}[B\u{1b}[B\u{1b}[B")
         ws_send(pty, " ")
         ws_send(pty, "\u{1b}[B")
         ws_send(pty, " ")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\u{11}")
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
             let path = "\{root}/.mpost/requests/req-planted0000000a.json"
