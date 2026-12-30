@@ -11,3 +11,4 @@
 | [ctrl-enter-spec.md](ctrl-enter-spec.md) | `Ctrl+Enter` 保存并发送输入链路修复 Spec（[todo.md](todo.md) 6）：协议协商、行为契约、测试验收 |
 | [custom-http-method.md](custom-http-method.md) | 自定义 HTTP 方法方案（Issue [#92](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/92)）：现状链路、TUI 卡点、可输入下拉改造、校验与测试 |
 | [ws.md](ws.md) | WebSocket 支持（Issue [#66](https://cnb.cool/nrzhangsan/moonbit_post/-/issues/66)）：scheme 判定、`http_client/ws.mbt`、常驻可编辑的发送输入行与预设消息、消息日志与键位 |
+| [env-files.md](env-files.md) | 环境文件（env）支持方案：加载/作用域现状、TUI 环境管理器（`V`）、环境文件增删改与激活切换、后端 effect 与测试计划 |
