@@ -67,7 +67,7 @@ pub fn editor_caret_line(EditorState) -> Int32
 
 pub fn editor_header_hit_target(EditorState, Int32) -> (EditorHeaderRowTarget, Int32)
 
-pub fn editor_lines(EditorState, max_width? : Int32, tab_hscroll? : Int32, title_reserve? : Int32) -> Array[DetailLine]
+pub fn editor_lines(EditorState, max_width? : Int32, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
 
 pub fn editor_tree_caret_line(EditorState) -> Int32
 
@@ -207,9 +207,9 @@ pub fn request_header_row_target(DetailSource, Bool, Int32) -> RequestHeaderRowT
 
 pub fn request_header_rows(RequestTab?) -> Int32
 
-pub fn request_line(String, String, Style) -> DetailLine
+pub fn request_line(String, String, Style, max_width? : Int32?) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32, title_reserve? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
 
 pub fn request_placeholder_lines(filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
 

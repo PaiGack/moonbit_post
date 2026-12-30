@@ -3185,11 +3185,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             editor.toggle_method_menu()
           } else {
             editor.active = EditField::Url
-            editor.url.caret = url_caret_at_col(
-              editor,
-              col_in_pane,
-              pane.inner_width(),
-            )
+            let url_width = match
+              send_button_rect(layout, state.focus.canonical()) {
+              Some(_) => max(pane.inner_width() - 7, 1)
+              None => pane.inner_width()
+            }
+            editor.url.caret = url_caret_at_col(editor, col_in_pane, url_width)
           }
         } else if row_in_pane == 2 {
           let strip = editor_tab_strip(

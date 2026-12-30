@@ -366,21 +366,14 @@ pub fn editor_lines(
   editor : EditorState,
   max_width~ : Int32 = 57,
   tab_hscroll~ : Int32 = 0,
-  title_reserve~ : Int32 = 0,
+  send_reserve~ : Int32 = 0,
 ) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
   let url_sel = editor.active == EditField::Url
   let name_sel = editor.active == EditField::Name
   // 第 0 行：请求标题行；聚焦 `Name` 时标题段就地变成输入框
-  lines.push(
-    editor_title_line(
-      editor.path,
-      editor.name,
-      name_sel,
-      max_width=max(max_width - title_reserve, 1),
-    ),
-  )
+  lines.push(editor_title_line(editor.path, editor.name, name_sel, max_width~))
   // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
   let uri_spans : Array[Span] = [Span::new("[", style_title)]
   if method_sel {
@@ -418,7 +411,8 @@ pub fn editor_lines(
   let uri_chars = editor.url.text().to_array()
   let url_caret = clamp(editor.url.caret, 0, uri_chars.length())
   let prefix_w = 3 + editor_method_width(editor)
-  let uri_budget = max(max_width - prefix_w - 2, 4)
+  let uri_row_width = max(max_width - send_reserve, 1)
+  let uri_budget = max(uri_row_width - prefix_w - 2, 4)
   if url_sel {
     let (win_start, win_end) = uri_window(uri_chars, url_caret, uri_budget)
     if win_start > 0 {

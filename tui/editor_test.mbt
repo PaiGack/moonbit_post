@@ -354,7 +354,7 @@ async test "editor is painted in place in the right pane" {
   })
   let text = rows_text(screen)
   assert_true(screen.row_string(0).contains("[edit]"))
-  assert_true(screen.row_string(1).contains("[SEND]"))
+  assert_true(screen.row_string(2).contains("[SEND]"))
   assert_false(text.contains("workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))

@@ -391,7 +391,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         editor,
         max_width=width,
         tab_hscroll=frame.request_tab_hscroll,
-        title_reserve=7,
+        send_reserve=7,
       )
     None =>
       match frame.details {
@@ -404,7 +404,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             folds=frame.folds,
             show_builtin=frame.show_builtin_headers,
             tab_hscroll=frame.request_tab_hscroll,
-            title_reserve=7,
+            send_reserve=7,
           )
         // 一条请求都没有：仍画出 `── request ──` 模板与 `a` / `o` 提示
         None =>
@@ -491,7 +491,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     frame.request_cursor,
     frame.request_scroll.offset,
   )
-  // `[SEND]` 固定在请求顶线末尾（可点击；编辑态点击=保存并发送）
+  // `[SEND]` 固定在请求 URL 行末尾（可点击；编辑态点击=保存并发送）
   match send_button_rect(layout, frame.focus.canonical()) {
     Some(rect) =>
       screen.write_styled(rect.left, rect.top, "[SEND]", style_active)
@@ -1781,7 +1781,8 @@ fn header_buttons(frame : Frame) -> String {
 }
 
 ///|
-/// 请求顶线末尾 `[SEND]` 按钮的矩形（0-based，含首尾）；请求面板不可见时为 None。
+/// 请求 URL 行末尾 `[SEND]` 按钮的矩形（0-based，含首尾）；请求面板不可见或
+/// 高度不够时为 None。行号是请求面板内容第 2 行（标题行下一行）。
 pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
   if layout.single_column && focus.canonical() != Focus::Request {
     return None
@@ -1795,11 +1796,11 @@ pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
     Some(pane) => pane
     None => return None
   }
-  if pane.inner_width() < 6 || pane.inner_height() < 1 {
+  if pane.inner_width() < 6 || pane.inner_height() < 2 {
     return None
   }
   let right = pane.inner_right()
-  let row = pane.inner_top()
+  let row = pane.inner_top() + 1
   Some({ left: right - 5, top: row, right, bottom: row, })
 }
 
@@ -1808,7 +1809,7 @@ pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
 /// 而不是停在左上角的 `mpost` 标题上。
 ///
 /// - 空工作区（还没有任何请求）：停在请求占位提示 `[a] new request` 的 `a` 上；
-/// - 其余情况：停在请求顶线末尾 `[SEND]` 的 `S` 上（编辑态同样）。
+/// - 其余情况：停在请求 URL 行末尾 `[SEND]` 的 `S` 上（编辑态同样）。
 ///
 /// 占位提示没画在屏幕上（窄屏单栏且不在请求视图、过滤零命中、有浮层）或屏幕
 /// 太小放不下按钮时退回命令带右侧；坐标总会被夹进屏幕内。

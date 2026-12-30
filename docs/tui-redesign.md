@@ -13,7 +13,7 @@
 2. **右侧不用双层方框，改用制表符直角与横线**（`┌ ┬ │ └ ┴ ─`）：左栏 `workspace` 画直角框，右侧顶部 `── ... ──` 请求行、标签行 + `───` 横线，响应从 `── response ───` 起，底部 `└────┴` 收口。省下两层框的 4 行，把行高还给 URL / headers / body / 响应体。
 3. **请求与响应共用一套 `[- 当前显示] [+ 未显示]` 标签语法**：`-` = 已显示、`+` = 未显示，点击其中一个即显示它、隐藏其它（单选展开，如点 `[- body]` → `[+ body]` 与 `[- headers (5)]`）；请求区是 `[- body] [+ headers (2)]`，响应区是 `[- body] [+ headers (5)] [+ raw]`。标签下方用一条横线把内容隔开，隐藏的内容不占行，响应分隔线仍在固定行。
 4. **编辑态**：顶线显示 `── request · /<path> ──`，下一行 `method / url` 同行（整行完整 URL 输入 + 行编辑快捷键 + `Ctrl+P` 切换协议）；`headers` 是结构化 **k/v 编辑**（key、value 各自独立字段，不是一整段字符串）；`body` 是多行文本；`Esc` 保存退出、`Enter` 发送等 #53 口径不变。
-5. **命令带与交互收口**：行 0 左为 `mpost v0.1.0` + `.mpost` 目录 + 激活 env 路径，右为编辑态才显示的 `[edit]`；`[SEND]` 固定在请求区顶线末尾（**始终显示且可点击**，编辑态点击=保存并立刻发送）；非编辑模式 `Enter` 或 `Space` 都能发送，三焦点一致；状态行 80 列内完整可读、消息不抹提示；`1 / 2 / 3` 三格焦点、`Esc` 层级化、滚轮不抢焦点、删除确认默认 `cancel`；窄屏单栏 `3` 为全屏响应视图。
+5. **命令带与交互收口**：行 0 左为 `mpost v0.1.0` + `.mpost` 目录 + 激活 env 路径，右为编辑态才显示的 `[edit]`；`[SEND]` 固定在请求 URL 行（`[METHOD] URL`）末尾（**始终显示且可点击**，编辑态点击=保存并立刻发送）；非编辑模式 `Enter` 或 `Space` 都能发送，三焦点一致；状态行 80 列内完整可读、消息不抹提示；`1 / 2 / 3` 三格焦点、`Esc` 层级化、滚轮不抢焦点、删除确认默认 `cancel`；窄屏单栏 `3` 为全屏响应视图。
 
 改动只调整「信息放在哪一格、哪颗键触发什么」，**不换底座、不引新依赖**：`Screen` 按格带样式、`Layout` 纯计算、`Pane`/`Focus`/`Viewport`、SGR 鼠标、alt-screen 增量重绘全部沿用。
 
@@ -81,8 +81,8 @@
 
 ```
 行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev
-行 1   ┌─ workspace ────────┬ ── request · /auth/login ────────────────── [SEND]
-行 2   │ > - auth           │  [POST] http://127.0.0.1:8080/auth/login
+行 1   ┌─ workspace ────────┬ ── request · /auth/login ─────────────────────────────────
+行 2   │ > - auth           │  [POST] http://127.0.0.1:8080/auth/login     [SEND]
 行 3   │     > login        │  [- body]  [+ headers (2)]
 行 4   │   - users          │ ─────────────────────────────────────────────────────────
 行 5   │     > list         │  { "user": "a" }
@@ -109,12 +109,12 @@
 行 11  │                    │  Content-Type   application/json
 ```
 
-**编辑态（`i`）**：行 0 右侧出现小写 `[edit]`（非编辑态不显示），请求顶线末尾 `[SEND]` 始终显示且可点击；顶线保持 `── request · /auth/login ──`，下一行变为 `[GET] > https://...`，标签语义不变；`headers` 显示时是结构化 k/v 表，`── response ───` 之下响应独立维持自己的标签选择：
+**编辑态（`i`）**：行 0 右侧出现小写 `[edit]`（非编辑态不显示），请求 URL 行末尾 `[SEND]` 始终显示且可点击；顶线保持 `── request · /auth/login ──`，下一行变为 `[GET] > https://...`，标签语义不变；`headers` 显示时是结构化 k/v 表，`── response ───` 之下响应独立维持自己的标签选择：
 
 ```
 行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev [edit]
-行 1   ┌─ workspace ────────┬ ── request · /auth/login ────────────────── [SEND]
-行 2   │ > - auth           │  [GET] > https://api.example.com/auth/login
+行 1   ┌─ workspace ────────┬ ── request · /auth/login ─────────────────────────────────
+行 2   │ > - auth           │  [GET] > https://api.example.com/auth/login  [SEND]
 行 3   │     > login        │  [+ body]  [- headers (2)]
 行 4   │   - users          │ ─────────────────────────────────────────────────────────
 行 5   │     > list         │  > Content-Type : application/json
@@ -136,7 +136,7 @@
 | 区域 | 职责 | 信息寿命 |
 |---|---|---|
 | **命令带（行 0）** | 左：`mpost v0.1.0  │  workspace: <.mpost 目录>  │  env: <激活 env 路径>`（彩色标签 + `│` 分段）；右：仅编辑态显示 `[edit]` | 固定 / 随模式变 |
-| **请求顶线末尾** | `[SEND]` 始终显示且可点击（编辑态点击=保存并发送） | 固定 |
+| **请求 URL 行末尾** | `[SEND]` 始终显示且可点击（编辑态点击=保存并发送） | 固定 |
 | **左栏 `workspace`（PaneId::List）** | 定位请求：树形层级、方法徽标、过滤 | 跟随 collection；光标常驻 |
 | **右侧上段 `request`（PaneId::Request）** | 要发出去的内容：请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前标签内容；编辑态就地成表单 | 随选中项 / 当前标签变；可就地编辑（`i`） |
 | **右侧下段 `response`（PaneId::Response）** | `── response ───` 分隔线之下的结果：状态行、`[- body] [+ headers (n)] [+ raw]` 标签行、横线、当前标签内容 | 随响应变；与请求绑定，切回时恢复最近一次响应 |
@@ -148,10 +148,10 @@
 
 - 左：用 `│` 分段的彩色三段 —— `mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 路径>`（蓝色标签，未激活整段暗色 `(none)`）；不显示 `workspace.json` / `.json` 后缀；路径过长时在保住标签前提下保留尾部，一次性文件入口只显示版本号。
 - 右：编辑态显示 `[edit]`（modified 黄加粗），非编辑态**不显示**；`Esc` 保存退出后 `[edit]` 消失。
-- `[SEND]`：移到右侧 `request` 面板顶线末尾，**始终显示且始终可点击**（非编辑态高亮/加粗；编辑态里点击即「保存并立刻发送」，等同 `Ctrl+Enter`）；键盘 `Enter` / `Space` 在非编辑态触发发送。
+- `[SEND]`：移到右侧 `request` 面板的 URL 行（`[METHOD] URL`）末尾，**始终显示且始终可点击**（非编辑态高亮/加粗；编辑态里点击即「保存并立刻发送」，等同 `Ctrl+Enter`）；键盘 `Enter` / `Space` 在非编辑态触发发送。
 - 请求路径（`/<path>`）在顶线左侧，行 0 不再重复工作区名。
 - 响应状态（`● 200 OK 12ms 5 B` 等）已移到 `── response ───` 下的响应状态行，命令带不再重复。
-- 空间不足时路径保留尾部；请求顶线右侧始终预留 `[SEND]` 的位置。
+- 空间不足时路径保留尾部；请求 URL 行右侧始终预留 `[SEND]` 的位置。
 
 ### 3.4 左栏 `workspace`（PaneId::List）
 
@@ -183,7 +183,7 @@
 
 - `headers`：两列对齐沿用 `table_lines`（key 上限 24 列），值里 `{{var}}` 标红；超过 `max_header_rows = 4` 行时只显示前 4 行 + `… +N more`，避免把请求区撑满。
 - `body`：正文（`raw` 首行是只读语言徽标 `[json]` / `[xml]`；空 body 压成一行 `- body (empty)`）；description 降为 dim 单行放 URL 下或并入 body 顶部，不抢 headers 位置。
-- 区块之间不再用空行；当前模式由命令带 `[edit]` 与请求顶线末尾 `[SEND]` 表达，标签行只保留标签本身（不含当前展开的额外说明）。
+- 区块之间不再用空行；当前模式由命令带 `[edit]` 与请求 URL 行末尾 `[SEND]` 表达，标签行只保留标签本身（不含当前展开的额外说明）。
 
 **编辑态（`i`）**——本面板就地切到 `editor_lines`，响应区仍在下段正常显示：
 
@@ -194,7 +194,7 @@
    - 空表显示一行 `add header` 作为点击入口（`+` 只表示标签未显示，不用于新增动作）。
 2. **`body` 编辑**：多行文本字段（`TextBuffer`），`Enter` 换行、`Space` 插入空格；与 headers 的 k/v 表各自独立，互不影响。
 3. **标签行与响应区的分割**：请求标签行与横线界定「请求编辑区」，底部 `── response ───` 界定「响应区」，两者之间由 `Layout` 固定分隔行，不靠空行硬隔。
-4. `Esc` 保存退出回到请求顶线的 `[SEND]`、`Ctrl+Enter` 保存并发送、`Ctrl+S` 同 `Esc`（#53 口径不变）；状态行提示同步改为编辑态专属键位（见 §3.7）。
+4. `Esc` 保存退出回到 URL 行的 `[SEND]`、`Ctrl+Enter` 保存并发送、`Ctrl+S` 同 `Esc`（#53 口径不变）；状态行提示同步改为编辑态专属键位（见 §3.7）。
 
 ### 3.6 右侧下段 `response`（PaneId::Response）
 
@@ -202,7 +202,7 @@
 - **第 1 行是响应状态行**：`● 200 OK 12ms 5 B`（状态圆点按 2xx 绿 / 3xx 黄 / 4xx·5xx 红；耗时与大小定宽成两栏，便于纵向对比）；不加 `[Enter] send` 之类键位提示。
 - **第 2 行是响应标签行**，与请求区同一语法：`[- body]  [+ headers (5)]  [+ raw]`，`-` = 已显示、`+` = 未显示，组内单选展开；点击其中一个即显示它、隐藏其它，`r` 键按 `body → headers → raw` 轮转，与点击等价。
 - **第 3 行是横线** `────────`，分隔标签行与响应内容；响应内容独立 `Viewport` + 独立 `response_cursor`，右下角溢出提示 `[行/总行]`。
-- **状态行不重复键位提示**：不加 `[Enter] send` / `[Enter] retry`，也不写「(r to switch)」——发送方式由请求顶线末尾 `[SEND]` 与底部状态行表达，响应区只呈现结果本身。
+- **状态行不重复键位提示**：不加 `[Enter] send` / `[Enter] retry`，也不写「(r to switch)」——发送方式由请求 URL 行末尾 `[SEND]` 与底部状态行表达，响应区只呈现结果本身。
 - 三态常驻且各有可读文案：
   - `Idle` → `● idle` / `(no selection)`，不空白；
   - `Sending` → `◌ sending...`；
@@ -332,7 +332,7 @@
 |---|---|---|
 | `tui/layout.mbt` | 扩展枚举与计算 | `PaneId` 加 `Request` / `Response`；80×24 下主体 22 行按 `request_rows = 6`、`response_rows = 16` 固定切分（浏览态与编辑态一致，保证响应锚点绝对不动）；视觉上用直角/横线分节代替双层方框；左栏固定 22 列（封顶 24，右栏保底 26）；单栏模式暴露三视图提示；`Detail` 作 `Request` 兼容别名 |
 | `tui/focus.mbt` | 小改 | `Focus` 加 `Request` / `Response`；`focus_order = [List, Request, Response]`；`Focus::canonical()` 归一 `Detail → Request`；`focus_pane_id` 同步 |
-| `tui/render.mbt` | 中改 | `draw_header` 改命令带（版本 + `.mpost` / env 路径 + 编辑态 `[edit]`）；`draw_status_bar` 改「5~6 组提示 + 消息前缀 + 右侧计数」；`draw_request_pane` 画 `──` 请求行 + 末尾 `[SEND]` + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容；`draw_response_pane` 画 `── response ───` 固定分隔行 + 状态行 + `[- body] [+ headers (n)] [+ raw]` 标签行 + 横线 + 当前内容；`draw_help` 分组两列；`draw_delete_confirm` 改小居中框；左栏边框用直角 `┌ ┬ │ └ ┴ ─` |
+| `tui/render.mbt` | 中改 | `draw_header` 改命令带（版本 + `.mpost` / env 路径 + 编辑态 `[edit]`）；`draw_status_bar` 改「5~6 组提示 + 消息前缀 + 右侧计数」；`draw_request_pane` 画 `──` 请求标题行 + `[METHOD] URL` 行（末尾 `[SEND]`）+ `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容；`draw_response_pane` 画 `── response ───` 固定分隔行 + 状态行 + `[- body] [+ headers (n)] [+ raw]` 标签行 + 横线 + 当前内容；`draw_help` 分组两列；`draw_delete_confirm` 改小居中框；左栏边框用直角 `┌ ┬ │ └ ┴ ─` |
 | `tui/tab_strip.mbt` | 新增（#62） | 标签行水平滚动模型：`tab_strip` 算布局、`TabStrip::hit_at` 命中、`reveal_index` 跟随展开、`step` 一档步进、`tab_row_line` 出渲染行；请求与响应两条标签行共用，渲染与点击命中共源 |
 | `tui/detail_view.mbt` | 拆分 | 拆 `request_lines_for`（请求行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容）/ `response_lines_for`（`── response ───` 分隔行 + 状态行 + `[- body] [+ headers (n)] [+ raw]` 标签行 + 横线 + 当前内容）；headers 超长折叠；description 降权；保留 `detail_lines_for` 兼容旧调用点 |
 | `tui/editor.mbt` / `tui/editor_view.mbt` | 中改 | `EditField` 收敛为请求行三字段（`Method`/`Scheme`/`Url`）+ 单选内容标签（`body` / `headers`）+ 结构化 `headers : Array[(TextBuffer, TextBuffer)]`（k/v 各一缓冲）；`editor_lines` 按「method/protocol/uri 同行 + `[- body] [+ headers (n)]` 标签行 + 横线 + 当前内容」构造；`editor_caret_line` 同步 |
@@ -351,7 +351,7 @@
 > 当前工作区已有 P1+P2 的未完成 WIP（6 个文件，且 `moon test` 因 `render.mbt:421` 的 `match frame.focus` 非穷尽编译失败）。**下一步先收口 WIP 使其编译与测试全绿，再继续 P3/P4**；不要在其上直接叠新功能。
 
 1. **P0 收口现有 WIP**：修 `draw_status_bar` 三焦点匹配、`Map::new()` 弃用告警、测试 fixture 补新字段；对齐 `docs/keymap.md` 的数值口径；跑通 `moon info && moon fmt && moon test`。
-2. **P1 状态行与命令带**：修截断、消息整行替换；命令带改为「版本 + `.mpost` / env 路径 + 编辑态 `[edit]`」，`[SEND]` 放请求顶线末尾；`docs/keymap.md` 同步。
+2. **P1 状态行与命令带**：修截断、消息整行替换；命令带改为「版本 + `.mpost` / env 路径 + 编辑态 `[edit]`」，`[SEND]` 放请求 URL 行末尾；`docs/keymap.md` 同步。
 3. **P2 右栏拆成 request + response（直角/横线分节）**：`Layout` / `Focus` / `detail_view` 拆分，左栏收窄到 22 列并用直角框，`── response ───` 固定分隔行与响应锚点，响应缓存按请求路径；请求与响应各加一行 `[- 已显示] [+ 未显示]` 单选标签。
 4. **P3 请求编辑表单重排**：`method/protocol/uri` 同行、`headers` 改结构化 k/v 编辑、内容标签与编辑态键位/鼠标命中同步（`editor.mbt` / `editor_view.mbt` / `keys.mbt` / `render.mbt`）。
 5. **P4 交互一致性与容错**：`3` 键、`Enter` / `Space` 三焦点统一发送、`Esc` 层级化、滚轮不抢焦点、删除确认默认 cancel。
@@ -363,14 +363,14 @@
 
 ## 7. 验收标准（人工 + 单测）
 
-- **A1 80×24 无截断**：列表焦点状态行 5~6 组提示 + `[1/12]` 全部可见，不含 `...`；命令带显示版本与 `.mpost` / env 路径（编辑态 `[edit]`），请求顶线末尾显示 `[SEND]`；左栏 22 列、右侧主体 57 列。
+- **A1 80×24 无截断**：列表焦点状态行 5~6 组提示 + `[1/12]` 全部可见，不含 `...`；命令带显示版本与 `.mpost` / env 路径（编辑态 `[edit]`），请求 URL 行末尾显示 `[SEND]`；左栏 22 列、右侧主体 57 列。
 - **A2 响应锚点固定**：任意请求 / 任意 headers 数量 / 任意请求与响应标签选择下，`── response ───`、响应状态行、响应标签行、横线在固定行（内容第 0 / 1 / 2 / 3 行）；状态码与耗时/大小在同一行定宽列。
 - **A3 焦点可预期**：鼠标滚轮滚响应后按 `Enter` 或 `Space` 仍发送当前选中请求；`1` / `2` / `3` 后状态行位置计数切到对应面板；点击 `- body` / `+ headers (n)` 切换对应区块，点击响应标签切响应视图。
 - **A4 消息不抹提示**：`i` 保存成功后的 `✓ saved` 与 `↵ send / find / ? keys` 同屏可见，下一次动作后消息消失。
 - **A5 防误删**：`d` 后确认框默认高亮 `cancel`，`Enter` / `Esc` / 任意非 `y` 键取消；仅 `y` 删除，画面不残留旧确认框。
 - **A6 编辑表单**：`i` 后 `method / protocol / uri` 在同一行；`headers` 以 key/value 独立字段编辑（不是整段字符串）；`- body` 与 `+ headers (n)` 点击切换且隐藏不丢内容；`Esc` 保存退出后 `Enter` 发送改过的内容。
 - **A7 降级不崩**：40×12 单栏下 `1` / `2` / `3` 切三视图（`3` 为全屏响应视图），20×4 下不进模态态；`Layout::compute` 不抛错、测试不回归。
-- **A8 单测补齐**：`layout_test.mbt` 覆盖新尺寸矩阵；`render_test.mbt` 断言 80 列状态行无 `...`、命令带路径与 `[edit]`、请求顶线 `[SEND]`、响应分隔行号、消息与提示共存、请求与响应标签行 `[- body] [+ headers (n)]`；`editor_test.mbt` 断言请求行同行与 k/v 编辑、标签切换不丢内容；`keys_test.mbt` 断言三焦点 `Enter`/`Space` 发送与 `Esc` 层级；`mouse` 与 `hit_test` 补三面板与两组标签命中。现有 `moon test --target all`、`moon check --deny-warn`、`moon fmt` 全绿。
+- **A8 单测补齐**：`layout_test.mbt` 覆盖新尺寸矩阵；`render_test.mbt` 断言 80 列状态行无 `...`、命令带路径与 `[edit]`、请求 URL 行 `[SEND]`、响应分隔行号、消息与提示共存、请求与响应标签行 `[- body] [+ headers (n)]`；`editor_test.mbt` 断言请求行同行与 k/v 编辑、标签切换不丢内容；`keys_test.mbt` 断言三焦点 `Enter`/`Space` 发送与 `Esc` 层级；`mouse` 与 `hit_test` 补三面板与两组标签命中。现有 `moon test --target all`、`moon check --deny-warn`、`moon fmt` 全绿。
 
 ---
 

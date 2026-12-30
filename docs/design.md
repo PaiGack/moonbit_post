@@ -274,8 +274,8 @@ Postman 的坑都在这里：
 
 ```
 行 0   mpost v0.1.0  │  workspace: /repo/.mpost  │  env: /repo/.mpost/env/dev
-行 1   ┌─ >workspace───────┬ ── request · /auth/login ────────────────── [SEND]
-行 2   │  - auth            │ [- body]  [+ headers (1)]
+行 1   ┌─ >workspace───────┬ ── request · /auth/login ─────────────────────────────────
+行 2   │  - auth            │ [POST] http://127.0.0.1:8080/auth/login     [SEND]
 行 3   │>     login     POST│ ─────────────────────────────────────────────────────────
 行 4   │  - users           │ { "user": "a" }
 ...
@@ -293,7 +293,7 @@ Postman 的坑都在这里：
 - `PaneId` / `Focus` 均有 `List / Request / Response` 三格（`Detail` 保留为 `Request` 兼容别名）；右栏在 `Layout` 里按固定行数切分（80×24 下请求 6 行、响应 16 行，浏览态与编辑态一致），`── response ───` 锚点绝对不漂移
 - 请求与响应共用 `[- 当前显示] [+ 未显示]` 单选标签语法；请求编辑态 `method / protocol / uri` 同行，`headers` 为结构化 k/v 编辑（key、value 各自独立 `TextBuffer`），`Esc` 保存退出、`Ctrl+Enter` 保存并发送
 - 命令带行 0 用 `│` 分段：`mpost v0.1.0`、`workspace: <.mpost 目录>`（青色标签）、`env: <激活 env 路径>`（蓝色标签，未激活暗色显示 `(none)`）；不显示文件名后缀，路径太长在保住标签前提下保留尾部；编辑态右端显示 `[edit]`；状态行 80 列内完整可读，临时消息占前缀而不抹掉键位提示
-- 请求区顶线显示 `── request · /<path> ──`（请求在工作区树里的路径，顶层请求为 `/name`，嵌套请求为 `/folder/.../name`；无请求占位为 `── request ──`），末尾固定 `[SEND]`（始终可见且可点击；编辑态点击=保存并立刻发送）
+- 请求区顶线显示 `── request · /<path> ──`（请求在工作区树里的路径，顶层请求为 `/name`，嵌套请求为 `/folder/.../name`；无请求占位为 `── request ──`）；下一行 `[METHOD] URL` 末尾固定 `[SEND]`（始终可见且可点击；编辑态点击=保存并立刻发送）
 - 窄屏（< 57 列）退化成单栏：左栏占满，`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图；删除确认改小居中框且默认高亮 `cancel`
 
 完整键位表见 [keymap.md](keymap.md)。

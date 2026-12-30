@@ -587,7 +587,7 @@ pub fn request_lines_for(
   folds~ : Map[String, Unit] = Map([]),
   show_builtin~ : Bool = false,
   tab_hscroll~ : Int32 = 0,
-  title_reserve~ : Int32 = 0,
+  send_reserve~ : Int32 = 0,
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -600,13 +600,9 @@ pub fn request_lines_for(
       }
       // 第 0 行：请求标题行（`── request · /<path> ──`）
       lines.push(
-        request_title_line(
-          details.path,
-          max_width=max(max_width - title_reserve, 1),
-          style=banner_style,
-        ),
+        request_title_line(details.path, max_width~, style=banner_style),
       )
-      // 第 1 行：[METHOD] URL 同行
+      // 第 1 行：[METHOD] URL 同行（右侧留 send_reserve 列给 `[SEND]`）
       lines.push(
         request_line(
           request.http_method,
@@ -616,6 +612,7 @@ pub fn request_lines_for(
           } else {
             style_warn
           },
+          max_width=Some(max(max_width - send_reserve, 1)),
         ),
       )
       // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (自定义+内置)]` 标签行（支持同时折叠）
@@ -1107,8 +1104,13 @@ pub fn request_line(
   http_method : String,
   url : String,
   style : Style,
+  max_width~ : Int32? = None,
 ) -> DetailLine {
   let label = "[" + http_method.to_upper() + "] "
+  let url_limit = match max_width {
+    Some(width) => min(max(width - display_width(label), 4), max_url_width)
+    None => max_url_width
+  }
   DetailLine::new(
     [
       Span::new(
@@ -1119,7 +1121,7 @@ pub fn request_line(
           style
         },
       ),
-      Span::new(truncate_keep_tail(url, max_url_width), style),
+      Span::new(truncate_keep_tail(url, url_limit), style),
     ],
     None,
   )

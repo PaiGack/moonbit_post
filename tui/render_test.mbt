@@ -61,9 +61,10 @@ async test "draw paints header, list, request and response" {
   let text = rows_text(screen)
   assert_true(screen.row_string(0).contains("mpost v0.1.0"))
   assert_false(screen.row_string(0).contains("[SEND]"))
-  assert_true(screen.row_string(1).contains("[SEND]"))
   assert_true(screen.row_string(1).contains("── request · "))
   assert_true(screen.row_string(1).contains("/auth/login"))
+  assert_false(screen.row_string(1).contains("[SEND]"))
+  assert_true(screen.row_string(2).contains("[SEND]"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
@@ -435,9 +436,10 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(0).contains("[edit]"))
   assert_false(screen.row_string(0).contains("[SEND]"))
   assert_true(screen.row_string(1).contains("── request"))
-  assert_true(screen.row_string(1).contains("[SEND]"))
+  assert_false(screen.row_string(1).contains("[SEND]"))
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
+  assert_true(screen.row_string(2).contains("[SEND]"))
   // 编辑态标签行同样带滚动：新建空请求 body 为 none
   assert_true(screen.row_string(3).contains("[+ params]"))
   assert_true(screen.row_string(3).contains("[- body (none)]"))
@@ -445,7 +447,8 @@ async test "editor paints request row and tabs in place" {
   assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
   assert_false(text.contains("── response"))
   assert_true(text.contains("esc save"))
-  assert_eq(screen.get(layout.cols - 1, 1), "]")
+  assert_eq(screen.get(layout.cols - 1, 1), "─")
+  assert_eq(screen.get(layout.cols - 1, 2), "]")
 }
 
 ///|
@@ -603,7 +606,7 @@ async test "single column renders request and response views by focus" {
   draw(screen_req, { ..base, focus: Focus::Request, })
   let req_text = rows_text(screen_req)
   assert_true(req_text.contains("[POST]"))
-  assert_true(req_text.contains("http://127.0.0.1:8080"))
+  assert_true(req_text.contains("auth/login"))
   assert_true(req_text.contains("[- body (raw)]"))
   let screen_resp = Screen::new(layout.cols, layout.rows)
   draw(screen_resp, { ..base, focus: Focus::Response, })
@@ -977,21 +980,21 @@ fn empty_frame_fixture(
 
 ///|
 /// 光标停放格：空工作区停在占位提示 `[a] new request` 的 `a` 上，
-/// 有请求时停在请求顶线末尾 `[SEND]` 的 `S` 上（编辑态同样）。
+/// 有请求时停在请求 URL 行末尾 `[SEND]` 的 `S` 上（编辑态同样）。
 async test "resting cursor sits on new-request a or SEND" {
-  // 有请求：请求顶线末尾 `[SEND]` 的 `S`
+  // 有请求：URL 行末尾 `[SEND]` 的 `S`
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let (row, col) = cursor_cell_for(frame.layout, frame)
-  assert_eq(row, frame.layout.request_inner_origin().1)
+  assert_eq(row, frame.layout.request_inner_origin().1 + 1)
   assert_eq(screen.get(col, row), "S")
   assert_true(screen.row_string(row).contains("[SEND]"))
-  // 编辑态：命令带多一个 `[edit]`，光标仍对准请求顶线的 `[SEND]`
+  // 编辑态：命令带多一个 `[edit]`，光标仍对准 URL 行的 `[SEND]`
   let editing = { ..frame, editor: Some(EditorState::blank()), }
   let (edit_screen, _) = frame_fixture()
   draw(edit_screen, editing)
   let (erow, ecol) = cursor_cell_for(editing.layout, editing)
-  assert_eq(erow, editing.layout.request_inner_origin().1)
+  assert_eq(erow, editing.layout.request_inner_origin().1 + 1)
   assert_eq(edit_screen.get(ecol, erow), "S")
   // 空工作区：占位提示 `[a] new request` 的 `a`
   let (empty_screen, empty_frame) = empty_frame_fixture()
@@ -1127,7 +1130,7 @@ async test "header shows workspace config and env file paths" {
   let env_col = row.find("env:").unwrap()
   assert_eq(screen.style_at(env_col, 0), style_active)
   assert_eq(screen.style_at(env_col + 5, 0), style_default)
-  assert_true(screen.row_string(1).contains("[SEND]"))
+  assert_true(screen.row_string(2).contains("[SEND]"))
   // 没有 active env
   let (screen2, frame2) = frame_fixture()
   draw(screen2, {
@@ -1161,5 +1164,5 @@ async test "header shows workspace config and env file paths" {
   assert_true(row4.contains("production"))
   assert_false(row4.contains("production.json"))
   assert_false(row4.contains("[SEND]"))
-  assert_true(screen4.row_string(1).contains("[SEND]"))
+  assert_true(screen4.row_string(2).contains("[SEND]"))
 }
