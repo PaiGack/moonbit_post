@@ -1432,10 +1432,10 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
 }
 
 ///|
-/// 单请求设置浮层（`s`）：`j` 移到 `verify_tls` / `follow_redirects`，
-/// `Space` 切换成 false，`Ctrl+S` 写回该请求文件的 `x-mpost-settings`，
-/// workspace.json 的 settings 不被改动。
-async test "ws: 设置浮层 s 切换当前请求 verify_tls / follow_redirects 并落盘" {
+/// 单请求设置内联编辑（`s` 进入 req 页 settings 标签）：`j` 移到 `verify_tls` /
+/// `follow_redirects`，`Space` 切换成 false，`Ctrl+S` 写回该请求文件的
+/// `x-mpost-settings`，workspace.json 的 settings 不被改动。
+async test "ws: settings 标签 s 内联切换当前请求 verify_tls / follow_redirects 并落盘" {
   let app = build_ws_app()
   let root = @fs.tmpdir(prefix="mpostwsbool")
   defer @async.protect_from_cancel(() => ws_cleanup(root))
@@ -1455,22 +1455,29 @@ async test "ws: 设置浮层 s 切换当前请求 verify_tls / follow_redirects 
         }
         ignore(ws_drain(pty))
         ws_send(pty, "s")
-        let overlay = ws_read_until(pty, "verify_tls")
-        if !overlay.contains("settings · /uptop") ||
-          !overlay.contains("verify_tls") ||
-          !overlay.contains("follow_redirects") ||
-          !overlay.contains("true") {
-          fail("request settings bool fields missing: \{overlay}")
+        let screen = ws_read_until(pty, "verify_tls")
+        if !screen.contains("[- settings]") ||
+          !screen.contains("timeout_ms") ||
+          !screen.contains("verify_tls") ||
+          !screen.contains("follow_redirects") ||
+          !screen.contains("[true]") {
+          fail("inline request settings tab missing: \{screen}")
         }
-        // 三次向下到 verify_tls，空格切 false；再下一次到 follow_redirects，空格切 false
-        ws_send(pty, "jjj")
+        // 三次向下（↓ 是编辑态导航键）到 verify_tls，空格切 false；再下一次到
+        // follow_redirects，空格切 false，Ctrl+S 保存
+        ws_send(pty, "\u{1b}[B\u{1b}[B\u{1b}[B")
         ws_send(pty, " ")
-        ws_send(pty, "j")
+        ws_send(pty, "\u{1b}[B")
         ws_send(pty, " ")
         ws_send(pty, "\u{13}")
-        let saved = ws_read_until(pty, "verify_tls=false")
-        if !saved.contains("verify_tls=false") {
-          fail("settings bool values not saved in status: \{saved}")
+        if !wait_until(async fn() {
+            ignore(ws_drain(pty))
+            let path = "\{root}/.mpost/requests/req-planted0000000a.json"
+            @fs.exists(path) &&
+            @fs.read_file(path).text().contains("\"verify_tls\": false") &&
+            @fs.read_file(path).text().contains("\"follow_redirects\": false")
+          }) {
+          fail("inline request settings were not saved to request file")
         }
         ignore(ws_drain(pty))
         ws_send(pty, "q")
@@ -1493,6 +1500,10 @@ async test "ws: 设置浮层 s 切换当前请求 verify_tls / follow_redirects 
   }
   if settings.get("follow_redirects") != Some(Json::boolean(false)) {
     fail("follow_redirects=false not written: \{text}")
+  }
+  // 没动过的 timeout 不应被固化进请求（继续继承 workspace 默认）
+  if settings.contains("timeout_ms") {
+    fail("untouched timeout_ms was unexpectedly pinned: \{text}")
   }
   // workspace.json 的全局 settings 不该被单请求设置改动
   let ws_text = @fs.read_file("\{root}/.mpost/workspace.json").text()

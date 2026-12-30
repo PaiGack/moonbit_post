@@ -951,15 +951,6 @@ pub fn request_lines_for(
             }
             lines.push(DetailLine::new(spans, None))
           }
-          lines.push(
-            DetailLine::new(
-              [
-                Span::new("s", style_key),
-                Span::new(" edit request settings", style_dim),
-              ],
-              None,
-            ),
-          )
         }
         Some(RequestTab::Curl) => {
           lines.push(separator_line(1))

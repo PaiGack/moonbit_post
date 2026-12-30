@@ -48,8 +48,8 @@
 | `o` | 导入文件（collection / OpenAPI / curl 脚本）：敲路径，或 `↑↓` 挑候选后 `Enter`；候选里的目录行（`../` / `dir/`）回车切换目录，文件行回车导入；输入框里粘贴一段 `curl ...` 回车即按 curl 命令导入 |
 | `v` | 编辑工作区变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `V` | 环境管理器：新建 / 编辑 / 激活 / 删除 `.mpost/env/<name>.json`，可切回 `(none)` 清除 `active_env`；`↑↓` 选、`Enter` 激活、`e` 编辑、`a` 新建、`d` 删除确认、`Esc` 关闭 |
-| `s` | 当前请求的设置浮层（req 页的 `[+ settings]` 标签展示同样内容，标签下按 `i` 也打开它）：改 `timeout_ms` / `connect_timeout_ms` / `max_body_bytes` / `verify_tls` / `follow_redirects`，`Ctrl+S` 写回该请求文件的 `x-mpost-settings` |
-| `S` / 点 workspace 底部 `[settings]` | workspace 默认设置浮层：五项作为整个 workspace 的默认值，`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
+| `s` | 就地进入当前请求编辑态的 `settings` 标签（也可点 req 页 `[+ settings]` 标签内容行或展开标签后按 `i`）：像 headers 一样直接编辑 `timeout_ms` / `connect_timeout_ms` / `max_body_bytes` / `verify_tls` / `follow_redirects`，`Ctrl+S` / `Esc` 写回该请求文件的 `x-mpost-settings` |
+| `S` / 点 workspace 底部 `[settings]` | workspace 默认设置浮层（底部 `[settings]` 上方有横线与请求树分隔）：五项作为整个 workspace 的默认值，`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
 | `x` | 停掉当前这条 SSE 流 / 断开 WS 连接（只影响选中的那条；没有在跑时状态行提示 `no running stream`） |
 | `W` | 展开 / 收起 `ws` 标签（只有 `ws://` / `wss://` 请求才有这个标签；非 ws 请求提示 `no ws request selected`） |
@@ -67,7 +67,7 @@
 
 - 双栏（≥ 57 列）：`1` 请求树、`2` 请求区、`3` 响应区；树上光标不动
 - 单栏（< 57 列）：左栏占满，`1` / `2` / `3` 切「树 / 请求 / 全屏响应」三视图，状态行显示 `1 tree  2 req  3 resp`；`Esc` 从全屏响应视图回树
-- 模态态（`i` / `a` 编辑、`o` 导入、`v` 工作区变量、`V` 环境管理器、`s` 单请求设置、`S` workspace 设置、`d` 删除确认）里数字键是普通输入字符，不切焦点
+- 模态态（`i` / `a` / `s` 编辑、`o` 导入、`v` 工作区变量、`V` 环境管理器、`S` workspace 设置、`d` 删除确认）里数字键是普通输入字符，不切焦点
 - 帮助浮层开着时：先关浮层，再执行这一下（不吞键；`?` / `Esc` / `q` 只关浮层）
 
 `mpost <file>` 一次性入口没有工作区：`a` / `d` / `o` / `v` / `V` 都不落盘，只在状态行说一句。
@@ -83,6 +83,7 @@
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
 - `auth` 的敏感字段（Bearer `token`、Basic `password`、API Key `key` / `value`）**默认以 `*` 遮蔽**（输入框与预览、内置 `Authorization` 头、`curl` 标签都按同一开关）；点 auth 类型行末尾的 `[show secrets]` / `[hide secrets]` 切换显示，遮蔽态仍可正常输入（光标按字符对齐），切换不改变编辑内容也不触发脏标记；切到别的请求或重新进入编辑态时恢复隐藏。`username` 与 API Key 的 `in` 位置不算凭据，保持可见
 - `ws` 标签（只有 ws 请求有）：常驻的发送输入行（多行文本，`Enter` 换行）+ 预设消息列表；`↑↓` 选预设行、`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息成预设、`Ctrl+D` 删当前预设。发送内容与预设在编辑态保存时写回请求文件（`x-mpost-ws`），浏览态 `Enter` 建连 / 发一帧
+- `settings` 标签：直接铺成五个行内可编辑字段——`timeout_ms` / `connect_timeout_ms` / `max_body_bytes` 是只吃数字的单行输入，`verify_tls` / `follow_redirects` 是 `[true]` / `[false]` 开关（`Space` / `Enter` / `←→` 切换）；`↑↓` / `Tab` 换字段，`Ctrl+S` / `Esc` 保存并写回请求文件的 `x-mpost-settings`（只保存原有覆盖与改动过的字段，未改动的继续继承 workspace 默认值）
 - body 类型下拉：`none / raw / json / xml / urlencoded / formdata / file`；`raw` 是多行文本（`Enter` 换行、`Space` 插空格）；`json` / `xml` 是**节点编辑**（见下表树导航键）
 
 | 键 | 动作 |
@@ -121,6 +122,7 @@
 | 左键点 auth 类型行末尾 `[show secrets]` / `[hide secrets]` | 切换 auth 敏感字段显示（浏览态与编辑态都可用；编辑态不展开 auth 类型下拉、不改变焦点） |
 | 左键点 json/xml 树节点 / type 徽标 / 动作行 | 选中该行并切到对应格；点 JSON 的 type 徽标直接开类型菜单（同 auth 类型切换）；点 JSON value 直接进入值编辑（boolean 值格切换 true/false）；双击 key/tag/attr/text 格进入编辑，点动作行新增 |
 | 左键点 `add header` | 新增一条空 header 并聚焦其 key 格 |
+| 左键点 req 页 `settings` 标签内容行 | 直接进入就地编辑态的 `settings` 标签并聚焦对应字段（不弹浮层） |
 | 左键点响应区行 | 落响应区光标 + 焦点到响应区 |
 | 右键点文件夹 / JSON 节点 | 折 / 展 |
 | 滚轮 | 只滚鼠标所在面板，**不抢焦点**（滚完响应按 `Enter` / `Space` 仍发送） |
@@ -138,6 +140,6 @@
 | 文件选择器（编辑态 `file` / `formdata [file]` 路径格 `Enter`） | 与导入选择器相同：手输路径 / `{{var}}` 优先，列表支持 `↑↓` 选择、目录行 `Enter` 切换目录、`../` 返回上级（盘符根的 `../` 留在本盘）、Windows 盘符根可选 `C:/` / `D:/` 切盘、文件行 `Enter` 写回路径；标题显示当前目录绝对路径；目录本身不能作为最终选择 |
 | env 编辑器（`v` / 环境管理器 `e`） | 多行文本（`KEY=VALUE`，值含空格 / 引号 / 换行时自动加引号转义）、`Enter` 换行、`Ctrl+S` 保存、`Esc` 取消；`v` 改工作区变量，从管理器 `e` 打开时标题为 `env / <name>` 并保存到环境文件 |
 | env 管理器（`V`） | `↑↓` / `j k` 选行（`(none)`、环境文件、`[missing]` / `[error]` 标记）、`Enter` / `Space` 激活选中项、`e` 编辑环境文件、`a` 新建（名字限小写 `[a-z0-9_-]`）、`d` + `y` 删除环境、`Esc` 关闭；首次加载或环境操作在途时忽略提交并提示，不误清 `active_env` |
-| 单请求设置浮层（`s` / req 页 `settings` 标签 + `i`） | 标题 `request settings · /<path>`；`↑↓` / `Tab` 换字段；数值字段只吃数字、`Backspace` 删；布尔字段 `Space` / `Enter` / `←→` 切换 true/false（也可按 `t`/`f`）；`Ctrl+S` 保存、`Esc` 取消。非法值（空 / 0 / 超 Int32 / 非 true/false）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**并写回请求文件的 `x-mpost-settings`；优先级：单请求设置 > `MPOST_*` 环境变量 > workspace 设置 > 默认值（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true） |
-| workspace 设置浮层（`S` / 底部 `[settings]`） | 标题 `workspace settings`；字段操作同单请求设置；保存后写回 `workspace.json` 的 `settings` 段，作为整个 workspace 的默认值，当次会话内立刻生效 |
+| 请求设置（req 页 `settings` 标签；`s` 或点标签/标签下按 `i`） | **就地**在编辑态 `settings` 标签里编辑（不弹浮层）：`↑↓` / `Tab` 换字段；数值字段只吃数字、`Backspace` 删；`verify_tls` / `follow_redirects` 用 `Space` / `Enter` / `←→` 切换 `[true]`/`[false]`；`Ctrl+S` / `Esc` 保存并退出。非法值（空 / 0 / 超 Int32）留在编辑态并在状态行给一行红字，不保存。保存后**当次会话内立刻生效**并写回请求文件的 `x-mpost-settings`（未改动的字段保持缺省，继续继承 workspace 默认值）；优先级：单请求设置 > CLI flag / `MPOST_*` 环境变量 > workspace 设置 > 默认值（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true） |
+| workspace 设置浮层（`S` / 底部 `[settings]`） | 标题 `workspace settings`；`↑↓` / `Tab` 换字段；数值字段只吃数字，布尔字段 `Space` / `Enter` / `←→` 切换；`Ctrl+S` 保存、`Esc` 取消；保存后写回 `workspace.json` 的 `settings` 段，作为整个 workspace 的默认值，当次会话内立刻生效 |
 | 删除确认（`d`） | 小居中确认框，默认高亮 `[cancel]`；`Enter` / `Esc` / 任意非 `y` 键取消，仅 `y` 确认删除 |

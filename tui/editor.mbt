@@ -48,6 +48,12 @@ pub(all) enum EditField {
   WsMessage
   /// WebSocket 预设消息行（`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息）
   WsPreset
+  /// 单请求设置（req 页 settings 标签里直接编辑）
+  SettingTimeout
+  SettingConnectTimeout
+  SettingMaxBody
+  SettingVerifyTls
+  SettingFollowRedirects
 }
 
 ///|
@@ -66,7 +72,9 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | FormKind
     | BuiltinHeaders
     | BuiltinItem
-    | HeaderCheck => true
+    | HeaderCheck
+    | SettingVerifyTls
+    | SettingFollowRedirects => true
     Tab
     | Name
     | Method
@@ -85,7 +93,28 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | AuthField1
     | AuthField2
     | WsMessage
-    | WsPreset => false
+    | WsPreset
+    | SettingTimeout
+    | SettingConnectTimeout
+    | SettingMaxBody => false
+  }
+}
+
+///|
+/// 整数输入的单请求设置字段（只吃数字键）。
+pub fn EditField::is_numeric_setting(self : EditField) -> Bool {
+  match self {
+    SettingTimeout | SettingConnectTimeout | SettingMaxBody => true
+    _ => false
+  }
+}
+
+///|
+/// 布尔开关的单请求设置字段（`Space` / `Enter` / `←→` 切换）。
+pub fn EditField::is_bool_setting(self : EditField) -> Bool {
+  match self {
+    SettingVerifyTls | SettingFollowRedirects => true
+    _ => false
   }
 }
 
@@ -118,6 +147,11 @@ pub fn EditField::label(self : EditField) -> String {
     AuthIn => "in"
     WsMessage => "ws_message"
     WsPreset => "ws_preset"
+    SettingTimeout => "timeout_ms"
+    SettingConnectTimeout => "connect_timeout_ms"
+    SettingMaxBody => "max_body_bytes"
+    SettingVerifyTls => "verify_tls"
+    SettingFollowRedirects => "follow_redirects"
   }
 }
 
@@ -451,8 +485,16 @@ pub(all) struct EditorState {
   ws_message : TextBuffer
   /// WebSocket 预设消息（编辑态里存下来的）
   ws_presets : Array[String]
-  /// 单请求设置（由 req 页设置浮层单独编辑，编辑器只原样保留）
-  request_settings : @collection.RequestSettings
+  /// 单请求设置（req 页 settings 标签直接编辑）
+  settings_timeout : TextBuffer
+  settings_connect_timeout : TextBuffer
+  settings_max_body : TextBuffer
+  mut settings_verify_tls : Bool
+  mut settings_follow_redirects : Bool
+  /// 打开编辑器时的 workspace 默认限制（判断设置字段是否偏离默认值）
+  settings_defaults : RequestLimits
+  /// 打开编辑器时请求已有的显式覆盖（没改动的字段保持原覆盖或继续继承默认）
+  mut original_request_settings : @collection.RequestSettings
   /// 当前选中的预设行下标；`== ws_presets.length()` 表示末行的 `[+ save as preset]`
   mut ws_preset_index : Int32
   mut active : EditField
@@ -482,7 +524,11 @@ pub fn EditorState::from_prepared(
   id~ : String? = None,
   is_new~ : Bool = false,
   initial_tab~ : RequestTab? = None,
+  defaults~ : RequestLimits = RequestLimits::default(),
 ) -> EditorState {
+  let effective_settings = defaults.with_request_settings(
+    request.request_settings,
+  )
   let headers : Array[HeaderRow] = []
   for item in request.custom_header_items() {
     headers.push(
@@ -537,6 +583,7 @@ pub fn EditorState::from_prepared(
       } else {
         EditField::AuthField1
       }
+    Some(RequestTab::Settings) => EditField::SettingTimeout
     _ => EditField::Url
   }
   let editor = {
@@ -577,7 +624,19 @@ pub fn EditorState::from_prepared(
     show_auth_secrets: false,
     ws_message: TextBuffer::from_string(request.ws_message),
     ws_presets: request.ws_presets.copy(),
-    request_settings: request.request_settings,
+    settings_timeout: TextBuffer::from_string(
+      effective_settings.timeout_ms.to_string(),
+    ),
+    settings_connect_timeout: TextBuffer::from_string(
+      effective_settings.connect_timeout_ms.to_string(),
+    ),
+    settings_max_body: TextBuffer::from_string(
+      effective_settings.max_body_bytes.to_string(),
+    ),
+    settings_verify_tls: effective_settings.verify_tls,
+    settings_follow_redirects: effective_settings.follow_redirects,
+    settings_defaults: defaults,
+    original_request_settings: request.request_settings,
     ws_preset_index: 0,
     active,
     method_menu_open: false,
@@ -596,7 +655,10 @@ pub fn EditorState::from_prepared(
 ///|
 /// 新建请求时的空编辑器：方式 GET、URL 预填 `https://`，光标落在末尾。
 /// `name_prefix` 非空时在名称框里预填 `folder/`，保存时按路径归入对应目录。
-pub fn EditorState::blank(name_prefix~ : String = "") -> EditorState {
+pub fn EditorState::blank(
+  name_prefix~ : String = "",
+  defaults~ : RequestLimits = RequestLimits::default(),
+) -> EditorState {
   let initial_name = if name_prefix == "" { "" } else { name_prefix + "/" }
   let editor = {
     path: "",
@@ -634,7 +696,17 @@ pub fn EditorState::blank(name_prefix~ : String = "") -> EditorState {
     show_auth_secrets: false,
     ws_message: TextBuffer::from_string(""),
     ws_presets: [],
-    request_settings: @collection.RequestSettings::empty(),
+    settings_timeout: TextBuffer::from_string(defaults.timeout_ms.to_string()),
+    settings_connect_timeout: TextBuffer::from_string(
+      defaults.connect_timeout_ms.to_string(),
+    ),
+    settings_max_body: TextBuffer::from_string(
+      defaults.max_body_bytes.to_string(),
+    ),
+    settings_verify_tls: defaults.verify_tls,
+    settings_follow_redirects: defaults.follow_redirects,
+    settings_defaults: defaults,
+    original_request_settings: @collection.RequestSettings::empty(),
     ws_preset_index: 0,
     active: EditField::Url,
     method_menu_open: false,
@@ -753,7 +825,8 @@ pub fn EditorState::snapshot(self : EditorState) -> String {
   let disabled_sorted = self.disabled_builtins.copy()
   disabled_sorted.sort()
   let disabled_part = disabled_sorted.join("\u{1}")
-  "\{self.name.text()}\n\{self.verb_buf.text()}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}\n\{disabled_part}"
+  let settings_part = "\{self.settings_timeout.text()}\t\{self.settings_connect_timeout.text()}\t\{self.settings_max_body.text()}\t\{self.settings_verify_tls}\t\{self.settings_follow_redirects}"
+  "\{self.name.text()}\n\{self.verb_buf.text()}\n\{self.url.text()}\n\{header_part.to_string()}\{param_part.to_string()}\{auth_part}\n\{self.body_mode.label()}\n\{raw_lang}\n\{self.body.text()}\n\{self.body_file.text()}\n\{urlencoded_part.to_string()}\{formdata_part.to_string()}\{self.graphql_query.text()}\t\{self.graphql_variables.text()}\n\{self.ws_message.text()}\n\{ws_part.to_string()}\n\{disabled_part}\n\{settings_part}"
 }
 
 ///|
@@ -855,6 +928,9 @@ pub fn EditorState::toggle_current_header_enabled(self : EditorState) -> Unit {
 pub fn EditorState::cycle_next(self : EditorState) -> Unit {
   match self.active {
     Method => self.cycle_method(1)
+    SettingVerifyTls => self.settings_verify_tls = !self.settings_verify_tls
+    SettingFollowRedirects =>
+      self.settings_follow_redirects = !self.settings_follow_redirects
     AuthType =>
       self.auth_type = AuthType::from_label(
         cycle_option(auth_type_options(), self.auth_type.label(), 1),
@@ -884,6 +960,9 @@ pub fn EditorState::cycle_next(self : EditorState) -> Unit {
 pub fn EditorState::cycle_prev(self : EditorState) -> Unit {
   match self.active {
     Method => self.cycle_method(-1)
+    SettingVerifyTls => self.settings_verify_tls = !self.settings_verify_tls
+    SettingFollowRedirects =>
+      self.settings_follow_redirects = !self.settings_follow_redirects
     AuthType =>
       self.auth_type = AuthType::from_label(
         cycle_option(auth_type_options(), self.auth_type.label(), -1),
@@ -1228,7 +1307,9 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
     | FormKind
     | BuiltinHeaders
     | BuiltinItem
-    | HeaderCheck => TextBuffer::from_string("")
+    | HeaderCheck
+    | SettingVerifyTls
+    | SettingFollowRedirects => TextBuffer::from_string("")
     Name => self.name
     Url => self.url
     HeaderKey =>
@@ -1295,6 +1376,9 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
       }
     WsMessage => self.ws_message
     WsPreset => TextBuffer::from_string("")
+    SettingTimeout => self.settings_timeout
+    SettingConnectTimeout => self.settings_connect_timeout
+    SettingMaxBody => self.settings_max_body
   }
 }
 
@@ -1639,8 +1723,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         Some(RequestTab::Body) => self.active = EditField::BodyMode
         Some(RequestTab::Auth) => self.active = EditField::AuthType
         Some(RequestTab::Ws) => self.active = EditField::WsMessage
-        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None =>
-          self.active = EditField::Tab
+        Some(RequestTab::Settings) => self.active = EditField::SettingTimeout
+        Some(RequestTab::Curl) | None => self.active = EditField::Tab
       }
     HeaderCheck => self.active = EditField::HeaderKey
     HeaderKey => self.active = EditField::HeaderValue
@@ -1707,6 +1791,11 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         NoAuth | Bearer | Basic => self.active = EditField::Tab
       }
     WsMessage => self.active = EditField::WsPreset
+    SettingTimeout => self.active = EditField::SettingConnectTimeout
+    SettingConnectTimeout => self.active = EditField::SettingMaxBody
+    SettingMaxBody => self.active = EditField::SettingVerifyTls
+    SettingVerifyTls => self.active = EditField::SettingFollowRedirects
+    SettingFollowRedirects => self.active = EditField::Tab
     AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue | WsPreset =>
       self.active = EditField::Tab
   }
@@ -1757,8 +1846,9 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
             ApiKey => self.active = EditField::AuthIn
           }
         Some(RequestTab::Ws) => self.active = EditField::WsPreset
-        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None =>
-          self.active = EditField::Url
+        Some(RequestTab::Settings) =>
+          self.active = EditField::SettingFollowRedirects
+        Some(RequestTab::Curl) | None => self.active = EditField::Url
       }
     Method => self.active = EditField::Name
     Name => self.active = EditField::Tab
@@ -1796,6 +1886,11 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
     AuthIn => self.active = EditField::AuthField2
     WsMessage => self.active = EditField::Url
     WsPreset => self.active = EditField::WsMessage
+    SettingTimeout => self.active = EditField::Url
+    SettingConnectTimeout => self.active = EditField::SettingTimeout
+    SettingMaxBody => self.active = EditField::SettingConnectTimeout
+    SettingVerifyTls => self.active = EditField::SettingMaxBody
+    SettingFollowRedirects => self.active = EditField::SettingVerifyTls
   }
 }
 
@@ -1906,6 +2001,80 @@ pub fn EditorState::headers_tab_label(
 }
 
 ///|
+/// 编辑器里的单请求设置 → `RequestSettings`：只保留**原有覆盖**与这次**改动过**的字段，
+/// 没动过的字段继续缺省（发送时按 workspace 默认补齐），避免编辑 URL 就把当前默认值固化进请求。
+pub fn EditorState::request_settings(
+  self : EditorState,
+) -> @collection.RequestSettings {
+  let defaults = self.settings_defaults
+  let original = self.original_request_settings
+  let timeout = parse_setting_value(self.settings_timeout.text()).unwrap_or(
+    defaults.timeout_ms,
+  )
+  let connect = parse_setting_value(self.settings_connect_timeout.text()).unwrap_or(
+    defaults.connect_timeout_ms,
+  )
+  let max_body = parse_setting_value(self.settings_max_body.text()).unwrap_or(
+    defaults.max_body_bytes,
+  )
+  {
+    timeout_ms: match original.timeout_ms {
+      Some(v) if v == timeout => Some(v)
+      None if timeout == defaults.timeout_ms => None
+      _ => Some(timeout)
+    },
+    connect_timeout_ms: match original.connect_timeout_ms {
+      Some(v) if v == connect => Some(v)
+      None if connect == defaults.connect_timeout_ms => None
+      _ => Some(connect)
+    },
+    max_body_bytes: match original.max_body_bytes {
+      Some(v) if v == max_body => Some(v)
+      None if max_body == defaults.max_body_bytes => None
+      _ => Some(max_body)
+    },
+    verify_tls: match original.verify_tls {
+      Some(v) if v == self.settings_verify_tls => Some(v)
+      None if self.settings_verify_tls == defaults.verify_tls => None
+      _ => Some(self.settings_verify_tls)
+    },
+    follow_redirects: match original.follow_redirects {
+      Some(v) if v == self.settings_follow_redirects => Some(v)
+      None if self.settings_follow_redirects == defaults.follow_redirects =>
+        None
+      _ => Some(self.settings_follow_redirects)
+    },
+  }
+}
+
+///|
+/// 单请求设置字段校验：数值必须是正整数；非法给红字提示文案（`None` 表示通过）。
+pub fn EditorState::settings_error(self : EditorState) -> String? {
+  match parse_setting_value(self.settings_timeout.text()) {
+    None =>
+      return Some(
+        "timeout_ms: expected a positive integer, got \"\{self.settings_timeout.text()}\"",
+      )
+    Some(_) => ()
+  }
+  match parse_setting_value(self.settings_connect_timeout.text()) {
+    None =>
+      return Some(
+        "connect_timeout_ms: expected a positive integer, got \"\{self.settings_connect_timeout.text()}\"",
+      )
+    Some(_) => ()
+  }
+  match parse_setting_value(self.settings_max_body.text()) {
+    None =>
+      return Some(
+        "max_body_bytes: expected a positive integer, got \"\{self.settings_max_body.text()}\"",
+      )
+    Some(_) => ()
+  }
+  None
+}
+
+///|
 /// 编辑器内容 → 待发请求。
 pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let body_cfg = self.body_config()
@@ -1922,7 +2091,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
     description: None,
     ws_message: self.ws_message.text(),
     ws_presets: self.ws_presets.copy(),
-    request_settings: self.request_settings,
+    request_settings: self.request_settings(),
   }
   prepared.to_send_request()
 }
@@ -1990,6 +2159,7 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     auth: self.auth_config(),
     ws_message: self.ws_message.text(),
     ws_presets: self.ws_presets.copy(),
+    request_settings: self.request_settings(),
   }
 }
 
@@ -2011,6 +2181,7 @@ pub fn EditorState::to_draft(self : EditorState) -> Draft {
     auth: self.auth_config(),
     ws_message: self.ws_message.text(),
     ws_presets: self.ws_presets.copy(),
+    request_settings: self.request_settings(),
   }
 }
 
@@ -2034,6 +2205,8 @@ pub(all) struct Draft {
   ws_message : String
   /// WebSocket 预设消息
   ws_presets : Array[String]
+  /// 单请求设置（`x-mpost-settings`）
+  request_settings : @collection.RequestSettings
 }
 
 ///|
@@ -2103,6 +2276,27 @@ pub fn EditorState::apply_draft(self : EditorState, draft : Draft) -> Unit {
     self.ws_presets.push(preset)
   }
   self.ws_preset_index = 0
+  match draft.request_settings.timeout_ms {
+    Some(ms) => self.settings_timeout.set_text(ms.to_string())
+    None => ()
+  }
+  match draft.request_settings.connect_timeout_ms {
+    Some(ms) => self.settings_connect_timeout.set_text(ms.to_string())
+    None => ()
+  }
+  match draft.request_settings.max_body_bytes {
+    Some(n) => self.settings_max_body.set_text(n.to_string())
+    None => ()
+  }
+  match draft.request_settings.verify_tls {
+    Some(v) => self.settings_verify_tls = v
+    None => ()
+  }
+  match draft.request_settings.follow_redirects {
+    Some(v) => self.settings_follow_redirects = v
+    None => ()
+  }
+  self.original_request_settings = draft.request_settings
   self.original = self.snapshot()
 }
 
@@ -2178,10 +2372,7 @@ pub fn apply_draft(
             description: None,
             ws_message,
             ws_presets,
-            request_settings: match details.request {
-              Some(request) => request.request_settings
-              None => @collection.RequestSettings::empty()
-            },
+            request_settings: draft.request_settings,
           }),
           undefined_vars: undefined,
           message: None,

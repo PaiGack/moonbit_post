@@ -38,7 +38,7 @@ moon add PaiGack/post
 
 ## 核心功能
 
-- **全屏 TUI 与工作区**：支持键盘与鼠标操作；本地 `.mpost/` 目录一请求一文件管理，支持工作区变量与环境文件管理（`v` / `V` 环境管理器、激活环境即时覆盖插值）、就地请求编辑（JSON/XML 语法树节点编辑）与历史导入对账；req 页 `settings` 标签 / `s` 浮层配置当前请求的超时、是否校验 TLS 证书与是否跟随重定向（随请求文件落盘），左侧 workspace 底部 `[settings]` 入口 / `S` 配置整个 workspace 的默认值。
+- **全屏 TUI 与工作区**：支持键盘与鼠标操作；本地 `.mpost/` 目录一请求一文件管理，支持工作区变量与环境文件管理（`v` / `V` 环境管理器、激活环境即时覆盖插值）、就地请求编辑（JSON/XML 语法树节点编辑）与历史导入对账；req 页 `settings` 标签内联编辑（按 `s` 直达）配置当前请求的超时、是否校验 TLS 证书与是否跟随重定向（随请求文件落盘），左侧 workspace 底部横线下的 `[settings]` 入口 / `S` 配置整个 workspace 的默认值。
 - **多格式导入与导出**：支持 Postman Collection v2.1、OpenAPI / Swagger（2.0 / 3.0 / 3.1，JSON 与 YAML）以及 `curl` 命令导入；任意请求可单向导出为 `curl`。
 - **变量插值**：支持 `{{var}}` 展开（环境 > 集合 > 内置动态变量 `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`），未定义变量保留原样并显式报错。
 - **纯 MoonBit 传输层**：基于 `@socket.Tcp` 与 `@tls.Tls` 自研 HTTP/1.1 客户端，支持 chunked、gzip/deflate 解压、重定向跟随、SSE 增量流与 `ws://` / `wss://` WebSocket 收发。

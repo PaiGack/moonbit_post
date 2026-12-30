@@ -681,8 +681,9 @@ async test "in-place editor keeps the fixed response divider" {
 }
 
 ///|
-/// 编辑态上下移动与标签切换：`Url` ↓ 到 `Tab`（显示 `>` 焦点标记）、`Tab` ←/→ 切标签、
-/// `Body` 首行 ↑ 回到 `Tab`、`Tab` ↑ 回到 `Url`。
+/// 编辑态上下移动与标签切换：`Url` ↓ 到 `Tab`（显示 `>` 焦点标记）、`Tab` ←/→ 切标签
+///（顺序 params → body → auth → headers → settings）、`Body` 首行 ↑ 回到 `Tab`、
+/// `Tab` ↑ 回到 `Url`。
 async test "editor up/down navigation and tab focus visibility" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
@@ -699,12 +700,15 @@ async test "editor up/down navigation and tab focus visibility" {
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
   assert_true(editor_lines(editor)[2].text().has_prefix("> "))
-  // Left/Right on Tab switches in order: params -> body -> auth -> headers
+  // Left/Right on Tab switches in order: params -> body -> auth -> headers -> settings
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Auth))
   assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Headers))
+  assert_eq(editor.active, EditField::Tab)
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.tab, Some(RequestTab::Settings))
   assert_eq(editor.active, EditField::Tab)
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Params))

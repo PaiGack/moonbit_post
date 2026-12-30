@@ -82,7 +82,7 @@ pub(all) struct Frame {
   env_manager : EnvManagerState?
   /// 环境类 effect 是否在途（管理器底部提示 `working…`）
   env_busy : Bool
-  /// 设置浮层（请求限制与 TLS / 重定向选项）
+  /// workspace 设置浮层（请求限制与 TLS / 重定向选项）
   settings_editor : SettingsEditorState?
 }
 
@@ -249,8 +249,9 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   let height = pane.inner_height()
   let (origin_col, origin_row) = (pane.inner_left(), pane.inner_top())
   let focused = frame.focus.canonical() == Focus::List
-  // 底部固定留一行给 workspace 设置入口（点击打开 workspace 设置，等价于 `S`）
-  let footer_rows = if height >= 2 { 1 } else { 0 }
+  // 底部固定留出设置入口 + 顶部一条横线，与上方请求树区分开
+  // （点击 `[settings]` 打开 workspace 设置，等价于 `S`）
+  let footer_rows = if height >= 3 { 2 } else if height >= 2 { 1 } else { 0 }
   let tree_height = height - footer_rows
   if view.has_query() {
     let filter_line = "/ filter: \{view.query}   \{view.visible.length()} matches"
@@ -304,6 +305,12 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   )
   if footer_rows > 0 {
     let footer_row = origin_row + height - 1
+    if footer_rows == 2 {
+      let rule_row = footer_row - 1
+      for col = origin_col; col < origin_col + width; col = col + 1 {
+        screen.set_styled(col, rule_row, "─", style_dim)
+      }
+    }
     screen.write_styled(
       origin_col,
       footer_row,
@@ -1061,6 +1068,22 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
             ("ctrl+q/b/t/h", "tab"),
           ]
       }
+    Some(RequestTab::Settings) =>
+      if editor.active.is_bool_setting() {
+        [
+          ("space/enter/←→", "toggle"),
+          ("↑↓/tab", "field"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+        ]
+      } else {
+        [
+          ("digits", "value"),
+          ("↑↓/tab", "field"),
+          ("esc", "save"),
+          ("ctrl+enter", "send"),
+        ]
+      }
     _ =>
       if editor.active == EditField::Method {
         [
@@ -1167,7 +1190,8 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
               match frame.request_tab {
                 Some(RequestTab::Headers)
                 | Some(RequestTab::Params)
-                | Some(RequestTab::Body) =>
+                | Some(RequestTab::Body)
+                | Some(RequestTab::Settings) =>
                   [
                     ("click/i", "edit"),
                     ("←→", "tab"),

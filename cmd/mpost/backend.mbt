@@ -79,10 +79,6 @@ async fn handle_effect(
       save_settings(root, draft) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
-    @tui.Effect::SaveRequestSettings(path, id, draft) =>
-      save_request_settings(root, path, id, draft) catch {
-        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
-      }
     // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
     @tui.Effect::CopyText(_) => @tui.EffectOutcome::done()
   }
@@ -185,6 +181,7 @@ fn build_request(
   .with_ws_message(draft.ws_message)
   .with_ws_presets(draft.ws_presets)
   .with_disabled_builtins(draft.disabled_builtins)
+  .with_request_settings(draft.request_settings)
 }
 
 ///|
@@ -423,7 +420,7 @@ async fn delete_env_file(
 }
 
 ///|
-/// 写请求限制与安全选项（设置浮层）：只换 `settings` 段的已知字段，未知字段原样带走。
+/// 写 workspace 默认请求限制与安全选项（`S` 设置浮层）：只换 `settings` 段的已知字段，未知字段原样带走。
 async fn save_settings(
   root : String,
   draft : @tui.SettingsDraft,
@@ -438,35 +435,6 @@ async fn save_settings(
   @workspace.save_workspace(root, ws.with_settings(settings))
   @tui.EffectOutcome::done(
     message="saved settings: timeout=\{draft.timeout_ms}ms connect_timeout=\{draft.connect_timeout_ms}ms max_body=\{draft.max_body_bytes} verify_tls=\{draft.verify_tls} follow_redirects=\{draft.follow_redirects}",
-  )
-}
-
-///|
-/// 写某条请求的单请求设置（req 页设置浮层）：只改该请求文件的 `x-mpost-settings`，
-/// 请求的其它字段（description / extra / 禁用项等）原样保留。
-async fn save_request_settings(
-  root : String,
-  path : String,
-  id : String?,
-  draft : @tui.SettingsDraft,
-) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let id = match id {
-    Some(id) => id
-    None => return @tui.EffectOutcome::failed("not a workspace request")
-  }
-  let existing = @workspace.load_request(root, id)
-  let settings = draft.to_request_settings()
-  let updated = existing.updated(
-    existing.name,
-    existing.request.with_request_settings(settings),
-  )
-  @workspace.save_request(root, updated)
-  let collection = reload_collection(root)
-  let _ = path
-  @tui.EffectOutcome::done(
-    collection=Some(collection),
-    message="saved request settings: timeout=\{draft.timeout_ms}ms verify_tls=\{draft.verify_tls} follow_redirects=\{draft.follow_redirects}",
-    focus_id=Some(id),
   )
 }
 

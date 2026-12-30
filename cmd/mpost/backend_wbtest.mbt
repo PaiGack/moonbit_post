@@ -203,6 +203,7 @@ async test "save_draft: 编辑保存后所有字段完整保留" {
     auth: @tui.AuthConfig::none(),
     ws_message: "{\"ping\":1}",
     ws_presets: ["{\"ping\":1}", "hello"],
+    request_settings: @collection.RequestSettings::empty(),
   }
   let outcome = save_draft(root, draft) catch {
     err => fail(@workspace.error_text(err))
@@ -377,7 +378,7 @@ async test "save_settings writes verify_tls and follow_redirects, keeping unknow
 }
 
 ///|
-async test "save_request_settings writes x-mpost-settings and preserves request fields" {
+async test "save_draft writes request x-mpost-settings and preserves other fields" {
   let root = @async_fs.tmpdir(prefix="mpostreqset")
   defer @async.protect_from_cancel(() => {
     @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
@@ -403,18 +404,29 @@ async test "save_request_settings writes x-mpost-settings and preserves request 
     },
   }
   @async_fs.write_file(path, native_json.stringify())
-  let draft : @tui.SettingsDraft = {
-    timeout_ms: 1234,
-    connect_timeout_ms: 567,
-    max_body_bytes: 4321,
-    verify_tls: false,
-    follow_redirects: false,
+  let draft : @tui.RequestDraft = {
+    id: Some(id),
+    folder: [],
+    name: "demo",
+    http_method: "POST",
+    url: "https://example.test/api",
+    query_params: [],
+    headers: [],
+    header_items: [],
+    disabled_builtins: [],
+    body: None,
+    body_config: @tui.BodyConfig::none(),
+    auth: @tui.AuthConfig::none(),
+    ws_message: "",
+    ws_presets: [],
+    request_settings: @collection.RequestSettings::empty()
+    .with_timeout(1234)
+    .with_verify_tls(false),
   }
-  let outcome = save_request_settings(root, "demo", Some(id), draft) catch {
-    err => fail("save_request_settings failed: \{@workspace.error_text(err)}")
+  let outcome = save_draft(root, draft) catch {
+    err => fail("save_draft failed: \{@workspace.error_text(err)}")
   }
   assert_false(outcome.error is Some(_))
-  assert_true(outcome.message.contains("saved request settings"))
   assert_eq(outcome.focus_id, Some(id))
   let loaded = @workspace.load_request(root, id) catch {
     err => fail("load_request failed: \{@workspace.error_text(err)}")
@@ -425,8 +437,8 @@ async test "save_request_settings writes x-mpost-settings and preserves request 
   assert_true(loaded.request.extra.get("x_req") is Some(_))
   let settings = loaded.request.request_settings()
   assert_eq(settings.timeout_ms, Some(1234))
-  assert_eq(settings.connect_timeout_ms, Some(567))
-  assert_eq(settings.max_body_bytes, Some(4321))
   assert_eq(settings.verify_tls, Some(false))
-  assert_eq(settings.follow_redirects, Some(false))
+  assert_eq(settings.connect_timeout_ms, None)
+  assert_eq(settings.max_body_bytes, None)
+  assert_eq(settings.follow_redirects, None)
 }

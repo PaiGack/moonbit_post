@@ -29,8 +29,9 @@
 **单请求 `x-mpost-settings` > CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
 
 单请求设置存在请求文件（`.mpost/requests/<id>.json`）的 `request.x-mpost-settings` 里，
-由 TUI 的 req 页 settings 标签 / `s` 设置浮层编辑；workspace 级默认值由左侧 workspace
-面板底部的 `[settings]` 入口（或 `S`）编辑并写入 `workspace.json` 的 `settings` 段。
+由 TUI 的 req 页 `settings` 标签**就地编辑**（`s` 或点标签内容行 / 标签下按 `i`）；
+workspace 级默认值由左侧 workspace 面板底部横线下的 `[settings]` 入口（或 `S`）打开浮层
+编辑并写入 `workspace.json` 的 `settings` 段。
 批量跑（`mpost run`）同样逐请求应用 `x-mpost-settings` 覆盖。
 
 | 项 | 单请求字段 | CLI flag | 环境变量 | workspace `settings` 字段 |
@@ -92,8 +93,8 @@
   类型（如 `graphql` / `oauth2`）原样保留；老的禁用项不在新列表里就补回末尾。
 - `NativeRequest::updated` 保留 `assertions` / `source` / 顶层 `extra`；`save_variables` 按 key
   合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 workspace `settings` 的已知字段（含 `verify_tls` / `follow_redirects`），
-  `save_request_settings` 只换该请求的 `request.x-mpost-settings`（请求其它字段 / 嵌套未知字段照旧），
-  未知字段照旧。
+  未知字段照旧；单请求设置随 inline 编辑的 `SaveRequest` → `build_request` 写回该请求的
+  `request.x-mpost-settings`（请求其它字段 / 嵌套未知字段照旧）。
 - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
 - 写盘动作在退出时受取消保护（`protect_from_cancel`），`Ctrl+S` 后马上 `q` 不会把写盘掐断。
 - 端到端用例：`cmd/mpost/backend_wbtest.mbt`「save_draft: 编辑保存后所有字段完整保留」、

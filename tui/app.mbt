@@ -147,12 +147,10 @@ pub(all) struct AppState {
   mut env_info : EnvInfo
   /// 环境类 effect 在途（同一时刻只允许一个）
   mut env_busy : Bool
-  /// 设置浮层（`s` 打开单请求设置；workspace 面板底部入口打开 workspace 设置）
+  /// workspace 设置浮层（`S` / 点 workspace 面板底部 `[settings]` 打开）
   mut settings_editor : SettingsEditorState?
   /// 当前生效的 workspace 请求限制与安全选项（后端回执 / 浮层保存都会更新）
   mut limits : RequestLimits
-  /// 单请求设置的内存覆盖（按路径）：浮层保存后立即生效，后端回执/换数据源时清理
-  mut request_settings_by_path : Map[String, @collection.RequestSettings]
   /// collection 与插值作用域：选中项变化时重建 `details`
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
@@ -245,7 +243,6 @@ pub fn AppState::new(
     env_busy: false,
     settings_editor: None,
     limits,
-    request_settings_by_path: Map([]),
     collection,
     vars,
   }
@@ -334,7 +331,6 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
   let next = apply_draft(next, self.draft, self.vars)
-  let next = self.apply_request_settings_override(next)
   self.details = self.apply_disabled_builtins(next)
   self.sync_response()
   self.request_tab = Some(RequestTab::Body)
@@ -346,29 +342,6 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   self.response_preview_bytes = max_body_preview_bytes
   self.detail_scroll.to_top()
   self.detail_cursor = 0
-}
-
-///|
-/// 把单请求设置的内存覆盖套到当前详情上（后端回执前 / 一次性会话都用它）。
-fn AppState::apply_request_settings_override(
-  self : AppState,
-  details : DetailSource?,
-) -> DetailSource? {
-  match details {
-    Some(d) =>
-      match self.request_settings_by_path.get(d.path) {
-        Some(settings) =>
-          Some({
-            ..d,
-            request: match d.request {
-              Some(req) => Some({ ..req, request_settings: settings, })
-              None => None
-            },
-          })
-        None => Some(d)
-      }
-    None => None
-  }
 }
 
 ///|
@@ -916,6 +889,7 @@ pub fn AppState::toggle_builtin_header_by_name(
           name=details.name,
           id=details.id,
           initial_tab=self.request_tab,
+          defaults=self.limits,
         )
         match self.draft {
           Some(draft) if draft.path == details.path => editor.apply_draft(draft)
@@ -950,6 +924,7 @@ pub fn AppState::toggle_custom_header_enabled(
     name=details.name,
     id=details.id,
     initial_tab=self.request_tab,
+    defaults=self.limits,
   )
   match self.draft {
     Some(draft) if draft.path == details.path => editor.apply_draft(draft)
@@ -1118,10 +1093,6 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
 /// 编辑是**就地**的（#53）：表单画在右栏 `request` 面板里，所以右栏得在
 /// （窄屏退化时右栏被藏掉，表单看不见 → 不进编辑态，只在状态行说一句）。
 pub fn AppState::open_editor(self : AppState) -> Unit {
-  if self.request_tab == Some(RequestTab::Settings) {
-    self.open_request_settings_editor()
-    return
-  }
   if !self.editor_pane_fits() {
     self.refuse_small_terminal("edit")
     return
@@ -1137,6 +1108,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
     name=details.name,
     id=details.id,
     initial_tab=self.request_tab,
+    defaults=self.limits,
   )
   editor.show_builtin_headers = self.show_builtin_headers
   match self.disabled_builtins_by_path.get(details.path) {
@@ -1282,6 +1254,23 @@ pub fn AppState::commit_editor(
     }
     None => ()
   }
+  match editor.settings_error() {
+    Some(message) => {
+      self.set_status(message, error=true)
+      editor.tab = Some(RequestTab::Settings)
+      editor.active = if parse_setting_value(editor.settings_timeout.text())
+        is None {
+        EditField::SettingTimeout
+      } else if parse_setting_value(editor.settings_connect_timeout.text())
+        is None {
+        EditField::SettingConnectTimeout
+      } else {
+        EditField::SettingMaxBody
+      }
+      return
+    }
+    None => ()
+  }
   self.editor = None
   ignore(editor.absorb_curl_in_url())
   self.show_builtin_headers = editor.show_builtin_headers
@@ -1421,7 +1410,6 @@ pub fn AppState::replace_collection(
   self.responses.clear()
   self.draft = None
   self.disabled_builtins_by_path.clear()
-  self.request_settings_by_path.clear()
   self.folds.clear()
   self.folds_version = self.folds_version + 1
   self.response_version = self.response_version + 1
@@ -1577,7 +1565,7 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
     Some(row) if row.is_native => row.folder.join("/")
     _ => ""
   }
-  self.editor = Some(EditorState::blank(name_prefix~))
+  self.editor = Some(EditorState::blank(name_prefix~, defaults=self.limits))
 }
 
 ///|
@@ -1804,6 +1792,17 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       EditField::GraphQLVariables => editor.graphql_variables.insert_text(text)
       EditField::WsMessage => editor.ws_message.insert_text(text)
       EditField::WsPreset => ()
+      EditField::SettingTimeout
+      | EditField::SettingConnectTimeout
+      | EditField::SettingMaxBody => {
+        let buf = editor.active_buffer()
+        for ch in text {
+          if ch >= '0' && ch <= '9' {
+            buf.insert(ch)
+          }
+        }
+      }
+      EditField::SettingVerifyTls | EditField::SettingFollowRedirects => ()
       EditField::BodyTree =>
         match editor.tree_editing_buffer() {
           Some(buf) => {
@@ -1996,72 +1995,56 @@ pub fn AppState::open_settings_editor(self : AppState) -> Unit {
 }
 
 ///|
-/// `s`（或 req 页 settings 标签下按 `i`）打开**当前请求**的设置浮层。
+/// `s`（或 req 页 settings 标签下按 `i`）就地进入当前请求编辑态的 settings 标签，
+/// 和 headers 一样直接在 req 页表单里编辑，不弹浮层。
 pub fn AppState::open_request_settings_editor(self : AppState) -> Unit {
-  let details = match self.details {
-    Some(details) => details
-    None => {
-      self.set_status("no request selected for settings", error=true)
-      return
-    }
+  let has_request = match self.details {
+    Some(details) => details.request is Some(_)
+    None => false
   }
-  let request = match details.request {
-    Some(request) => request
-    None => {
-      self.set_status("select a request to edit its settings", error=true)
-      return
-    }
-  }
-  if !self.modal_fits() {
-    self.refuse_small_terminal("request settings")
+  if !has_request {
+    self.set_status("select a request to edit its settings", error=true)
     return
   }
-  self.settings_editor = Some(
-    SettingsEditorState::from_request(
-      details.path,
-      details.id,
-      request.request_settings,
-      self.limits,
-    ),
-  )
+  self.open_editor()
+  match self.editor {
+    Some(editor) => {
+      editor.tab = Some(RequestTab::Settings)
+      editor.active = EditField::SettingTimeout
+    }
+    None => ()
+  }
 }
 
 ///|
-/// 设置浮层保存：校验通过才挂对应的保存副作用；不合法留在浮层里给一行红字。
+/// 从 req 页 settings 标签的某一行内容直接进入就地编辑并聚焦对应字段。
+pub fn AppState::open_editor_on_setting(self : AppState, row : Int32) -> Unit {
+  self.open_request_settings_editor()
+  let field = match row {
+    0 => EditField::SettingTimeout
+    1 => EditField::SettingConnectTimeout
+    2 => EditField::SettingMaxBody
+    3 => EditField::SettingVerifyTls
+    _ => EditField::SettingFollowRedirects
+  }
+  match self.editor {
+    Some(editor) => editor.active = field
+    None => ()
+  }
+}
+
+///|
+/// workspace 设置浮层保存：校验通过才挂 `SaveSettings`；不合法留在浮层里给一行红字。
 pub fn AppState::confirm_settings(self : AppState) -> Unit {
   guard self.settings_editor is Some(editor) else { return }
   match editor.to_draft() {
-    Ok(draft) =>
-      match editor.target {
-        SettingsTarget::Workspace => {
-          self.settings_editor = None
-          // 当次会话内立刻生效（下一次发送就按新限制走）
-          self.limits = draft.to_limits()
-          self.pending_effect = Some(Effect::SaveSettings(draft))
-          self.set_status_now("saving settings...")
-        }
-        SettingsTarget::Request(path, id) => {
-          self.settings_editor = None
-          self.request_settings_by_path.set(path, draft.to_request_settings())
-          // 立即刷详情（保留当前标签 / 光标 / 滚动），下一次发送就是新设置
-          let saved_tab = self.request_tab
-          let saved_cursor = self.request_cursor
-          let saved_offset = self.request_scroll.offset
-          self.refresh_details()
-          self.request_tab = saved_tab
-          self.request_cursor = saved_cursor
-          self.request_scroll.offset = saved_offset
-          self.request_scroll.clamp()
-          if self.backend is Some(_) && id is Some(_) {
-            self.pending_effect = Some(
-              Effect::SaveRequestSettings(path, id, draft),
-            )
-            self.set_status_now("saving request settings...")
-          } else {
-            self.set_status_now("request settings saved in memory only")
-          }
-        }
-      }
+    Ok(draft) => {
+      self.settings_editor = None
+      // 当次会话内立刻生效（下一次发送就按新限制走）
+      self.limits = draft.to_limits()
+      self.pending_effect = Some(Effect::SaveSettings(draft))
+      self.set_status_now("saving settings...")
+    }
     Err(message) => editor.error = Some(message)
   }
 }
@@ -2637,8 +2620,7 @@ fn is_write_effect(effect : Effect) -> Bool {
     | ActivateEnv(_)
     | SaveEnv(_, _, _)
     | DeleteEnv(_)
-    | SaveSettings(_)
-    | SaveRequestSettings(_, _, _) => true
+    | SaveSettings(_) => true
   }
 }
 
@@ -3344,23 +3326,46 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               col_in_pane,
               state.request_tab_hscroll,
             ) {
-            TabStripHit::Tab(i) =>
+            TabStripHit::Tab(i) => {
+              let has_ws = is_websocket_url(editor.url_text())
               editor.toggle_tab(
                 match i {
                   0 => RequestTab::Params
                   1 => RequestTab::Body
                   2 => RequestTab::Auth
                   3 => RequestTab::Headers
-                  _ => RequestTab::Ws
+                  4 =>
+                    if has_ws {
+                      RequestTab::Ws
+                    } else {
+                      RequestTab::Settings
+                    }
+                  _ =>
+                    if has_ws {
+                      RequestTab::Settings
+                    } else {
+                      RequestTab::Params
+                    }
                 },
               )
+            }
             TabStripHit::LeftArrow => state.request_tab_hscroll = strip.step(-1)
             TabStripHit::RightArrow => state.request_tab_hscroll = strip.step(1)
             TabStripHit::None => ()
           }
         } else if row_in_pane >= 4 {
           match editor.tab {
-            Some(RequestTab::Settings) | Some(RequestTab::Curl) => ()
+            Some(RequestTab::Settings) => {
+              let idx = state.request_content_index_at(row_in_pane).unwrap_or(0)
+              editor.active = match idx {
+                0 => EditField::SettingTimeout
+                1 => EditField::SettingConnectTimeout
+                2 => EditField::SettingMaxBody
+                3 => EditField::SettingVerifyTls
+                _ => EditField::SettingFollowRedirects
+              }
+            }
+            Some(RequestTab::Curl) => ()
             Some(RequestTab::Ws) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
@@ -3672,8 +3677,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     if pane_id == PaneId::Request &&
       state.request_tab == Some(RequestTab::Settings) &&
       row_in_pane >= req_hdr {
-      // req 页 settings 标签内容：点击直接打开当前请求的设置浮层
-      state.open_request_settings_editor()
+      // req 页 settings 标签内容：点击直接就地进入编辑态并聚焦对应字段
+      let content_row = match state.request_content_index_at(row_in_pane) {
+        Some(index) => index
+        None => 0
+      }
+      state.open_editor_on_setting(content_row)
       return false
     }
     if pane_id == PaneId::Response &&
@@ -4154,6 +4163,7 @@ fn editor_tab_strip(
       ),
     )
   }
+  labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
   tab_strip(labels, tab_row_width(pane_width, prefix), hscroll)
 }
 

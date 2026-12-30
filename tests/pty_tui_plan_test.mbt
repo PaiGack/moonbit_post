@@ -471,7 +471,8 @@ async test "pty plan: S04-03 delete confirmation modal cancel and confirm" {
 }
 
 ///|
-/// S04-05 + S04-07 + S04-08：导入 curl（`o`）、环境变量编辑器（`v`）与设置浮层（`s`）。
+/// S04-05 + S04-07 + S04-08：环境变量编辑器（`v`）、导入 curl（`o`）与
+/// req 页 settings 标签内联编辑（`s`）。
 async test "pty plan: S04-05/07/08 import curl, env editor interpolation and settings" {
   let app = build_app()
   let ws_dir = fresh_ws_dir("s04_modals")
@@ -513,19 +514,42 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
           pty_write(pty, "BASE=http://127.0.0.1:\{port}\u{13}")
           let _ = pty_drain(pty)
 
-          // S04-08：按 `s` 打开设置浮层，先用 Backspace 清空并输入非法值 `0` 验证不保存，再改为有效值并 Ctrl+S
-          pty_write(pty, "s")
-          let _ = pty_drain(pty)
-          pty_write(pty, "\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0\u{13}")
-          let _ = pty_drain(pty)
-          pty_write(pty, "\u{7f}5000\u{13}")
-          let _ = pty_drain(pty)
-
           // S04-05：按 `o` 打开导入器，输入 curl 命令并回车导入
           pty_write(pty, "o")
           let _ = pty_drain(pty)
           pty_write(pty, "curl http://127.0.0.1:\{port}/ping\r")
           let _ = pty_read_until(pty, "imported")
+          let _ = pty_drain(pty)
+
+          // S04-08：按 `s` 内联到 req 页 settings 标签；先用 Backspace 清空并输入
+          // 非法值 `0` 验证留在编辑态报错，再改为有效值 5000 并 Ctrl+S 保存
+          pty_write(pty, "s")
+          let inline = pty_read_until(pty, "follow_redirects")
+          if !inline.contains("[- settings]") ||
+            !inline.contains("timeout_ms") ||
+            !inline.contains("verify_tls") ||
+            !inline.contains("follow_redirects") {
+            fail("inline request settings tab missing: \{inline}")
+          }
+          pty_write(pty, "\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0\u{13}")
+          let invalid = pty_read_until(pty, "expected a positive integer")
+          if !invalid.contains("timeout_ms") {
+            fail("invalid inline timeout not reported: \{invalid}")
+          }
+          pty_write(pty, "\u{7f}5000\u{13}")
+          if !wait_until(async fn() {
+              ignore(pty_drain(pty))
+              let files = request_files(ws_dir)
+              files.length() > 0 &&
+              @fs.read_file("\{ws_dir}/.mpost/requests/\{files[0]}")
+              .text()
+              .contains("\"x-mpost-settings\"") &&
+              @fs.read_file("\{ws_dir}/.mpost/requests/\{files[0]}")
+              .text()
+              .contains("\"timeout_ms\": 5000")
+            }) {
+            fail("inline request settings not saved to request file")
+          }
           let _ = pty_drain(pty)
 
           // 导入后直接按 `i` 进编辑态把 URL 改为 {{BASE}}/ping，保存并发送，验证 {{BASE}} 变量插值生效

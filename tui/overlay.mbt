@@ -582,7 +582,7 @@ fn draw_paths_popup(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 }
 
 ///|
-/// 设置浮层：五行字段（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS / 是否跟随重定向），
+/// workspace 设置浮层：五行字段（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS / 是否跟随重定向），
 /// `↑↓` 换行、数字输入 / 布尔开关切换、`Ctrl+S` 保存、`Esc` 取消。
 /// 光标行用 `style_cursor` 标出，非法值在底部一行红字。
 fn draw_settings_editor(
@@ -648,11 +648,7 @@ fn draw_settings_editor(
         left,
         bottom,
         truncate_to_width(
-          if editor.target is SettingsTarget::Request(_, _) {
-            "↑↓ field  space/digits  ctrl+s save  esc cancel  (per-request)"
-          } else {
-            "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)"
-          },
+          "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)",
           width,
         ),
         style_dim,

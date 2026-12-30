@@ -1226,3 +1226,30 @@ async test "click workspace footer settings opens workspace settings" {
   let editor = state.settings_editor.unwrap()
   assert_eq(editor.title(), "workspace settings")
 }
+
+///|
+/// 浏览态 `settings` 标签内容行点击直接进入就地编辑态并聚焦对应字段（不弹浮层）。
+async test "click settings tab content row enters inline settings editor" {
+  let state = click_state()
+  state.request_tab = Some(RequestTab::Settings)
+  let layout = Layout::compute(80, 24, request_rows_hint=Some(10))
+  state.last_layout = Some(layout)
+  let pane = layout.pane(PaneId::Request).unwrap()
+  // 固定头部 4 行（标题 / 请求行 / 标签行 / 分隔线），内容行 3 是 verify_tls
+  let row = pane.inner_top() + 4 + 3 + 1
+  let col = pane.inner_left() + 3
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.settings_editor is None)
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Settings))
+  assert_eq(editor.active, EditField::SettingVerifyTls)
+}

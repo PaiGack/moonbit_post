@@ -175,6 +175,36 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         2
       }
+    EditField::SettingTimeout =>
+      if editor.tab == Some(RequestTab::Settings) {
+        4
+      } else {
+        2
+      }
+    EditField::SettingConnectTimeout =>
+      if editor.tab == Some(RequestTab::Settings) {
+        5
+      } else {
+        2
+      }
+    EditField::SettingMaxBody =>
+      if editor.tab == Some(RequestTab::Settings) {
+        6
+      } else {
+        2
+      }
+    EditField::SettingVerifyTls =>
+      if editor.tab == Some(RequestTab::Settings) {
+        7
+      } else {
+        2
+      }
+    EditField::SettingFollowRedirects =>
+      if editor.tab == Some(RequestTab::Settings) {
+        8
+      } else {
+        2
+      }
   }
 }
 
@@ -448,6 +478,7 @@ pub fn editor_lines(
   let auth_open = editor.tab == Some(RequestTab::Auth)
   let headers_open = editor.tab == Some(RequestTab::Headers)
   let ws_open = editor.tab == Some(RequestTab::Ws)
+  let settings_open = editor.tab == Some(RequestTab::Settings)
   let params_label = params_tab_label(params_open, editor.params.length())
   let body_label = body_tab_label(body_open, editor.body_config())
   let auth_label = auth_tab_label(auth_open, editor.auth_config())
@@ -468,6 +499,7 @@ pub fn editor_lines(
   if show_ws {
     tab_entries.push((ws_label, ws_open))
   }
+  tab_entries.push((settings_tab_label(settings_open), settings_open))
   let tabs = tab_row_line(tab_entries, max(max_width - prefix, 1), tab_hscroll)
   if editor.active == EditField::Tab {
     lines.push(
@@ -670,9 +702,70 @@ pub fn editor_lines(
       lines.push(separator_line(1))
       emit_editor_ws_lines(lines, editor)
     }
-    Some(RequestTab::Settings) | Some(RequestTab::Curl) | None => ()
+    Some(RequestTab::Settings) => {
+      lines.push(separator_line(1))
+      emit_editor_settings_lines(lines, editor)
+    }
+    Some(RequestTab::Curl) | None => ()
   }
   lines
+}
+
+///|
+/// 编辑态 `settings` 标签内容：与 headers 一样直接铺成行内可编辑字段
+/// （前三个数字缓冲带光标，后两个布尔开关用 `[true]` / `[false]` 切换）。
+fn emit_editor_settings_lines(
+  lines : Array[DetailLine],
+  editor : EditorState,
+) -> Unit {
+  lines.push(
+    auth_input_line(
+      "timeout_ms",
+      editor.settings_timeout,
+      editor.active == EditField::SettingTimeout,
+    ),
+  )
+  lines.push(
+    auth_input_line(
+      "connect_timeout_ms",
+      editor.settings_connect_timeout,
+      editor.active == EditField::SettingConnectTimeout,
+    ),
+  )
+  lines.push(
+    auth_input_line(
+      "max_body_bytes",
+      editor.settings_max_body,
+      editor.active == EditField::SettingMaxBody,
+    ),
+  )
+  lines.push(
+    setting_bool_line(
+      "verify_tls",
+      editor.settings_verify_tls,
+      editor.active == EditField::SettingVerifyTls,
+    ),
+  )
+  lines.push(
+    setting_bool_line(
+      "follow_redirects",
+      editor.settings_follow_redirects,
+      editor.active == EditField::SettingFollowRedirects,
+    ),
+  )
+}
+
+///|
+/// 布尔设置行：`> verify_tls: [true]`，聚焦时 `[true]` 用光标色标出。
+fn setting_bool_line(label : String, value : Bool, active : Bool) -> DetailLine {
+  let mark = if active { "> " } else { "  " }
+  let spans : Array[Span] = [
+    Span::new(mark, style_title),
+    Span::new(label, style_key),
+    Span::new(": ", style_dim),
+    Span::new("[\{value}]", if active { style_cursor } else { style_active }),
+  ]
+  DetailLine::new(spans, None)
 }
 
 ///|

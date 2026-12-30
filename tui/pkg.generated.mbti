@@ -507,7 +507,6 @@ pub(all) struct AppState {
   mut env_busy : Bool
   mut settings_editor : SettingsEditorState?
   mut limits : RequestLimits
-  mut request_settings_by_path : Map[String, @collection.RequestSettings]
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
@@ -547,6 +546,7 @@ pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
 pub fn AppState::open_editor_on_param(Self, Int32, EditField) -> Unit
+pub fn AppState::open_editor_on_setting(Self, Int32) -> Unit
 pub fn AppState::open_editor_on_ws(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_env_manager(Self) -> Unit
@@ -799,6 +799,7 @@ pub(all) struct Draft {
   auth : AuthConfig
   ws_message : String
   ws_presets : Array[String]
+  request_settings : @collection.RequestSettings
 }
 
 #derive(Eq, @debug.Debug)
@@ -829,7 +830,14 @@ pub(all) enum EditField {
   AuthIn
   WsMessage
   WsPreset
+  SettingTimeout
+  SettingConnectTimeout
+  SettingMaxBody
+  SettingVerifyTls
+  SettingFollowRedirects
 }
+pub fn EditField::is_bool_setting(Self) -> Bool
+pub fn EditField::is_numeric_setting(Self) -> Bool
 pub fn EditField::is_select(Self) -> Bool
 pub fn EditField::label(Self) -> String
 
@@ -879,7 +887,13 @@ pub(all) struct EditorState {
   mut show_auth_secrets : Bool
   ws_message : TextBuffer
   ws_presets : Array[String]
-  request_settings : @collection.RequestSettings
+  settings_timeout : TextBuffer
+  settings_connect_timeout : TextBuffer
+  settings_max_body : TextBuffer
+  mut settings_verify_tls : Bool
+  mut settings_follow_redirects : Bool
+  settings_defaults : RequestLimits
+  mut original_request_settings : @collection.RequestSettings
   mut ws_preset_index : Int32
   mut active : EditField
   mut method_menu_open : Bool
@@ -901,7 +915,7 @@ pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::backspace_verb(Self) -> Unit
-pub fn EditorState::blank(name_prefix? : String) -> Self
+pub fn EditorState::blank(name_prefix? : String, defaults? : RequestLimits) -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::body_content_field(Self) -> EditField
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
@@ -915,7 +929,7 @@ pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::effective_header_entries(Self) -> Array[HeaderEntry]
-pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?) -> Self
+pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?, defaults? : RequestLimits) -> Self
 pub fn EditorState::graphql_field_for_content_row(Self, Int32) -> EditField
 pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
@@ -938,6 +952,7 @@ pub fn EditorState::remove_current_form_row(Self) -> Unit
 pub fn EditorState::remove_current_header(Self) -> Unit
 pub fn EditorState::remove_current_param(Self) -> Unit
 pub fn EditorState::remove_current_ws_preset(Self) -> Unit
+pub fn EditorState::request_settings(Self) -> @collection.RequestSettings
 pub fn EditorState::save_ws_preset(Self) -> Unit
 pub fn EditorState::select_auth_index(Self, Int32) -> Unit
 pub fn EditorState::select_body_index(Self, Int32) -> Unit
@@ -945,6 +960,7 @@ pub fn EditorState::select_method_index(Self, Int32) -> Unit
 pub fn EditorState::select_value(Self, EditField) -> String
 pub fn EditorState::set_tab(Self, RequestTab) -> Unit
 pub fn EditorState::set_verb_text(Self, String) -> Unit
+pub fn EditorState::settings_error(Self) -> String?
 pub fn EditorState::snapshot(Self) -> String
 pub fn EditorState::switch_body_mode(Self, BodyMode) -> Unit
 pub fn EditorState::sync_body_from_tree(Self) -> Unit
@@ -1000,7 +1016,6 @@ pub(all) enum Effect {
   SaveEnv(String, Array[(String, String)], Array[String])
   DeleteEnv(String)
   SaveSettings(SettingsDraft)
-  SaveRequestSettings(String, String?, SettingsDraft)
   CopyText(String)
 }
 
@@ -1487,6 +1502,7 @@ pub(all) struct RequestDraft {
   auth : AuthConfig
   ws_message : String
   ws_presets : Array[String]
+  request_settings : @collection.RequestSettings
 }
 
 #derive(Eq, @debug.Debug)
@@ -1633,36 +1649,26 @@ pub(all) struct SettingsDraft {
   follow_redirects : Bool
 }
 pub fn SettingsDraft::to_limits(Self) -> RequestLimits
-pub fn SettingsDraft::to_request_settings(Self) -> @collection.RequestSettings
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SettingsEditorState {
   fields : Array[TextBuffer]
   mut active : Int32
   mut error : String?
-  target : SettingsTarget
 }
 pub fn SettingsEditorState::active_buffer(Self) -> TextBuffer
 pub fn SettingsEditorState::active_is_bool(Self) -> Bool
 pub fn SettingsEditorState::equal(Self, Self) -> Bool
 pub fn SettingsEditorState::from_limits(RequestLimits) -> Self
-pub fn SettingsEditorState::from_request(String, String?, @collection.RequestSettings, RequestLimits) -> Self
 pub fn SettingsEditorState::insert_digits(Self, String) -> Unit
 pub fn SettingsEditorState::insert_text(Self, String) -> Unit
 pub fn SettingsEditorState::move_field(Self, Int32) -> Unit
 pub fn SettingsEditorState::not_equal(Self, Self) -> Bool
 pub fn SettingsEditorState::set_active_bool(Self, Bool) -> Unit
-pub fn SettingsEditorState::target(Self) -> SettingsTarget
 pub fn SettingsEditorState::title(Self) -> String
 pub fn SettingsEditorState::to_draft(Self) -> Result[SettingsDraft, String]
 pub fn SettingsEditorState::to_repr(Self) -> @debug.Repr
 pub fn SettingsEditorState::toggle_active(Self) -> Unit
-
-#derive(Eq, @debug.Debug)
-pub(all) enum SettingsTarget {
-  Workspace
-  Request(String, String?)
-}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SingleView {

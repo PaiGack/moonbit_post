@@ -400,18 +400,20 @@ CLI flag（`--timeout` / `--connect-timeout` / `--max-body` / `--verify-tls` /
 `connect_timeout_ms` / `max_head_bytes` / `verify_tls` / `follow_redirects`，连接段单独套超时
 （超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 开头把生效设置都打出来。
 
-**TUI 设置（`tui/settings_editor.mbt`）**：分两层——req 页的 `[+ settings]` 标签展示当前
-请求的单请求设置（浏览态只读，标签下按 `i` 或直接按 `s` 打开标题为 `request settings · /<path>`
-的浮层），保存挂 `Effect::SaveRequestSettings(path, id, draft)`，后端只改该请求文件的
-`x-mpost-settings`；左侧 workspace 面板底部固定一行 `[settings]` 入口（也可按 `S`）
-打开 `workspace settings` 浮层，保存挂 `Effect::SaveSettings` 写 `workspace.json` 的
-`settings` 段作为整个 workspace 的默认值。两个浮层共用 `SettingsEditorState`
-（`SettingsTarget::Workspace | Request(path, id?)`）：`↑↓` / `Tab` 换字段；前三个数值字段只
-吃数字，后两个布尔开关用 `Space` / `Enter` / `←→` 切换；校验不通过就在浮层里给一行红字，
-**不关浮层、不挂副作用**。保存后**当次会话内立刻生效**：`AppState.request_settings_by_path`
-先覆盖当前详情，`Sender` 每次发送把 `SendRequest.request_settings` 叠在 `RequestLimits` 上
-（HTTP、SSE、WS 都按当前值组 `RequestOptions`），后端回执带回新 collection；批量跑
-`runner.run_one` 也逐请求应用 `x-mpost-settings`。
+**TUI 设置**：分两层——req 页的 `[+ settings]` 标签展示当前请求的单请求设置（浏览态只读；
+按 `i` 或直接按 `s` 进入**就地编辑态**的 settings 标签，表单像 headers 一样画在右栏，
+不弹浮层）：`↑↓` / `Tab` 换字段；前三个数值字段只吃数字，后两个布尔开关用 `Space` /
+`Enter` / `←→` 切换；`Ctrl+S` / `Esc` 保存并随 `Effect::SaveRequest` 写回该请求文件的
+`x-mpost-settings`（只保留原有覆盖与改动过的字段，没动过的继续继承 workspace 默认值）；
+非法值留在编辑态并在状态行给一行红字，**不关编辑态、不挂副作用**。左侧 workspace 面板
+底部固定一条分隔横线 + `[settings]` 入口（也可按 `S`）打开 `workspace settings` 浮层，
+`SettingsEditorState` 只服务这个浮层：同样的字段操作，校验不通过留在浮层里给一行红字，
+**不关浮层、不挂副作用**；保存挂 `Effect::SaveSettings` 写 `workspace.json` 的 `settings` 段
+作为整个 workspace 的默认值。保存后**当次会话内立刻生效**：单请求 inline 提交先生成内存草稿
+覆盖当前详情，workspace 浮层直接更新 `AppState.limits`；`Sender` 每次发送把
+`SendRequest.request_settings` 叠在 `RequestLimits` 上（HTTP、SSE、WS 都按当前值组
+`RequestOptions`），后端回执带回新 collection；批量跑 `runner.run_one` 也逐请求应用
+`x-mpost-settings`。
 
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求与各导入源的请求合并在同一棵工作区树里），变量取 `workspace.json` 的

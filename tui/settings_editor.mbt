@@ -1,6 +1,8 @@
 ///|
-/// 设置浮层：`s` 打开，改请求限制与安全选项（总超时 / 连接超时 / 响应体上限 /
-/// 是否校验 TLS 证书 / 是否跟随重定向）。
+/// workspace 设置浮层（`S` / 点 workspace 面板底部 `[settings]`）：改整个 workspace 的
+/// 默认限制与安全选项（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS 证书 / 是否跟随重定向）。
+/// 单请求设置改在 req 页 `settings` 标签里**就地编辑**（见 `editor.mbt` / `editor_view.mbt`），
+/// 不弹这个浮层。
 ///
 /// 与 env 编辑器同款路子：`tui` 包不碰磁盘，`Ctrl+S` 只挂 `Effect::SaveSettings`，
 /// 由 `cmd/mpost` 的 `Backend` 写进 `workspace.json` 的 `settings` 段。
@@ -8,15 +10,6 @@
 /// 前三个字段是正整数输入（只吃数字键，粘贴也先滤一遍）；后两个是布尔开关
 /// （`Space` / `Enter` / `←→` 切换）。校验失败留在浮层里给一行红字，
 /// **不关浮层、不挂副作用**（不静默回退）。
-
-///|
-/// 设置浮层的保存目标：workspace 默认限制（落 `workspace.json`）或当前选中的单条请求
-/// （落该请求文件的 `x-mpost-settings`，路径 + 原生 id 用来保存后找回光标）。
-#derive(Eq, Debug)
-pub(all) enum SettingsTarget {
-  Workspace
-  Request(String, String?)
-}
 
 ///|
 /// 一组生效的请求限制（与 `workspace.json` 的 `settings` 段同口径）。
@@ -41,7 +34,7 @@ pub fn RequestLimits::default() -> RequestLimits {
 }
 
 ///|
-/// 设置浮层交给后端的草稿（字段都已经校验过）。
+/// workspace 设置浮层交给后端的草稿（字段都已经校验过）。
 #derive(Eq, Debug)
 pub(all) struct SettingsDraft {
   timeout_ms : Int32
@@ -76,20 +69,6 @@ pub fn RequestLimits::with_request_settings(
     max_body_bytes: settings.max_body_bytes.unwrap_or(self.max_body_bytes),
     verify_tls: settings.verify_tls.unwrap_or(self.verify_tls),
     follow_redirects: settings.follow_redirects.unwrap_or(self.follow_redirects),
-  }
-}
-
-///|
-/// 设置浮层 → 单请求设置（五个字段都写成显式值）。
-pub fn SettingsDraft::to_request_settings(
-  self : SettingsDraft,
-) -> @collection.RequestSettings {
-  {
-    timeout_ms: Some(self.timeout_ms),
-    connect_timeout_ms: Some(self.connect_timeout_ms),
-    max_body_bytes: Some(self.max_body_bytes),
-    verify_tls: Some(self.verify_tls),
-    follow_redirects: Some(self.follow_redirects),
   }
 }
 
@@ -134,7 +113,6 @@ pub(all) struct SettingsEditorState {
   fields : Array[TextBuffer]
   mut active : Int32
   mut error : String?
-  target : SettingsTarget
 }
 
 ///|
@@ -149,48 +127,14 @@ pub fn SettingsEditorState::from_limits(
     TextBuffer::from_string(settings_bool_text(limits.verify_tls)),
     TextBuffer::from_string(settings_bool_text(limits.follow_redirects)),
   ]
-  { fields, active: 0, error: None, target: SettingsTarget::Workspace, }
+  { fields, active: 0, error: None, }
 }
 
 ///|
-/// 从当前请求的覆盖设置 + workspace 默认值铺出单请求设置浮层。
-pub fn SettingsEditorState::from_request(
-  path : String,
-  id : String?,
-  settings : @collection.RequestSettings,
-  defaults : RequestLimits,
-) -> SettingsEditorState {
-  let limits = defaults.with_request_settings(settings)
-  let fields = [
-    TextBuffer::from_string(limits.timeout_ms.to_string()),
-    TextBuffer::from_string(limits.connect_timeout_ms.to_string()),
-    TextBuffer::from_string(limits.max_body_bytes.to_string()),
-    TextBuffer::from_string(settings_bool_text(limits.verify_tls)),
-    TextBuffer::from_string(settings_bool_text(limits.follow_redirects)),
-  ]
-  { fields, active: 0, error: None, target: SettingsTarget::Request(path, id), }
-}
-
-///|
-/// 当前浮层的保存目标。
-pub fn SettingsEditorState::target(
-  self : SettingsEditorState,
-) -> SettingsTarget {
-  self.target
-}
-
-///|
-/// 浮层标题：workspace 设置或 `request settings · /<path>`。
+/// 浮层标题。
 pub fn SettingsEditorState::title(self : SettingsEditorState) -> String {
-  match self.target {
-    SettingsTarget::Workspace => "workspace settings"
-    SettingsTarget::Request(path, _) =>
-      if path.has_prefix("/") {
-        "request settings · " + path
-      } else {
-        "request settings · /" + path
-      }
-  }
+  ignore(self)
+  "workspace settings"
 }
 
 ///|

@@ -1211,4 +1211,6 @@ async test "workspace pane footer shows settings entry" {
   draw(screen, frame)
   let pane = frame.layout.pane(PaneId::List).unwrap()
   assert_true(screen.row_string(pane.inner_bottom()).contains("[settings]"))
+  // `[settings]` 上方有一条横线把入口和请求树隔开
+  assert_eq(screen.get(pane.inner_left(), pane.inner_bottom() - 1), "─")
 }

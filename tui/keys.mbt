@@ -58,7 +58,7 @@ pub(all) enum Action {
   EditEnv
   /// 打开环境管理器（`V`）
   ManageEnvs
-  /// 打开当前请求的设置浮层（`s`，或 req 页 settings 标签下按 `i`）
+  /// 就地进入当前请求编辑态的 settings 标签（`s`，或 req 页 settings 标签下按 `i`）
   EditSettings
   /// 打开 workspace 设置浮层（`S`，或点左侧 workspace 面板底部的 settings 入口）
   EditWorkspaceSettings
@@ -707,7 +707,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
-  // 设置浮层：`↑↓` / `Tab` 换字段，数值吃数字、布尔 `Space` / `Enter` / `←→`
+  // workspace 设置浮层：`↑↓` / `Tab` 换字段，数值吃数字、布尔 `Space` / `Enter` / `←→`
   // 切换，`Ctrl+S` 保存，`Esc` 取消
   if state.settings_editor is Some(editor) {
     if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
@@ -1116,7 +1116,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             | EditField::FormKind
             | EditField::BuiltinHeaders
             | EditField::BuiltinItem
-            | EditField::HeaderCheck => editor.cycle_next()
+            | EditField::HeaderCheck
+            | EditField::SettingVerifyTls
+            | EditField::SettingFollowRedirects => editor.cycle_next()
+            EditField::SettingTimeout
+            | EditField::SettingConnectTimeout
+            | EditField::SettingMaxBody => editor_move_down(editor)
             EditField::Name => editor.active = EditField::Method
             EditField::Url => editor.active = EditField::Tab
             EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
@@ -1148,14 +1153,18 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.cycle_prev()
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Params) => Some(RequestTab::Headers)
+              Some(RequestTab::Params) => Some(RequestTab::Settings)
               Some(RequestTab::Body) => Some(RequestTab::Params)
               Some(RequestTab::Auth) => Some(RequestTab::Body)
-              Some(RequestTab::Ws) => Some(RequestTab::Auth)
-              Some(RequestTab::Headers)
-              | Some(RequestTab::Settings)
-              | Some(RequestTab::Curl)
-              | None => Some(RequestTab::Auth)
+              Some(RequestTab::Headers) => Some(RequestTab::Auth)
+              Some(RequestTab::Ws) => Some(RequestTab::Headers)
+              Some(RequestTab::Settings) =>
+                if is_websocket_url(editor.url_text()) {
+                  Some(RequestTab::Ws)
+                } else {
+                  Some(RequestTab::Headers)
+                }
+              Some(RequestTab::Curl) | None => Some(RequestTab::Settings)
             }
           } else {
             editor.active_buffer().move_left()
@@ -1166,13 +1175,17 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           } else if editor.active == EditField::Tab {
             editor.tab = match editor.tab {
               Some(RequestTab::Params) => Some(RequestTab::Body)
-              Some(RequestTab::Body)
-              | Some(RequestTab::Settings)
-              | Some(RequestTab::Curl)
-              | Some(RequestTab::Ws)
-              | None => Some(RequestTab::Auth)
+              Some(RequestTab::Body) => Some(RequestTab::Auth)
               Some(RequestTab::Auth) => Some(RequestTab::Headers)
-              Some(RequestTab::Headers) => Some(RequestTab::Params)
+              Some(RequestTab::Headers) =>
+                if is_websocket_url(editor.url_text()) {
+                  Some(RequestTab::Ws)
+                } else {
+                  Some(RequestTab::Settings)
+                }
+              Some(RequestTab::Ws) => Some(RequestTab::Settings)
+              Some(RequestTab::Settings) => Some(RequestTab::Params)
+              Some(RequestTab::Curl) | None => Some(RequestTab::Params)
             }
           } else {
             editor.active_buffer().move_right()
@@ -1186,6 +1199,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.open_auth_menu()
           } else if editor.active.is_select() {
             editor.cycle_next()
+          } else if editor.active.is_numeric_setting() {
+            ()
           } else if editor.active == EditField::Tab {
             match editor.tab {
               Some(_) => editor.tab = None
@@ -1223,7 +1238,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               | EditField::WsMessage => false
               _ => true
             }
-            if !is_single_line || (ch != '\n' && ch != '\r' && ch != '\t') {
+            let allowed = if editor.active.is_numeric_setting() {
+              ch >= '0' && ch <= '9'
+            } else {
+              true
+            }
+            if allowed &&
+              (!is_single_line || (ch != '\n' && ch != '\r' && ch != '\t')) {
               editor.active_buffer().insert(ch)
               sync_editor_url_params(editor)
             }
@@ -1387,6 +1408,14 @@ fn editor_move_up(editor : EditorState) -> Unit {
     EditField::Body =>
       // 在首行时往上回到 BodyMode；否则跳到上一行的行首
       editor_move_multiline_up(editor.body, editor, EditField::BodyMode)
+    EditField::SettingTimeout => editor.active = EditField::Tab
+    EditField::SettingConnectTimeout =>
+      editor.active = EditField::SettingTimeout
+    EditField::SettingMaxBody =>
+      editor.active = EditField::SettingConnectTimeout
+    EditField::SettingVerifyTls => editor.active = EditField::SettingMaxBody
+    EditField::SettingFollowRedirects =>
+      editor.active = EditField::SettingVerifyTls
   }
 }
 
@@ -1425,7 +1454,8 @@ fn editor_move_down(editor : EditorState) -> Unit {
         Some(RequestTab::Body) => editor.active = EditField::BodyMode
         Some(RequestTab::Auth) => editor.active = EditField::AuthType
         Some(RequestTab::Ws) => editor.active = EditField::WsMessage
-        Some(RequestTab::Settings) | Some(RequestTab::Curl) | None => ()
+        Some(RequestTab::Settings) => editor.active = EditField::SettingTimeout
+        Some(RequestTab::Curl) | None => ()
       }
     EditField::BodyMode =>
       match editor.body_mode {
@@ -1508,6 +1538,14 @@ fn editor_move_down(editor : EditorState) -> Unit {
         editor.param_index + 1,
         max(editor.params.length() - 1, 0),
       )
+    EditField::SettingTimeout =>
+      editor.active = EditField::SettingConnectTimeout
+    EditField::SettingConnectTimeout =>
+      editor.active = EditField::SettingMaxBody
+    EditField::SettingMaxBody => editor.active = EditField::SettingVerifyTls
+    EditField::SettingVerifyTls =>
+      editor.active = EditField::SettingFollowRedirects
+    EditField::SettingFollowRedirects => ()
     EditField::Body =>
       editor_move_multiline_down(editor.body, editor, EditField::Body)
   }
