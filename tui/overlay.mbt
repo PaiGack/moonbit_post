@@ -487,14 +487,18 @@ fn draw_quit_confirm(
   }
   clear_pane(screen, pane)
   paint_pane(screen, pane, true)
-  let x = pane.inner_left()
+  let inner = pane.inner_width()
+  let pad = if inner >= 24 { 2 } else if inner >= 20 { 1 } else { 0 }
+  let gap = if inner >= 26 { 6 } else if inner >= 18 { 4 } else { 2 }
+  let x = pane.inner_left() + pad
   let y = pane.inner_top()
+  let quit_x = x + 8 + gap
   if quit_selected {
     screen.write_styled(x, y + 1, "[cancel]", style_dim)
-    screen.write_styled(x + 10, y + 1, "[quit]", style_active)
+    screen.write_styled(quit_x, y + 1, "[quit]", style_active)
   } else {
     screen.write_styled(x, y + 1, "[cancel]", style_active)
-    screen.write_styled(x + 10, y + 1, "[quit]", style_dim)
+    screen.write_styled(quit_x, y + 1, "[quit]", style_dim)
   }
 }
 

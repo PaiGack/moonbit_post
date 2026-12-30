@@ -31,6 +31,23 @@ async test "paint_pane draws a box around the pane" {
 }
 
 ///|
+/// 弹出浮层的右边框闭合为 `┐` / `┘`，不向右延伸出横线。
+async test "paint_pane closes popup right border corners" {
+  let screen = Screen::new(40, 10)
+  let pane : Pane = {
+    ..pane_fixture(),
+    id: PaneId::Popup,
+    rect: { left: 5, top: 1, right: 24, bottom: 6, },
+  }
+  paint_pane(screen, pane, true)
+  assert_eq(screen.get(5, 1), "┌")
+  assert_eq(screen.get(24, 1), "┐")
+  assert_eq(screen.get(5, 6), "└")
+  assert_eq(screen.get(24, 6), "┘")
+  assert_eq(screen.get(24, 3), "│")
+}
+
+///|
 /// 聚焦面板的标题前加 `>` 标记。
 async test "paint_pane marks the focused pane in its title" {
   let screen = Screen::new(80, 24)

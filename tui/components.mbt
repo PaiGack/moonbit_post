@@ -23,7 +23,8 @@ pub fn paint_pane(screen : Screen, pane : Pane, focused : Bool) -> Unit {
 }
 
 ///|
-/// 画一圈直角框 + 左上角标题，顶边右侧带 `┬` 与右栏横线相接。
+/// 画一圈直角框 + 左上角标题；普通面板顶边右侧带 `┬` 与右栏横线相接，
+/// 弹出浮层右侧闭合为 `┐` / `┘`，不向右延伸。
 ///
 /// 标题形如 `─ workspace ───`（聚焦时前面加 `>`）。1 列 × 1 行的退化框直接跳过：
 /// 画一条线出来的框比不画更难看。
@@ -45,9 +46,17 @@ fn paint_border(screen : Screen, pane : Pane, focused : Bool) -> Unit {
     screen.set(right, row, "│")
   }
   screen.set(left, top, "┌")
-  screen.set(right, top, "┬")
   screen.set(left, bottom, "└")
-  screen.set(right, bottom, "┴")
+  match pane.id {
+    PaneId::Popup => {
+      screen.set(right, top, "┐")
+      screen.set(right, bottom, "┘")
+    }
+    _ => {
+      screen.set(right, top, "┬")
+      screen.set(right, bottom, "┴")
+    }
+  }
   // 标题压在顶边上（从 left+2 起，给两个角留位置）
   if pane.title.is_empty() {
     return
