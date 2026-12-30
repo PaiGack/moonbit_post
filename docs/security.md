@@ -99,7 +99,7 @@
 | 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 做同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超了报 `BadResponse` | `http_client/sse.mbt`（`max_sse_line_bytes` / `max_sse_event_bytes`） |
 | WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
-| URL / Host | URL 里的 CR/LF/NUL 拒绝；path / query 非 unreserved 字节百分号编码；Host 只收可见 ASCII | `http_client/url.mbt` |
+| URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |
 | 请求头 / 方法名 | 方法名 1..=32 个 tchar；请求 / 响应 header 名按 RFC 7230 tchar；header 值拒绝除 HTAB 外的控制字符 | `collection/method.mbt` / `http_client/client.mbt` / `http_client/response.mbt` |
 | multipart 头注入 | formdata 的 name / filename 去掉 CR/LF / 引号 / 控制符 | `http_client/request.mbt` |
 | 解析器递归 / 膨胀 | JSON body 树深度 ≤128；YAML 嵌套深度 ≤128 且展开节点 ≤200_000（防别名指数膨胀）；collection 嵌套 ≤64 层；OpenAPI `$ref` 深度 ≤32 | `tui/body_tree.mbt` / `openapi/yaml.mbt` / `collection/parse.mbt` / `openapi/ref.mbt` |
@@ -114,3 +114,21 @@
   握手头里的协议保留头由库自己设（用户填的同名头被过滤掉）；`wss` 走同一条 TLS 校验，
   `verify_tls=false` 才关校验；不做代理 / 压缩扩展 / 自动重连
 - `Content-Encoding: br` 这类未知编码原样返回（不解压，也不报错）
+## 七、边界模糊测试（回归）
+
+固定种子的 xorshift 随机化用例已进 `moon test`（不需要额外脚本/依赖），
+逐项覆盖上面的边界；失败时种子与迭代号会直接打出，可复现：
+
+| 验收项 | 模糊测试文件 | 覆盖与断言 |
+|---|---|---|
+| 2.1 保存完整性 | `cmd/mpost/fuzz_wbtest.mbt` | 60 轮随机旧请求（header/query/urlencoded 的启用/禁用项、description、extra、oauth2 auth、未知字段）随机编辑合并：不丢禁用项/元数据/auth/extra，JSON 往返不漂移 |
+| 2.2 恶意响应 | `http_client/fuzz_test.mbt` | 2000 轮随机/结构化响应头与 body 解析（成功则 body 不超限额且头值/状态短语无控制符、头名为安全 token）；1500 轮随机与合法 chunked 解码（截断边界精确）；800 轮 SSE 随机字节与随机分片；40 轮本地回环服务器随机/畸形响应网络路径（有界返回、错误文案非空）；6 轮随机 `timeout_ms` 快/慢响应边界 |
+| 2.2/2.4 请求头 | `http_client/fuzz_wbtest.mbt` | 1000 轮随机头名/头值对照 RFC 7230 tchar 与「除 HTAB 外控制符拒绝」规则，校验 `validate_request_head` 接受/拒绝一致 |
+| 2.3 超时/限制 | `cmd/mpost/fuzz_wbtest.mbt` | 400 轮限制字符串解析 + 200 轮三层配置优先级随机缺失 + 150 轮 `settings` 数值/未知字段容错与往返 |
+| 2.4 URL | `http_client/fuzz_test.mbt` | 1500 轮随机 URL：成功结果 target/host/`to_string` 仅可见 ASCII 且 `parse(to_string())` 往返稳定（发现并修复路径 `%XX` 二次编码） |
+| 2.4 变量/集合 | `collection/fuzz_test.mbt` | 800 轮随机变量图与模板（循环检测、输出预算、undefined 去重）；300 轮随机 JSON → collection 解析往返 |
+| 2.4 body 树/画布 | `tui/fuzz_test.mbt` | 1000 轮随机 JSON/XML 文本解析与序列化往返；500 轮画布写入控制字符/宽字符后输出不含 C0/C1/DEL；30 轮 0..320 层嵌套不栈溢出 |
+| 2.4 文件 id | `workspace/fuzz_test.mbt` | 1000 轮随机 id 对照 `[A-Za-z0-9_-]{1,64}`，拒绝 `..` / 分隔符 / 控制符与超长，有效 id 生成路径安全 |
+| 2.4 YAML/OpenAPI | `openapi/fuzz_test.mbt` | 600 轮随机 YAML/JSON 文本解析不 panic、成功结果可序列化；深嵌套 0..400 层返回错误或结果 |
+
+单跑模糊测试：`moon test --target native --filter "*fuzz*"`。

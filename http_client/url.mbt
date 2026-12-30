@@ -52,12 +52,25 @@ fn write_percent_byte(b : Byte, out : StringBuilder) -> Unit {
 }
 
 ///|
-/// 路径编码：保留 `/` 作为分隔符，其余非 unreserved 字节百分号编码。
+/// 路径编码：保留 `/` 作为分隔符与已是 `%XX` 的合法转义，其余非 unreserved
+/// 字节百分号编码。保留合法 `%XX` 让 `parse(to_string(u))` 幂等，也不会把
+/// 用户写的 `/a%20b` 二次编码成 `/a%2520b`；落单的 `%` 仍编码成 `%25`。
 pub fn encode_path(path : StringView) -> String {
   let bytes = @utf8.encode(path)
   let out = StringBuilder()
-  for i in 0..<bytes.length() {
+  let mut i = 0
+  while i < bytes.length() {
     let b = bytes[i]
+    if b == b'%' &&
+      i + 2 < bytes.length() &&
+      is_hex_byte(bytes[i + 1]) &&
+      is_hex_byte(bytes[i + 2]) {
+      out.write_char('%')
+      out.write_char(bytes[i + 1].to_char())
+      out.write_char(bytes[i + 2].to_char())
+      i = i + 3
+      continue
+    }
     let n = b.to_int()
     let alpha = (n >= 'A'.to_int() && n <= 'Z'.to_int()) ||
       (n >= 'a'.to_int() && n <= 'z'.to_int())
@@ -73,8 +86,15 @@ pub fn encode_path(path : StringView) -> String {
     } else {
       write_percent_byte(b, out)
     }
+    i = i + 1
   }
   out.to_string()
+}
+
+///|
+fn is_hex_byte(b : Byte) -> Bool {
+  let n = b.to_int()
+  (n >= 48 && n <= 57) || (n >= 65 && n <= 70) || (n >= 97 && n <= 102)
 }
 
 ///|

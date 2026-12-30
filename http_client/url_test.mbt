@@ -221,3 +221,15 @@ test "url: host 含空格或控制字符、URL 含换行、端口带正号报 In
   assert_eq(url_err_of("http://example.com/x\nEvil: 1"), "invalid-url")
   assert_eq(url_err_of("http://example.com:+80/x"), "invalid-url")
 }
+
+///|
+/// 模糊测试发现：`to_string` 后再 parse 会把路径里的 `%XX` 二次编码（`%20`→`%2520`）。
+/// 合法 `%XX` 原样保留，落单 `%` 仍按 `%25` 编码，保证 round-trip 幂等。
+test "url: 路径里的合法 %XX 不二次编码，to_string/parse 幂等" {
+  let u = @http_client.HttpUrl::parse("https://h/p/a b/%20/%E4%B8%AD/%zz")
+  assert_eq(u.path, "/p/a%20b/%20/%E4%B8%AD/%25zz")
+  assert_eq(u.request_target(), "/p/a%20b/%20/%E4%B8%AD/%25zz")
+  let again = @http_client.HttpUrl::parse(u.to_string())
+  assert_eq(again.to_string(), u.to_string())
+  assert_eq(again.request_target(), u.request_target())
+}
