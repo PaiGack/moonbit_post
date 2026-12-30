@@ -465,7 +465,7 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
 
 ///|
 /// 退出确认：小型居中确认框（宽 `min(38, cols-4)`、高 4），默认高亮 `cancel`。
-/// 上方留 1 行空行，支持方向键 / `Tab` 在 `cancel` 与 `quit` 间切换，`Enter` 执行选中项，`y` 直接退出，`Esc` 取消。
+/// 上方留 1 行空行，支持方向键 / `Tab` 在 `[cancel]` 与 `[quit]` 间切换；两个选项始终带 `[]` 外框，仅高亮不同。`Enter` 执行选中项，`y` 直接退出，`Esc` 取消。
 fn draw_quit_confirm(
   screen : Screen,
   layout : Layout,
@@ -490,11 +490,11 @@ fn draw_quit_confirm(
   let x = pane.inner_left()
   let y = pane.inner_top()
   if quit_selected {
-    screen.write_styled(x, y + 1, " cancel ", style_dim)
+    screen.write_styled(x, y + 1, "[cancel]", style_dim)
     screen.write_styled(x + 10, y + 1, "[quit]", style_active)
   } else {
     screen.write_styled(x, y + 1, "[cancel]", style_active)
-    screen.write_styled(x + 10, y + 1, " quit ", style_dim)
+    screen.write_styled(x + 10, y + 1, "[quit]", style_dim)
   }
 }
 

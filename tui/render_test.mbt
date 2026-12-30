@@ -693,6 +693,22 @@ async test "quit confirm dialog omits redundant text and keeps top spacing" {
   assert_false(screen.row_string(cancel_row - 1).contains("quit"))
   assert_true(screen.row_string(23).contains("Tip: ←→ select"))
   assert_true(screen.row_string(23).contains("y/q quit"))
+  // 两个选项始终保留 `[]` 外框，选中态只改变高亮样式。
+  let cancel_line = screen.row_string(cancel_row)
+  assert_true(cancel_line.contains("[cancel]"))
+  assert_true(cancel_line.contains("[quit]"))
+  let cancel_col = cancel_line.find("[cancel]").unwrap()
+  let quit_col = cancel_line.find("[quit]").unwrap()
+  assert_eq(screen.style_at(cancel_col, cancel_row), style_active)
+  assert_eq(screen.style_at(quit_col, cancel_row), style_dim)
+  draw(screen, { ..frame, confirm_quit: true, confirm_quit_yes: true, })
+  let quit_line = screen.row_string(cancel_row)
+  assert_true(quit_line.contains("[cancel]"))
+  assert_true(quit_line.contains("[quit]"))
+  let cancel_col2 = quit_line.find("[cancel]").unwrap()
+  let quit_col2 = quit_line.find("[quit]").unwrap()
+  assert_eq(screen.style_at(cancel_col2, cancel_row), style_dim)
+  assert_eq(screen.style_at(quit_col2, cancel_row), style_active)
 }
 
 ///|
