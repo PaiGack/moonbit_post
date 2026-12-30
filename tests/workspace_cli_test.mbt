@@ -842,11 +842,14 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
           // Ctrl+P 把预填的 https:// 切成 http://（本地环回没 TLS），直接填地址
           ws_send(pty, "\u{10}")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
-          // `Esc` 提交并退出编辑模式，之后 `Enter` 就是发送
+          // `Esc` 提交并退出编辑模式，之后 `Enter` 就是发送。
+          // 等保存回执（状态行 `enter to send`）而不是等 `fresh`：编辑表单里
+          // 已经画着 URL，`fresh` 在保存前就出现；Windows 的 ConPTY 上紧接着
+          // 发 Enter 会和尚未处理完的 Esc 粘在一起，导致这键被吃掉。
           ws_send(pty, "\u{1b}")
-          let saved = ws_read_until(pty, "fresh")
-          if !saved.contains("fresh") {
-            fail("new request was not drawn after save: \{saved}")
+          let saved = ws_read_until(pty, "enter to send")
+          if !saved.contains("enter to send") {
+            fail("new request was not saved: \{saved}")
           }
           // 保存完直接 Enter：光标已经在新请求上，发出去的是它
           ws_send(pty, "\r")
