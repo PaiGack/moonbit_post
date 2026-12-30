@@ -2,6 +2,10 @@
 
 用 [MoonBit](https://www.moonbitlang.com) 编写的终端 HTTP 客户端（类 Postman 的 TUI + CLI Runner）：在终端中浏览、编辑、发送 HTTP/1.1 请求（明文或 TLS），实时查看 SSE 事件流与 WebSocket 消息，并支持集合批量测试与断言。
 
+## 项目目标
+
+在无图形界面、无浏览器插件的终端环境（服务器、SSH、CI）里，用纯 MoonBit 完成 HTTP 接口调试与回归：请求/响应协议层、Postman Collection v2.1 与 OpenAPI 导入、变量插值、全屏 TUI、批量 Runner 与断言全部由 MoonBit 实现，不内嵌 JS 运行时、不调用 `curl` 子进程、不依赖外部服务即可本地复现。
+
 ## 安装
 
 要求 MoonBit 工具链（`moonc >= 1.0.0-rc3`，可通过 `moon version --all` 查看）。
@@ -25,6 +29,8 @@ moon run cmd/mpost -- [参数]
 ```
 
 ### 作为库引入
+
+模块已发布到 mooncakes.io（`0.2.0`）：
 
 ```bash
 moon add PaiGack/post
@@ -126,6 +132,7 @@ test "解析 Postman 集合、插值变量、求值断言" {
 
 ```bash
 moon check --deny-warn
+moon build --target all
 moon test --target all
 moon test --target all --release
 moon fmt

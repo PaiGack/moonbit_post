@@ -38,6 +38,10 @@
       script:
         - moon check --deny-warn
 
+    - name: moon build
+      script:
+        - moon build --target all
+
     - name: format diff
       script:
         - moon fmt
