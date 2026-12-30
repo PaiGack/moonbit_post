@@ -1296,7 +1296,11 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "baseUrl=http://127.0.0.1:4321")
         ws_send(pty, "\u{13}")
+        // macOS 的 pty 输出缓冲很小：不持续读走重绘输出，主循环会卡在写字上，
+        // 排在后面的 Ctrl+S 就永远处理不到。边轮询边把输出抽干。
+        ignore(ws_drain(pty))
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             let path = "\{root}/.mpost/env/dev.json"
             @fs.exists(path) &&
             @fs.read_file(path).text().contains("http://127.0.0.1:4321")
@@ -1316,6 +1320,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "\r")
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
             text.contains("\"active_env\"") && text.contains("\"dev\"")
           }) {
@@ -1331,6 +1336,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "\r")
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
             !text.contains("\"active_env\"")
           }) {
@@ -1346,6 +1352,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "\r")
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
             text.contains("\"active_env\"") && text.contains("\"dev\"")
           }) {
@@ -1364,7 +1371,11 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "x=1")
         ws_send(pty, "\u{13}")
-        if !wait_until(async fn() { @fs.exists("\{root}/.mpost/env/prod.json") }) {
+        ignore(ws_drain(pty))
+        if !wait_until(async fn() {
+            ignore(ws_drain(pty))
+            @fs.exists("\{root}/.mpost/env/prod.json")
+          }) {
           fail("prod.json was not written")
         }
         @async.sleep(150)
@@ -1383,6 +1394,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "y")
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             !@fs.exists("\{root}/.mpost/env/prod.json")
           }) {
           fail("prod.json was not deleted")
@@ -1401,6 +1413,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "y")
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             !@fs.exists("\{root}/.mpost/env/dev.json") &&
             !@fs.read_file("\{root}/.mpost/workspace.json")
             .text()
