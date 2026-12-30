@@ -369,8 +369,41 @@ fn fzw_layer(rng : FzWbRng, seed_base : Int32) -> LimitsLayer {
   } else {
     Some(1 + rng.below(100000))
   }
+  let verify_tls : Bool? = if rng.below(3) == 0 {
+    None
+  } else {
+    Some(rng.below(2) == 0)
+  }
+  let follow_redirects : Bool? = if rng.below(3) == 0 {
+    None
+  } else {
+    Some(rng.below(2) == 0)
+  }
   let _ = seed_base
-  { timeout_ms, connect_timeout_ms, max_body_bytes, extra: Map([]), }
+  {
+    timeout_ms,
+    connect_timeout_ms,
+    max_body_bytes,
+    verify_tls,
+    follow_redirects,
+    extra: Map([]),
+  }
+}
+
+///|
+fn fzw_pick_bool(a : Bool?, b : Bool?, c : Bool?, fallback : Bool) -> Bool {
+  match a {
+    Some(v) => v
+    None =>
+      match b {
+        Some(v) => v
+        None =>
+          match c {
+            Some(v) => v
+            None => fallback
+          }
+      }
+  }
 }
 
 ///|
@@ -458,9 +491,23 @@ test "fuzz: 限制值解析与优先级随机化（2.3 超时设置边界）" {
       ws.max_body_bytes,
       4 * 1024 * 1024,
     )
+    let exp_verify = fzw_pick_bool(
+      cli.verify_tls,
+      env.verify_tls,
+      ws.verify_tls,
+      true,
+    )
+    let exp_follow = fzw_pick_bool(
+      cli.follow_redirects,
+      env.follow_redirects,
+      ws.follow_redirects,
+      true,
+    )
     if out.timeout_ms != exp_timeout ||
       out.connect_timeout_ms != exp_connect ||
-      out.max_body_bytes != exp_body {
+      out.max_body_bytes != exp_body ||
+      out.verify_tls != exp_verify ||
+      out.follow_redirects != exp_follow {
       fail("iter \{iter}: resolve_limits precedence mismatch")
     }
   }
@@ -473,6 +520,8 @@ test "fuzz: 限制值解析与优先级随机化（2.3 超时设置边界）" {
   assert_eq(defaults.timeout_ms, 30_000)
   assert_eq(defaults.connect_timeout_ms, 10_000)
   assert_eq(defaults.max_body_bytes, 4 * 1024 * 1024)
+  assert_true(defaults.verify_tls)
+  assert_true(defaults.follow_redirects)
 
   // workspace settings 的数值容错随机化：只收 (1..Int32.MAX) 的整数值
   let value_pool : Array[Json] = [

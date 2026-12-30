@@ -16,6 +16,8 @@ pub fn limits_from_env() -> Result[LimitsLayer, String]
 
 pub fn limits_from_workspace(@workspace.WorkspaceSettings) -> LimitsLayer
 
+pub fn parse_bool_value(String) -> Bool?
+
 pub fn parse_positive_int(String) -> Int32?
 
 pub fn resolve_limits(Array[LimitsLayer]) -> RequestLimits
@@ -32,6 +34,8 @@ pub struct LimitsLayer {
   timeout_ms : Int32?
   connect_timeout_ms : Int32?
   max_body_bytes : Int32?
+  verify_tls : Bool?
+  follow_redirects : Bool?
   extra : Map[String, @json.Json]
 }
 pub fn LimitsLayer::empty() -> Self
@@ -40,6 +44,8 @@ pub struct RequestLimits {
   timeout_ms : Int32
   connect_timeout_ms : Int32
   max_body_bytes : Int32
+  verify_tls : Bool
+  follow_redirects : Bool
 }
 
 // Type aliases

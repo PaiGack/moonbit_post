@@ -58,11 +58,14 @@ pub struct RunOptions {
   max_body_bytes : Int32
   max_head_bytes : Int32
   verify_tls : Bool
+  follow_redirects : Bool
 }
 pub fn RunOptions::new(@collection.VarScope) -> Self
 pub fn RunOptions::with_connect_timeout(Self, Int32) -> Self
+pub fn RunOptions::with_follow_redirects(Self, Bool) -> Self
 pub fn RunOptions::with_max_body_bytes(Self, Int32) -> Self
 pub fn RunOptions::with_timeout(Self, Int32) -> Self
+pub fn RunOptions::with_verify_tls(Self, Bool) -> Self
 
 pub struct RunReport {
   collection_name : String

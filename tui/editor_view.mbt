@@ -582,24 +582,30 @@ pub fn editor_lines(
       lines.push(separator_line(1))
       let type_active = editor.active == EditField::AuthType
       let mark = if type_active { "> " } else { "  " }
-      lines.push(
-        DetailLine::new(
-          [
-            Span::new(mark, style_title),
-            Span::new("[", style_title),
-            Span::new(
-              editor.auth_type.label(),
-              if type_active {
-                style_cursor
-              } else {
-                style_active
-              },
-            ),
-            Span::new("]", style_title),
-          ],
-          None,
+      let type_spans : Array[Span] = [
+        Span::new(mark, style_title),
+        Span::new("[", style_title),
+        Span::new(
+          editor.auth_type.label(),
+          if type_active {
+            style_cursor
+          } else {
+            style_active
+          },
         ),
-      )
+        Span::new("]", style_title),
+      ]
+      if editor.auth_type != AuthType::NoAuth {
+        type_spans.push(Span::new("  ", style_default))
+        type_spans.push(
+          Span::new(
+            auth_secrets_toggle_label(editor.show_auth_secrets),
+            style_active,
+          ),
+        )
+      }
+      lines.push(DetailLine::new(type_spans, None))
+      let masked = !editor.show_auth_secrets
       match editor.auth_type {
         NoAuth => ()
         Bearer =>
@@ -608,6 +614,7 @@ pub fn editor_lines(
               "token",
               editor.auth_token,
               editor.active == EditField::AuthField1,
+              masked~,
             ),
           )
         Basic => {
@@ -623,6 +630,7 @@ pub fn editor_lines(
               "password",
               editor.auth_password,
               editor.active == EditField::AuthField2,
+              masked~,
             ),
           )
         }
@@ -632,6 +640,7 @@ pub fn editor_lines(
               "key",
               editor.auth_key,
               editor.active == EditField::AuthField1,
+              masked~,
             ),
           )
           lines.push(
@@ -639,6 +648,7 @@ pub fn editor_lines(
               "value",
               editor.auth_value,
               editor.active == EditField::AuthField2,
+              masked~,
             ),
           )
           lines.push(
@@ -836,22 +846,46 @@ pub fn auth_pill_at_col(
 /// 预览 auth 自动生成的请求头或 query 参数；若被显式同名头覆盖则给出提示。
 fn auth_preview_line(editor : EditorState) -> DetailLine? {
   let auth = editor.auth_config()
+  let show_secrets = editor.show_auth_secrets
   match auth.header() {
     Some((key, value)) =>
       if has_header_ci(editor.header_pairs(), key) {
+        let shown_key = if show_secrets || auth.auth_type != AuthType::ApiKey {
+          key
+        } else {
+          mask_auth_secret(key)
+        }
         Some(
           DetailLine::plain(
-            "  note: overridden by explicit \{key} header",
+            "  note: overridden by explicit \{shown_key} header",
             style_warn,
           ),
         )
       } else {
-        Some(DetailLine::plain("  → \{key}: \{value}", style_dim))
+        let (shown_key, shown_value) = auth_header_display_pair(
+          key,
+          value,
+          auth.auth_type,
+          show_secrets,
+        )
+        Some(DetailLine::plain("  → \{shown_key}: \{shown_value}", style_dim))
       }
     None =>
       match auth.query_param() {
-        Some((key, value)) =>
-          Some(DetailLine::plain("  → query: ?\{key}=\{value}", style_dim))
+        Some((key, value)) => {
+          let (shown_key, shown_value) = auth_header_display_pair(
+            key,
+            value,
+            auth.auth_type,
+            show_secrets,
+          )
+          Some(
+            DetailLine::plain(
+              "  → query: ?\{shown_key}=\{shown_value}",
+              style_dim,
+            ),
+          )
+        }
         None => None
       }
   }
@@ -862,6 +896,7 @@ fn auth_input_line(
   label : String,
   buf : TextBuffer,
   active : Bool,
+  masked~ : Bool = false,
 ) -> DetailLine {
   let mark = if active { "> " } else { "  " }
   let spans : Array[Span] = [
@@ -869,12 +904,13 @@ fn auth_input_line(
     Span::new(pad_to_width(label, 10), style_key),
     Span::new(": ", style_dim),
   ]
+  let shown = if masked { mask_auth_secret(buf.text()) } else { buf.text() }
   if active {
-    append_caret_spans(spans, buf.text(), buf.caret, style_active)
+    append_caret_spans(spans, shown, buf.caret, style_active)
   } else if buf.is_empty() {
     spans.push(Span::new("(empty)", style_dim))
   } else {
-    spans.push(Span::new(buf.text(), style_default))
+    spans.push(Span::new(shown, style_default))
   }
   DetailLine::new(spans, None)
 }
@@ -1059,14 +1095,20 @@ fn build_editor_header_rows(
     )
     targets.push(EditorHeaderRowTarget::BuiltinToggle)
     if editor.show_builtin_headers {
+      let auth = editor.auth_config()
       for index, entry in builtin {
         let focused = editor.active == EditField::BuiltinItem &&
           editor.builtin_index == index
         let row_mark = if focused { "> " } else { "  " }
         let box = header_enabled_box(entry.enabled)
         let shadowed = !entry.enabled || entry.overridden
+        let (shown_key, shown_value) = displayed_header_entry(
+          entry,
+          auth,
+          editor.show_auth_secrets,
+        )
         let head = pad_to_width(
-          truncate_to_width(entry.key, key_width),
+          truncate_to_width(shown_key, key_width),
           pad_width,
         )
         let spans : Array[Span] = [
@@ -1084,11 +1126,11 @@ fn build_editor_header_rows(
           Span::new(head, if shadowed { style_dim } else { style_default }),
           Span::new(": ", style_dim),
           Span::new(
-            entry.value,
+            shown_value,
             if shadowed {
               style_dim
             } else {
-              header_style(entry.value)
+              header_style(shown_value)
             },
           ),
         ]

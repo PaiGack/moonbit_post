@@ -12,11 +12,19 @@ async test "s opens the settings overlay prefilled with the live limits" {
     workspace_collection(),
     start=StartConfig::new(),
     backend=Some(noop_backend),
-    limits={ timeout_ms: 1234, connect_timeout_ms: 567, max_body_bytes: 4321, },
+    limits={
+      timeout_ms: 1234,
+      connect_timeout_ms: 567,
+      max_body_bytes: 4321,
+      verify_tls: false,
+      follow_redirects: false,
+    },
   )
   ignore(apply_action(Action::EditSettings, state))
   let editor = state.settings_editor.unwrap()
-  assert_eq(editor.fields.map(fn(b) { b.text() }), ["1234", "567", "4321"])
+  assert_eq(editor.fields.map(fn(b) { b.text() }), [
+    "1234", "567", "4321", "false", "false",
+  ])
   assert_eq(editor.active, 0)
 }
 
@@ -150,6 +158,7 @@ async test "settings overlay draws three labelled rows and the hint line" {
     response_view: state.response_view,
     request_tab: state.request_tab,
     show_builtin_headers: false,
+    show_auth_secrets: false,
     folds: state.folds,
     request_cursor: 0,
     response_cursor: 0,
@@ -177,5 +186,78 @@ async test "settings overlay draws three labelled rows and the hint line" {
   assert_true(text.contains("timeout_ms: 30000"))
   assert_true(text.contains("connect_timeout_ms: 10000"))
   assert_true(text.contains("max_body_bytes: 4194304"))
+  assert_true(text.contains("verify_tls: true"))
+  assert_true(text.contains("follow_redirects: true"))
   assert_true(text.contains("ctrl+s save"))
+}
+
+///|
+async test "settings overlay: bool fields toggle with space/enter/arrows and save" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditSettings, state))
+  let editor = state.settings_editor.unwrap()
+  for _ in 0..<3 {
+    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  }
+  assert_eq(editor.active, 3)
+  assert_true(editor.active_is_bool())
+  // Space 切换 verify_tls true -> false
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  assert_eq(editor.fields[3].text(), "false")
+  // 数字键在布尔字段上被忽略
+  ignore(handle_text_mode(key(@input.KeyCode::Char('9')), state))
+  assert_eq(editor.fields[3].text(), "false")
+  // ↓ 到 follow_redirects，Enter 切换
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  assert_eq(editor.active, 4)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.fields[4].text(), "false")
+  // Left/Right 也能切换，字母 t/f 可直接设值
+  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  assert_eq(editor.fields[4].text(), "true")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('f')), state))
+  assert_eq(editor.fields[4].text(), "false")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.settings_editor is None)
+  guard state.pending_effect is Some(Effect::SaveSettings(draft)) else {
+    fail("expected SaveSettings effect")
+  }
+  assert_true(draft.verify_tls == false)
+  assert_true(draft.follow_redirects == false)
+  assert_false(state.limits.verify_tls)
+  assert_false(state.limits.follow_redirects)
+}
+
+///|
+async test "settings overlay: invalid bool keeps overlay open and reports field" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditSettings, state))
+  let editor = state.settings_editor.unwrap()
+  editor.fields[3].set_text("maybe")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.settings_editor is Some(_))
+  assert_true(state.pending_effect is None)
+  assert_true(editor.error.unwrap().contains("verify_tls"))
+  assert_true(state.limits.verify_tls)
+  editor.fields[3].set_text("false")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.settings_editor is None)
+  assert_true(state.pending_effect is Some(Effect::SaveSettings(_)))
+  assert_false(state.limits.verify_tls)
+}
+
+///|
+async test "settings overlay: paste into bool field accepts true/false spellings" {
+  let state = workspace_state()
+  ignore(apply_action(Action::EditSettings, state))
+  let editor = state.settings_editor.unwrap()
+  for _ in 0..<3 {
+    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+  }
+  state.handle_paste("FALSE")
+  assert_eq(editor.fields[3].text(), "false")
+  state.handle_paste("bogus")
+  assert_eq(editor.fields[3].text(), "false")
+  state.handle_paste("yes")
+  assert_eq(editor.fields[3].text(), "true")
 }

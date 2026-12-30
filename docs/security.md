@@ -24,7 +24,7 @@
 
 ## 二、配置优先级
 
-总超时 / 连接超时 / 响应体上限三项：
+请求限制与安全选项：
 
 **CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
 
@@ -33,9 +33,11 @@
 | 总超时 | `--timeout <ms>` | `MPOST_TIMEOUT_MS` | `timeout_ms` |
 | 连接超时 | `--connect-timeout <ms>` | `MPOST_CONNECT_TIMEOUT_MS` | `connect_timeout_ms` |
 | 响应体上限 | `--max-body <bytes>` | `MPOST_MAX_BODY_BYTES` | `max_body_bytes` |
+| 校验 TLS 证书 | `--no-verify-tls` / `--verify-tls` | `MPOST_VERIFY_TLS` | `verify_tls` |
+| 跟随重定向 | `--no-redirect` / `--follow-redirects` | `MPOST_FOLLOW_REDIRECTS` | `follow_redirects` |
 
-非法值（非整数、`<= 0`、超 Int32）**不静默回退**：CLI / 环境变量给一行明确报错、退出码 2；
-`settings` 里的非正值当缺省（写到磁盘上的值不可信，宁可退回默认）。
+非法值（非整数、`<= 0`、超 Int32；布尔不是 true/false/1/0/yes/no/on/off）**不静默回退**：CLI / 环境变量给一行明确报错、退出码 2；
+`settings` 里的非正值 / 非布尔值当缺省（写到磁盘上的值不可信，宁可退回默认）。
 
 `$MPOST_WORKSPACE` 是工作区定位的唯一旁路（给了就不再向上找 `.mpost/`）。
 
@@ -84,7 +86,7 @@
   `extra`、同 mode body 的 `extra`（v2.1 的 `options`）、编辑器不认识的 body mode / auth
   类型（如 `graphql` / `oauth2`）原样保留；老的禁用项不在新列表里就补回末尾。
 - `NativeRequest::updated` 保留 `assertions` / `source` / 顶层 `extra`；`save_variables` 按 key
-  合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 `settings` 三项，
+  合并保留旧变量的 `type_` / `disabled` / `extra`；`save_settings` 只换 `settings` 的已知字段（含 `verify_tls` / `follow_redirects`），
   未知字段照旧。
 - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
 - 写盘动作在退出时受取消保护（`protect_from_cancel`），`Ctrl+S` 后马上 `q` 不会把写盘掐断。
@@ -97,6 +99,7 @@
 | 项 | 现在的行为 | 在哪 / 测试 |
 |---|---|---|
 | 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 做同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
+| auth 凭据默认遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 `curl` 标签里的 token / password / API Key key / value 默认显示 `*`；点 auth 类型行末尾 `[show secrets]` / `[hide secrets]` 才切换明文，切换请求或重进编辑态恢复隐藏；`y` 复制的仍是真实 curl 命令 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/editor_view.mbt` / `tui/app.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超了报 `BadResponse` | `http_client/sse.mbt`（`max_sse_line_bytes` / `max_sse_event_bytes`） |
 | WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
 | URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |

@@ -21,9 +21,15 @@ pub fn apply_draft(DetailSource?, Draft?, @collection.VarScope) -> DetailSource?
 
 pub fn auth_dropdown_rect(Layout) -> Rect?
 
+pub fn auth_header_display_pair(String, String, AuthType, Bool) -> (String, String)
+
 pub fn auth_in_options() -> Array[String]
 
 pub fn auth_pill_at_col(Array[String], String, Int32) -> String?
+
+pub fn auth_reveal_button_at_col(String, Int32, Int32) -> Bool
+
+pub fn auth_secrets_toggle_label(Bool) -> String
 
 pub fn auth_tab_label(Bool, AuthConfig) -> String
 
@@ -56,6 +62,8 @@ pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> D
 pub fn detect_body_content_type(String?) -> String?
 
 pub fn display_width(StringView) -> Int32
+
+pub fn displayed_header_entry(HeaderEntry, AuthConfig, Bool) -> (String, String)
 
 pub fn draw(Screen, Frame) -> Unit
 
@@ -147,6 +155,8 @@ pub fn kind_dropdown_rect(Layout, EditorState, scroll_offset? : Int32) -> Rect?
 
 pub fn looks_binary(SendOutcome) -> Bool
 
+pub fn mask_auth_secret(String) -> String
+
 pub fn max(Int32, Int32) -> Int32
 
 pub let max_binary_preview_bytes : Int32
@@ -179,6 +189,8 @@ pub fn parse_env_lines(String) -> Array[(String, String)]
 
 pub fn parse_json_tree(String) -> Result[JsonNode, String]
 
+pub fn parse_setting_bool(String) -> Bool?
+
 pub fn parse_setting_value(String) -> Int32?
 
 pub fn parse_url_query_pairs(String) -> Array[(String, String)]
@@ -201,15 +213,15 @@ pub fn request_body_config(PreparedRequest) -> BodyConfig
 
 pub fn request_content_row(Array[DetailLine], Int32, Int32, Int32) -> Int32?
 
-pub fn request_header_pad_width(DetailSource, Bool) -> Int32
+pub fn request_header_pad_width(DetailSource, Bool, show_secrets? : Bool) -> Int32
 
-pub fn request_header_row_target(DetailSource, Bool, Int32) -> RequestHeaderRowTarget?
+pub fn request_header_row_target(DetailSource, Bool, Int32, show_secrets? : Bool) -> RequestHeaderRowTarget?
 
 pub fn request_header_rows(RequestTab?) -> Int32
 
 pub fn request_line(String, String, Style, max_width? : Int32?) -> DetailLine
 
-pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
+pub fn request_lines_for(DetailSource, tab? : RequestTab?, max_rows? : Int32, max_width? : Int32, folds? : Map[String, Unit], show_builtin? : Bool, show_secrets? : Bool, tab_hscroll? : Int32, send_reserve? : Int32) -> Array[DetailLine]
 
 pub fn request_placeholder_lines(filtered? : Bool, max_width? : Int32) -> Array[DetailLine]
 
@@ -256,6 +268,8 @@ pub fn serialize_json_tree(JsonNode) -> String
 pub fn serialize_xml_tree(XmlTreeDoc) -> String
 
 pub let settings_field_count : Int32
+
+pub fn settings_field_is_bool(Int32) -> Bool
 
 pub fn settings_field_name(Int32) -> String
 
@@ -449,6 +463,7 @@ pub(all) struct AppState {
   mut response_view : ResponseView?
   mut request_tab : RequestTab?
   mut show_builtin_headers : Bool
+  mut show_auth_secrets : Bool
   disabled_builtins_by_path : Map[String, Array[String]]
   mut last_header_click_index : Int32?
   mut last_param_click_index : Int32?
@@ -568,6 +583,7 @@ pub fn AppState::should_show_response(Self) -> Bool
 pub fn AppState::stop_stream(Self) -> Unit
 pub fn AppState::stream_is_running(Self) -> Bool
 pub fn AppState::sync_response(Self) -> Unit
+pub fn AppState::toggle_auth_secrets(Self) -> Unit
 pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
 pub fn AppState::toggle_builtin_headers(Self) -> Unit
 pub fn AppState::toggle_custom_header_enabled(Self, Int32) -> Unit
@@ -594,6 +610,7 @@ pub(all) struct AuthConfig {
 pub fn AuthConfig::from_collection(@collection.Auth?) -> Self
 pub fn AuthConfig::header(Self) -> (String, String)?
 pub fn AuthConfig::interpolate(Self, @collection.VarScope, Array[String]) -> Self
+pub fn AuthConfig::masked(Self) -> Self
 pub fn AuthConfig::none() -> Self
 pub fn AuthConfig::query_param(Self) -> (String, String)?
 pub fn AuthConfig::to_collection_auth(Self) -> @collection.Auth?
@@ -752,6 +769,7 @@ pub(all) struct DetailSource {
   undefined_vars : Array[String]
   message : String?
   curl_text : String?
+  masked_curl_text : String?
 }
 pub fn DetailSource::to_repr(Self) -> @debug.Repr
 
@@ -847,6 +865,7 @@ pub(all) struct EditorState {
   auth_key : TextBuffer
   auth_value : TextBuffer
   mut auth_in : String
+  mut show_auth_secrets : Bool
   ws_message : TextBuffer
   ws_presets : Array[String]
   mut ws_preset_index : Int32
@@ -923,6 +942,7 @@ pub fn EditorState::to_draft(Self) -> Draft
 pub fn EditorState::to_request_draft(Self) -> RequestDraft
 pub fn EditorState::to_send_request(Self) -> SendRequest
 pub fn EditorState::toggle_auth_menu(Self) -> Unit
+pub fn EditorState::toggle_auth_secrets(Self) -> Unit
 pub fn EditorState::toggle_body_menu(Self) -> Unit
 pub fn EditorState::toggle_builtin_by_name(Self, String) -> Unit
 pub fn EditorState::toggle_current_builtin(Self) -> Unit
@@ -1152,6 +1172,7 @@ pub(all) struct Frame {
   response_view : ResponseView?
   request_tab : RequestTab?
   show_builtin_headers : Bool
+  show_auth_secrets : Bool
   folds : Map[String, Unit]
   request_cursor : Int32
   response_cursor : Int32
@@ -1455,6 +1476,8 @@ pub(all) struct RequestLimits {
   timeout_ms : Int32
   connect_timeout_ms : Int32
   max_body_bytes : Int32
+  verify_tls : Bool
+  follow_redirects : Bool
 }
 pub fn RequestLimits::default() -> Self
 
@@ -1578,6 +1601,8 @@ pub(all) struct SettingsDraft {
   timeout_ms : Int32
   connect_timeout_ms : Int32
   max_body_bytes : Int32
+  verify_tls : Bool
+  follow_redirects : Bool
 }
 pub fn SettingsDraft::to_limits(Self) -> RequestLimits
 
@@ -1588,13 +1613,17 @@ pub(all) struct SettingsEditorState {
   mut error : String?
 }
 pub fn SettingsEditorState::active_buffer(Self) -> TextBuffer
+pub fn SettingsEditorState::active_is_bool(Self) -> Bool
 pub fn SettingsEditorState::equal(Self, Self) -> Bool
 pub fn SettingsEditorState::from_limits(RequestLimits) -> Self
 pub fn SettingsEditorState::insert_digits(Self, String) -> Unit
+pub fn SettingsEditorState::insert_text(Self, String) -> Unit
 pub fn SettingsEditorState::move_field(Self, Int32) -> Unit
 pub fn SettingsEditorState::not_equal(Self, Self) -> Bool
+pub fn SettingsEditorState::set_active_bool(Self, Bool) -> Unit
 pub fn SettingsEditorState::to_draft(Self) -> Result[SettingsDraft, String]
 pub fn SettingsEditorState::to_repr(Self) -> @debug.Repr
+pub fn SettingsEditorState::toggle_active(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum SingleView {

@@ -234,3 +234,41 @@ test "settings: 小数或超大数值按缺省处理，不静默截断成整数"
   assert_eq(s.connect_timeout_ms, None)
   assert_eq(s.max_body_bytes, Some(2048))
 }
+
+///|
+test "settings: verify_tls 与 follow_redirects 只认布尔值并往返保留未知字段" {
+  let json : Json = {
+    "timeout_ms": Json::string("30000"),
+    "verify_tls": Json::boolean(false),
+    "follow_redirects": Json::boolean(true),
+    "note": Json::string("keep me"),
+  }
+  let settings = @workspace.WorkspaceSettings::from_json(json)
+  assert_eq(settings.timeout_ms, None)
+  assert_eq(settings.verify_tls, Some(false))
+  assert_eq(settings.follow_redirects, Some(true))
+  guard settings.to_json() is Object(m) else {
+    fail("settings did not serialize to an object")
+  }
+  assert_eq(m.get("verify_tls"), Some(Json::boolean(false)))
+  assert_eq(m.get("follow_redirects"), Some(Json::boolean(true)))
+  assert_eq(m.get("note"), Some(Json::string("keep me")))
+  let again = @workspace.WorkspaceSettings::from_json(settings.to_json())
+  assert_eq(again.to_json().stringify(), settings.to_json().stringify())
+  // 非布尔值按缺省处理，不静默当成 false
+  let bad = @workspace.WorkspaceSettings::from_json({
+    "verify_tls": Json::string("false"),
+    "follow_redirects": Json::number(0),
+  })
+  assert_eq(bad.verify_tls, None)
+  assert_eq(bad.follow_redirects, None)
+  // builder 写入显式值
+  let built = @workspace.WorkspaceSettings::empty()
+    .with_verify_tls(false)
+    .with_follow_redirects(false)
+  guard built.to_json() is Object(bm) else {
+    fail("builder settings did not serialize")
+  }
+  assert_eq(bm.get("verify_tls"), Some(Json::boolean(false)))
+  assert_eq(bm.get("follow_redirects"), Some(Json::boolean(false)))
+}

@@ -363,6 +363,7 @@ pub fn header_enabled_box(enabled : Bool) -> String {
 fn build_request_header_rows(
   request : PreparedRequest,
   show_builtin : Bool,
+  show_secrets~ : Bool = false,
 ) -> (Array[DetailLine], Array[RequestHeaderRowTarget?], Int32) {
   let entries = request.effective_header_entries()
   let (custom_headers, builtin_headers) = split_header_entries(entries)
@@ -401,8 +402,13 @@ fn build_request_header_rows(
     targets.push(Some(RequestHeaderRowTarget::BuiltinToggle))
     if show_builtin {
       for entry in builtin_headers {
+        let (shown_key, shown_value) = displayed_header_entry(
+          entry,
+          request.auth,
+          show_secrets,
+        )
         let head = pad_to_width(
-          truncate_to_width(entry.key, key_width),
+          truncate_to_width(shown_key, key_width),
           pad_width,
         )
         let box = header_enabled_box(entry.enabled)
@@ -411,7 +417,7 @@ fn build_request_header_rows(
           let s : Array[Span] = [
             Span::new(box, style_dim),
             Span::new(head, style_dim),
-            Span::new(entry.value, style_dim),
+            Span::new(shown_value, style_dim),
           ]
           if entry.overridden {
             s.push(Span::new("  (overridden)", style_dim))
@@ -421,7 +427,7 @@ fn build_request_header_rows(
           [
             Span::new(box, style_default),
             Span::new(head, style_default),
-            Span::new(entry.value, header_style(entry.value)),
+            Span::new(shown_value, header_style(shown_value)),
           ]
         }
         lines.push(DetailLine::new(spans, None))
@@ -471,10 +477,15 @@ pub fn request_header_row_target(
   details : DetailSource,
   show_builtin : Bool,
   content_row : Int32,
+  show_secrets~ : Bool = false,
 ) -> RequestHeaderRowTarget? {
   match details.request {
     Some(request) => {
-      let (_, targets, _) = build_request_header_rows(request, show_builtin)
+      let (_, targets, _) = build_request_header_rows(
+        request,
+        show_builtin,
+        show_secrets~,
+      )
       if content_row >= 0 && content_row < targets.length() {
         targets[content_row]
       } else {
@@ -490,10 +501,15 @@ pub fn request_header_row_target(
 pub fn request_header_pad_width(
   details : DetailSource,
   show_builtin : Bool,
+  show_secrets~ : Bool = false,
 ) -> Int32 {
   match details.request {
     Some(request) => {
-      let (_, _, pad_width) = build_request_header_rows(request, show_builtin)
+      let (_, _, pad_width) = build_request_header_rows(
+        request,
+        show_builtin,
+        show_secrets~,
+      )
       pad_width
     }
     None => 2
@@ -586,6 +602,7 @@ pub fn request_lines_for(
   max_width~ : Int32 = 57,
   folds~ : Map[String, Unit] = Map([]),
   show_builtin~ : Bool = false,
+  show_secrets~ : Bool = false,
   tab_hscroll~ : Int32 = 0,
   send_reserve~ : Int32 = 0,
 ) -> Array[DetailLine] {
@@ -626,7 +643,9 @@ pub fn request_lines_for(
         Some(RequestTab::Headers) => {
           lines.push(separator_line(1))
           let (hdr_lines, _, _) = build_request_header_rows(
-            request, show_builtin,
+            request,
+            show_builtin,
+            show_secrets~,
           )
           for row in hdr_lines {
             lines.push(row)
@@ -776,16 +795,19 @@ pub fn request_lines_for(
         Some(RequestTab::Auth) => {
           lines.push(separator_line(1))
           let auth = request.auth
-          lines.push(
-            DetailLine::new(
-              [
-                Span::new("[", style_title),
-                Span::new(auth.auth_type.label(), style_active),
-                Span::new("]", style_title),
-              ],
-              None,
-            ),
-          )
+          let type_spans : Array[Span] = [
+            Span::new("[", style_title),
+            Span::new(auth.auth_type.label(), style_active),
+            Span::new("]", style_title),
+          ]
+          if auth.auth_type != AuthType::NoAuth {
+            type_spans.push(Span::new("  ", style_default))
+            type_spans.push(
+              Span::new(auth_secrets_toggle_label(show_secrets), style_active),
+            )
+          }
+          lines.push(DetailLine::new(type_spans, None))
+          let auth = if show_secrets { auth } else { auth.masked() }
           match auth.auth_type {
             NoAuth => ()
             Bearer =>
@@ -862,7 +884,15 @@ pub fn request_lines_for(
         }
         Some(RequestTab::Curl) => {
           lines.push(separator_line(1))
-          match details.curl_text {
+          let curl_text = if show_secrets {
+            details.curl_text
+          } else {
+            match details.masked_curl_text {
+              Some(masked) => Some(masked)
+              None => details.curl_text
+            }
+          }
+          match curl_text {
             Some(text) =>
               for line in text.split("\n") {
                 lines.push(DetailLine::plain(trim_cr(line), style_default))

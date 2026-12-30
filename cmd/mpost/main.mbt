@@ -23,7 +23,7 @@ let exit_config_error : Int32 = 2
 fn usage() -> Unit {
   eprintln("usage: mpost [file]")
   eprintln(
-    "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]",
+    "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
@@ -162,7 +162,7 @@ async fn launch_tui(
       return exit_config_error
     }
   }
-  // 浮层里改的三项也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
+  // 浮层里改的字段也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
   let state = @tui.AppState::new(
     collection,
     start=@tui.StartConfig::new(),
@@ -172,6 +172,8 @@ async fn launch_tui(
       timeout_ms: limits.timeout_ms,
       connect_timeout_ms: limits.connect_timeout_ms,
       max_body_bytes: limits.max_body_bytes,
+      verify_tls: limits.verify_tls,
+      follow_redirects: limits.follow_redirects,
     },
   )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
@@ -183,6 +185,8 @@ async fn launch_tui(
         timeout_ms: current.timeout_ms,
         connect_timeout_ms: current.connect_timeout_ms,
         max_body_bytes: current.max_body_bytes,
+        verify_tls: current.verify_tls,
+        follow_redirects: current.follow_redirects,
       },
       on_update,
       outbox,
@@ -236,6 +240,8 @@ async fn send_request(
     .with_timeout(limits.timeout_ms)
     .with_connect_timeout(limits.connect_timeout_ms)
     .with_max_body_bytes(limits.max_body_bytes)
+    .with_verify_tls(limits.verify_tls)
+    .with_follow_redirects(limits.follow_redirects)
   // `ws://` / `wss://` 走 WebSocket 通道（握手成功后收发消息）
   let is_ws = {
     let lower = request.url.trim().to_lower()
@@ -321,6 +327,8 @@ async fn send_ws_request(
     .with_timeout(limits.timeout_ms)
     .with_connect_timeout(limits.connect_timeout_ms)
     .with_max_body_bytes(limits.max_body_bytes)
+    .with_verify_tls(limits.verify_tls)
+    .with_follow_redirects(limits.follow_redirects)
   fn build_ws() -> @http_client.HttpRequest raise @http_client.HttpError {
     let url = @http_client.HttpUrl::parse(request.url[:])
     let http_request = @http_client.HttpRequest::new("GET", url)

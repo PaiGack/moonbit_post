@@ -445,6 +445,8 @@ pub(all) struct EditorState {
   auth_key : TextBuffer
   auth_value : TextBuffer
   mut auth_in : String
+  /// 是否显示 auth 敏感字段（默认隐藏；点 auth 类型行末尾的按钮切换）
+  mut show_auth_secrets : Bool
   /// WebSocket 发送输入行（`ws://` 请求用，`{{var}}` 原样保留）
   ws_message : TextBuffer
   /// WebSocket 预设消息（编辑态里存下来的）
@@ -570,6 +572,7 @@ pub fn EditorState::from_prepared(
     auth_key: TextBuffer::from_string(auth.key),
     auth_value: TextBuffer::from_string(auth.value),
     auth_in: auth.in_location,
+    show_auth_secrets: false,
     ws_message: TextBuffer::from_string(request.ws_message),
     ws_presets: request.ws_presets.copy(),
     ws_preset_index: 0,
@@ -625,6 +628,7 @@ pub fn EditorState::blank(name_prefix~ : String = "") -> EditorState {
     auth_key: TextBuffer::from_string(""),
     auth_value: TextBuffer::from_string(""),
     auth_in: "header",
+    show_auth_secrets: false,
     ws_message: TextBuffer::from_string(""),
     ws_presets: [],
     ws_preset_index: 0,
@@ -689,6 +693,12 @@ pub fn EditorState::graphql_field_for_content_row(
   } else {
     EditField::GraphQLVariables
   }
+}
+
+///|
+/// 切换 auth 敏感字段的显示/隐藏（不改变编辑内容，也不影响脏标记）。
+pub fn EditorState::toggle_auth_secrets(self : EditorState) -> Unit {
+  self.show_auth_secrets = !self.show_auth_secrets
 }
 
 ///|

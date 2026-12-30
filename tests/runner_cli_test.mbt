@@ -868,3 +868,111 @@ async test "cli run: --timeout 覆盖环境变量 MPOST_TIMEOUT_MS" {
     })
   })
 }
+
+///|
+/// `workspace.json` 的 `settings.follow_redirects=false` + `verify_tls=false`
+/// 会经由限制解析传给批量跑；这里用本地 302 服务钉住 follow_redirects=false
+/// 生效（不回 302 就说明仍在跟随）。
+async test "cli run: workspace settings follow_redirects=false 生效" {
+  let app = build_runner_app()
+  let root = @fs.tmpdir(prefix="mpostwsredir")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let redirect_server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer redirect_server.close()
+  @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
+  let ws_json : Json = {
+    "version": Json::number(1),
+    "name": Json::string("redir ws"),
+    "variables": Json::array([]),
+    "sources": Json::array([]),
+    "settings": {
+      "follow_redirects": Json::boolean(false),
+      "verify_tls": Json::boolean(false),
+    },
+  }
+  @fs.write_file("\{root}/.mpost/workspace.json", ws_json.stringify(indent=2))
+  let request : Json = {
+    "id": Json::string("req-redir000000000001"),
+    "name": Json::string("redir"),
+    "request": {
+      "method": Json::string("GET"),
+      "url": {
+        "raw": Json::string(
+          "http://127.0.0.1:" +
+          redirect_server.addr.port().to_string() +
+          "/start",
+        ),
+      },
+    },
+  }
+  @fs.write_file(
+    "\{root}/.mpost/requests/req-redir000000000001.json",
+    request.stringify(indent=2),
+  )
+  @async.with_timeout(10000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        let (conn, _addr) = redirect_server.accept() catch { _ => return }
+        ignore(read_req(conn))
+        let head = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" +
+          redirect_server.addr.port().to_string() +
+          "/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        conn.write(@utf8.encode(head)) catch {
+          _ => ()
+        }
+        conn.close()
+      })
+      let (code, out) = @process.collect_stdout(
+        app,
+        ["run", "--json"],
+        cwd=root,
+        extra_env={ "MPOST_WORKSPACE": "" },
+      )
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}: \{text}")
+      }
+      if !text.contains("\"status\":302") && !text.contains("\"status\": 302") {
+        fail("expected 302 (redirects not followed), got: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// 环境变量 `MPOST_FOLLOW_REDIRECTS=false` / `MPOST_VERIFY_TLS=false` 认布尔值；
+/// 非法布尔值给明确报错退 2。
+async test "cli run: MPOST_FOLLOW_REDIRECTS 非法值退 2" {
+  let app = build_runner_app()
+  let root = @fs.tmpdir(prefix="mpostenvbool")
+  defer @async.protect_from_cancel(() => {
+    @fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  @fs.mkdir("\{root}/.mpost", recursive=true, allow_exist=true)
+  @fs.write_file(
+    "\{root}/.mpost/workspace.json",
+    "{\"version\":1,\"name\":\"boolws\",\"variables\":[],\"sources\":[]}",
+  )
+  let err_path = "\{root}/run.stderr"
+  let err_out = @process.redirect_to_file(err_path)
+  let (code, _out) = @process.collect_stdout(
+    app,
+    ["run"],
+    cwd=root,
+    extra_env={ "MPOST_FOLLOW_REDIRECTS": "maybe", "MPOST_WORKSPACE": "" },
+    stderr=err_out,
+  )
+  let text = @fs.read_file(err_path).text()
+  if code != 2 {
+    fail("expected exit code 2, got \{code}: \{text}")
+  }
+  if !text.contains("invalid MPOST_FOLLOW_REDIRECTS") {
+    fail("env bool error missing: \{text}")
+  }
+}

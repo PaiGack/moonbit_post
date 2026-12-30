@@ -419,7 +419,7 @@ async fn delete_env_file(
 }
 
 ///|
-/// 写请求限制（设置浮层）：只换 `settings` 段的三项，未知字段原样带走。
+/// 写请求限制与安全选项（设置浮层）：只换 `settings` 段的已知字段，未知字段原样带走。
 async fn save_settings(
   root : String,
   draft : @tui.SettingsDraft,
@@ -429,9 +429,11 @@ async fn save_settings(
     .with_timeout(draft.timeout_ms)
     .with_connect_timeout(draft.connect_timeout_ms)
     .with_max_body_bytes(draft.max_body_bytes)
+    .with_verify_tls(draft.verify_tls)
+    .with_follow_redirects(draft.follow_redirects)
   @workspace.save_workspace(root, ws.with_settings(settings))
   @tui.EffectOutcome::done(
-    message="saved settings: timeout=\{draft.timeout_ms}ms connect_timeout=\{draft.connect_timeout_ms}ms max_body=\{draft.max_body_bytes}",
+    message="saved settings: timeout=\{draft.timeout_ms}ms connect_timeout=\{draft.connect_timeout_ms}ms max_body=\{draft.max_body_bytes} verify_tls=\{draft.verify_tls} follow_redirects=\{draft.follow_redirects}",
   )
 }
 

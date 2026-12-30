@@ -48,7 +48,7 @@
 | `o` | 导入文件（collection / OpenAPI / curl 脚本）：敲路径，或 `↑↓` 挑候选后 `Enter`；候选里的目录行（`../` / `dir/`）回车切换目录，文件行回车导入；输入框里粘贴一段 `curl ...` 回车即按 curl 命令导入 |
 | `v` | 编辑工作区变量（`KEY=VALUE` 多行文本，`Ctrl+S` 写回 `workspace.json`） |
 | `V` | 环境管理器：新建 / 编辑 / 激活 / 删除 `.mpost/env/<name>.json`，可切回 `(none)` 清除 `active_env`；`↑↓` 选、`Enter` 激活、`e` 编辑、`a` 新建、`d` 删除确认、`Esc` 关闭 |
-| `s` | 设置浮层：改请求的三项限制（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
+| `s` | 设置浮层：改请求限制与安全选项（`timeout_ms` / `connect_timeout_ms` / `max_body_bytes` / `verify_tls` / `follow_redirects`），`Ctrl+S` 写回 `workspace.json` 的 `settings` 段 |
 | `r` | 切响应视图 `body → headers → raw`（全局生效） |
 | `x` | 停掉当前这条 SSE 流 / 断开 WS 连接（只影响选中的那条；没有在跑时状态行提示 `no running stream`） |
 | `W` | 展开 / 收起 `ws` 标签（只有 `ws://` / `wss://` 请求才有这个标签；非 ws 请求提示 `no ws request selected`） |
@@ -79,6 +79,7 @@
 - 顶线显示 `── request · /<path> ──`（请求在工作区树里的路径，带前导 `/`，如 `/auth/login`）；下一行 `method` 与完整 `url` 在同一行：`[POST] > https://api.example.com/auth/login`；`method` 是**可输入的下拉**（直接键入任意方法名如 `PROPFIND`，只收 RFC 7230 tchar、自动转大写、≤32 位；`←→` 在输入框内移光标，`Space` / `Enter` / `↓` 展开 7 项标准方法菜单，当前是自定义方法时菜单项不高亮、回车不改值；`Ctrl+U` 清空方法），`url` 是整行完整 URL 输入（新建默认预填 `https://`，超长围绕光标水平滚动并显示 `‹` / `›` 溢出提示，支持鼠标点击定位光标）；标题行的 `name` 也可编辑：`Tab` 顺序排在标签行之后的第一位（`Tab → name → method → url`），或 `↑` 从请求行回到标题行、点击标题行即可就地改（空名显示 `(unnamed)` 占位，名字清空时保存回退 URL 末段）；新建请求不填名字则仍从 URL 末段派生
 - 内容标签 `[- body]  [+ headers (n)]` 与浏览态同位置、同视觉；组内单选展开，隐藏内容不占行且切回时不丢内容
 - `headers` 是**结构化 k/v 编辑**：每条 header 的 key 与 value 是各自独立的编辑缓冲，以定宽 key 列 + `:` + value 列对齐呈现；`↑↓` 选 header 行、`Tab` / `Alt+←` / `Alt+→` 在 key 与 value 两格间移动、`Enter` 新增一条空 header、`Ctrl+D` 删除当前 header 行（`d` 与 `Backspace` 在文本字段里都是普通输入/退格，绝不误删）。空表显示一行 `add header` 作为点击入口
+- `auth` 的敏感字段（Bearer `token`、Basic `password`、API Key `key` / `value`）**默认以 `*` 遮蔽**（输入框与预览、内置 `Authorization` 头、`curl` 标签都按同一开关）；点 auth 类型行末尾的 `[show secrets]` / `[hide secrets]` 切换显示，遮蔽态仍可正常输入（光标按字符对齐），切换不改变编辑内容也不触发脏标记；切到别的请求或重新进入编辑态时恢复隐藏。`username` 与 API Key 的 `in` 位置不算凭据，保持可见
 - `ws` 标签（只有 ws 请求有）：常驻的发送输入行（多行文本，`Enter` 换行）+ 预设消息列表；`↑↓` 选预设行、`Enter` 载入 / 末行 `[+ save as preset]` 存当前消息成预设、`Ctrl+D` 删当前预设。发送内容与预设在编辑态保存时写回请求文件（`x-mpost-ws`），浏览态 `Enter` 建连 / 发一帧
 - body 类型下拉：`none / raw / json / xml / urlencoded / formdata / file`；`raw` 是多行文本（`Enter` 换行、`Space` 插空格）；`json` / `xml` 是**节点编辑**（见下表树导航键）
 
@@ -115,6 +116,7 @@
 | 左键点请求内容标签 `[- body]` / `[+ headers (n)]` | 组内单选展开，不抢焦点 |
 | 左键点响应标签行 `[- body]` / `[+ headers (n)]` / `[+ raw]` | 组内单选展开，不抢焦点 |
 | 左键点请求行 / header 的 key 或 value 格 / 下拉 | 落请求区光标 + 焦点到请求区 |
+| 左键点 auth 类型行末尾 `[show secrets]` / `[hide secrets]` | 切换 auth 敏感字段显示（浏览态与编辑态都可用；编辑态不展开 auth 类型下拉、不改变焦点） |
 | 左键点 json/xml 树节点 / type 徽标 / 动作行 | 选中该行并切到对应格；点 JSON 的 type 徽标直接开类型菜单（同 auth 类型切换）；点 JSON value 直接进入值编辑（boolean 值格切换 true/false）；双击 key/tag/attr/text 格进入编辑，点动作行新增 |
 | 左键点 `add header` | 新增一条空 header 并聚焦其 key 格 |
 | 左键点响应区行 | 落响应区光标 + 焦点到响应区 |
@@ -134,5 +136,5 @@
 | 文件选择器（编辑态 `file` / `formdata [file]` 路径格 `Enter`） | 与导入选择器相同：手输路径 / `{{var}}` 优先，列表支持 `↑↓` 选择、目录行 `Enter` 切换目录、`../` 返回上级（盘符根的 `../` 留在本盘）、Windows 盘符根可选 `C:/` / `D:/` 切盘、文件行 `Enter` 写回路径；标题显示当前目录绝对路径；目录本身不能作为最终选择 |
 | env 编辑器（`v` / 环境管理器 `e`） | 多行文本（`KEY=VALUE`，值含空格 / 引号 / 换行时自动加引号转义）、`Enter` 换行、`Ctrl+S` 保存、`Esc` 取消；`v` 改工作区变量，从管理器 `e` 打开时标题为 `env / <name>` 并保存到环境文件 |
 | env 管理器（`V`） | `↑↓` / `j k` 选行（`(none)`、环境文件、`[missing]` / `[error]` 标记）、`Enter` / `Space` 激活选中项、`e` 编辑环境文件、`a` 新建（名字限小写 `[a-z0-9_-]`）、`d` + `y` 删除环境、`Esc` 关闭；首次加载或环境操作在途时忽略提交并提示，不误清 `active_env` |
-| 设置浮层（`s`） | `↑↓` / `Tab` 换字段、只吃数字、`Backspace` 删、`Ctrl+S` 保存、`Esc` 取消；非法值（空 / 0 / 超 Int32）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**，优先级不变：`MPOST_*` 环境变量 > `workspace.json` 的 `settings` > 默认值（30000 / 10000 / 4194304） |
+| 设置浮层（`s`） | `↑↓` / `Tab` 换字段；数值字段只吃数字、`Backspace` 删；布尔字段 `Space` / `Enter` / `←→` 切换 true/false（也可按 `t`/`f`）；`Ctrl+S` 保存、`Esc` 取消。非法值（空 / 0 / 超 Int32 / 非 true/false）留在浮层里给一行红字，不保存。保存后**当次会话内立刻生效**，优先级不变：`MPOST_*` 环境变量 > `workspace.json` 的 `settings` > 默认值（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true） |
 | 删除确认（`d`） | 小居中确认框，默认高亮 `[cancel]`；`Enter` / `Esc` / 任意非 `y` 键取消，仅 `y` 确认删除 |

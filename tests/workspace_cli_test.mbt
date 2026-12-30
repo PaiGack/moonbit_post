@@ -1429,3 +1429,63 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
     )
   })
 }
+
+///|
+/// 设置浮层（`s`）的布尔开关：`j` 移到 `verify_tls` / `follow_redirects`，
+/// `Space` 切换成 false，`Ctrl+S` 写回 `workspace.json` 的 `settings` 段。
+async test "ws: 设置浮层 s 切换 verify_tls / follow_redirects 并落盘" {
+  let app = build_ws_app()
+  let root = @fs.tmpdir(prefix="mpostwsbool")
+  defer @async.protect_from_cancel(() => ws_cleanup(root))
+  plant_native_request(root, "uptop")
+  @async.with_timeout(30000, () => {
+    @pty.with_pty(
+      app,
+      [],
+      rows=40,
+      cols=120,
+      cwd=root,
+      extra_env={ "MPOST_WORKSPACE": "" },
+      pty => {
+        let first = ws_read_until(pty, "uptop")
+        if !first.contains("uptop") {
+          fail("planted request not drawn: \{first}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "s")
+        let overlay = ws_read_until(pty, "verify_tls")
+        if !overlay.contains("verify_tls") ||
+          !overlay.contains("follow_redirects") || !overlay.contains("true") {
+          fail("settings bool fields missing: \{overlay}")
+        }
+        // 三次向下到 verify_tls，空格切 false；再下一次到 follow_redirects，空格切 false
+        ws_send(pty, "jjj")
+        ws_send(pty, " ")
+        ws_send(pty, "j")
+        ws_send(pty, " ")
+        ws_send(pty, "\u{13}")
+        let saved = ws_read_until(pty, "verify_tls=false")
+        if !saved.contains("verify_tls=false") ||
+          !saved.contains("follow_redirects=false") {
+          fail("settings bool values not saved in status: \{saved}")
+        }
+        ignore(ws_drain(pty))
+        ws_send(pty, "q")
+        ignore(ws_drain(pty))
+      },
+    )
+  })
+  let text = @fs.read_file("\{root}/.mpost/workspace.json").text()
+  guard @json.parse(text[:]) is Object(m) else {
+    fail("workspace.json is not an object: \{text}")
+  }
+  guard m.get("settings") is Some(Object(settings)) else {
+    fail("settings section missing: \{text}")
+  }
+  if settings.get("verify_tls") != Some(Json::boolean(false)) {
+    fail("verify_tls=false not written: \{text}")
+  }
+  if settings.get("follow_redirects") != Some(Json::boolean(false)) {
+    fail("follow_redirects=false not written: \{text}")
+  }
+}

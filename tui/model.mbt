@@ -292,6 +292,8 @@ pub(all) struct DetailSource {
   /// 当前请求对应的 curl 命令文本（未插值，`{{var}}` 原样保留）；
   /// 文件夹 / 无请求时为 `None`
   curl_text : String?
+  /// 遮蔽 auth 凭据后的 curl 文本（curl 标签默认展示用；`y` 复制仍用真实文本）
+  masked_curl_text : String?
 }
 
 ///|
@@ -460,6 +462,101 @@ pub fn AuthConfig::query_param(self : AuthConfig) -> (String, String)? {
       }
     }
     _ => None
+  }
+}
+
+///|
+/// 认证敏感字段的遮蔽文本：每个字符换成一个 `*`（空串仍为空串），
+/// 保持与原文相同的字符数，掩码输入框里光标位置仍然对得上。
+pub fn mask_auth_secret(text : String) -> String {
+  let buf = StringBuilder()
+  for _ch in text {
+    buf.write_char('*')
+  }
+  buf.to_string()
+}
+
+///|
+/// auth 敏感字段隐藏/显示的切换按钮文案。
+pub fn auth_secrets_toggle_label(shown : Bool) -> String {
+  if shown {
+    "[hide secrets]"
+  } else {
+    "[show secrets]"
+  }
+}
+
+///|
+/// 点击列（相对面板内容区）是否落在 auth 类型行末尾的切换按钮上。
+/// `prefix_width` 是类型徽标前的宽度（编辑态有 `> ` / `  ` 两列，浏览态 0）。
+pub fn auth_reveal_button_at_col(
+  auth_label : String,
+  prefix_width : Int32,
+  col_in_pane : Int32,
+) -> Bool {
+  let start = prefix_width + 1 + display_width(auth_label) + 1 + 2
+  let width = display_width(auth_secrets_toggle_label(false))
+  col_in_pane >= start && col_in_pane < start + width
+}
+
+///|
+/// 遮蔽一份 auth 配置里的敏感字段（token / password / apikey 的 key 与 value）。
+/// 其它字段（类型、用户名、apikey 的 in 位置）保持原样。
+pub fn AuthConfig::masked(self : AuthConfig) -> AuthConfig {
+  match self.auth_type {
+    NoAuth => self
+    Bearer => { ..self, token: mask_auth_secret(self.token), }
+    Basic => { ..self, password: mask_auth_secret(self.password), }
+    ApiKey =>
+      {
+        ..self,
+        key: mask_auth_secret(self.key),
+        value: mask_auth_secret(self.value),
+      }
+  }
+}
+
+///|
+/// 内置 auth 头在界面上的显示键值：隐藏时保留 `Bearer ` / `Basic ` scheme，
+/// 只把凭据部分替换成 `*`；apikey 在 header 位置的 key 也是敏感项，一并遮蔽。
+pub fn auth_header_display_pair(
+  key : String,
+  value : String,
+  auth_type : AuthType,
+  show_secrets : Bool,
+) -> (String, String) {
+  if show_secrets {
+    return (key, value)
+  }
+  match auth_type {
+    NoAuth => (key, value)
+    Bearer =>
+      if value.has_prefix("Bearer ") {
+        (key, "Bearer " + mask_auth_secret(value[7:].to_owned()))
+      } else {
+        (key, mask_auth_secret(value))
+      }
+    Basic =>
+      if value.has_prefix("Basic ") {
+        (key, "Basic " + mask_auth_secret(value[6:].to_owned()))
+      } else {
+        (key, mask_auth_secret(value))
+      }
+    ApiKey => (mask_auth_secret(key), mask_auth_secret(value))
+  }
+}
+
+///|
+/// 请求头条目在界面上的显示键值：只有 auth 自动生成的头会按当前开关遮蔽。
+pub fn displayed_header_entry(
+  entry : HeaderEntry,
+  auth : AuthConfig,
+  show_secrets : Bool,
+) -> (String, String) {
+  if show_secrets || entry.source != HeaderSource::Auth {
+    (entry.key, entry.value)
+  } else {
+    auth_header_display_pair(entry.key, entry.value, auth.auth_type, false)
   }
 }
 
@@ -1079,6 +1176,7 @@ pub fn detail_source_of(
                 undefined_vars: [],
                 message: Some("(folder: pick a request under it)"),
                 curl_text: None,
+                masked_curl_text: None,
               })
             Some(request) => {
               let (prepared, undefined_vars) = prepare_request(request, vars)
@@ -1090,6 +1188,16 @@ pub fn detail_source_of(
                 undefined_vars,
                 message: None,
                 curl_text: Some(@curl.curl_of(request)),
+                masked_curl_text: Some(
+                  match
+                    AuthConfig::from_collection(request.auth)
+                    .masked()
+                    .to_collection_auth() {
+                    Some(masked_auth) =>
+                      @curl.curl_of(request.with_auth(masked_auth))
+                    None => @curl.curl_of(request)
+                  },
+                ),
               })
             }
           }

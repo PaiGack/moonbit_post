@@ -389,19 +389,23 @@ YAML 依赖 `moonbit-community/yaml@0.0.10`，但**只吃它的事件流**（`Pa
 `disabled` 与 `description`、同 mode body 的 `extra`（v2.1 的 `options`）；老的禁用项不在
 新列表里就补回末尾。
 
-**请求限制（`cmd/mpost/limits.mbt`）**：总超时 / 连接超时 / 响应体上限三项，优先级
-**CLI flag（`--timeout` / `--connect-timeout` / `--max-body`）> 环境变量（`MPOST_TIMEOUT_MS` /
-`MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES`）> `workspace.json` 的 `settings` 段 > 默认
-（30000 / 10000 / 4194304）**。非法值（非整数、<=0、超 Int32）给一行明确报错退 2，不静默回退。
-`RequestOptions` 与 `RunOptions` 都带 `connect_timeout_ms` / `max_head_bytes`，连接段单独套
-超时（超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 首行把三个生效值都打出来。
+**请求限制（`cmd/mpost/limits.mbt`）**：总超时 / 连接超时 / 响应体上限 / 是否校验 TLS /
+是否跟随重定向五项，优先级 **CLI flag（`--timeout` / `--connect-timeout` / `--max-body` /
+`--verify-tls` / `--no-verify-tls` / `--follow-redirects` / `--no-redirect`）> 环境变量
+（`MPOST_TIMEOUT_MS` / `MPOST_CONNECT_TIMEOUT_MS` / `MPOST_MAX_BODY_BYTES` /
+`MPOST_VERIFY_TLS` / `MPOST_FOLLOW_REDIRECTS`）> `workspace.json` 的 `settings` 段 > 默认
+（30000 / 10000 / 4194304 / verify_tls=true / follow_redirects=true）**。非法值（非整数、<=0、
+超 Int32、非布尔）给一行明确报错退 2，不静默回退。`RequestOptions` 与 `RunOptions` 都带
+`connect_timeout_ms` / `max_head_bytes` / `verify_tls` / `follow_redirects`，连接段单独套超时
+（超了抛 `ConnectTimeout`，与整包的 `Timeout` 区分）；timeline 开头把生效设置都打出来。
 
-**TUI 设置浮层（`s`，`tui/settings_editor.mbt`）**：界面里改这三项，省得退出去改文件。
-`↑↓` / `Tab` 换字段、只吃数字；校验不通过就在浮层里给一行红字，**不关浮层、不挂副作用**
-（不静默回退）。`Ctrl+S` 挂 `Effect::SaveSettings`，后端只换 `settings` 段的三项
-（未知字段 / `extra` 原样带走）；`AppState.limits` 同时更新，**当次会话内立刻生效**——
-`Sender` 多带一个 `RequestLimits` 参数，每次发送现取。优先级不变：环境变量仍压过
-`workspace.json.settings`，浮层底部提示行写着这一句。
+**TUI 设置浮层（`s`，`tui/settings_editor.mbt`）**：界面里改这五项，省得退出去改文件。
+`↑↓` / `Tab` 换字段；前三个数值字段只吃数字，后两个布尔开关用 `Space` / `Enter` / `←→`
+切换；校验不通过就在浮层里给一行红字，**不关浮层、不挂副作用**（不静默回退）。`Ctrl+S` 挂
+`Effect::SaveSettings`，后端只换 `settings` 段的已知字段（未知字段 / `extra` 原样带走）；
+`AppState.limits` 同时更新，**当次会话内立刻生效**——`Sender` 多带一个 `RequestLimits`
+参数，每次发送现取（HTTP、SSE、WS 都按当前值组 `RequestOptions`）。优先级不变：环境变量仍
+压过 `workspace.json.settings`，浮层底部提示行写着这一句。
 
 **`run` 无参**：`mpost run [file] [--json] [--timeout ms]` —— 不带文件时跑当前工作区
 的全部请求（原生请求与各导入源的请求合并在同一棵工作区树里），变量取 `workspace.json` 的
@@ -470,6 +474,8 @@ tui 移植/改写 2,500 + cmd 300 + 测试 1,500 ≈ **7,000 行**，
 
 - **请求历史**：保存请求与响应，支持回放（环境变量文件已落地：`env/<name>.json`、
   `active_env` 与 `V` 环境管理器见 §4.7）。
+- **Cookie Jar**：自动收 `Set-Cookie`、按域 / 路径 / 安全策略回传与工作区持久化，见
+  [cookies.md](cookies.md)（方案稿，尚未实现）。
 - **更多导入来源**：OpenAPI / Swagger 已落地（含 YAML，见 [import.md](import.md)）；
   下一步是 curl 命令、Insomnia / HAR 等，与 v2.1 / OpenAPI 并列为入口。
   新增来源照 `openapi/` 的路子：只依赖 `collection`，产出同一个模型。

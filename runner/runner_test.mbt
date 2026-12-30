@@ -243,3 +243,48 @@ async test "runner fixture: 断言脚本能被解析" {
   let user_lines = @collection.test_script_lines(items[2].extra)
   assert_eq(@collection.parse_script(user_lines).assertions.length(), 1)
 }
+
+///|
+async test "runner: follow_redirects=false 停在 302 不跟随后续跳转" {
+  let (server, port) = start_loopback()
+  defer server.close()
+  let json = @json.parse(
+    ("{\n  \"info\": { \"name\": \"redirect off\" },\n  \"item\": [\n" +
+    "    { \"name\": \"redir\", \"request\": { \"method\": \"GET\", \"url\": { \"raw\": \"http://127.0.0.1:" +
+    port.to_string() +
+    "/start\" } } }\n  ]\n}")[:],
+  ) catch {
+    _ => abort("bad json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad collection")
+  }
+  let holder : Ref[@runner.RunReport?] = Ref(None)
+  @async.with_timeout(5000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => {
+        let conn = server.accept() catch { _ => return }
+        ignore(read_request_line(conn))
+        let head = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:" +
+          port.to_string() +
+          "/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        conn.write(@utf8.encode(head)) catch {
+          _ => ()
+        }
+        conn.close()
+      })
+      holder.val = Some(
+        @runner.run_collection(
+          collection,
+          options=@runner.RunOptions::new(
+            @collection.VarScope::from_collection(collection),
+          ).with_follow_redirects(false),
+        ),
+      )
+    })
+  })
+  let report = holder.val.unwrap()
+  assert_eq(report.cases.length(), 1)
+  assert_eq(report.cases[0].outcome, @runner.Passed)
+  assert_eq(report.cases[0].status, Some(302))
+}

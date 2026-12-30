@@ -266,32 +266,112 @@ test "resolve_limits: CLI > 环境变量 > workspace settings > 默认值" {
     timeout_ms: Some(11),
     connect_timeout_ms: Some(12),
     max_body_bytes: Some(13),
+    verify_tls: Some(false),
+    follow_redirects: Some(false),
     extra: Map([]),
   }
   let env : LimitsLayer = {
     timeout_ms: Some(21),
     connect_timeout_ms: Some(22),
     max_body_bytes: Some(23),
+    verify_tls: Some(true),
+    follow_redirects: Some(true),
     extra: Map([]),
   }
   let ws : LimitsLayer = {
     timeout_ms: Some(31),
     connect_timeout_ms: Some(32),
     max_body_bytes: Some(33),
+    verify_tls: Some(false),
+    follow_redirects: Some(false),
     extra: Map([]),
   }
   let from_cli = resolve_limits([cli, env, ws])
   assert_eq(from_cli.timeout_ms, 11)
   assert_eq(from_cli.connect_timeout_ms, 12)
   assert_eq(from_cli.max_body_bytes, 13)
+  assert_false(from_cli.verify_tls)
+  assert_false(from_cli.follow_redirects)
   let from_env = resolve_limits([LimitsLayer::empty(), env, ws])
   assert_eq(from_env.timeout_ms, 21)
   assert_eq(from_env.connect_timeout_ms, 22)
   assert_eq(from_env.max_body_bytes, 23)
+  assert_true(from_env.verify_tls)
+  assert_true(from_env.follow_redirects)
   let from_ws = resolve_limits([LimitsLayer::empty(), LimitsLayer::empty(), ws])
   assert_eq(from_ws.timeout_ms, 31)
+  assert_false(from_ws.verify_tls)
+  assert_false(from_ws.follow_redirects)
   let defaults = resolve_limits([])
   assert_eq(defaults.timeout_ms, 30_000)
   assert_eq(defaults.connect_timeout_ms, 10_000)
   assert_eq(defaults.max_body_bytes, 4 * 1024 * 1024)
+  assert_true(defaults.verify_tls)
+  assert_true(defaults.follow_redirects)
+}
+
+///|
+test "parse_bool_value accepts common spellings and rejects junk" {
+  assert_eq(parse_bool_value("true"), Some(true))
+  assert_eq(parse_bool_value(" TRUE "), Some(true))
+  assert_eq(parse_bool_value("1"), Some(true))
+  assert_eq(parse_bool_value("yes"), Some(true))
+  assert_eq(parse_bool_value("on"), Some(true))
+  assert_eq(parse_bool_value("false"), Some(false))
+  assert_eq(parse_bool_value("0"), Some(false))
+  assert_eq(parse_bool_value("no"), Some(false))
+  assert_eq(parse_bool_value("off"), Some(false))
+  assert_eq(parse_bool_value(""), None)
+  assert_eq(parse_bool_value("abc"), None)
+  assert_eq(parse_bool_value("2"), None)
+}
+
+///|
+async test "save_settings writes verify_tls and follow_redirects, keeping unknown fields" {
+  let root = @async_fs.tmpdir(prefix="mpostsetsave")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let dir = @workspace.mpost_dir(root)
+  @async_fs.mkdir(dir, recursive=true, allow_exist=true) catch {
+    err => fail("mkdir failed: \{err.to_string()}")
+  }
+  let initial : Json = {
+    "version": Json::number(1),
+    "name": Json::string("settings ws"),
+    "variables": Json::array([]),
+    "sources": Json::array([]),
+    "settings": Json::object({ "note": Json::string("keep me") }),
+  }
+  @async_fs.write_file(
+    @workspace.workspace_json_path(root),
+    initial.stringify(),
+  )
+  let draft : @tui.SettingsDraft = {
+    timeout_ms: 1234,
+    connect_timeout_ms: 567,
+    max_body_bytes: 4321,
+    verify_tls: false,
+    follow_redirects: false,
+  }
+  let outcome = save_settings(root, draft) catch {
+    err => fail("save_settings failed: \{@workspace.error_text(err)}")
+  }
+  assert_false(outcome.error is Some(_))
+  assert_true(outcome.message.contains("verify_tls=false"))
+  assert_true(outcome.message.contains("follow_redirects=false"))
+  let loaded = @workspace.load_workspace(root) catch {
+    err => fail("load_workspace failed: \{@workspace.error_text(err)}")
+  }
+  assert_eq(loaded.settings.timeout_ms, Some(1234))
+  assert_eq(loaded.settings.connect_timeout_ms, Some(567))
+  assert_eq(loaded.settings.max_body_bytes, Some(4321))
+  assert_eq(loaded.settings.verify_tls, Some(false))
+  assert_eq(loaded.settings.follow_redirects, Some(false))
+  guard loaded.settings.to_json() is Object(m) else {
+    fail("settings is not an object")
+  }
+  assert_eq(m.get("note"), Some(Json::string("keep me")))
 }

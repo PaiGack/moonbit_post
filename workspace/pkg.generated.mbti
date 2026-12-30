@@ -186,14 +186,18 @@ pub struct WorkspaceSettings {
   timeout_ms : Int32?
   connect_timeout_ms : Int32?
   max_body_bytes : Int32?
+  verify_tls : Bool?
+  follow_redirects : Bool?
   extra : Map[String, @json.Json]
 }
 pub fn WorkspaceSettings::empty() -> Self
 pub fn WorkspaceSettings::from_json(@json.Json) -> Self
 pub fn WorkspaceSettings::to_json(Self) -> @json.Json
 pub fn WorkspaceSettings::with_connect_timeout(Self, Int32) -> Self
+pub fn WorkspaceSettings::with_follow_redirects(Self, Bool) -> Self
 pub fn WorkspaceSettings::with_max_body_bytes(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_timeout(Self, Int32) -> Self
+pub fn WorkspaceSettings::with_verify_tls(Self, Bool) -> Self
 
 // Type aliases
 pub type ImportParser = (String) -> Result[@collection.Collection, String]

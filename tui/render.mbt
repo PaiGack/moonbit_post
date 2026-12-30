@@ -40,6 +40,8 @@ pub(all) struct Frame {
   request_tab : RequestTab?
   /// 是否展示内置请求头（默认隐藏）
   show_builtin_headers : Bool
+  /// 是否显示 auth 敏感字段（默认隐藏）
+  show_auth_secrets : Bool
   /// 折叠的 JSON 节点路径
   folds : Map[String, Unit]
   /// 请求区光标所在行
@@ -80,7 +82,7 @@ pub(all) struct Frame {
   env_manager : EnvManagerState?
   /// 环境类 effect 是否在途（管理器底部提示 `working…`）
   env_busy : Bool
-  /// 设置浮层（三项请求限制）
+  /// 设置浮层（请求限制与 TLS / 重定向选项）
   settings_editor : SettingsEditorState?
 }
 
@@ -403,6 +405,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             max_width=width,
             folds=frame.folds,
             show_builtin=frame.show_builtin_headers,
+            show_secrets=frame.show_auth_secrets,
             tab_hscroll=frame.request_tab_hscroll,
             send_reserve=7,
           )
@@ -1259,6 +1262,7 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
                 max_rows=self.layout.request_rows,
                 folds=self.folds,
                 show_builtin=self.show_builtin_headers,
+                show_secrets=self.show_auth_secrets,
               ).length()
             // 占位模板（空工作区 / 过滤没命中）：全是固定行，没有可滚内容
             None => header_rows

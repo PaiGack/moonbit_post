@@ -26,6 +26,8 @@ pub struct RunOptions {
   max_head_bytes : Int32
   /// 验证 TLS 证书
   verify_tls : Bool
+  /// 是否自动跟随 3xx 重定向
+  follow_redirects : Bool
 }
 
 ///|
@@ -37,6 +39,7 @@ pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
     max_body_bytes: 4 * 1024 * 1024,
     max_head_bytes: 64 * 1024,
     verify_tls: true,
+    follow_redirects: true,
   }
 }
 
@@ -59,6 +62,22 @@ pub fn RunOptions::with_max_body_bytes(
   n : Int32,
 ) -> RunOptions {
   { ..self, max_body_bytes: n, }
+}
+
+///|
+pub fn RunOptions::with_verify_tls(
+  self : RunOptions,
+  verify : Bool,
+) -> RunOptions {
+  { ..self, verify_tls: verify, }
+}
+
+///|
+pub fn RunOptions::with_follow_redirects(
+  self : RunOptions,
+  follow : Bool,
+) -> RunOptions {
+  { ..self, follow_redirects: follow, }
 }
 
 ///|
@@ -181,6 +200,7 @@ pub async fn run_collection(
     .with_max_body_bytes(opts.max_body_bytes)
     .with_max_head_bytes(opts.max_head_bytes)
     .with_verify_tls(opts.verify_tls)
+    .with_follow_redirects(opts.follow_redirects)
   let cases : Array[CaseResult] = []
   let warnings : Array[(String, String)] = []
   let entries : Array[(String, @collection.Item)] = []

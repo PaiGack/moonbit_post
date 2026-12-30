@@ -499,8 +499,9 @@ fn draw_quit_confirm(
 }
 
 ///|
-/// 设置浮层：三行字段（总超时 / 连接超时 / 响应体上限），`↑↓` 换行、数字输入、
-/// `Ctrl+S` 保存、`Esc` 取消。光标行用 `style_cursor` 标出，非法值在底部一行红字。
+/// 设置浮层：五行字段（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS / 是否跟随重定向），
+/// `↑↓` 换行、数字输入 / 布尔开关切换、`Ctrl+S` 保存、`Esc` 取消。
+/// 光标行用 `style_cursor` 标出，非法值在底部一行红字。
 fn draw_settings_editor(
   screen : Screen,
   layout : Layout,
@@ -564,7 +565,7 @@ fn draw_settings_editor(
         left,
         bottom,
         truncate_to_width(
-          "↑↓ field  digits only  ctrl+s save  esc cancel  (env MPOST_* wins)",
+          "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)",
           width,
         ),
         style_dim,

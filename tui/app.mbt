@@ -75,6 +75,8 @@ pub(all) struct AppState {
   mut request_tab : RequestTab?
   /// 是否展示内置请求头（默认隐藏）
   mut show_builtin_headers : Bool
+  /// 是否显示 auth 敏感字段（默认隐藏；点 auth 类型行的 `[show secrets]` 切换）
+  mut show_auth_secrets : Bool
   /// 每条请求被用户取消勾选的内置请求头名称（按路径存储，小写）
   disabled_builtins_by_path : Map[String, Array[String]]
   /// 浏览态上一次单击自定义请求头的行号（用于双击直接进入编辑态）
@@ -145,9 +147,9 @@ pub(all) struct AppState {
   mut env_info : EnvInfo
   /// 环境类 effect 在途（同一时刻只允许一个）
   mut env_busy : Bool
-  /// 设置浮层（`s` 打开）：三项请求限制
+  /// 设置浮层（`s` 打开）：请求限制与 TLS / 重定向选项
   mut settings_editor : SettingsEditorState?
-  /// 当前生效的三项限制（后端回执 / 浮层保存都会更新）
+  /// 当前生效的请求限制与安全选项（后端回执 / 浮层保存都会更新）
   mut limits : RequestLimits
   /// collection 与插值作用域：选中项变化时重建 `details`
   mut collection : @collection.Collection
@@ -203,6 +205,7 @@ pub fn AppState::new(
     response_view: Some(ResponseView::Body),
     request_tab: Some(RequestTab::Body),
     show_builtin_headers: false,
+    show_auth_secrets: false,
     disabled_builtins_by_path: Map([]),
     last_header_click_index: None,
     last_param_click_index: None,
@@ -520,6 +523,7 @@ fn AppState::desired_request_rows(self : AppState) -> Int32 {
             tab=self.request_tab,
             folds=self.folds,
             show_builtin=self.show_builtin_headers,
+            show_secrets=self.show_auth_secrets,
           ).length()
         None => 3
       }
@@ -539,6 +543,7 @@ pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
             tab=self.request_tab,
             folds=self.folds,
             show_builtin=self.show_builtin_headers,
+            show_secrets=self.show_auth_secrets,
           )
         None =>
           request_placeholder_lines(filtered=!self.view.all_rows.is_empty())
@@ -750,6 +755,7 @@ pub fn AppState::fold_request_all(self : AppState) -> Unit {
         details,
         tab=self.request_tab,
         folds=self.folds,
+        show_secrets=self.show_auth_secrets,
       )
       for line in lines {
         match line.fold_path {
@@ -807,6 +813,7 @@ pub fn AppState::request_header_target_at_cursor(
         details,
         self.show_builtin_headers,
         self.request_cursor,
+        show_secrets=self.show_auth_secrets,
       )
     None => None
   }
@@ -828,6 +835,12 @@ pub fn AppState::toggle_builtin_headers(self : AppState) -> Unit {
   self.request_scroll.set_content(self.pane_content_length(PaneId::Request))
   self.request_scroll.clamp()
   self.ensure_pane_cursor_visible(PaneId::Request)
+}
+
+///|
+/// 切换 auth 敏感字段（token / password / apikey key 等）的显示与隐藏。
+pub fn AppState::toggle_auth_secrets(self : AppState) -> Unit {
+  self.show_auth_secrets = !self.show_auth_secrets
 }
 
 ///|
@@ -947,6 +960,7 @@ pub fn AppState::request_cursor_has_fold(self : AppState) -> Bool {
     tab=self.request_tab,
     folds=self.folds,
     show_builtin=self.show_builtin_headers,
+    show_secrets=self.show_auth_secrets,
   )
   let header_rows = request_header_rows(self.request_tab)
   let index = self.request_cursor + header_rows
@@ -969,6 +983,7 @@ pub fn AppState::toggle_request_fold_at_cursor(self : AppState) -> Bool {
     tab=self.request_tab,
     folds=self.folds,
     show_builtin=self.show_builtin_headers,
+    show_secrets=self.show_auth_secrets,
   )
   let header_rows = request_header_rows(self.request_tab)
   let index = self.request_cursor + header_rows
@@ -1736,7 +1751,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     return
   }
   if self.settings_editor is Some(editor) {
-    editor.insert_digits(text)
+    editor.insert_text(text)
     return
   }
   if self.editor is Some(editor) {
@@ -1933,7 +1948,7 @@ pub fn AppState::confirm_env(self : AppState) -> Unit {
 }
 
 ///|
-/// `s` 打开设置浮层：把当前生效的三项铺成三个数字输入框。
+/// `s` 打开设置浮层：把当前生效的限制与 TLS / 重定向开关铺成五个字段。
 pub fn AppState::open_settings_editor(self : AppState) -> Unit {
   if !self.has_workspace() {
     self.refuse_no_workspace("settings")
@@ -2580,6 +2595,7 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
     // 换了请求：响应从缓存恢复（没有则 Idle），折叠路径与光标不再有意义
     self.folds.clear()
     self.show_builtin_headers = false
+    self.show_auth_secrets = false
     self.last_header_click_index = None
     self.last_param_click_index = None
     self.last_body_click_index = None
@@ -2680,6 +2696,7 @@ async fn draw_frame(
     response_view: state.response_view,
     request_tab: state.request_tab,
     show_builtin_headers: state.show_builtin_headers,
+    show_auth_secrets: state.show_auth_secrets,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -3392,8 +3409,17 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 .request_content_index_at(row_in_pane)
                 .unwrap_or(-1)
               if idx == 0 {
-                editor.active = EditField::AuthType
-                editor.toggle_auth_menu()
+                if editor.auth_type != AuthType::NoAuth &&
+                  auth_reveal_button_at_col(
+                    editor.auth_type.label(),
+                    2,
+                    col_in_pane,
+                  ) {
+                  editor.toggle_auth_secrets()
+                } else {
+                  editor.active = EditField::AuthType
+                  editor.toggle_auth_menu()
+                }
               } else if idx == 1 && editor.auth_type != AuthType::NoAuth {
                 editor.active = EditField::AuthField1
               } else if idx == 2 &&
@@ -3489,7 +3515,21 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     if pane_id == PaneId::Request &&
       state.request_tab == Some(RequestTab::Auth) &&
-      row_in_pane == 4 {
+      state.request_content_index_at(row_in_pane) == Some(0) {
+      let auth_type = match state.details {
+        Some(details) =>
+          match details.request {
+            Some(request) => request.auth.auth_type
+            None => AuthType::NoAuth
+          }
+        None => AuthType::NoAuth
+      }
+      let col_in_pane = request_pane_inner_col(layout, event.col)
+      if auth_type != AuthType::NoAuth &&
+        auth_reveal_button_at_col(auth_type.label(), 0, col_in_pane) {
+        state.toggle_auth_secrets()
+        return false
+      }
       state.open_editor()
       match state.editor {
         Some(editor) => editor.active = EditField::AuthType
@@ -3529,6 +3569,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 details,
                 state.show_builtin_headers,
                 content_row,
+                show_secrets=state.show_auth_secrets,
               ) {
               Some(RequestHeaderRowTarget::BuiltinToggle) => {
                 state.last_header_click_index = None
@@ -3552,6 +3593,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   let pad_w = request_header_pad_width(
                     details,
                     state.show_builtin_headers,
+                    show_secrets=state.show_auth_secrets,
                   )
                   let field = if col_in_pane >= 4 + pad_w {
                     EditField::HeaderValue

@@ -457,7 +457,22 @@ async test "auth config generates request header and displays in headers and aut
   assert_true(header_text.contains("[- builtin (6)]"))
   assert_false(header_text.contains("[auth]"))
   assert_true(header_text.contains("Authorization"))
-  assert_true(header_text.contains("Bearer sec-123"))
+  // auth 凭据默认遮蔽，展开内置头也不能直接看到明文
+  assert_true(header_text.contains("Bearer *******"))
+  assert_false(header_text.contains("sec-123"))
+  let shown_header_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Headers),
+    show_builtin=true,
+    show_secrets=true,
+    max_width=80,
+  )
+  assert_true(
+    shown_header_lines
+    .map(fn(l) { l.text() })
+    .join("\n")
+    .contains("Bearer sec-123"),
+  )
   assert_false(header_text.contains("[mpost default]"))
   assert_true(header_text.contains("User-Agent"))
   assert_true(header_text.contains("mpost"))
@@ -471,7 +486,18 @@ async test "auth config generates request header and displays in headers and aut
   assert_true(auth_text.contains("[+ body (none)]"))
   assert_true(auth_text.contains("[- auth (bearer)]"))
   assert_true(auth_text.contains("bearer"))
-  assert_true(auth_text.contains("sec-123"))
+  assert_true(auth_text.contains("[show secrets]"))
+  assert_true(auth_text.contains("*******"))
+  assert_false(auth_text.contains("sec-123"))
+  let shown_auth_lines = request_lines_for(
+    details,
+    tab=Some(RequestTab::Auth),
+    show_secrets=true,
+    max_width=80,
+  )
+  let shown_auth_text = shown_auth_lines.map(fn(l) { l.text() }).join("\n")
+  assert_true(shown_auth_text.contains("[hide secrets]"))
+  assert_true(shown_auth_text.contains("sec-123"))
   let send = details.request.unwrap().to_send_request()
   assert_true(send.headers.contains(("Authorization", "Bearer sec-123")))
 }
@@ -639,7 +665,18 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     .join("\n")
   assert_true(shown.contains("[- headers (1+8)]"))
   assert_true(shown.contains("[- builtin (8)]"))
-  assert_true(shown.contains("Bearer tok-1"))
+  assert_true(shown.contains("Bearer *****"))
+  assert_false(shown.contains("tok-1"))
+  let shown_revealed = request_lines_for(
+      details,
+      tab=Some(RequestTab::Headers),
+      show_builtin=true,
+      show_secrets=true,
+      max_width=80,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(shown_revealed.contains("Bearer tok-1"))
   assert_true(shown.contains("application/x-www-form-urlencoded"))
   assert_true(shown.contains("User-Agent"))
   assert_true(shown.contains("[custom]"))
@@ -744,4 +781,132 @@ test "response_lines_for caps render recursion on deeply nested JSON and XML" {
     { view: Some(ResponseView::Body), folds: Map([]), },
   )
   assert_true(lines_xml.length() > 0)
+}
+
+///|
+/// auth 敏感字段默认遮蔽：Basic 的 password、ApiKey 的 key/value 都要先点
+/// `[show secrets]` 才显示明文；用户名与 `in` 位置不算凭据，保持可见。
+async test "auth basic and apikey secret fields are masked until revealed" {
+  let basic_req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(
+    @collection.Auth::make(
+      "basic",
+      Map([("username", "alice"), ("password", "pa55")]),
+    ),
+  )
+  let basic_collection = @collection.Collection::new(
+    "basic-demo",
+    [@collection.Item::new("me", Some(basic_req))],
+    [],
+    Json::object(Map([])),
+  )
+  let basic_state = AppState::new(basic_collection, start=StartConfig::new())
+  basic_state.refresh_details_after_action()
+  let basic_details = basic_state.details.unwrap()
+  let basic_text = request_lines_for(
+      basic_details,
+      tab=Some(RequestTab::Auth),
+      max_width=80,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(basic_text.contains("alice"))
+  assert_true(basic_text.contains("password"))
+  assert_true(basic_text.contains("****"))
+  assert_false(basic_text.contains("pa55"))
+  assert_true(basic_text.contains("[show secrets]"))
+  let basic_shown = request_lines_for(
+      basic_details,
+      tab=Some(RequestTab::Auth),
+      show_secrets=true,
+      max_width=80,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(basic_shown.contains("pa55"))
+  assert_true(basic_shown.contains("[hide secrets]"))
+  let apikey_req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(
+    @collection.Auth::make(
+      "apikey",
+      Map([("key", "X-Key"), ("value", "k1"), ("in", "header")]),
+    ),
+  )
+  let apikey_collection = @collection.Collection::new(
+    "apikey-demo",
+    [@collection.Item::new("me", Some(apikey_req))],
+    [],
+    Json::object(Map([])),
+  )
+  let apikey_state = AppState::new(apikey_collection, start=StartConfig::new())
+  apikey_state.refresh_details_after_action()
+  let apikey_details = apikey_state.details.unwrap()
+  let apikey_text = request_lines_for(
+      apikey_details,
+      tab=Some(RequestTab::Auth),
+      max_width=80,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(apikey_text.contains("header"))
+  assert_false(apikey_text.contains("X-Key"))
+  assert_false(apikey_text.contains("k1"))
+  assert_true(apikey_text.contains("*****"))
+  assert_true(apikey_text.contains("[show secrets]"))
+  let apikey_shown = request_lines_for(
+      apikey_details,
+      tab=Some(RequestTab::Auth),
+      show_secrets=true,
+      max_width=80,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(apikey_shown.contains("X-Key"))
+  assert_true(apikey_shown.contains("k1"))
+}
+
+///|
+/// curl 标签默认展示遮蔽后的命令；`show_secrets=true` 或 `y` 复制得到真实命令。
+async test "curl tab masks auth credentials by default while copy keeps real command" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(@collection.Auth::make("bearer", Map([("token", "tok-abc")])))
+  let collection = @collection.Collection::new(
+    "curl-auth",
+    [@collection.Item::new("me", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  let masked = request_lines_for(
+      details,
+      tab=Some(RequestTab::Curl),
+      max_width=100,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(masked.contains("Bearer *******"))
+  assert_false(masked.contains("tok-abc"))
+  let shown = request_lines_for(
+      details,
+      tab=Some(RequestTab::Curl),
+      show_secrets=true,
+      max_width=100,
+    )
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(shown.contains("Bearer tok-abc"))
+  state.copy_current_curl()
+  guard state.pending_effect is Some(Effect::CopyText(text)) else {
+    fail("expected CopyText effect")
+  }
+  assert_true(text.contains("Bearer tok-abc"))
 }

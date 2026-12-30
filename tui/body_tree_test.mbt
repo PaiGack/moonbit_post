@@ -263,6 +263,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
     request_scroll: state.request_scroll,
     request_tab: state.request_tab,
     show_builtin_headers: state.show_builtin_headers,
+    show_auth_secrets: state.show_auth_secrets,
     folds: state.folds,
     editor: state.editor,
   })

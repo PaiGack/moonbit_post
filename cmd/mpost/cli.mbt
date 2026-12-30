@@ -19,13 +19,15 @@
 let exit_run_failed : Int32 = 1
 
 ///|
-/// `run` 的参数解析结果：位置参数（可无）+ `--json` + 三个限制 flag。
+/// `run` 的参数解析结果：位置参数（可无）+ `--json` + 限制与 TLS / 重定向 flag。
 priv struct RunFlags {
   path : String?
   json : Bool
   timeout_ms : Int32?
   connect_timeout_ms : Int32?
   max_body_bytes : Int32?
+  verify_tls : Bool?
+  follow_redirects : Bool?
 }
 
 ///|
@@ -37,6 +39,8 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
   let mut timeout_ms : Int32? = None
   let mut connect_timeout_ms : Int32? = None
   let mut max_body_bytes : Int32? = None
+  let mut verify_tls : Bool? = None
+  let mut follow_redirects : Bool? = None
   let mut i = 0
   while i < args.length() {
     let flag = args[i]
@@ -65,6 +69,14 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
       None =>
         if flag == "--json" {
           json = true
+        } else if flag == "--verify-tls" {
+          verify_tls = Some(true)
+        } else if flag == "--no-verify-tls" || flag == "--insecure" {
+          verify_tls = Some(false)
+        } else if flag == "--follow-redirects" {
+          follow_redirects = Some(true)
+        } else if flag == "--no-redirect" || flag == "--no-follow-redirects" {
+          follow_redirects = Some(false)
         } else if (flag.has_prefix("-") && flag != "-") || path is Some(_) {
           return None
         } else {
@@ -73,13 +85,21 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
     }
     i = i + 1
   }
-  Some({ path, json, timeout_ms, connect_timeout_ms, max_body_bytes, })
+  Some({
+    path,
+    json,
+    timeout_ms,
+    connect_timeout_ms,
+    max_body_bytes,
+    verify_tls,
+    follow_redirects,
+  })
 }
 
 ///|
 fn run_usage() -> Unit {
   eprintln(
-    "usage: mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes]",
+    "usage: mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
@@ -191,6 +211,8 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
       timeout_ms: flags.timeout_ms,
       connect_timeout_ms: flags.connect_timeout_ms,
       max_body_bytes: flags.max_body_bytes,
+      verify_tls: flags.verify_tls,
+      follow_redirects: flags.follow_redirects,
       extra: Map([]),
     },
     env_layer,
@@ -199,6 +221,8 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   options = options.with_timeout(limits.timeout_ms)
   options = options.with_connect_timeout(limits.connect_timeout_ms)
   options = options.with_max_body_bytes(limits.max_body_bytes)
+  options = options.with_verify_tls(limits.verify_tls)
+  options = options.with_follow_redirects(limits.follow_redirects)
   let report = @runner.run_collection(collection, options~)
   if flags.json {
     println(report.to_json().stringify(indent=2))

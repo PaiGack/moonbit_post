@@ -330,6 +330,7 @@ async test "editor is painted in place in the right pane" {
     response_view: state.response_view,
     request_tab: state.request_tab,
     show_builtin_headers: false,
+    show_auth_secrets: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -532,6 +533,7 @@ async test "method dropdown renders and handles mouse click selection" {
     response_view: state.response_view,
     request_tab: state.request_tab,
     show_builtin_headers: false,
+    show_auth_secrets: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -649,6 +651,7 @@ async test "in-place editor keeps the fixed response divider" {
     response_view: state.response_view,
     request_tab: state.request_tab,
     show_builtin_headers: false,
+    show_auth_secrets: false,
     folds: state.folds,
     request_cursor: state.request_cursor,
     response_cursor: state.response_cursor,
@@ -824,7 +827,13 @@ async test "auth tab preserves focus on edit, uses dropdown selector and preview
   assert_eq(editor.active, EditField::AuthField1)
   editor.auth_token.insert_text("live-tok")
   let preview_lines = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
-  assert_true(preview_lines.contains("→ Authorization: Bearer live-tok"))
+  assert_true(preview_lines.contains("[show secrets]"))
+  assert_true(preview_lines.contains("→ Authorization: Bearer ********"))
+  assert_false(preview_lines.contains("live-tok"))
+  editor.toggle_auth_secrets()
+  let shown_lines = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(shown_lines.contains("[hide secrets]"))
+  assert_true(shown_lines.contains("→ Authorization: Bearer live-tok"))
 }
 
 ///|
@@ -1009,7 +1018,13 @@ async test "editor toggles builtin headers without marking dirty and reflects au
     .join("\n")
   assert_true(live_text.contains("[- headers (0+6)]"))
   assert_true(live_text.contains("[+ auth (bearer)]"))
-  assert_true(live_text.contains("Bearer tok-edit"))
+  assert_true(live_text.contains("Bearer *******"))
+  assert_false(live_text.contains("tok-edit"))
+  editor.toggle_auth_secrets()
+  let live_text_shown = editor_lines(editor, max_width=80)
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(live_text_shown.contains("Bearer tok-edit"))
   // Esc 保存退出后，浏览态保留内置请求头展开状态与禁用内置头状态
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
@@ -1574,4 +1589,41 @@ async test "append_verb_char / clear_verb unit" {
   }
   assert_eq(editor.verb_buf.text().length(), 32)
   assert_eq(editor.verb_error(), None)
+}
+
+///|
+/// 编辑态 auth 输入框默认显示 `*`：继续输入仍写入真实缓冲，光标按字符对齐；
+/// 点 `[show secrets]` 后显示原文。
+async test "auth editor masks secret inputs while editing and reveals on toggle" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.tab = Some(RequestTab::Auth)
+  editor.auth_type = AuthType::Basic
+  editor.auth_username.insert_text("alice")
+  editor.auth_password.insert_text("pa55")
+  editor.active = EditField::AuthField2
+  let masked_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(masked_text.contains("alice"))
+  assert_true(masked_text.contains("*****"))
+  assert_false(masked_text.contains("pa55"))
+  assert_true(masked_text.contains("[show secrets]"))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('x')), state))
+  assert_eq(editor.auth_password.text(), "pa55x")
+  let typed_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_false(typed_text.contains("pa55x"))
+  assert_true(typed_text.contains("******"))
+  editor.toggle_auth_secrets()
+  let shown_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(shown_text.contains("pa55x"))
+  assert_true(shown_text.contains("[hide secrets]"))
+  // ApiKey 的 key/value 同样默认遮蔽
+  editor.toggle_auth_secrets()
+  editor.auth_type = AuthType::ApiKey
+  editor.auth_key.insert_text("X-Key")
+  editor.auth_value.insert_text("k1")
+  let apikey_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_false(apikey_text.contains("X-Key"))
+  assert_false(apikey_text.contains("k1"))
+  assert_true(apikey_text.contains("*****"))
+  assert_true(apikey_text.contains("**"))
 }

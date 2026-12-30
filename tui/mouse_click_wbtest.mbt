@@ -1118,3 +1118,86 @@ async test "click request title end SEND sends the selected request" {
   )
   assert_eq(state.response, ResponseState::Sending)
 }
+
+///|
+/// 点 auth 标签类型行末尾的 `[show secrets]` / `[hide secrets]` 只切换遮蔽，
+/// 不进编辑态；编辑态里点同一个按钮也不展开 auth 下拉菜单。
+async test "click auth secrets toggle in browse and edit modes" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.example.com/me"),
+  ).with_auth(@collection.Auth::make("bearer", Map([("token", "sec-123")])))
+  let collection = @collection.Collection::new(
+    "auth-click",
+    [@collection.Item::new("me", Some(req))],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  state.request_tab = Some(RequestTab::Auth)
+  let layout = Layout::compute(
+    80,
+    24,
+    request_rows_hint=Some(state.desired_request_rows()),
+  )
+  state.last_layout = Some(layout)
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let row = req_pane.inner_top() + 4 + 1
+  // `[bearer]  [show secrets]`：按钮从内容列 10 开始
+  let col = req_pane.inner_left() + 10 + 4 + 1
+  assert_false(state.show_auth_secrets)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.show_auth_secrets)
+  assert_true(state.editor is None)
+  let shown_text = state.request_view_lines().map(fn(l) { l.text() }).join("\n")
+  assert_true(shown_text.contains("[hide secrets]"))
+  assert_true(shown_text.contains("sec-123"))
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.show_auth_secrets)
+  let hidden_text = state
+    .request_view_lines()
+    .map(fn(l) { l.text() })
+    .join("\n")
+  assert_true(hidden_text.contains("[show secrets]"))
+  assert_false(hidden_text.contains("sec-123"))
+  // 进编辑态后默认重新隐藏，点按钮切换且不打开 auth 类型下拉框
+  ignore(apply_action(Action::Edit, state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  assert_false(editor.show_auth_secrets)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        row,
+        col,
+      ),
+      state,
+    ),
+  )
+  assert_true(editor.show_auth_secrets)
+  assert_false(editor.auth_menu_open)
+  let edit_shown = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(edit_shown.contains("[hide secrets]"))
+  assert_true(edit_shown.contains("sec-123"))
+}
