@@ -27,13 +27,15 @@ pub(all) struct Painter {
   mut previous : Screen?
   /// 上一帧终端光标停在哪一格（0 基）；没变时不必为光标单独下发
   mut cursor : (Int32, Int32)?
+  /// 上一帧硬件光标是否可见（`None` 表示尚未同步）
+  mut cursor_visible : Bool?
   /// 一个格子都没写过时不必下发任何字节
   mut painted : Bool
 }
 
 ///|
 pub fn Painter::new() -> Painter {
-  { previous: None, cursor: None, painted: false, }
+  { previous: None, cursor: None, cursor_visible: None, painted: false, }
 }
 
 ///|
@@ -53,6 +55,7 @@ pub async fn Painter::paint(
   tty : @tty.Tty,
   screen : Screen,
   cursor~ : (Int32, Int32)? = None,
+  show_cursor~ : Bool = true,
   no_color~ : Bool = false,
 ) -> Unit {
   let target : (Int32, Int32)? = match cursor {
@@ -70,7 +73,9 @@ pub async fn Painter::paint(
     Some(previous) =>
       previous.cols != screen.cols || previous.rows != screen.rows
   }
-  let changed = if full_redraw || target != self.cursor {
+  let cursor_vis_changed = self.cursor_visible != Some(show_cursor)
+  let cursor_pos_changed = show_cursor && target != self.cursor
+  let changed = if full_redraw || cursor_vis_changed || cursor_pos_changed {
     true
   } else {
     let previous = self.previous.unwrap()
@@ -89,20 +94,32 @@ pub async fn Painter::paint(
     return
   }
   let commands : Array[@tty.Command] = [@tty.Command::BeginSynchronizedUpdate]
+  if !show_cursor && (full_redraw || cursor_vis_changed) {
+    commands.push(@tty.Command::HideCursor)
+  }
   if full_redraw {
     push_full_commands(commands, screen, no_color~)
   } else {
     push_diff_commands(commands, self.previous.unwrap(), screen, no_color~)
   }
-  match target {
-    Some((row, col)) =>
-      commands.push(@tty.Command::CursorPosition(row + 1, col + 1))
-    None => if full_redraw { commands.push(@tty.Command::CursorPosition(1, 1)) }
+  if show_cursor {
+    match target {
+      Some((row, col)) =>
+        commands.push(@tty.Command::CursorPosition(row + 1, col + 1))
+      None =>
+        if full_redraw {
+          commands.push(@tty.Command::CursorPosition(1, 1))
+        }
+    }
+    if cursor_vis_changed {
+      commands.push(@tty.Command::ShowCursor)
+    }
   }
   commands.push(@tty.Command::EndSynchronizedUpdate)
   tty.execute(commands)
   self.previous = Some(clone_screen(screen))
-  self.cursor = target
+  self.cursor = if show_cursor { target } else { None }
+  self.cursor_visible = Some(show_cursor)
   self.painted = true
 }
 

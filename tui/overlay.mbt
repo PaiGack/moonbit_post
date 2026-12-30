@@ -1291,6 +1291,22 @@ fn draw_import_summary(
 }
 
 ///|
+/// cURL 预览顶部右侧单个秘密显隐按钮的列区间 `[start, end)`（与 `env_editor` / `env_manager` 对齐）。
+fn curl_preview_toggle_bounds(
+  pane : Pane,
+  show_secrets : Bool,
+) -> (Int32, Int32) {
+  let w = pane.inner_width()
+  let label_w = display_width(auth_secrets_toggle_label(show_secrets))
+  let start = if w >= label_w {
+    pane.inner_left() + w - label_w
+  } else {
+    pane.inner_left()
+  }
+  (start, start + min(label_w, w))
+}
+
+///|
 /// 居中只读 cURL 预览浮层（`c`，70×15），默认脱敏 Auth 与 Secret 变量。
 fn draw_curl_preview(
   screen : Screen,
@@ -1308,22 +1324,14 @@ fn draw_curl_preview(
   let y = pane.inner_top()
   let w = pane.inner_width()
   let bottom = pane.inner_bottom()
-  let badge = if preview.show_secrets {
-    "[secrets visible]"
-  } else {
-    "[secrets redacted]"
-  }
-  let toggle_btn = if preview.show_secrets {
-    "[hide secrets (m)]"
-  } else {
-    "[show secrets (m)]"
-  }
+  let toggle_btn = auth_secrets_toggle_label(preview.show_secrets)
+  let (btn_start, _) = curl_preview_toggle_bounds(pane, preview.show_secrets)
   screen.write_styled(
-    x,
+    btn_start,
     y,
-    truncate_to_width(badge + "   " + toggle_btn, w, ascii=frame.accessible),
+    truncate_to_width(toggle_btn, w, ascii=frame.accessible),
     if preview.show_secrets {
-      style_warn
+      style_removed
     } else {
       style_title
     },

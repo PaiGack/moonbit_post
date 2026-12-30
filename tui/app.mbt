@@ -2360,7 +2360,7 @@ pub fn AppState::confirm_settings(self : AppState) -> Unit {
 ///|
 /// `ctrl+r` 重试/重新发送当前请求（保护：无选中请求或发送中/流式进行中不重复触发）。
 pub fn AppState::retry_request(self : AppState) -> Unit {
-  if self.pending_send || self.stream_is_running() {
+  if self.is_send_blocked() || self.stream_is_running() {
     self.set_status("request already in progress", error=true)
     return
   }
@@ -2801,6 +2801,14 @@ pub fn AppState::copy_response_context(self : AppState) -> Unit {
 }
 
 ///|
+/// 当前请求是否处于不可重复发送的阶段（待派发、保存后待发、或等待响应中）。
+fn AppState::is_send_blocked(self : AppState) -> Bool {
+  self.pending_send ||
+  self.send_after_commit ||
+  self.response == ResponseState::Sending
+}
+
+///|
 /// 请求发送：只在选中的是请求时有效。把状态切到 `Sending` 并置 `pending_send`，
 /// 由 `run_app` 起任务——这里不做 IO，因此「按 Enter 之后状态变成了什么」可单测。
 pub fn AppState::request_send(self : AppState) -> Unit {
@@ -2808,6 +2816,10 @@ pub fn AppState::request_send(self : AppState) -> Unit {
     Some(details) =>
       match details.request {
         Some(request) => {
+          if self.is_send_blocked() {
+            self.set_status("request already in progress", error=true)
+            return
+          }
           // graphql 的 variables 不是合法 JSON：发送前拦下，给状态行提示
           if request.body_config.mode == BodyMode::GraphQL {
             match
@@ -2831,16 +2843,28 @@ pub fn AppState::request_send(self : AppState) -> Unit {
           }
           let outbox = WsOutbox::new()
           self.ws_outbox = outbox
-          match self.current_request_key() {
-            Some(key) => self.ws_outboxes.set(key, outbox)
-            None => ()
-          }
           self.response = ResponseState::Sending
           self.response_stale = false
           self.response_version = self.response_version + 1
           self.response_preview_bytes = max_body_preview_bytes
           self.response_hscroll = 0
           self.pending_send = true
+          match self.current_request_key() {
+            Some(key) => {
+              self.ws_outboxes.set(key, outbox)
+              let rev = self.request_revision_for(key)
+              self.responses.set(
+                key,
+                ResponseEntry::new(
+                  key,
+                  ResponseState::Sending,
+                  request_revision=rev,
+                  environment_id=self.active_env,
+                ),
+              )
+            }
+            None => ()
+          }
         }
         None => ()
       }
@@ -3202,6 +3226,20 @@ pub fn AppState::on_stream_end(
               self.response_version = self.response_version + 1
               self.sync_if_current(key)
               self.set_status(text, error=true)
+            }
+            Closed | Stopped if entry.state == ResponseState::Sending => {
+              let rev = self.request_revision_for(key)
+              self.responses.set(
+                key,
+                ResponseEntry::new(
+                  key,
+                  ResponseState::Idle,
+                  request_revision=rev,
+                  environment_id=self.active_env,
+                ),
+              )
+              self.response_version = self.response_version + 1
+              self.sync_if_current(key)
             }
             _ => ()
           }
@@ -3653,7 +3691,14 @@ async fn draw_frame(
   }
   draw(screen, frame)
   let cursor = cursor_cell_for(layout, frame)
-  painter.paint(tty, screen, cursor=Some(cursor), no_color=state.no_color)
+  let show_cursor = should_show_cursor(frame)
+  painter.paint(
+    tty,
+    screen,
+    cursor=Some(cursor),
+    show_cursor~,
+    no_color=state.no_color,
+  )
 }
 
 ///|
@@ -4658,18 +4703,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 > pane.rect.bottom {
         state.curl_preview = None
       } else {
-        let badge = if preview.show_secrets {
-          "[secrets visible]"
-        } else {
-          "[secrets redacted]"
-        }
-        let toggle_btn = if preview.show_secrets {
-          "[hide secrets (m)]"
-        } else {
-          "[show secrets (m)]"
-        }
-        let btn_start = pane.inner_left() + display_width(badge) + 3
-        let btn_end = btn_start + display_width(toggle_btn)
+        let (btn_start, btn_end) = curl_preview_toggle_bounds(
+          pane,
+          preview.show_secrets,
+        )
         if row0 == pane.inner_top() && col0 >= btn_start && col0 < btn_end {
           preview.show_secrets = !preview.show_secrets
         }
@@ -4832,6 +4869,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           Some(rect) if event.row - 1 == rect.top &&
             event.col - 1 >= rect.left &&
             event.col - 1 <= rect.right => {
+            if state.is_send_blocked() {
+              state.set_status("request already in progress", error=true)
+              return false
+            }
             state.commit_editor(editor, then_send=true)
             return false
           }

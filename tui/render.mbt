@@ -712,7 +712,12 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   if frame.editor is Some(_) || frame.details is Some(_) {
     match send_button_rect(layout, frame.focus.canonical()) {
       Some(rect) =>
-        screen.write_styled(rect.left, rect.top, "[Send]", style_title)
+        screen.write_styled(
+          rect.left,
+          rect.top,
+          "[Send]",
+          send_button_style(frame.response),
+        )
       None => ()
     }
   }
@@ -1043,7 +1048,7 @@ pub fn response_style(response : ResponseState) -> Style {
 }
 
 ///|
-/// 状态行（底行）：去掉 `Tip:` 与末尾 method/status 徽标，右侧显示简洁计数 `2/7`。
+/// 状态行（底行）：`Tip: ` 提示（无末尾 method/status 徽标），右侧显示简洁计数 `2/7`。
 fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   if layout.status_row < 0 || layout.status_row >= layout.rows {
     return
@@ -1084,9 +1089,9 @@ fn draw_status_bar(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 }
 
 ///|
-/// 把 `(按键, 操作说明)` 列表拼成带颜色的片段：`按键1 说明1  按键2 说明2 ...`（全小写、无 `Tip:`）。
+/// 把 `(按键, 操作说明)` 列表拼成带颜色的片段：`Tip: 按键1 说明1  按键2 说明2 ...`。
 fn build_hint_spans(pairs : Array[(String, String)]) -> Array[Span] {
-  let spans : Array[Span] = []
+  let spans : Array[Span] = [Span::new("Tip: ", style_title)]
   for i, pair in pairs {
     let (key, desc) = pair
     if i > 0 {
@@ -1281,7 +1286,6 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
           match frame.focus.canonical() {
             Focus::List =>
               [
-                ("tab", "pane"),
                 ("enter/space", "send/fold"),
                 ("/", "search"),
                 ("i", "edit"),
@@ -1929,6 +1933,37 @@ pub fn send_button_rect(layout : Layout, focus : Focus) -> Rect? {
   let right = pane.inner_right()
   let row = pane.inner_top()
   Some({ left: right - 5, top: row, right, bottom: row, })
+}
+
+///|
+/// `[Send]` 按钮样式：发送中置暗（不可点击），其余时候亮绿加粗。
+fn send_button_style(response : ResponseState) -> Style {
+  match response {
+    Sending => style_dim
+    _ => style_send
+  }
+}
+
+///|
+/// 当前帧是否需要显示终端硬件光标：
+/// 仅在真实文本输入（IME 定位）或无障碍模式下显示，常态浏览隐藏光标以免压在 `[Send]` 的 `S` 上。
+pub fn should_show_cursor(frame : Frame) -> Bool {
+  if frame.command_palette is Some(_) ||
+    frame.importer is Some(_) ||
+    frame.filter_input ||
+    frame.response_search_input ||
+    frame.accessible {
+    return true
+  }
+  match frame.env_editor {
+    Some(editor) if editor.editing_cell => return true
+    _ => ()
+  }
+  match frame.editor {
+    Some(editor) if editor.active == EditField::Name => return true
+    _ => ()
+  }
+  false
 }
 
 ///|

@@ -36,7 +36,7 @@ pub async fn AltScreen::enter(self : AltScreen, tty : @tty.Tty) -> Unit {
   if self.entered {
     return
   }
-  tty.enter_alt_screen()
+  tty.execute(enter_commands())
   self.entered = true
   // alternate screen 是干净的一屏，上一帧的基线（主屏内容）对不上，
   // 这里不给 painter 留任何「可以增量」的错觉

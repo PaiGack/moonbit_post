@@ -299,6 +299,8 @@ pub fn settings_tab_label(Bool) -> String
 
 pub fn sgr_reset() -> String
 
+pub fn should_show_cursor(Frame) -> Bool
+
 pub fn single_view_focus(SingleView) -> Focus
 
 pub fn single_view_of_focus(Focus) -> SingleView
@@ -336,6 +338,8 @@ pub let style_number : Style
 pub let style_removed : Style
 
 pub let style_selected : Style
+
+pub let style_send : Style
 
 pub let style_string : Style
 
@@ -1560,10 +1564,11 @@ pub fn MouseAction::to_repr(Self) -> @debug.Repr
 pub(all) struct Painter {
   mut previous : Screen?
   mut cursor : (Int32, Int32)?
+  mut cursor_visible : Bool?
   mut painted : Bool
 }
 pub fn Painter::new() -> Self
-pub async fn Painter::paint(Self, @tty.Tty, Screen, cursor? : (Int32, Int32)?, no_color? : Bool) -> Unit
+pub async fn Painter::paint(Self, @tty.Tty, Screen, cursor? : (Int32, Int32)?, show_cursor? : Bool, no_color? : Bool) -> Unit
 pub fn Painter::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)

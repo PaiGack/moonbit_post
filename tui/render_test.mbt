@@ -415,12 +415,13 @@ async test "status bar fits 80 columns and keeps hints with a message" {
   let row = screen.row_string(23)
   assert_false(row.contains("..."))
   assert_false(row.contains("…"))
+  assert_true(row.has_prefix("Tip: "))
   assert_true(row.contains("enter/space send/fold"))
   assert_true(row.contains("/ search"))
   assert_true(row.contains("? help"))
   assert_true(row.contains("2/5"))
-  assert_eq(screen.style_at(0, 23), style_key)
-  assert_eq(screen.style_at(4, 23), style_default)
+  assert_eq(screen.style_at(0, 23), style_title)
+  assert_eq(screen.style_at(5, 23), style_key)
   let (screen2, _) = frame_fixture()
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
@@ -1487,4 +1488,70 @@ async test "header shows workspace config and env file paths" {
   assert_false(row4.contains("/env/production"))
   assert_false(row4.contains("[Send]"))
   assert_true(screen4.row_string(2).contains("[Send]"))
+}
+
+///|
+/// `[Send]` 就绪时亮绿加粗、发送中置暗；常态浏览隐藏硬件光标，仅在 IME 输入或无障碍模式显示。
+async test "send button style and hardware cursor visibility" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let rect = send_button_rect(frame.layout, frame.focus.canonical()).unwrap()
+  assert_eq(screen.style_at(rect.left, rect.top), style_send)
+  assert_false(should_show_cursor(frame))
+  let (sending_screen, _) = frame_fixture()
+  draw(sending_screen, { ..frame, response: ResponseState::Sending, })
+  assert_eq(sending_screen.style_at(rect.left, rect.top), style_dim)
+  assert_false(
+    should_show_cursor({ ..frame, response: ResponseState::Sending, }),
+  )
+  // 真实文本输入 / 无障碍模式显示硬件光标
+  assert_true(should_show_cursor({ ..frame, filter_input: true, }))
+  assert_true(should_show_cursor({ ..frame, response_search_input: true, }))
+  assert_true(
+    should_show_cursor({
+      ..frame,
+      command_palette: Some(CommandPaletteState::new()),
+    }),
+  )
+  assert_true(should_show_cursor({ ..frame, accessible: true, }))
+  let name_ed = EditorState::blank()
+  assert_eq(name_ed.active, EditField::Name)
+  assert_true(should_show_cursor({ ..frame, editor: Some(name_ed), }))
+  let url_ed = EditorState::blank()
+  url_ed.active = EditField::Url
+  assert_false(should_show_cursor({ ..frame, editor: Some(url_ed), }))
+}
+
+///|
+/// cURL 预览顶部仅保留右侧单个 `[show secrets]` / `[hide secrets]` 按钮（不重复状态文案、不带快捷键 `(m)`），
+/// 快捷键提示统一放在底部 `Tip:` 状态行。
+async test "curl preview renders single toggle button without duplicate badge" {
+  let (screen, frame) = frame_fixture()
+  let preview = CurlPreviewState::new()
+  draw(screen, { ..frame, curl_preview: Some(preview), })
+  let mut top_row_idx = -1
+  for r = 0; r < screen.rows; r = r + 1 {
+    if screen.row_string(r).contains("[show secrets]") {
+      top_row_idx = r
+      break
+    }
+  }
+  assert_true(top_row_idx >= 0)
+  let top_row = screen.row_string(top_row_idx)
+  assert_true(top_row.contains("[show secrets]"))
+  assert_false(top_row.contains("secrets redacted"))
+  assert_false(top_row.contains("(m)"))
+  let show_col = top_row.find("[show secrets]").unwrap()
+  assert_eq(screen.style_at(show_col, top_row_idx), style_title)
+  assert_true(screen.row_string(23).contains("Tip: y copy  m secrets"))
+  // 切换到明文态
+  preview.show_secrets = true
+  let (shown_screen, _) = frame_fixture()
+  draw(shown_screen, { ..frame, curl_preview: Some(preview), })
+  let shown_row = shown_screen.row_string(top_row_idx)
+  assert_true(shown_row.contains("[hide secrets]"))
+  assert_false(shown_row.contains("secrets visible"))
+  assert_false(shown_row.contains("(m)"))
+  let hide_col = shown_row.find("[hide secrets]").unwrap()
+  assert_eq(shown_screen.style_at(hide_col, top_row_idx), style_removed)
 }

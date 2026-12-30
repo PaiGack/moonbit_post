@@ -523,3 +523,70 @@ async test "curl preview, redacted copy, secret masking, and import summary work
   assert_eq(summary_state.summary.requests, 3)
   assert_eq(summary_state.summary.warnings, ["skipped prerequest script"])
 }
+
+///|
+/// 响应未结束前（`Sending` / `pending_send` / `send_after_commit`）禁止重复发送与点击 `[Send]`，
+/// 且切换请求再切回仍保持 `Sending`；结束或异常 `Closed` 后恢复可发送。
+async test "send is blocked while in flight and restored when finished" {
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let path = state.view.cursor_path_from_visible().unwrap()
+  // 1. 首次发送进入 Sending
+  ignore(apply_action(Action::Send, state))
+  assert_eq(state.response, ResponseState::Sending)
+  assert_true(state.pending_request() is Some(_))
+  // 模拟 run_app 已派发任务、清空 pending_send，但响应尚未回来
+  state.pending_send = false
+  // 2. 再次按 Enter / ctrl+r 均被拦截
+  ignore(apply_action(Action::Send, state))
+  assert_true(state.pending_request() is None)
+  assert_eq(state.status, Some("request already in progress"))
+  assert_true(state.status_error)
+  state.status = None
+  state.retry_request()
+  assert_true(state.pending_request() is None)
+  assert_eq(state.status, Some("request already in progress"))
+  // 3. 切到别的请求是 Idle，切回来仍保持 Sending
+  state.view.move_to(3)
+  state.refresh_details_after_action()
+  assert_eq(state.response, ResponseState::Idle)
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_eq(state.response, ResponseState::Sending)
+  // 4. 编辑态点击 `[Send]` 也被拦截，且不关闭编辑器
+  state.last_layout = Some(Layout::compute(80, 24))
+  state.open_editor()
+  let layout = state.last_layout.unwrap()
+  let rect = send_button_rect(layout, state.focus.canonical()).unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        rect.top + 1,
+        rect.left + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is Some(_))
+  assert_true(state.pending_request() is None)
+  assert_eq(state.status, Some("request already in progress"))
+  state.editor = None
+  // 5. send_after_commit 为真时也拦截重复发送
+  state.response = ResponseState::Idle
+  state.send_after_commit = true
+  state.request_send()
+  assert_true(state.pending_request() is None)
+  assert_eq(state.status, Some("request already in progress"))
+  state.send_after_commit = false
+  // 6. 再次发送后若直接收到 Closed（无 Completed），回落到 Idle 避免按钮永久置灰
+  state.request_send()
+  state.pending_send = false
+  assert_eq(state.response, ResponseState::Sending)
+  state.on_stream_end(path, StreamEnd::Closed)
+  assert_eq(state.response, ResponseState::Idle)
+  state.request_send()
+  assert_eq(state.response, ResponseState::Sending)
+  assert_true(state.pending_request() is Some(_))
+}

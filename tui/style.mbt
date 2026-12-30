@@ -394,6 +394,17 @@ pub let style_cursor : Style = {
 }
 
 ///|
+/// 发送按钮可用态：亮绿加粗（发送中退回 `style_dim` 表示不可点击）。
+pub let style_send : Style = {
+  fg: @tty_color.Basic(@tty_color.BrightGreen),
+  bg: @tty_color.Default,
+  bold: true,
+  dim: false,
+  underline: false,
+  reverse: false,
+}
+
+///|
 /// 当前编辑字段 / 当前项 / 主焦点的标记色（亮青加粗，≤4 强调色之一）。
 pub let style_active : Style = {
   fg: @tty_color.Basic(@tty_color.BrightCyan),

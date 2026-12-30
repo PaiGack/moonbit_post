@@ -2053,21 +2053,47 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     ),
   )
   assert_true(state.editor is None)
-  // 4. cURL 预览 `[show secrets (m)]`（左侧位置）
+  // 4. cURL 预览 `[show secrets]`（右对齐单个按钮，无 `(m)` 提示）
   state.curl_preview = Some(CurlPreviewState::new())
   let cpane = centered_popup_pane(layout, "cURL Preview", 70, 15).unwrap()
-  let btn_col = cpane.inner_left() + display_width("[secrets redacted]") + 4
+  let (btn_start, _) = curl_preview_toggle_bounds(cpane, false)
+  // 点击左侧空白区域不触发切换
   ignore(
     handle_mouse(
       mouse_event(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
         cpane.inner_top() + 1,
-        btn_col + 1,
+        cpane.inner_left() + 1,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.curl_preview.unwrap().show_secrets)
+  // 点击右侧 `[show secrets]` 切换为明文
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        cpane.inner_top() + 1,
+        btn_start + 1,
       ),
       state,
     ),
   )
   assert_true(state.curl_preview.unwrap().show_secrets)
+  // 再次点击右侧 `[hide secrets]` 切换回脱敏
+  let (hide_start, _) = curl_preview_toggle_bounds(cpane, true)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        cpane.inner_top() + 1,
+        hide_start + 1,
+      ),
+      state,
+    ),
+  )
+  assert_false(state.curl_preview.unwrap().show_secrets)
   state.curl_preview = None
   // 5. 导入摘要 `[View Details]` / `[Close]`
   state.import_summary = Some(
