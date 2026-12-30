@@ -116,11 +116,7 @@ fn paint_border(
     return
   }
   let full_title = pane.title + title_suffix
-  let lead = if focused {
-    if ascii { "> " } else { "▸ " }
-  } else {
-    ""
-  }
+  let lead = if focused { if ascii { "> " } else { "▸ " } } else { "" }
   let title_style = if editing {
     style_modified
   } else if focused {

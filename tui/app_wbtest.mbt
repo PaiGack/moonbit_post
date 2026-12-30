@@ -367,28 +367,31 @@ async test "response cache survives request rename and flags stale on env or rev
   state.on_send_done(Some(outcome), None)
   let key = "id:id-users-1"
   assert_false(
-    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+    state.responses
+    .get(key)
+    .unwrap()
+    .is_stale(state.request_revision_for(key), state.active_env),
   )
   // 重命名/移目录后 id 不变，缓存仍恢复
   let c2 = @collection.Collection::new(
     "demo",
     [
-      @collection.Item::new_folder(
-        "v2",
-        [@collection.Item::new("list users", Some(req)).with_id("id-users-1")],
-      ),
+      @collection.Item::new_folder("v2", [
+        @collection.Item::new("list users", Some(req)).with_id("id-users-1"),
+      ]),
     ],
     [],
     Json::object(Map([])),
   )
-  state.apply_effect_outcome(
-    EffectOutcome::done(collection=Some(c2)),
-  )
+  state.apply_effect_outcome(EffectOutcome::done(collection=Some(c2)))
   state.view.move_to(1)
   state.refresh_details_after_action()
   assert_true(state.response is ResponseState::Received(_))
   assert_false(
-    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+    state.responses
+    .get(key)
+    .unwrap()
+    .is_stale(state.request_revision_for(key), state.active_env),
   )
   // 切换 env 或递增请求修订号后，缓存保留并标 `(stale)`
   state.apply_effect_outcome(
@@ -400,7 +403,10 @@ async test "response cache survives request rename and flags stale on env or rev
     ),
   )
   assert_true(
-    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+    state.responses
+    .get(key)
+    .unwrap()
+    .is_stale(state.request_revision_for(key), state.active_env),
   )
   state.apply_effect_outcome(
     EffectOutcome::done(
@@ -411,11 +417,17 @@ async test "response cache survives request rename and flags stale on env or rev
     ),
   )
   assert_false(
-    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+    state.responses
+    .get(key)
+    .unwrap()
+    .is_stale(state.request_revision_for(key), state.active_env),
   )
   state.bump_request_revision(key)
   assert_true(
-    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+    state.responses
+    .get(key)
+    .unwrap()
+    .is_stale(state.request_revision_for(key), state.active_env),
   )
 }
 
@@ -471,7 +483,9 @@ async test "curl preview, redacted copy, secret masking, and import summary work
   let req = @collection.Request::new(
     "GET",
     @collection.Url::make("https://{{host}}/me"),
-  ).with_headers([@collection.Header::make("Authorization", "Bearer top-secret")])
+  ).with_headers([
+    @collection.Header::make("Authorization", "Bearer top-secret"),
+  ])
   let c = @collection.Collection::new(
     "demo",
     [@collection.Item::new("me", Some(req)).with_id("me1")],

@@ -200,14 +200,16 @@ async test "env manager e edits env file with baseline; corrupt row reports erro
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
   assert_true(state.env_busy)
-  guard state.pending_effect is Some(Effect::SaveEnvEntries(name, items, baseline)) else {
+  guard state.pending_effect
+    is Some(Effect::SaveEnvEntries(name, items, baseline)) else {
     fail("expected SaveEnvEntries effect")
   }
   assert_eq(name, "dev")
-  assert_eq(
-    items.map(fn(it) { (it.key, it.value) }),
-    [("baseUrl", "http://dev"), ("token", "t"), ("page", "2")],
-  )
+  assert_eq(items.map(fn(it) { (it.key, it.value) }), [
+    ("baseUrl", "http://dev"),
+    ("token", "t"),
+    ("page", "2"),
+  ])
   assert_eq(baseline, ["baseUrl", "token"])
   // 打开有 load_error 的行：e 报错留在管理器
   let state2 = workspace_state()
@@ -419,13 +421,14 @@ async test "v workspace variables carry baseline" {
   assert_eq(editor.target, EnvTarget::Workspace)
   assert_eq(editor.baseline, ["baseUrl", "token"])
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveVariableEntries(items, baseline)) else {
+  guard state.pending_effect
+    is Some(Effect::SaveVariableEntries(items, baseline)) else {
     fail("expected SaveVariableEntries effect")
   }
-  assert_eq(
-    items.map(fn(it) { (it.key, it.value) }),
-    [("baseUrl", "http://127.0.0.1:8080"), ("token", "t0ken")],
-  )
+  assert_eq(items.map(fn(it) { (it.key, it.value) }), [
+    ("baseUrl", "http://127.0.0.1:8080"),
+    ("token", "t0ken"),
+  ])
   assert_eq(baseline, ["baseUrl", "token"])
 }
 

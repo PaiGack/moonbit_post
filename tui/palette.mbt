@@ -20,7 +20,7 @@ pub(all) struct UnsavedPrompt {
 
 ///|
 pub fn UnsavedPrompt::new(target : UnsavedTarget) -> UnsavedPrompt {
-  { target, focus: 2 }
+  { target, focus: 2, }
 }
 
 ///|
@@ -39,7 +39,7 @@ pub(all) struct CurlPreviewState {
 
 ///|
 pub fn CurlPreviewState::new() -> CurlPreviewState {
-  { show_secrets: false, scroll: 0 }
+  { show_secrets: false, scroll: 0, }
 }
 
 ///|
@@ -54,7 +54,7 @@ pub(all) struct ImportSummaryState {
 
 ///|
 pub fn ImportSummaryState::new(summary : ImportSummary) -> ImportSummaryState {
-  { summary, focus_details: false, show_details: false, scroll: 0 }
+  { summary, focus_details: false, show_details: false, scroll: 0, }
 }
 
 ///|
@@ -69,6 +69,7 @@ pub(all) enum PaletteAction {
   DuplicateRequest
   RenameRequest
   SetTheme(ThemeMode)
+  ToggleAccessibleCursor
 }
 
 ///|
@@ -90,7 +91,7 @@ pub(all) struct CommandPaletteState {
 
 ///|
 pub fn CommandPaletteState::new() -> CommandPaletteState {
-  { query: TextBuffer::from_string(""), cursor: 0, offset: 0 }
+  { query: TextBuffer::from_string(""), cursor: 0, offset: 0, }
 }
 
 ///|
@@ -213,6 +214,12 @@ pub fn palette_entries_for(
       label: "Theme: High-Contrast",
       shortcut: "",
       action: PaletteAction::SetTheme(ThemeMode::HighContrast),
+    },
+    {
+      category: "Accessibility",
+      label: "Toggle Accessible Cursor",
+      shortcut: "",
+      action: PaletteAction::ToggleAccessibleCursor,
     },
     {
       category: "App",

@@ -171,11 +171,7 @@ pub fn Style::resolved(
   no_color~ : Bool = false,
 ) -> Style {
   if no_color {
-    return {
-      ..self,
-      fg: @tty_color.Default,
-      bg: @tty_color.Default,
-    }
+    return { ..self, fg: @tty_color.Default, bg: @tty_color.Default, }
   }
   match theme {
     Dark => self
@@ -200,7 +196,12 @@ pub fn Style::resolved(
           @tty_color.Basic(@tty_color.BrightCyan)
         other => other
       }
-      { ..self, fg, bold: self.bold || self.fg != @tty_color.Default, dim: false, }
+      {
+        ..self,
+        fg,
+        bold: self.bold || self.fg != @tty_color.Default,
+        dim: false,
+      }
     }
   }
 }
@@ -211,11 +212,7 @@ pub fn Style::commands(
   self : Style,
   no_color~ : Bool = false,
 ) -> Array[@tty.Command] {
-  let effective = if no_color {
-    self.resolved(no_color=true)
-  } else {
-    self
-  }
+  let effective = if no_color { self.resolved(no_color=true) } else { self }
   let commands : Array[@tty.Command] = []
   if effective.fg != @tty_color.Default {
     commands.push(@tty.Command::SetForeground(effective.fg))
@@ -243,11 +240,7 @@ pub fn Style::commands(
 ///
 /// 空的默认样式给空串：调用方据此判断「这段里根本没有样式切换」。
 pub fn Style::sgr(self : Style, no_color~ : Bool = false) -> String {
-  let effective = if no_color {
-    self.resolved(no_color=true)
-  } else {
-    self
-  }
+  let effective = if no_color { self.resolved(no_color=true) } else { self }
   let builder = StringBuilder()
   if effective.fg != @tty_color.Default {
     builder.write_string(color_sgr(effective.fg, false))

@@ -60,10 +60,7 @@ async test "response anchors stay fixed across tabs and request headers" {
     view: Some(ResponseView::Headers),
     folds: state.folds,
   })
-  assert_eq(
-    switched[0].text(),
-    "Body   ▸ Headers (1)   Raw   Timeline",
-  )
+  assert_eq(switched[0].text(), "Body   ▸ Headers (1)   Raw   Timeline")
   // 请求标签切换不影响响应锚点
   let _ = request_lines_for(details, tab=Some(RequestTab::Headers))
   assert_eq(
@@ -387,10 +384,7 @@ async test "empty headers and body collapse to placeholders" {
     line.text()
   })
   assert_eq(texts[0], "[GET] https://example.com/bare")
-  assert_eq(
-    texts[1],
-    "Params   ▸ Body   Auth   Headers (5)   Settings",
-  )
+  assert_eq(texts[1], "Params   ▸ Body   Auth   Headers (5)   Settings")
   assert_eq(texts[2], "- body (none)")
 }
 

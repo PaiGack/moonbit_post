@@ -242,11 +242,17 @@ pub fn EnvEditorState::active_cell_buffer(self : EnvEditorState) -> TextBuffer? 
 
 ///|
 /// 批量粘贴多行 `KEY=VALUE` 到结构化变量表。
-pub fn EnvEditorState::paste_lines(self : EnvEditorState, text : String) -> Unit {
+pub fn EnvEditorState::paste_lines(
+  self : EnvEditorState,
+  text : String,
+) -> Unit {
   if self.editing_cell {
     match self.active_cell_buffer() {
       Some(buf) => {
-        let flat = text.split("\n").map(fn(line) { trim_cr_end(line) }).join(" ")
+        let flat = text
+          .split("\n")
+          .map(fn(line) { trim_cr_end(line) })
+          .join(" ")
         buf.insert_text(flat)
         self.sync_buf_from_rows()
         return

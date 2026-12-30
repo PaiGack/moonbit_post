@@ -134,11 +134,7 @@ fn push_full_commands(
 ///
 /// 占位格（宽字符后半格）跳过内容但仍参与样式判定——它的样式跟着宽字符走，
 /// 不为它单独切样式。
-fn styled_row(
-  screen : Screen,
-  row : Int32,
-  no_color~ : Bool = false,
-) -> String {
+fn styled_row(screen : Screen, row : Int32, no_color~ : Bool = false) -> String {
   let builder = StringBuilder()
   let mut current = style_default
   for col = 0; col < screen.cols; col = col + 1 {
@@ -160,11 +156,7 @@ fn styled_row(
 /// 从任意样式切到 `style` 要写的字节：先复位再上色，避免两段样式叠加
 /// （`\e[92m` 之后再来 `\e[93m` 虽然也能盖住，但前景与背景各切一次就乱了）。
 fn style_switch(style : Style, no_color~ : Bool = false) -> String {
-  let effective = if no_color {
-    style.resolved(no_color=true)
-  } else {
-    style
-  }
+  let effective = if no_color { style.resolved(no_color=true) } else { style }
   if effective.is_default() {
     return sgr_reset()
   }

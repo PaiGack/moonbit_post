@@ -172,7 +172,7 @@ pub(all) struct AppState {
   /// 只读模式（`mpost <file>` / `mpost -` 一次性入口）
   read_only : Bool
   /// 无障碍屏幕阅读器模式（`--accessible` / `MPOST_ACCESSIBLE=1`）
-  accessible : Bool
+  mut accessible : Bool
   /// 禁用颜色输出（`NO_COLOR`）
   no_color : Bool
   /// 当前主题（Dark / Light / HighContrast）
@@ -457,7 +457,10 @@ pub fn AppState::current_request_key(self : AppState) -> String? {
 
 ///|
 /// 将路径或键统一解析为 `request_key`（兼容测试直接传 `path`）。
-fn AppState::resolve_request_key(self : AppState, key_or_path : String) -> String {
+fn AppState::resolve_request_key(
+  self : AppState,
+  key_or_path : String,
+) -> String {
   if key_or_path.has_prefix("id:") || key_or_path.has_prefix("path:") {
     return key_or_path
   }
@@ -1346,10 +1349,7 @@ pub fn AppState::open_editor_on_header(
 
 ///|
 /// 校验编辑器内容是否合法；不合法留在编辑器内报错并聚焦出错字段。
-fn AppState::validate_editor(
-  self : AppState,
-  editor : EditorState,
-) -> Bool {
+fn AppState::validate_editor(self : AppState, editor : EditorState) -> Bool {
   if !editor.prepare_tree_commit() {
     let message = match editor.tree_error_message() {
       Some(m) => m
@@ -2600,6 +2600,17 @@ pub fn AppState::execute_palette_entry(
       self.set_status_now("theme: " + theme.label())
       false
     }
+    PaletteAction::ToggleAccessibleCursor => {
+      self.accessible = !self.accessible
+      self.set_status_now(
+        if self.accessible {
+          "accessible cursor: on"
+        } else {
+          "accessible cursor: off"
+        },
+      )
+      false
+    }
     PaletteAction::RenameRequest => {
       self.open_editor()
       match self.editor {
@@ -2943,29 +2954,23 @@ pub fn AppState::stop_stream(self : AppState) -> Unit {
     Some(entry) =>
       match entry.state {
         Streaming(outcome) =>
-          self.responses.set(
-            key,
-            {
-              ..entry,
-              state: Streaming({
-                ..outcome,
-                running: false,
-                ending: Some("stopped by user"),
-              }),
-            },
-          )
+          self.responses.set(key, {
+            ..entry,
+            state: Streaming({
+              ..outcome,
+              running: false,
+              ending: Some("stopped by user"),
+            }),
+          })
         Ws(outcome) =>
-          self.responses.set(
-            key,
-            {
-              ..entry,
-              state: Ws({
-                ..outcome,
-                running: false,
-                ending: Some("stopped by user"),
-              }),
-            },
-          )
+          self.responses.set(key, {
+            ..entry,
+            state: Ws({
+              ..outcome,
+              running: false,
+              ending: Some("stopped by user"),
+            }),
+          })
         _ => ()
       }
     None => ()
@@ -3022,19 +3027,16 @@ pub fn AppState::on_stream_update(
                 dropped = dropped + 1
               }
               let bytes = outcome.bytes + @utf8.encode(event.data).length()
-              self.responses.set(
-                key,
-                {
-                  ..entry,
-                  state: Streaming({
-                    ..outcome,
-                    events,
-                    bytes,
-                    dropped,
-                    elapsed_ms: max(outcome.elapsed_ms, event.at_ms),
-                  }),
-                },
-              )
+              self.responses.set(key, {
+                ..entry,
+                state: Streaming({
+                  ..outcome,
+                  events,
+                  bytes,
+                  dropped,
+                  elapsed_ms: max(outcome.elapsed_ms, event.at_ms),
+                }),
+              })
               self.sync_if_current(key)
               if self.stream_follow && self.current_request_key() == Some(key) {
                 let length = self.pane_content_length(PaneId::Response)
@@ -3083,19 +3085,16 @@ pub fn AppState::on_stream_update(
                 ignore(frames.remove(0))
                 dropped = dropped + 1
               }
-              self.responses.set(
-                key,
-                {
-                  ..entry,
-                  state: Ws({
-                    ..outcome,
-                    frames,
-                    bytes: outcome.bytes + frame.size,
-                    dropped,
-                    elapsed_ms: max(outcome.elapsed_ms, frame.at_ms),
-                  }),
-                },
-              )
+              self.responses.set(key, {
+                ..entry,
+                state: Ws({
+                  ..outcome,
+                  frames,
+                  bytes: outcome.bytes + frame.size,
+                  dropped,
+                  elapsed_ms: max(outcome.elapsed_ms, frame.at_ms),
+                }),
+              })
               self.sync_if_current(key)
               if self.stream_follow && self.current_request_key() == Some(key) {
                 let length = self.pane_content_length(PaneId::Response)
@@ -3145,10 +3144,10 @@ pub fn AppState::on_stream_end(
             Stopped => (Some("stopped by user"), None)
             Failed(text) => (Some("failed: " + text), Some(text))
           }
-          self.responses.set(
-            key,
-            { ..entry, state: Ws({ ..outcome, running: false, ending, }), },
-          )
+          self.responses.set(key, {
+            ..entry,
+            state: Ws({ ..outcome, running: false, ending, }),
+          })
           self.sync_if_current(key)
           match message {
             Some(message) => self.set_status(message, error=true)
@@ -3161,13 +3160,10 @@ pub fn AppState::on_stream_end(
             Stopped => (Some("stopped by user"), None)
             Failed(text) => (Some("failed: " + text), Some(text))
           }
-          self.responses.set(
-            key,
-            {
-              ..entry,
-              state: Streaming({ ..outcome, running: false, ending, }),
-            },
-          )
+          self.responses.set(key, {
+            ..entry,
+            state: Streaming({ ..outcome, running: false, ending, }),
+          })
           self.sync_if_current(key)
           match message {
             Some(message) => self.set_status(message, error=true)
@@ -3520,12 +3516,7 @@ async fn draw_frame(
   state.spinner_tick = (state.spinner_tick + 1) % 10
   let size = window_size(tty)
   let req_title = match state.details {
-    Some(d) =>
-      if d.path == "" {
-        "Request"
-      } else {
-        "Request · /" + d.path
-      }
+    Some(d) => if d.path == "" { "Request" } else { "Request · /" + d.path }
     None => "Request"
   }
   let layout = calculate_layout(

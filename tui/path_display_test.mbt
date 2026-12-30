@@ -133,9 +133,7 @@ async test "header uses path display modes and env shows active name only" {
       mode=PathDisplayMode::Home,
     ),
   })
-  assert_true(
-    screen_home.row_string(0).contains("~/proj/demo/.mpost"),
-  )
+  assert_true(screen_home.row_string(0).contains("~/proj/demo/.mpost"))
   let (screen_abs, frame_abs) = frame_fixture()
   draw(screen_abs, {
     ..frame_abs,
@@ -146,9 +144,7 @@ async test "header uses path display modes and env shows active name only" {
       mode=PathDisplayMode::Absolute,
     ),
   })
-  assert_true(
-    screen_abs.row_string(0).contains("/home/dev/proj/demo/.mpost"),
-  )
+  assert_true(screen_abs.row_string(0).contains("/home/dev/proj/demo/.mpost"))
 }
 
 ///|

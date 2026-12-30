@@ -313,18 +313,16 @@ async test "env editor ctrl+s queues SaveVariableEntries" {
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
-  guard state.pending_effect is Some(Effect::SaveVariableEntries(items, baseline)) else {
+  guard state.pending_effect
+    is Some(Effect::SaveVariableEntries(items, baseline)) else {
     fail("expected SaveVariableEntries effect")
   }
   assert_eq(baseline, ["baseUrl", "token"])
-  assert_eq(
-    items.map(fn(it) { (it.key, it.value) }),
-    [
-      ("baseUrl", "http://127.0.0.1:8080"),
-      ("token", "t0ken"),
-      ("page", "2"),
-    ],
-  )
+  assert_eq(items.map(fn(it) { (it.key, it.value) }), [
+    ("baseUrl", "http://127.0.0.1:8080"),
+    ("token", "t0ken"),
+    ("page", "2"),
+  ])
 }
 
 ///|

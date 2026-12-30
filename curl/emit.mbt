@@ -329,9 +329,7 @@ fn curl_of_impl(
             } else {
               param.value
             }
-            lines.push(
-              "--data-urlencode " + shell_quote(param.key + "=" + val),
-            )
+            lines.push("--data-urlencode " + shell_quote(param.key + "=" + val))
           }
         "formdata" =>
           for param in body.formdata {

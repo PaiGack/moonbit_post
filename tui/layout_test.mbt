@@ -109,7 +109,10 @@ async test "help overlay uses centered clamped rect" {
   assert_eq(help.rect.height(), 15)
   assert_true(plain.pane(PaneId::Help) is None)
   assert_false(plain.help_visible)
-  assert_eq(with_help.help_inner_origin(), Some((help.inner_left(), help.inner_top())))
+  assert_eq(
+    with_help.help_inner_origin(),
+    Some((help.inner_left(), help.inner_top())),
+  )
   assert_eq(plain.help_inner_origin(), None)
 }
 
@@ -213,9 +216,7 @@ async test "height breakpoints across 3 to 26 and overlay clamping" {
   assert_eq(h14_edit.pane(PaneId::Response).unwrap().rect.height(), 3)
   let h23 = Layout::compute(80, 23)
   assert_false(h23.single_column)
-  assert_true(
-    h23.pane(PaneId::Response).unwrap().rect.height() >= 7,
-  )
+  assert_true(h23.pane(PaneId::Response).unwrap().rect.height() >= 7)
   let h26 = Layout::compute(80, 26)
   assert_eq(h26.pane(PaneId::Request).unwrap().rect.height(), 9)
   assert_eq(h26.pane(PaneId::Response).unwrap().rect.height(), 15)

@@ -265,7 +265,11 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       button_start,
       layout.header_row,
       buttons,
-      if frame.read_only { style_dim } else { style_key },
+      if frame.read_only {
+        style_dim
+      } else {
+        style_key
+      },
     )
   }
 }
@@ -399,10 +403,22 @@ fn format_row_spans(
   let indent = spaces(indent_level * 2)
   let marker = if item.is_folder {
     if view.collapsed.contains(item.path) {
-      if ascii { "+ " } else { "▸ " }
-    } else if ascii { "- " } else { "▾ " }
+      if ascii {
+        "+ "
+      } else {
+        "▸ "
+      }
+    } else if ascii {
+      "- "
+    } else {
+      "▾ "
+    }
   } else if has_stream {
-    if ascii { "* " } else { "◍ " }
+    if ascii {
+      "* "
+    } else {
+      "◍ "
+    }
   } else {
     "  "
   }
@@ -458,11 +474,7 @@ fn format_row_spans(
 ///|
 /// Request 边框标题中 `Name` 编辑片段的起始列（0-based）。
 fn request_title_name_col(pane : Pane, focused : Bool, ascii : Bool) -> Int32 {
-  let lead = if focused {
-    if ascii { "> " } else { "▸ " }
-  } else {
-    ""
-  }
+  let lead = if focused { if ascii { "> " } else { "▸ " } } else { "" }
   pane.rect.left + 3 + display_width(lead) + display_width("Request · ")
 }
 
@@ -727,11 +739,13 @@ fn draw_request_section(
 fn spinner_glyph(tick : Int32, ascii : Bool) -> String {
   if ascii {
     let frames = ["|", "/", "-", "\\"]
-    let idx = ((tick % 4) + 4) % 4
+    let idx = (tick % 4 + 4) % 4
     frames[idx]
   } else {
-    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-    let idx = ((tick % 10) + 10) % 10
+    let frames = [
+      "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
+    ]
+    let idx = (tick % 10 + 10) % 10
     frames[idx]
   }
 }
@@ -885,7 +899,11 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         write_spans(screen, origin_col, origin_row + row, tab_w, tab_line.spans)
         if reserve > 0 {
           let badge = if width >= 52 {
-            if frame.response_wrap { "wrap:on" } else { "wrap:off" }
+            if frame.response_wrap {
+              "wrap:on"
+            } else {
+              "wrap:off"
+            }
           } else if frame.response_wrap {
             "w:on"
           } else {
@@ -896,7 +914,11 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             origin_col + width - bw,
             origin_row + row,
             badge,
-            if frame.response_wrap { style_title } else { style_dim },
+            if frame.response_wrap {
+              style_title
+            } else {
+              style_dim
+            },
           )
         }
       } else {
@@ -1107,12 +1129,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
       ("esc", "cancel"),
     ]
   } else if frame.confirm_unsaved is Some(_) {
-    [
-      ("s", "save"),
-      ("d", "discard"),
-      ("←→/tab", "pick"),
-      ("esc", "cancel"),
-    ]
+    [("s", "save"), ("d", "discard"), ("←→/tab", "pick"), ("esc", "cancel")]
   } else if frame.confirm_delete is Some(_) {
     [("y", "delete"), ("enter/esc", "cancel")]
   } else if frame.command_palette is Some(_) {
@@ -1135,7 +1152,12 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
         ]
     }
   } else if frame.file_picker is Some(_) {
-    [("type", "filter"), ("↑↓", "pick"), ("enter", "select"), ("esc", "cancel")]
+    [
+      ("type", "filter"),
+      ("↑↓", "pick"),
+      ("enter", "select"),
+      ("esc", "cancel"),
+    ]
   } else if frame.importer is Some(_) {
     [("↑↓", "pick"), ("enter", "import"), ("esc", "cancel")]
   } else if frame.env_editor is Some(_) {
@@ -1147,7 +1169,12 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
       ("esc", "close"),
     ]
   } else if frame.settings_editor is Some(_) {
-    [("↑↓/tab", "move"), ("←→/space", "toggle"), ("ctrl+s", "save"), ("esc", "cancel")]
+    [
+      ("↑↓/tab", "move"),
+      ("←→/space", "toggle"),
+      ("ctrl+s", "save"),
+      ("esc", "cancel"),
+    ]
   } else {
     match frame.editor {
       Some(editor) => editor_hint_pairs(editor)
@@ -1316,16 +1343,11 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   clear_pane(screen, pane)
   let lines = [
-    "esc / q / ?  close help        ctrl+c  force quit",
-    "global       tab/shift+tab pane   ctrl+p palette   o import",
-    "             v env & globals   s settings   c curl preview",
-    "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search",
-    "             a new   d delete   i edit   enter/space send/fold",
-    "request      [ ] switch tab   y copy curl   ctrl+r retry",
-    "response     [ ] switch tab   r cycle view   w wrap   m more",
-    "             / search body   y copy view   x stop stream/ws",
-    "edit         tab cell   enter edit/add   space toggle   ctrl+d del",
-    "             ctrl+s save (stay)   ctrl+enter save & send   esc back",
+    "esc / q / ?  close help        ctrl+c  force quit", "global       tab/shift+tab pane   ctrl+p palette   o import",
+    "             v env & globals   s settings   c curl preview", "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search",
+    "             a new   d delete   i edit   enter/space send/fold", "request      [ ] switch tab   y copy curl   ctrl+r retry",
+    "response     [ ] switch tab   r cycle view   w wrap   m more", "             / search body   y copy view   x stop stream/ws",
+    "edit         tab cell   enter edit/add   space toggle   ctrl+d del", "             ctrl+s save (stay)   ctrl+enter save & send   esc back",
     "mouse        click tab/row   wheel scroll   ctrl+click focus",
   ]
   let height = pane.inner_height()
@@ -1752,12 +1774,14 @@ fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
       )
       let env_w = min(display_width(env_text), max(avail / 3, 6))
       let cfg_cap = max(avail - env_w, 6)
-      let cfg = if display_width(config_shown) + display_width(env_text) <= avail {
+      let cfg = if display_width(config_shown) + display_width(env_text) <=
+        avail {
         config_shown
       } else {
         truncate_keep_tail(config_shown, cfg_cap)
       }
-      let env_s = if display_width(config_shown) + display_width(env_text) <= avail {
+      let env_s = if display_width(config_shown) + display_width(env_text) <=
+        avail {
         env_text
       } else {
         truncate_to_width(env_text, env_w, ascii=frame.accessible)
@@ -1818,7 +1842,11 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     Some(palette) => {
       let rect = clamp_overlay_rect(layout.cols, layout.rows, 60, 14)
       let row = clamp(rect.top + 1, 0, max_r)
-      let col = clamp(rect.left + 4 + display_width(palette.query.before_caret()), 0, max_c)
+      let col = clamp(
+        rect.left + 4 + display_width(palette.query.before_caret()),
+        0,
+        max_c,
+      )
       return (row, col)
     }
     None => ()
@@ -1828,7 +1856,11 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
       let rect = clamp_overlay_rect(layout.cols, layout.rows, 70, 16)
       return (
         clamp(rect.top + 1, 0, max_r),
-        clamp(rect.left + 4 + display_width(importer.query.before_caret()), 0, max_c),
+        clamp(
+          rect.left + 4 + display_width(importer.query.before_caret()),
+          0,
+          max_c,
+        ),
       )
     }
     None => ()
@@ -1948,12 +1980,7 @@ pub fn cursor_cell_for(layout : Layout, frame : Frame) -> (Int32, Int32) {
     }
   }
   match send_button_rect(layout, frame.focus.canonical()) {
-    Some(rect) =>
-      (clamp(rect.top, 0, max_r), clamp(rect.left + 1, 0, max_c))
-    None =>
-      (
-        clamp(max(layout.header_row, 0), 0, max_r),
-        clamp(max_c, 0, max_c),
-      )
+    Some(rect) => (clamp(rect.top, 0, max_r), clamp(rect.left + 1, 0, max_c))
+    None => (clamp(max(layout.header_row, 0), 0, max_r), clamp(max_c, 0, max_c))
   }
 }

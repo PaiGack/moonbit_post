@@ -16,7 +16,9 @@ async test "request tabs omit inline curl and curl preview renders full command"
   )
   assert_false(body_lines[1].text().contains("curl"))
   assert_true(
-    details.curl_text.unwrap().has_prefix("curl -X POST '{{baseUrl}}/auth/login'"),
+    details.curl_text
+    .unwrap()
+    .has_prefix("curl -X POST '{{baseUrl}}/auth/login'"),
   )
   ignore(apply_action(Action::OpenCurlPreview, state))
   assert_true(state.curl_preview is Some(_))

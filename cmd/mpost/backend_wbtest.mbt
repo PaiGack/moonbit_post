@@ -464,7 +464,17 @@ async test "app_version matches moon.mod and fresh empty workspace routing detec
   assert_true(is_fresh_empty_workspace(root, ws, col))
   let populated = @collection.Collection::new(
     "named",
-    [@collection.Item::new("ping", Some(@collection.Request::new("GET", @collection.Url::make("https://a.test"))))],
+    [
+      @collection.Item::new(
+        "ping",
+        Some(
+          @collection.Request::new(
+            "GET",
+            @collection.Url::make("https://a.test"),
+          ),
+        ),
+      ),
+    ],
     [],
     Json::object(Map([])),
   )

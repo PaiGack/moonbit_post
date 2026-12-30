@@ -534,7 +534,7 @@ pub(all) struct AppState {
   mut response_search_query : String
   mut show_welcome : Bool
   read_only : Bool
-  accessible : Bool
+  mut accessible : Bool
   no_color : Bool
   mut theme : ThemeMode
   mut active_env : String?
@@ -1564,6 +1564,7 @@ pub(all) enum PaletteAction {
   DuplicateRequest
   RenameRequest
   SetTheme(ThemeMode)
+  ToggleAccessibleCursor
 }
 
 #derive(Eq, @debug.Debug)

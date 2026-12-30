@@ -113,12 +113,7 @@ pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
 pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
   let base = match body.mode {
     BodyMode::None => "Body"
-    BodyMode::Raw =>
-      if body.raw == "" {
-        "Body (empty)"
-      } else {
-        "Body (raw)"
-      }
+    BodyMode::Raw => if body.raw == "" { "Body (empty)" } else { "Body (raw)" }
     BodyMode::Json => "Body (json)"
     BodyMode::Xml => "Body (xml)"
     BodyMode::UrlEncoded => "Body (urlencoded)"
@@ -661,7 +656,7 @@ pub fn request_lines_for(
             lines.push(row)
           }
         }
-        Some(RequestTab::Body) => {
+        Some(RequestTab::Body) =>
           match body_cfg.mode {
             BodyMode::None =>
               lines.push(DetailLine::plain("- body (none)", style_dim))
@@ -800,7 +795,6 @@ pub fn request_lines_for(
               }
             }
           }
-        }
         Some(RequestTab::Auth) => {
           let auth = request.auth
           let type_spans : Array[Span] = [
@@ -841,7 +835,7 @@ pub fn request_lines_for(
               }
           }
         }
-        Some(RequestTab::Params) => {
+        Some(RequestTab::Params) =>
           if request.query_params.is_empty() {
             lines.push(DetailLine::plain("(none)", style_dim))
           } else {
@@ -849,7 +843,6 @@ pub fn request_lines_for(
               lines.push(row)
             }
           }
-        }
         Some(RequestTab::Ws) => {
           lines.push(
             DetailLine::new(
@@ -1066,38 +1059,40 @@ pub fn response_lines_for(
         Sending => [DetailLine::plain("Waiting for response...", style_dim)]
         Failed(message) =>
           match view {
-            ResponseView::Timeline => [
-              DetailLine::plain("Request failed before receiving response", style_removed),
-              DetailLine::plain("  reason: \{message}", style_default),
-            ]
-            ResponseView::Raw => [
-              DetailLine::plain("✗ Failed: \{message}", style_removed),
-            ]
-            ResponseView::Headers => [
-              DetailLine::plain("(no response headers received)", style_dim),
-            ]
-            ResponseView::Body => [
-              DetailLine::plain("✗ Failed: \{message}", style_removed),
-              DetailLine::empty(),
-              DetailLine::new(
-                [
-                  Span::new("  [ctrl+r]", style_key),
-                  Span::new(" retry   ", style_default),
-                  Span::new("[i]", style_key),
-                  Span::new(" edit request", style_default),
-                ],
-                None,
-              ),
-              DetailLine::new(
-                [
-                  Span::new("  [v]", style_key),
-                  Span::new(" check env   ", style_default),
-                  Span::new("[r]", style_key),
-                  Span::new(" switch view (Timeline / Raw)", style_default),
-                ],
-                None,
-              ),
-            ]
+            ResponseView::Timeline =>
+              [
+                DetailLine::plain(
+                  "Request failed before receiving response", style_removed,
+                ),
+                DetailLine::plain("  reason: \{message}", style_default),
+              ]
+            ResponseView::Raw =>
+              [DetailLine::plain("✗ Failed: \{message}", style_removed)]
+            ResponseView::Headers =>
+              [DetailLine::plain("(no response headers received)", style_dim)]
+            ResponseView::Body =>
+              [
+                DetailLine::plain("✗ Failed: \{message}", style_removed),
+                DetailLine::empty(),
+                DetailLine::new(
+                  [
+                    Span::new("  [ctrl+r]", style_key),
+                    Span::new(" retry   ", style_default),
+                    Span::new("[i]", style_key),
+                    Span::new(" edit request", style_default),
+                  ],
+                  None,
+                ),
+                DetailLine::new(
+                  [
+                    Span::new("  [v]", style_key),
+                    Span::new(" check env   ", style_default),
+                    Span::new("[r]", style_key),
+                    Span::new(" switch view (Timeline / Raw)", style_default),
+                  ],
+                  None,
+                ),
+              ]
           }
         Received(outcome) =>
           response_view_lines(outcome, view, opts.folds, preview_bytes~)

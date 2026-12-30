@@ -346,7 +346,10 @@ pub fn Layout::compute(
     let empty : Rect = { left: 0, top: body_top, right: -1, bottom: body_top, }
     (empty, empty)
   }
-  let help_pane : Rect = if help_visible && !tiny_mode && cols >= 20 && rows >= 6 {
+  let help_pane : Rect = if help_visible &&
+    !tiny_mode &&
+    cols >= 20 &&
+    rows >= 6 {
     clamp_overlay_rect(cols, rows, 70, 15)
   } else {
     { left: 0, top: 0, right: -1, bottom: -1, }

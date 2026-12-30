@@ -195,7 +195,12 @@ pub fn tab_row_line(
   gap~ : String = "   ",
 ) -> DetailLine {
   let labels = tabs.map(fn(t) { t.0 })
-  let strip = tab_strip_with_gap(labels, width, hscroll, gap_width=display_width(gap))
+  let strip = tab_strip_with_gap(
+    labels,
+    width,
+    hscroll,
+    gap_width=display_width(gap),
+  )
   let content : Array[Span] = []
   for i, tab in tabs {
     let (label, shown) = tab

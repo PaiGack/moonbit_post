@@ -212,13 +212,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
   let kind_cell = editor_tree_cell_at_col(editor, JsonNodeRow("$/1"), 17)
   assert_true(kind_cell == Some(KindCell))
   // 点 value 直接进入值编辑（不再切类型菜单）
-  state.last_layout = Some(
-    Layout::compute(
-      80,
-      24,
-      editing=true,
-    ),
-  )
+  state.last_layout = Some(Layout::compute(80, 24, editing=true))
   let layout = state.last_layout.unwrap()
   let pane = layout.pane(PaneId::Request).unwrap()
   ignore(
@@ -412,11 +406,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
   )
   assert_true(editor.body_tree.unwrap().kind_menu_open)
   // 模拟下一帧重绘：布局按编辑态行数重算，菜单锚定选中行
-  let layout = Layout::compute(
-    80,
-    24,
-    editing=true,
-  )
+  let layout = Layout::compute(80, 24, editing=true)
   state.last_layout = Some(layout)
   let rect = kind_dropdown_rect(layout, editor).unwrap()
   let mut number_index = 0

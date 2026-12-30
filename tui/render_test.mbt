@@ -50,21 +50,21 @@ fn frame_fixture(
       env_manager: None,
       env_busy: false,
       settings_editor: None,
-    confirm_unsaved: None,
-    import_summary: None,
-    command_palette: None,
-    curl_preview: None,
-    response_stale: false,
-    active_env: None,
-    active_streams: [],
-    response_wrap: true,
-    response_search_input: false,
-    response_search_query: "",
-    show_welcome: false,
-    read_only: false,
-    accessible: false,
-    theme: ThemeMode::Dark,
-    spinner_tick: 0,
+      confirm_unsaved: None,
+      import_summary: None,
+      command_palette: None,
+      curl_preview: None,
+      response_stale: false,
+      active_env: None,
+      active_streams: [],
+      response_wrap: true,
+      response_search_input: false,
+      response_search_query: "",
+      show_welcome: false,
+      read_only: false,
+      accessible: false,
+      theme: ThemeMode::Dark,
+      spinner_tick: 0,
     },
   )
 }
@@ -88,9 +88,7 @@ async test "draw paints header, list, request and response" {
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
   // 无括号当前页签 `▸ Body (raw)` + 两栏/三卡片圆角独立边框
-  assert_true(
-    text.contains("Params   ▸ Body (raw)   Auth   Headers (7)"),
-  )
+  assert_true(text.contains("Params   ▸ Body (raw)   Auth   Headers (7)"))
   assert_true(text.contains("Response"))
   let list_pane = frame.layout.pane(PaneId::List).unwrap()
   let req_pane = frame.layout.pane(PaneId::Request).unwrap()
@@ -1047,21 +1045,21 @@ async test "unified Tip bar switches by mode and field" {
       env_manager: None,
       env_busy: false,
       settings_editor: None,
-    confirm_unsaved: None,
-    import_summary: None,
-    command_palette: None,
-    curl_preview: None,
-    response_stale: false,
-    active_env: None,
-    active_streams: [],
-    response_wrap: true,
-    response_search_input: false,
-    response_search_query: "",
-    show_welcome: false,
-    read_only: false,
-    accessible: false,
-    theme: ThemeMode::Dark,
-    spinner_tick: 0,
+      confirm_unsaved: None,
+      import_summary: None,
+      command_palette: None,
+      curl_preview: None,
+      response_stale: false,
+      active_env: None,
+      active_streams: [],
+      response_wrap: true,
+      response_search_input: false,
+      response_search_query: "",
+      show_welcome: false,
+      read_only: false,
+      accessible: false,
+      theme: ThemeMode::Dark,
+      spinner_tick: 0,
     }
   }
   // 1. 编辑态 Body -> File：提示在底部 Tip 行，不再内联在 request 区里
@@ -1070,9 +1068,7 @@ async test "unified Tip bar switches by mode and field" {
   editor.active = EditField::BodyFile
   let screen_file = Screen::new(80, 24)
   draw(screen_file, make_frame(Some(editor), Focus::Request, None))
-  assert_true(
-    screen_file.row_string(23).contains("enter pick file"),
-  )
+  assert_true(screen_file.row_string(23).contains("enter pick file"))
   for r = layout.request_pane.top; r <= layout.request_pane.bottom; r = r + 1 {
     assert_false(screen_file.row_string(r).contains("tip:"))
   }
@@ -1086,9 +1082,7 @@ async test "unified Tip bar switches by mode and field" {
   editor.active = EditField::FormValue
   let screen_fd_val = Screen::new(80, 24)
   draw(screen_fd_val, make_frame(Some(editor), Focus::Request, None))
-  assert_true(
-    screen_fd_val.row_string(23).contains("enter pick file"),
-  )
+  assert_true(screen_fd_val.row_string(23).contains("enter pick file"))
   editor.active = EditField::FormKey
   let screen_fd_key = Screen::new(80, 24)
   draw(screen_fd_key, make_frame(Some(editor), Focus::Request, None))
@@ -1167,21 +1161,21 @@ fn empty_frame_fixture(
       env_manager: None,
       env_busy: false,
       settings_editor: None,
-    confirm_unsaved: None,
-    import_summary: None,
-    command_palette: None,
-    curl_preview: None,
-    response_stale: false,
-    active_env: None,
-    active_streams: [],
-    response_wrap: true,
-    response_search_input: false,
-    response_search_query: "",
-    show_welcome: false,
-    read_only: false,
-    accessible: false,
-    theme: ThemeMode::Dark,
-    spinner_tick: 0,
+      confirm_unsaved: None,
+      import_summary: None,
+      command_palette: None,
+      curl_preview: None,
+      response_stale: false,
+      active_env: None,
+      active_streams: [],
+      response_wrap: true,
+      response_search_input: false,
+      response_search_query: "",
+      show_welcome: false,
+      read_only: false,
+      accessible: false,
+      theme: ThemeMode::Dark,
+      spinner_tick: 0,
     },
   )
 }

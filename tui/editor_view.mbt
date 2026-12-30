@@ -505,7 +505,7 @@ pub fn editor_lines(
         lines.push(line)
       }
     }
-    Some(RequestTab::Params) => {
+    Some(RequestTab::Params) =>
       emit_kv_table_lines(
         lines,
         editor.params,
@@ -515,7 +515,6 @@ pub fn editor_lines(
         editor.active == EditField::Tab,
         "add param",
       )
-    }
     Some(RequestTab::Auth) => {
       let type_active = editor.active == EditField::AuthType
       let mark = if type_active { "> " } else { "  " }

@@ -256,12 +256,18 @@ fn draw_env_editor(
     if idx < editor.rows.length() {
       let item = editor.rows[idx]
       let mark = if selected {
-        if frame.accessible { "> " } else { "▸ " }
+        if frame.accessible {
+          "> "
+        } else {
+          "▸ "
+        }
       } else {
         "  "
       }
       let key_text = item.key.text()
-      let val_text = if item.secret && !editor.show_secrets && !(selected && editor.editing_cell && editor.col == 1) {
+      let val_text = if item.secret &&
+        !editor.show_secrets &&
+        !(selected && editor.editing_cell && editor.col == 1) {
         let len = item.value.text().length()
         if len > 4 {
           let chars = item.value.text().to_array()
@@ -273,12 +279,20 @@ fn draw_env_editor(
         item.value.text()
       }
       let key_style = if selected && editor.col == 0 {
-        if editor.editing_cell { style_cursor } else { style_selected }
+        if editor.editing_cell {
+          style_cursor
+        } else {
+          style_selected
+        }
       } else {
         style_key
       }
       let val_style = if selected && editor.col == 1 {
-        if editor.editing_cell { style_cursor } else { style_selected }
+        if editor.editing_cell {
+          style_cursor
+        } else {
+          style_selected
+        }
       } else {
         style_default
       }
@@ -311,7 +325,11 @@ fn draw_env_editor(
         left,
         row,
         add_mark + "+ add variable",
-        if selected { style_title } else { style_dim },
+        if selected {
+          style_title
+        } else {
+          style_dim
+        },
       )
     }
     row = row + 1
@@ -357,7 +375,11 @@ fn draw_env_manager(
       screen.write_styled(
         left,
         top,
-        truncate_to_width("New env name: " + buf.text() + "_", width, ascii=frame.accessible),
+        truncate_to_width(
+          "New env name: " + buf.text() + "_",
+          width,
+          ascii=frame.accessible,
+        ),
         style_active,
       )
       if top + 1 <= bottom {
@@ -376,7 +398,11 @@ fn draw_env_manager(
         screen.write_styled(
           left,
           bottom,
-          truncate_to_width("enter create  esc cancel", width, ascii=frame.accessible),
+          truncate_to_width(
+            "enter create  esc cancel",
+            width,
+            ascii=frame.accessible,
+          ),
           style_dim,
         )
       }
@@ -385,13 +411,21 @@ fn draw_env_manager(
       screen.write_text(
         left,
         top,
-        truncate_to_width("Delete env \"\{name}\"?", width, ascii=frame.accessible),
+        truncate_to_width(
+          "Delete env \"\{name}\"?",
+          width,
+          ascii=frame.accessible,
+        ),
       )
       if top + 1 <= bottom {
         screen.write_styled(
           left,
           top + 1,
-          truncate_to_width("y delete  esc cancel", width, ascii=frame.accessible),
+          truncate_to_width(
+            "y delete  esc cancel",
+            width,
+            ascii=frame.accessible,
+          ),
           style_dim,
         )
       }
@@ -401,7 +435,11 @@ fn draw_env_manager(
         screen.write_styled(
           left,
           top,
-          truncate_to_width("loading environments...", width, ascii=frame.accessible),
+          truncate_to_width(
+            "loading environments...",
+            width,
+            ascii=frame.accessible,
+          ),
           style_dim,
         )
         if bottom > top {
@@ -429,7 +467,11 @@ fn draw_env_manager(
           left,
           top,
           truncate_to_width("Environments", left_w, ascii=frame.accessible),
-          if !manager.focus_globals { style_title } else { style_dim },
+          if !manager.focus_globals {
+            style_title
+          } else {
+            style_dim
+          },
         )
         if right_w >= 14 {
           for r = top; r <= last; r = r + 1 {
@@ -470,7 +512,11 @@ fn draw_env_manager(
         while row <= last && index < rows.length() {
           let selected = index == manager.cursor
           let mark = if selected {
-            if frame.accessible { "> " } else { "▸ " }
+            if frame.accessible {
+              "> "
+            } else {
+              "▸ "
+            }
           } else {
             "  "
           }
@@ -499,7 +545,11 @@ fn draw_env_manager(
             left,
             row,
             truncate_to_width(text, left_w, ascii=frame.accessible),
-            if selected { style_selected } else { style_default },
+            if selected {
+              style_selected
+            } else {
+              style_default
+            },
           )
           row = row + 1
           index = index + 1
@@ -509,7 +559,7 @@ fn draw_env_manager(
           let preview_lines : Array[Array[Span]] = []
           let preview_keys : Map[String, Unit] = Map([])
           match manager.preview_entry() {
-            Some(entry) => {
+            Some(entry) =>
               if entry.values.is_empty() {
                 preview_lines.push([Span::new("  (no variables)", style_dim)])
               } else {
@@ -520,7 +570,8 @@ fn draw_env_manager(
                   let shown_v = if is_sec && !manager.show_secrets {
                     let chars = v.to_array()
                     if chars.length() > 4 {
-                      "****" + slice_chars(chars, chars.length() - 4, chars.length())
+                      "****" +
+                      slice_chars(chars, chars.length() - 4, chars.length())
                     } else {
                       "****"
                     }
@@ -528,8 +579,23 @@ fn draw_env_manager(
                     v
                   }
                   let spans : Array[Span] = [
-                    Span::new("  " + pad_to_width(truncate_to_width(k, 12, ascii=frame.accessible), 12) + " ", style_key),
-                    Span::new(shown_v, if is_sec && !manager.show_secrets { style_dim } else { style_default }),
+                    Span::new(
+                      "  " +
+                      pad_to_width(
+                        truncate_to_width(k, 12, ascii=frame.accessible),
+                        12,
+                      ) +
+                      " ",
+                      style_key,
+                    ),
+                    Span::new(
+                      shown_v,
+                      if is_sec && !manager.show_secrets {
+                        style_dim
+                      } else {
+                        style_default
+                      },
+                    ),
                   ]
                   if is_sec {
                     spans.push(Span::new("  (secret)", style_modified))
@@ -537,15 +603,24 @@ fn draw_env_manager(
                   preview_lines.push(spans)
                 }
               }
-            }
             None =>
-              preview_lines.push([Span::new("  (no active environment)", style_dim)])
+              preview_lines.push([
+                Span::new("  (no active environment)", style_dim),
+              ])
           }
           preview_lines.push([])
           preview_lines.push([
             Span::new(
-              if manager.focus_globals { "▸ Workspace Globals" } else { "Workspace Globals" },
-              if manager.focus_globals { style_title } else { style_active },
+              if manager.focus_globals {
+                "▸ Workspace Globals"
+              } else {
+                "Workspace Globals"
+              },
+              if manager.focus_globals {
+                style_title
+              } else {
+                style_active
+              },
             ),
           ])
           if manager.globals.is_empty() {
@@ -557,22 +632,54 @@ fn draw_env_manager(
               let gmark = if gsel { "▸ " } else { "  " }
               if preview_keys.contains(gk) {
                 preview_lines.push([
-                  Span::new(gmark + pad_to_width(truncate_to_width(gk, 12, ascii=frame.accessible), 12) + " ", style_dim),
+                  Span::new(
+                    gmark +
+                    pad_to_width(
+                      truncate_to_width(gk, 12, ascii=frame.accessible),
+                      12,
+                    ) +
+                    " ",
+                    style_dim,
+                  ),
                   Span::new("(overridden by env)", style_dim),
                 ])
               } else {
                 preview_lines.push([
-                  Span::new(gmark + pad_to_width(truncate_to_width(gk, 12, ascii=frame.accessible), 12) + " ", if gsel { style_selected } else { style_key }),
+                  Span::new(
+                    gmark +
+                    pad_to_width(
+                      truncate_to_width(gk, 12, ascii=frame.accessible),
+                      12,
+                    ) +
+                    " ",
+                    if gsel {
+                      style_selected
+                    } else {
+                      style_key
+                    },
+                  ),
                   Span::new(gv, style_default),
                 ])
               }
             }
           }
           preview_lines.push([])
-          preview_lines.push([Span::new("Dynamic Builtins (read-only)", style_dim)])
-          preview_lines.push([Span::new("  {{$guid}}  {{$timestamp}}  {{$randomInt}}", style_dim)])
-          for ri = 0; list_top + ri <= last && ri < preview_lines.length(); ri = ri + 1 {
-            write_spans(screen, right_left, list_top + ri, right_w, preview_lines[ri])
+          preview_lines.push([
+            Span::new("Dynamic Builtins (read-only)", style_dim),
+          ])
+          preview_lines.push([
+            Span::new("  {{$guid}}  {{$timestamp}}  {{$randomInt}}", style_dim),
+          ])
+          for ri = 0
+              list_top + ri <= last && ri < preview_lines.length()
+              ri = ri + 1 {
+            write_spans(
+              screen,
+              right_left,
+              list_top + ri,
+              right_w,
+              preview_lines[ri],
+            )
           }
         }
         match manager.error {
@@ -623,7 +730,11 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
   screen.write_text(
     x,
     y,
-    truncate_to_width("Delete \"\{name}\" from workspace?", inner, ascii=frame.accessible),
+    truncate_to_width(
+      "Delete \"\{name}\" from workspace?",
+      inner,
+      ascii=frame.accessible,
+    ),
   )
   if pane.inner_height() >= 3 {
     screen.write_styled(x + 2, y + 2, "[y] Delete", style_dim)
@@ -633,7 +744,11 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
     screen.write_styled(
       x,
       y + 3,
-      truncate_to_width("y delete   enter/n/esc cancel", inner, ascii=frame.accessible),
+      truncate_to_width(
+        "y delete   enter/n/esc cancel",
+        inner,
+        ascii=frame.accessible,
+      ),
       style_dim,
     )
   }
@@ -655,11 +770,7 @@ fn draw_quit_confirm(
   let x = pane.inner_left()
   let y = pane.inner_top()
   let inner = pane.inner_width()
-  screen.write_text(
-    x,
-    y,
-    truncate_to_width("Exit mpost?", inner),
-  )
+  screen.write_text(x, y, truncate_to_width("Exit mpost?", inner))
   if pane.inner_height() >= 3 {
     if quit_selected {
       screen.write_styled(x + 2, y + 2, "[ Cancel ]", style_dim)
@@ -673,7 +784,9 @@ fn draw_quit_confirm(
     screen.write_styled(
       x,
       y + 3,
-      truncate_to_width("←→/tab pick   enter confirm   y/q quit   esc cancel", inner),
+      truncate_to_width(
+        "←→/tab pick   enter confirm   y/q quit   esc cancel", inner,
+      ),
       style_dim,
     )
   }
@@ -705,26 +818,40 @@ fn draw_unsaved_confirm(
       x + 2,
       y + 2,
       "[Save]",
-      if prompt.focus == 0 { style_selected } else { style_dim },
+      if prompt.focus == 0 {
+        style_selected
+      } else {
+        style_dim
+      },
     )
     screen.write_styled(
       x + 12,
       y + 2,
       "[Discard]",
-      if prompt.focus == 1 { style_selected } else { style_dim },
+      if prompt.focus == 1 {
+        style_selected
+      } else {
+        style_dim
+      },
     )
     screen.write_styled(
       x + 25,
       y + 2,
       "[ Cancel ]",
-      if prompt.focus == 2 { style_selected } else { style_dim },
+      if prompt.focus == 2 {
+        style_selected
+      } else {
+        style_dim
+      },
     )
   }
   if pane.inner_height() >= 4 {
     screen.write_styled(
       x,
       y + 3,
-      truncate_to_width("s save   d discard   ←→/tab pick   esc cancel", inner),
+      truncate_to_width(
+        "s save   d discard   ←→/tab pick   esc cancel", inner,
+      ),
       style_dim,
     )
   }
@@ -756,7 +883,11 @@ fn draw_settings_editor(
     }
     let selected = i == editor.active
     let prefix = if selected {
-      if frame.accessible { "> " } else { "▸ " }
+      if frame.accessible {
+        "> "
+      } else {
+        "▸ "
+      }
     } else {
       "  "
     }
@@ -770,21 +901,30 @@ fn draw_settings_editor(
       if row <= last {
         let spans : Array[Span] = [
           Span::new(prefix, if selected { style_title } else { style_dim }),
-          Span::new("Path Display   ", if selected { style_active } else { style_key }),
+          Span::new(
+            "Path Display   ",
+            if selected {
+              style_active
+            } else {
+              style_key
+            },
+          ),
         ]
-        for mode in [
-          PathDisplayMode::Auto,
-          PathDisplayMode::Cwd,
-          PathDisplayMode::Home,
-          PathDisplayMode::Absolute,
-        ] {
+        for
+          mode in [
+            PathDisplayMode::Auto,
+            PathDisplayMode::Cwd,
+            PathDisplayMode::Home,
+            PathDisplayMode::Absolute,
+          ] {
           let active_mode = mode == editor.path_mode
-          let tag = if active_mode { "[" + mode.label() + "]" } else { mode.label() }
+          let tag = if active_mode {
+            "[" + mode.label() + "]"
+          } else {
+            mode.label()
+          }
           spans.push(
-            Span::new(
-              tag,
-              if active_mode { style_title } else { style_dim },
-            ),
+            Span::new(tag, if active_mode { style_title } else { style_dim }),
           )
           spans.push(Span::new("  ", style_default))
         }
@@ -812,13 +952,12 @@ fn draw_settings_editor(
       let unit = if i < 2 { " ms" } else if i == 2 { " B" } else { "" }
       let text = prefix + pad_to_width(label, 20) + buf.text() + unit
       if selected {
-        write_spans(
-          screen,
-          left,
-          row,
-          width,
-          [Span::new(truncate_to_width(text, width, ascii=frame.accessible), style_selected)],
-        )
+        write_spans(screen, left, row, width, [
+          Span::new(
+            truncate_to_width(text, width, ascii=frame.accessible),
+            style_selected,
+          ),
+        ])
       } else {
         screen.write_text(
           left,
@@ -853,17 +992,9 @@ fn draw_settings_editor(
 
 ///|
 /// 全新空工作区引导卡（56×13，单字母全小写）。
-fn draw_welcome_card(
-  screen : Screen,
-  layout : Layout,
-  frame : Frame,
-) -> Unit {
-  let pane = match centered_popup_pane(
-    layout,
-    "Welcome to mpost v" + app_version,
-    56,
-    13,
-  ) {
+fn draw_welcome_card(screen : Screen, layout : Layout, frame : Frame) -> Unit {
+  let pane = match
+    centered_popup_pane(layout, "Welcome to mpost v" + app_version, 56, 13) {
     Some(p) => p
     None => return
   }
@@ -879,7 +1010,11 @@ fn draw_welcome_card(
   screen.write_styled(
     x,
     y + 1,
-    truncate_to_width("This workspace has no requests yet.", w, ascii=frame.accessible),
+    truncate_to_width(
+      "This workspace has no requests yet.",
+      w,
+      ascii=frame.accessible,
+    ),
     style_default,
   )
   let rows : Array[(String, String)] = [
@@ -897,16 +1032,10 @@ fn draw_welcome_card(
       break
     }
     let (k, desc) = item
-    write_spans(
-      screen,
-      x + 2,
-      r,
-      max(w - 2, 1),
-      [
-        Span::new(pad_to_width(k, 8), style_key),
-        Span::new(desc, style_default),
-      ],
-    )
+    write_spans(screen, x + 2, r, max(w - 2, 1), [
+      Span::new(pad_to_width(k, 8), style_key),
+      Span::new(desc, style_default),
+    ])
   }
 }
 
@@ -946,29 +1075,31 @@ fn draw_import_summary(
       screen.write_styled(x, y + 1, "  (no warnings)", style_dim)
     }
   } else {
-    write_spans(
-      screen,
-      x,
-      y,
-      w,
-      [
-        Span::new("✓ ", style_added),
-        Span::new(pad_to_width("Imported", 14), style_default),
-        Span::new("\{s.requests} requests", style_active),
-      ],
-    )
+    write_spans(screen, x, y, w, [
+      Span::new("✓ ", style_added),
+      Span::new(pad_to_width("Imported", 14), style_default),
+      Span::new("\{s.requests} requests", style_active),
+    ])
     if y + 1 < bottom {
       screen.write_text(
         x + 2,
         y + 1,
-        truncate_to_width(pad_to_width("Folders", 14) + "\{s.folders}", w, ascii=frame.accessible),
+        truncate_to_width(
+          pad_to_width("Folders", 14) + "\{s.folders}",
+          w,
+          ascii=frame.accessible,
+        ),
       )
     }
     if y + 2 < bottom {
       screen.write_text(
         x + 2,
         y + 2,
-        truncate_to_width(pad_to_width("Environments", 14) + "\{s.environments}", w, ascii=frame.accessible),
+        truncate_to_width(
+          pad_to_width("Environments", 14) + "\{s.environments}",
+          w,
+          ascii=frame.accessible,
+        ),
       )
     }
     if y + 3 < bottom {
@@ -977,17 +1108,29 @@ fn draw_import_summary(
       } else {
         "\{s.warnings.length()} (\{s.warnings[0]})"
       }
-      write_spans(
-        screen,
-        x,
-        y + 3,
-        w,
-        [
-          Span::new(if s.warnings.is_empty() { "  " } else { "! " }, if s.warnings.is_empty() { style_dim } else { style_warn }),
-          Span::new(pad_to_width("Warnings", 14), style_default),
-          Span::new(warn_text, if s.warnings.is_empty() { style_dim } else { style_warn }),
-        ],
-      )
+      write_spans(screen, x, y + 3, w, [
+        Span::new(
+          if s.warnings.is_empty() {
+            "  "
+          } else {
+            "! "
+          },
+          if s.warnings.is_empty() {
+            style_dim
+          } else {
+            style_warn
+          },
+        ),
+        Span::new(pad_to_width("Warnings", 14), style_default),
+        Span::new(
+          warn_text,
+          if s.warnings.is_empty() {
+            style_dim
+          } else {
+            style_warn
+          },
+        ),
+      ])
     }
   }
   if bottom - 1 >= y {
@@ -996,19 +1139,31 @@ fn draw_import_summary(
       x + 6,
       btn_row,
       "[View Details]",
-      if state.focus_details { style_selected } else { style_dim },
+      if state.focus_details {
+        style_selected
+      } else {
+        style_dim
+      },
     )
     screen.write_styled(
       x + 24,
       btn_row,
       "[Close]",
-      if !state.focus_details { style_selected } else { style_dim },
+      if !state.focus_details {
+        style_selected
+      } else {
+        style_dim
+      },
     )
   }
   screen.write_styled(
     x,
     bottom,
-    truncate_to_width("enter confirm  tab switch  esc/q close", w, ascii=frame.accessible),
+    truncate_to_width(
+      "enter confirm  tab switch  esc/q close",
+      w,
+      ascii=frame.accessible,
+    ),
     style_dim,
   )
 }
@@ -1039,8 +1194,16 @@ fn draw_curl_preview(
   screen.write_styled(
     x,
     y,
-    truncate_to_width(badge + "   [show secrets (m)]", w, ascii=frame.accessible),
-    if preview.show_secrets { style_warn } else { style_title },
+    truncate_to_width(
+      badge + "   [show secrets (m)]",
+      w,
+      ascii=frame.accessible,
+    ),
+    if preview.show_secrets {
+      style_warn
+    } else {
+      style_title
+    },
   )
   let text = match frame.details {
     Some(d) =>
@@ -1073,7 +1236,11 @@ fn draw_curl_preview(
   screen.write_styled(
     x,
     bottom,
-    truncate_to_width("y copy (wysiwyg)  m show secrets  ↑↓ scroll  esc/q close", w, ascii=frame.accessible),
+    truncate_to_width(
+      "y copy (wysiwyg)  m show secrets  ↑↓ scroll  esc/q close",
+      w,
+      ascii=frame.accessible,
+    ),
     style_dim,
   )
 }
@@ -1119,11 +1286,18 @@ fn draw_command_palette(
     let entry = entries[idx]
     let selected = idx == cur
     let mark = if selected {
-      if frame.accessible { "> " } else { "▸ " }
+      if frame.accessible {
+        "> "
+      } else {
+        "▸ "
+      }
     } else {
       "  "
     }
-    let cat = pad_to_width(truncate_to_width(entry.category, 8, ascii=frame.accessible), 8)
+    let cat = pad_to_width(
+      truncate_to_width(entry.category, 8, ascii=frame.accessible),
+      8,
+    )
     let sc_w = display_width(entry.shortcut)
     let label_budget = max(w - 12 - sc_w - 1, 4)
     let label = pad_to_width(
@@ -1148,7 +1322,11 @@ fn draw_command_palette(
   screen.write_styled(
     x,
     bottom,
-    truncate_to_width("type search  ↑↓ pick  enter run  esc cancel", w, ascii=frame.accessible),
+    truncate_to_width(
+      "type search  ↑↓ pick  enter run  esc cancel",
+      w,
+      ascii=frame.accessible,
+    ),
     style_dim,
   )
 }
@@ -1160,23 +1338,114 @@ fn palette_entries_for_frame(
   query : String,
 ) -> Array[PaletteEntry] {
   let base : Array[PaletteEntry] = [
-    { category: "Action", label: "Send Request", shortcut: "enter", action: RunAction(Action::Send) },
-    { category: "Action", label: "Edit Request", shortcut: "i", action: RunAction(Action::Edit) },
-    { category: "Action", label: "New Request", shortcut: "a", action: RunAction(Action::NewRequest) },
-    { category: "Action", label: "Duplicate Current Request", shortcut: "", action: DuplicateRequest },
-    { category: "Action", label: "Toggle http / https", shortcut: "", action: ToggleHttpHttps },
-    { category: "Action", label: "Copy cURL (redacted)", shortcut: "y", action: RunAction(Action::CopyContext) },
-    { category: "Action", label: "Copy cURL (include secrets)", shortcut: "", action: CopyCurlIncludeSecrets },
-    { category: "Action", label: "Open cURL Preview", shortcut: "c", action: RunAction(Action::OpenCurlPreview) },
-    { category: "View", label: "Switch Response View", shortcut: "r", action: RunAction(Action::SwitchView) },
-    { category: "View", label: "Toggle Response Wrap", shortcut: "w", action: RunAction(Action::ToggleWrap) },
-    { category: "Modal", label: "Environments & Globals", shortcut: "v", action: RunAction(Action::ManageEnvs) },
-    { category: "Modal", label: "Workspace Settings", shortcut: "s", action: RunAction(Action::EditWorkspaceSettings) },
-    { category: "Modal", label: "Import Collection / File", shortcut: "o", action: RunAction(Action::ImportFile) },
-    { category: "Modal", label: "Help", shortcut: "?", action: RunAction(Action::ToggleHelp) },
-    { category: "Theme", label: "Theme: Dark", shortcut: "", action: SetTheme(ThemeMode::Dark) },
-    { category: "Theme", label: "Theme: Light", shortcut: "", action: SetTheme(ThemeMode::Light) },
-    { category: "Theme", label: "Theme: High Contrast", shortcut: "", action: SetTheme(ThemeMode::HighContrast) },
+    {
+      category: "Action",
+      label: "Send Request",
+      shortcut: "enter",
+      action: RunAction(Action::Send),
+    },
+    {
+      category: "Action",
+      label: "Edit Request",
+      shortcut: "i",
+      action: RunAction(Action::Edit),
+    },
+    {
+      category: "Action",
+      label: "New Request",
+      shortcut: "a",
+      action: RunAction(Action::NewRequest),
+    },
+    {
+      category: "Action",
+      label: "Duplicate Current Request",
+      shortcut: "",
+      action: DuplicateRequest,
+    },
+    {
+      category: "Action",
+      label: "Toggle http / https",
+      shortcut: "",
+      action: ToggleHttpHttps,
+    },
+    {
+      category: "Action",
+      label: "Copy cURL (redacted)",
+      shortcut: "y",
+      action: RunAction(Action::CopyContext),
+    },
+    {
+      category: "Action",
+      label: "Copy cURL (include secrets)",
+      shortcut: "",
+      action: CopyCurlIncludeSecrets,
+    },
+    {
+      category: "Action",
+      label: "Open cURL Preview",
+      shortcut: "c",
+      action: RunAction(Action::OpenCurlPreview),
+    },
+    {
+      category: "View",
+      label: "Switch Response View",
+      shortcut: "r",
+      action: RunAction(Action::SwitchView),
+    },
+    {
+      category: "View",
+      label: "Toggle Response Wrap",
+      shortcut: "w",
+      action: RunAction(Action::ToggleWrap),
+    },
+    {
+      category: "Modal",
+      label: "Environments & Globals",
+      shortcut: "v",
+      action: RunAction(Action::ManageEnvs),
+    },
+    {
+      category: "Modal",
+      label: "Workspace Settings",
+      shortcut: "s",
+      action: RunAction(Action::EditWorkspaceSettings),
+    },
+    {
+      category: "Modal",
+      label: "Import Collection / File",
+      shortcut: "o",
+      action: RunAction(Action::ImportFile),
+    },
+    {
+      category: "Modal",
+      label: "Help",
+      shortcut: "?",
+      action: RunAction(Action::ToggleHelp),
+    },
+    {
+      category: "Theme",
+      label: "Theme: Dark",
+      shortcut: "",
+      action: SetTheme(ThemeMode::Dark),
+    },
+    {
+      category: "Theme",
+      label: "Theme: Light",
+      shortcut: "",
+      action: SetTheme(ThemeMode::Light),
+    },
+    {
+      category: "Theme",
+      label: "Theme: High Contrast",
+      shortcut: "",
+      action: SetTheme(ThemeMode::HighContrast),
+    },
+    {
+      category: "Accessibility",
+      label: "Toggle Accessible Cursor",
+      shortcut: "",
+      action: ToggleAccessibleCursor,
+    },
   ]
   for i, row in frame.view.all_rows {
     if !row.is_folder {

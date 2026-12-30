@@ -60,14 +60,8 @@ async test "action_of_key maps fold, send and focus keys" {
     action_of_key(key(@input.KeyCode::Char(' '), ctrl=true)),
     Action::ToggleCollapseAll,
   )
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char('['))),
-    Action::PrevTab,
-  )
-  assert_eq(
-    action_of_key(key(@input.KeyCode::Char(']'))),
-    Action::NextTab,
-  )
+  assert_eq(action_of_key(key(@input.KeyCode::Char('['))), Action::PrevTab)
+  assert_eq(action_of_key(key(@input.KeyCode::Char(']'))), Action::NextTab)
   assert_eq(
     action_of_key(key(@input.KeyCode::Char('p'), ctrl=true)),
     Action::OpenPalette,
@@ -361,7 +355,12 @@ async test "tabs brackets, global z fold, curl preview c, and ctrl+p palette wor
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.curl_preview is None)
   // `ctrl+p` 打开命令面板并按回车执行 `Toggle Accessible Cursor`
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('p'), ctrl=true)), state))
+  ignore(
+    apply_action(
+      action_of_key(key(@input.KeyCode::Char('p'), ctrl=true)),
+      state,
+    ),
+  )
   assert_true(state.command_palette is Some(_))
   state.command_palette.unwrap().query.set_text("Accessible")
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))

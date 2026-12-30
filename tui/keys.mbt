@@ -304,7 +304,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       return false
     }
-    Action::Toggle => {
+    Action::Toggle =>
       if state.focus.canonical() == Focus::List {
         match state.view.cursor_row() {
           Some(row) if row.is_folder => state.view.toggle()
@@ -345,7 +345,6 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         }
         return false
       }
-    }
     _ => ()
   }
   if state.focus.canonical() == Focus::Response {
@@ -645,7 +644,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         if !entries.is_empty() {
           palette.cursor = min(palette.cursor + 1, entries.length() - 1)
         }
-      @input.KeyCode::Enter => {
+      @input.KeyCode::Enter =>
         if !entries.is_empty() {
           let idx = clamp(palette.cursor, 0, entries.length() - 1)
           let entry = entries[idx]
@@ -654,7 +653,6 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         } else {
           state.command_palette = None
         }
-      }
       @input.KeyCode::Backspace => {
         palette.query.backspace()
         palette.cursor = 0
@@ -748,10 +746,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             manager.show_secrets = false
             state.env_manager = None
           }
-          @input.KeyCode::Tab =>
-            if loaded {
-              manager.toggle_focus_pane()
-            }
+          @input.KeyCode::Tab => if loaded { manager.toggle_focus_pane() }
           @input.KeyCode::Char('m') if !event.modifiers.ctrl() =>
             manager.toggle_secrets()
           @input.KeyCode::Up | @input.KeyCode::Char('k') =>
@@ -1041,7 +1036,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // Help 浮层：只读浮层，`Esc` / `?` / `q` 关闭，`Tab` 不穿透
   if state.help_visible {
     match event.code {
-      @input.KeyCode::Escape | @input.KeyCode::Char('?') | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
+      @input.KeyCode::Escape
+      | @input.KeyCode::Char('?')
+      | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
         state.help_visible = false
       _ => ()
     }
@@ -1581,8 +1578,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             }
             tabs.push(RequestTab::Settings)
             let cur = match editor.tab {
-              Some(t) =>
-                tabs.search_by(fn(x) { x == t }).unwrap_or(0)
+              Some(t) => tabs.search_by(fn(x) { x == t }).unwrap_or(0)
               None => 0
             }
             let next = ((cur + delta) % tabs.length() + tabs.length()) %
