@@ -18,7 +18,7 @@ async test "i opens the editor with the raw request filled in" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.path, "auth/login")
-  assert_eq(editor.verb, "POST")
+  assert_eq(editor.verb(), "POST")
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.url_text(), "{{baseUrl}}/auth/login")
   assert_eq(editor.headers.length(), 2)
@@ -472,16 +472,20 @@ async test "in-place editor lays out the request row and kv table" {
 }
 
 ///|
-/// 请求方法下拉：`←→` 快速轮转，`Space` / `Enter` 展开下拉框并用 `↑↓` 选择后回车确认。
+/// 请求方法下拉：`Space` / `Enter` 展开下拉框并用 `↑↓` 选择后回车确认。
+/// （`←→` 在 method 上是输入框内移光标，Issue #92 之后不再轮转候选）
 async test "method dropdown opens, navigates, and selects" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.active = EditField::Method
-  assert_eq(editor.verb, "POST")
-  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
-  assert_eq(editor.verb, "PUT")
+  assert_eq(editor.verb(), "POST")
+  // `←→` 移光标，不改值
   ignore(handle_text_mode(key(@input.KeyCode::Left), state))
-  assert_eq(editor.verb, "POST")
+  assert_eq(editor.verb_buf.caret, 3)
+  assert_eq(editor.verb(), "POST")
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.verb_buf.caret, 4)
+  assert_eq(editor.verb(), "POST")
   // Space 展开下拉菜单，高亮当前 POST（下标 1），↓ 移到 PUT 再到 PATCH，Enter 选中并跳到 Url
   ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
   assert_true(editor.method_menu_open)
@@ -490,7 +494,7 @@ async test "method dropdown opens, navigates, and selects" {
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_false(editor.method_menu_open)
-  assert_eq(editor.verb, "PATCH")
+  assert_eq(editor.verb(), "PATCH")
   assert_eq(editor.active, EditField::Url)
   // 再次打开后 Esc 只关闭下拉菜单，不退出编辑模式
   editor.active = EditField::Method
@@ -1445,4 +1449,119 @@ async test "disabled_builtins persists through editor and browse toggle" {
     fail("expected SaveRequest effect after editor commit")
   }
   assert_eq(saved.disabled_builtins, ["user-agent", "accept", "connection"])
+}
+
+///|
+/// Issue #92：method 是可输入下拉——直接键入自定义方法名，`verb()` 归一化成大写，
+/// `to_draft` 里带出去也是它；非法字符（空格 / 控制符）丢弃并给状态行红字。
+async test "custom method can be typed directly in the editor" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Method
+  ignore(handle_text_mode(key(@input.KeyCode::Char('u'), ctrl=true), state))
+  assert_eq(editor.verb_buf.text(), "")
+  for ch in "propfind" {
+    ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
+  }
+  assert_eq(editor.verb_buf.text(), "PROPFIND")
+  assert_eq(editor.verb(), "PROPFIND")
+  assert_eq(editor.to_draft().http_method, "PROPFIND")
+  // 非法字符（空格 / 换行）不进缓冲，状态行给红字
+  ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('\n')), state))
+  assert_eq(editor.verb(), "PROPFIND")
+  assert_true(state.status.unwrap().contains("invalid method"))
+  assert_true(state.status_error)
+  // Backspace 删一个字符
+  ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
+  assert_eq(editor.verb(), "PROPFIN")
+}
+
+///|
+/// Issue #92：自定义方法不会被 `←→` / 开菜单回车抹成 `GET`。
+async test "custom method survives arrows and method menu" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Method
+  editor.set_verb_text("MKCOL")
+  // `←→`：自定义方法不在 7 项候选里，保持原值
+  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.verb(), "MKCOL")
+  // 开菜单：当前值不在候选里则无高亮，回车不改值
+  editor.open_method_menu()
+  assert_eq(editor.method_menu_index, -1)
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  assert_eq(editor.verb(), "MKCOL")
+  assert_false(editor.method_menu_open)
+  // 菜单打开时直接键入字符：关菜单并把字符插进缓冲
+  editor.active = EditField::Method
+  editor.set_verb_text("")
+  editor.open_method_menu()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('c')), state))
+  assert_false(editor.method_menu_open)
+  assert_eq(editor.verb(), "C")
+}
+
+///|
+/// Issue #92：粘贴进 Method 落进方法缓冲（不再写进临时空缓冲丢掉）；
+/// 只保留合法 tchar，转大写，截到 32 位。
+async test "paste into method field keeps the text" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Method
+  state.handle_paste("  propfind  ")
+  // 前后空格（非法字符）丢弃，小写转大写，插到光标处（此刻在末尾）
+  assert_eq(editor.verb(), "POSTPROPFIND")
+  editor.set_verb_text("")
+  state.handle_paste("x-cre/y\nzz")
+  assert_eq(editor.verb(), "X-CREYZZ")
+  // 超 32 位截断
+  editor.set_verb_text("")
+  state.handle_paste("A" + "BCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+  assert_eq(editor.verb().length(), 32)
+}
+
+///|
+/// Issue #92：非法 / 超长方法拦在保存前，编辑态保留并把焦点挪回 method。
+async test "invalid method blocks commit and stays in editor" {
+  let state = open_login_editor()
+  let editor = state.editor.unwrap()
+  editor.active = EditField::Url
+  editor.verb_buf.set_text("BAD VERB")
+  assert_true(editor.verb_error() is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is Some(_))
+  assert_true(state.status.unwrap().contains("invalid method"))
+  assert_eq(editor.active, EditField::Method)
+  // 空串回退 GET，不报错也不拦
+  editor.verb_buf.set_text("")
+  assert_eq(editor.verb_error(), None)
+  assert_eq(editor.verb(), "GET")
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
+  assert_eq(state.details.unwrap().request.unwrap().http_method, "GET")
+}
+
+///|
+/// Issue #92：`append_verb_char` / `clear_verb` / `backspace_verb` 的边界。
+async test "append_verb_char / clear_verb unit" {
+  let editor = EditorState::blank()
+  editor.clear_verb()
+  assert_eq(editor.verb_buf.text(), "")
+  assert_true(editor.append_verb_char('p'))
+  assert_true(editor.append_verb_char('-'))
+  assert_false(editor.append_verb_char(' '))
+  assert_false(editor.append_verb_char('\r'))
+  assert_eq(editor.verb_buf.text(), "P-")
+  editor.backspace_verb()
+  assert_eq(editor.verb_buf.text(), "P")
+  editor.clear_verb()
+  assert_eq(editor.verb(), "GET")
+  // 32 位上限
+  for _i = 0; _i < 40; _i = _i + 1 {
+    ignore(editor.append_verb_char('a'))
+  }
+  assert_eq(editor.verb_buf.text().length(), 32)
+  assert_eq(editor.verb_error(), None)
 }

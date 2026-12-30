@@ -19,7 +19,7 @@ async test "a opens a blank editor for a new request" {
   assert_true(editor.is_new)
   assert_true(editor.id is None)
   assert_eq(editor.active, EditField::Url)
-  assert_eq(editor.verb, "GET")
+  assert_eq(editor.verb(), "GET")
   assert_eq(editor.url.text(), "https://")
   assert_eq(editor.url_text(), "https://")
   assert_eq(editor.name.text(), "")

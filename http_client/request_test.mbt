@@ -596,3 +596,16 @@ async test "request: formdata 字段名里的 CR/LF/引号被清洗，多文件�
   }
   assert_true(outcome.contains("request body too large"))
 }
+
+///|
+test "request: 自定义方法请求行原样大写，无 body 不补 Content-Length: 0" {
+  let r = req_of("propfind", "http://example.com/x")
+  let full = @utf8.decode_lossy(r.to_bytes())
+  assert_true(full.has_prefix("PROPFIND /x HTTP/1.1\r\n"))
+  assert_false(full.contains("Content-Length"))
+  // 带 body 时按实际长度补
+  let with_body = r.with_body(@utf8.encode("abc"))
+  let full2 = @utf8.decode_lossy(with_body.to_bytes())
+  assert_true(full2.has_prefix("PROPFIND /x HTTP/1.1\r\n"))
+  assert_true(full2.contains("Content-Length: 3\r\n"))
+}

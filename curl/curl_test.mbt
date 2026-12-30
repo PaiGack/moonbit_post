@@ -438,3 +438,11 @@ test "curl_of graphql body 输出 JSON 外壳并补 Content-Type" {
   assert_true(curl.contains("{\"page\": {{page}}}"))
   assert_true(curl.contains("-d '"))
 }
+
+///|
+test "custom method: -X PROPFIND 导入导出往返" {
+  let req = first_request("curl -X propfind https://api.example.com/x")
+  assert_eq(req.http_method, "PROPFIND")
+  let back = curl_of(req)
+  assert_true(back.contains("-X PROPFIND"))
+}

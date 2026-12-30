@@ -128,3 +128,29 @@ test "parse: item 嵌套超过最大深度报 NotCollection" {
   }
   assert_true(outcome.contains("nested too deep"))
 }
+
+///|
+test "custom method: parse / emit 往返 PROPFIND" {
+  let json : Json = {
+    "info": { "name": "c" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "propfind",
+          "header": [],
+          "url": { "raw": "https://api.example.com/x" },
+        },
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  assert_eq(req.http_method, "PROPFIND")
+  let emitted = Json::object({
+    "info": { "name": "c" },
+    "item": [c.request_items()[0].to_json()],
+  })
+  let back = @collection.parse_collection(emitted)
+  assert_eq(back.request_items()[0].request.unwrap().http_method, "PROPFIND")
+}

@@ -308,7 +308,26 @@ fn row_style(item : Row, selected : Bool) -> Style {
 }
 
 ///|
-/// 单行文本：`<cursor> <缩进><折叠标记><名称> <定宽 4 列方法徽标>`。
+/// 列表行方法徽标的列宽：标准方法仍占 4 列，出现更长的自定义方法
+/// （`PROPFIND` / `MKCOL`）时整体放宽到最长那条的宽度，上限 8 列（超长截断），
+/// 这样一列里对齐、也不会把窄栏里的请求名挤没。
+fn method_badge_width(view : ListView) -> Int32 {
+  let mut width : Int32 = 4
+  for row in view.visible {
+    if row.is_folder {
+      continue
+    }
+    let w = display_width(row.http_method)
+    let capped = if w > 8 { 8 } else { w }
+    if capped > width {
+      width = capped
+    }
+  }
+  width
+}
+
+///|
+/// 单行文本：`<cursor> <缩进><折叠标记><名称> <定宽方法徽标>`。
 fn format_row(
   item : Row,
   view : ListView,
@@ -329,7 +348,13 @@ fn format_row(
   }
   let lead = "\{cursor} \{indent}\{marker}"
   let lead_width = display_width(lead)
-  let tail = if item.is_folder { "" } else { pad_to_width(item.http_method, 4) }
+  // 方法徽标按列宽定宽：`PROPFIND` 这类自定义方法不再把整行挤错位，超长截断加省略
+  let tail = if item.is_folder {
+    ""
+  } else {
+    let badge_w = method_badge_width(view)
+    pad_to_width(truncate_to_width(item.http_method, badge_w), badge_w)
+  }
   let tail_width = display_width(tail)
   let name_budget = max(width - lead_width - tail_width - 1, 1)
   let name = pad_to_width(
@@ -1012,7 +1037,14 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
           ]
       }
     _ =>
-      if editor.active.is_select() && editor.active != EditField::Method {
+      if editor.active == EditField::Method {
+        [
+          ("type", "method"),
+          ("space", "pick"),
+          ("tab", "move"),
+          ("esc", "save"),
+        ]
+      } else if editor.active.is_select() {
         [
           ("←→/space", "pick"),
           ("tab", "move"),
@@ -1427,7 +1459,7 @@ fn draw_method_dropdown(
         screen,
         rect,
         http_method_options(),
-        editor.verb,
+        editor.verb(),
         editor.method_menu_index,
       )
     None => ()

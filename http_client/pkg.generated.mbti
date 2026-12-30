@@ -41,6 +41,8 @@ pub fn headers_named(Array[Header], String) -> Array[String]
 
 pub fn hex_dump(Bytes, Int32) -> String
 
+pub fn is_valid_http_method(String) -> Bool
+
 pub let max_chunk_size_line_bytes : Int32
 
 pub let max_head_bytes_default : Int32
@@ -52,6 +54,8 @@ pub let max_sse_event_bytes : Int32
 pub let max_sse_line_bytes : Int32
 
 pub let max_trailer_bytes : Int32
+
+pub fn normalize_http_method(String) -> String
 
 pub async fn open_stream(HttpRequest, options? : RequestOptions) -> StreamOpen raise HttpError
 
@@ -84,6 +88,7 @@ pub suberror HttpError {
   Variable(String)
   UnsupportedBody(String)
   InvalidGraphQLVariables(String)
+  InvalidMethod(String)
 }
 pub fn HttpError::to_string(Self) -> String
 pub impl Show for HttpError
