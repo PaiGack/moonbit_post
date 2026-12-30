@@ -87,18 +87,19 @@ async test "pty plan: S01-01 & S04-01 empty workspace startup, create, save and 
               _ => ()
             }
           })
-          let first = pty_read_until(pty, "(no request yet)")
-          if !first.contains("(no request yet)") {
+          let first = ws_read_plain(pty, "a new")
+          if !first.contains("o import") || !first.contains("a new") {
             fail("empty workspace placeholder missing: \{first}")
           }
-          // `a` 进入新建请求（默认焦点在 Url，预填 https://）
+          // `a` 进入新建请求；Ctrl+U 清空默认 Name 还是光标，Tab 到 Url，Ctrl+U 清空预填 url 后输入目标 url
           pty_write(pty, "a")
           let _ = pty_read_until(pty, "https://")
-          // Ctrl+U 清空预填 url 后输入目标 url
-          pty_write(pty, "\u{15}" + url)
+          pty_write(pty, "\u{9}\u{9}\u{15}" + url)
           let _ = pty_drain(pty)
-          // Ctrl+S 保存并退出编辑态
+          // Ctrl+S 保存并留在编辑态，双 Esc 退出到浏览态
           pty_write(pty, "\u{13}")
+          let _ = pty_drain(pty)
+          pty_write(pty, "\u{1b}\u{1b}")
           let saved = pty_read_until(pty, "saved")
           if !saved.contains("saved") {
             fail("saved request name not shown: \{saved}")
@@ -257,14 +258,15 @@ async test "pty plan: S01-09 & S01-10 small terminal guard and dynamic resize" {
       if !small.contains("too small") {
         fail("expected terminal too small hint at 40x3, got: \{small}")
       }
-      // Resize 到 50x20（单栏），按 `1` 刷新状态栏并验证单栏提示
+      // Resize 到 50x20（单栏），按 Tab 轮转验证单栏请求视图
       pty.resize(rows=20, cols=50)
       let _ = pty_drain(pty)
-      pty_write(pty, "1")
-      let narrow = pty_read_until(pty, "tree")
-      if !narrow.contains("tree") {
+      pty_write(pty, "\u{9}")
+      let narrow = pty_read_until(pty, "Request")
+      if !narrow.contains("Request") {
         fail("expected single-column hint after resize to 50x20: \{narrow}")
       }
+      pty_write(pty, "\u{9}\u{9}")
       // Resize 到 120x40（双栏）
       pty.resize(rows=40, cols=120)
       let wide = pty_read_until(pty, "health")
@@ -277,7 +279,7 @@ async test "pty plan: S01-09 & S01-10 small terminal guard and dynamic resize" {
 }
 
 ///|
-/// S02-01 / S02-02 / S02-04：请求标签（p/b/A/H/B）与非 WS 请求按 `W` 提示。
+/// S02-01 / S02-02 / S02-04：请求标签用 `[` / `]` 切换，非 WS 请求不展示 `WS` 标签。
 async test "pty plan: S02-01/02/04 request tabs, builtin headers and W on non-WS" {
   let app = build_app()
   let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
@@ -292,21 +294,24 @@ async test "pty plan: S02-01/02/04 request tabs, builtin headers and W on non-WS
       cols=120,
       extra_env=ws_env(port),
       pty => {
-        let _ = pty_read_until(pty, "health")
-        pty_write(pty, "p")
-        let _ = pty_drain(pty)
-        pty_write(pty, "b")
-        let _ = pty_drain(pty)
-        pty_write(pty, "A")
-        let _ = pty_drain(pty)
-        pty_write(pty, "H")
-        let _ = pty_drain(pty)
-        pty_write(pty, "B")
-        let _ = pty_drain(pty)
-        pty_write(pty, "W")
-        let after_w = pty_read_until(pty, "no ws request selected")
-        if !after_w.contains("no ws request selected") {
-          fail("expected 'no ws request selected' hint, got: \{after_w}")
+        let _ = ws_read_plain(pty, "health")
+        // 从 `auth` 文件夹下移一行到 `login` 请求再切 Request 标签
+        pty_write(pty, "\u{1b}[B")
+        let _ = ws_read_plain(pty, "▸ Body")
+        pty_write(pty, "\u{9}")
+        let req_pane = ws_drain(pty)
+        if req_pane.contains("WS") {
+          fail("non-ws request unexpectedly rendered WS tab: \{req_pane}")
+        }
+        pty_write(pty, "]")
+        let auth_tab = ws_read_plain(pty, "▸ Auth")
+        if !auth_tab.contains("▸ Auth") {
+          fail("expected '▸ Auth' after ], got: \{auth_tab}")
+        }
+        pty_write(pty, "]")
+        let headers_tab = ws_read_plain(pty, "▸ Headers")
+        if !headers_tab.contains("▸ Headers") {
+          fail("expected '▸ Headers' after ], got: \{headers_tab}")
         }
         pty_quit_and_wait(pty)
       },
@@ -440,18 +445,20 @@ async test "pty plan: S04-03 delete confirmation modal cancel and confirm" {
       cwd=ws_dir,
       extra_env=plan_ws_env(ws_dir),
       pty => {
-        let _ = pty_read_until(pty, "(no request yet)")
-        // 先新建一条请求
+        let _ = ws_read_plain(pty, "o import")
+        // 先新建一条请求：Tab 到 Url，填目标地址，Ctrl+S 保存并双 Esc 退出到浏览态
         pty_write(pty, "a")
         let _ = pty_read_until(pty, "https://")
-        pty_write(pty, "\u{15}http://127.0.0.1:9/todelete")
+        pty_write(pty, "\u{9}\u{9}\u{15}http://127.0.0.1:9/todelete")
         let _ = pty_drain(pty)
         pty_write(pty, "\u{13}")
+        let _ = pty_drain(pty)
+        pty_write(pty, "\u{1b}\u{1b}")
         let _ = pty_read_until(pty, "todelete")
         // `d` 弹出确认框，按 Esc 取消
         pty_write(pty, "d")
-        let modal = pty_read_until_any(pty, ["delete", "cancel", "todelete"])
-        if !modal.contains("cancel") && !modal.contains("delete") {
+        let modal = pty_read_until_any(pty, ["Cancel", "Delete", "todelete"])
+        if !modal.contains("Cancel") && !modal.contains("Delete") {
           fail("delete confirm modal did not open: \{modal}")
         }
         pty_write(pty, "\u{1b}")
@@ -460,8 +467,8 @@ async test "pty plan: S04-03 delete confirmation modal cancel and confirm" {
         pty_write(pty, "d")
         let _ = pty_drain(pty)
         pty_write(pty, "y")
-        let after_del = pty_read_until(pty, "(no request yet)")
-        if !after_del.contains("(no request yet)") {
+        let after_del = ws_read_plain(pty, "o import")
+        if !after_del.contains("o import") {
           fail("request was not deleted after confirm: \{after_del}")
         }
         pty_quit_and_wait(pty)
@@ -506,32 +513,39 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
               _ => ()
             }
           })
-          let _ = pty_read_until(pty, "(no request yet)")
+          let _ = ws_read_plain(pty, "o import")
 
-          // S04-07：按 `v` 打开环境变量编辑器，写入 BASE=http://127.0.0.1:<port> 并 Ctrl+S
+          // S04-07：按 `v` 打开分栏环境管理器 -> Tab 切到 Globals -> `e` 进结构化编辑器，写入 BASE 并 Ctrl+S
           pty_write(pty, "v")
+          let _ = pty_read_until(pty, "Environments")
           let _ = pty_drain(pty)
-          pty_write(pty, "BASE=http://127.0.0.1:\{port}\u{13}")
+          pty_write(pty, "\u{9}e")
+          let _ = pty_read_until(pty, "+ add variable")
+          let _ = pty_drain(pty)
+          pty_write(pty, "aBASE\u{9}\rhttp://127.0.0.1:\{port}\r")
+          let _ = pty_drain(pty)
+          pty_write(pty, "\u{13}")
           let _ = pty_drain(pty)
 
-          // S04-05：按 `o` 打开导入器，输入 curl 命令并回车导入
+          // S04-05：按 `o` 打开导入器，输入 curl 命令回车导入，再 Esc 关闭 Import Summary 弹窗
           pty_write(pty, "o")
           let _ = pty_drain(pty)
           pty_write(pty, "curl http://127.0.0.1:\{port}/ping\r")
-          let _ = pty_read_until(pty, "imported")
+          let _ = pty_read_until(pty, "Import Summary")
+          pty_write(pty, "\u{1b}")
           let _ = pty_drain(pty)
 
-          // S04-08：按 `s` 内联到 req 页 settings 标签；先用 Backspace 清空并输入
-          // 非法值 `0` 验证留在编辑态报错，再改为有效值 5000 并 Ctrl+S 保存
-          pty_write(pty, "s")
+          // S04-08：Tab 到 Request -> ]]] 切 Settings -> i 进入内联 Settings 编辑态；
+          // 回车进 timeout_ms 格改 `0` 验证报错，再改为 5000 并 Ctrl+S 保存后双 Esc 退出
+          pty_write(pty, "\u{9}]]]i")
           let inline = pty_read_until(pty, "follow_redirects")
-          if !inline.contains("[- settings]") ||
+          if !inline.contains("▸ Settings") ||
             !inline.contains("timeout_ms") ||
             !inline.contains("verify_tls") ||
             !inline.contains("follow_redirects") {
             fail("inline request settings tab missing: \{inline}")
           }
-          pty_write(pty, "\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0\u{13}")
+          pty_write(pty, "\r\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0\u{13}")
           let invalid = pty_read_until(pty, "expected a positive integer")
           if !invalid.contains("timeout_ms") {
             fail("invalid inline timeout not reported: \{invalid}")
@@ -550,15 +564,18 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
             }) {
             fail("inline request settings not saved to request file")
           }
+          pty_write(pty, "\u{1b}\u{1b}")
           let _ = pty_drain(pty)
 
-          // 导入后直接按 `i` 进编辑态把 URL 改为 {{BASE}}/ping，保存并发送，验证 {{BASE}} 变量插值生效
+          // 导入后按 `i` 进编辑态把 URL 改为 {{BASE}}/ping，Ctrl+S 保存并双 Esc 退出后 Enter 发送，验证 {{BASE}} 变量插值生效
           pty_write(pty, "i")
-          let ed = pty_read_until(pty, "[edit]")
-          if !ed.contains("[edit]") {
+          let ed = pty_read_until(pty, "(editing)")
+          if !ed.contains("(editing)") {
             fail("expected editor to open after curl import, got: \{ed}")
           }
           pty_write(pty, "\u{15}{{BASE}}/ping\u{13}")
+          let _ = pty_drain(pty)
+          pty_write(pty, "\u{1b}\u{1b}")
           let _ = pty_drain(pty)
           pty_write(pty, "\r")
           let resp_out = pty_read_until(pty, "pong")

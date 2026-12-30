@@ -29,8 +29,8 @@
 **单请求 `x-mpost-settings` > CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
 
 单请求设置存在请求文件（`.mpost/requests/<id>.json`）的 `request.x-mpost-settings` 里，
-由 TUI 的 req 页 `settings` 标签**就地编辑**（`s` 或点标签内容行 / 标签下按 `i`）；
-workspace 级默认值由左侧 workspace 面板底部横线下的 `[settings]` 入口（或 `S`）打开浮层
+由 TUI 的 req 页 `Settings` 标签**就地编辑**（按 `i` 编辑后切到 `Settings` 标签或点标签内容行，支持 `Ctrl+D` 重置单请求字段回 `(inherited)`）；
+workspace 级默认值与 `Path Display` 模式由 Top Bar 右侧 `[Settings]`（或全局按 `s`）打开 `Workspace Settings` 浮层
 编辑并写入 `workspace.json` 的 `settings` 段。
 批量跑（`mpost run`）同样逐请求应用 `x-mpost-settings` 覆盖。
 
@@ -106,7 +106,8 @@ workspace 级默认值由左侧 workspace 面板底部横线下的 `[settings]` 
 | 项 | 现在的行为 | 在哪 / 测试 |
 |---|---|---|
 | 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 做同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
-| auth 凭据默认遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 `curl` 标签里的 token / password / API Key key / value 默认显示 `*`；点 auth 类型行末尾 `[show secrets]` / `[hide secrets]` 才切换明文，切换请求或重进编辑态恢复隐藏；`y` 复制的仍是真实 curl 命令 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/editor_view.mbt` / `tui/app.mbt` |
+| auth 与 env Secret 遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 env 管理器/编辑器默认以 `*` 遮蔽标记为 Secret（env 中的 `type: "secret"`）及凭证字段；点/按 `m` 在 env 管理器与 cURL 预览浮层切换显隐，`Space` 在结构化 env 编辑器中切换变量 `secret` 标记 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/env_editor.mbt` / `tui/overlay.mbt` |
+| cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用 `curl_of_redacted`：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}` 占位，Auth 与 `Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 打开预览浮层支持 `m` 切换明文预览并显式复制，或通过 `ctrl+p` 命令面板显式执行明文复制 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超了报 `BadResponse` | `http_client/sse.mbt`（`max_sse_line_bytes` / `max_sse_event_bytes`） |
 | WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
 | URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |

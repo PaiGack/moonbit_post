@@ -17,6 +17,7 @@
 
 问题不在发送状态机，而在**终端按键协议没有协商**，字节到 `KeyEvent` 这一段
 把 `Ctrl+Enter` 丢掉了。
+（注：自 v0.2.0 起，编辑态还配合分层保存语义：`Ctrl+S` 保存并留在编辑态，脏状态按 `Esc` 弹 `Unsaved Changes` 确认，`Ctrl+Enter` 仍为「保存并立刻发送并退出编辑态」。）
 
 ---
 
@@ -84,8 +85,7 @@ WezTerm、Ghostty、foot、Windows Terminal Preview 1.25+ 等终端则通过
 - 不改变 `commit_editor` / `apply_effect_outcome` / `request_send` 的落盘与
   发送状态机语义。
 - 不为完全不支持任何增强键盘协议的极老终端发明平台猜测；
-  此类终端上 `Ctrl+Enter` 仍不可与 `Enter` 区分，继续使用 `Esc` 保存退出后
-  `Enter` 发送。
+  此类终端上 `Ctrl+Enter` 仍不可与 `Enter` 区分，继续使用 `Ctrl+S`（保存后 `Esc` 退出并按 `Enter` 发送）或通过 `Esc` 未保存确认框选 `[ Save ]` 后发送。
 
 ---
 
@@ -189,9 +189,8 @@ legacy 字节，因此不需要改动现有输入语义。
 
 - 按住 `Ctrl+Enter` 产生的 Repeat 事件不会重复发送：第一次提交后
   `state.editor` 已为 `None`，后续事件不会再次进入编辑器分支。
-- 普通 `Enter` 在编辑器内仍按当前字段语义处理（body 换行、headers 新增行、
-  打开 method/body/auth 菜单、进入下一字段等），不因本修复改变。
-- 普通 `Esc` / `Ctrl+S` 保存退出语义不变；`Ctrl+C` 仍直接退出程序。
+- 普通 `Enter` 在编辑器内仍按当前字段/层级语义处理（第 3 层进入单元格/切菜单，第 2 层 body 换行或提交单元格，headers 新增行等），不因本修复改变。
+- `Ctrl+S` 保存当前修改并留在编辑态（清除 `*` 脏标记），脏状态按 `Esc` 在根级弹出 `Unsaved Changes` 确认框，`Ctrl+C` 仍无条件立即退出程序。
 
 ---
 

@@ -115,7 +115,7 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
       cwd=root,
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
-        let first = ws_read_plain(pty, "Welcome to mpost")
+        let first = ws_read_plain(pty, "Idle")
         if !first.contains("mpost v0.2.0") {
           fail("tui was not drawn: \{first}")
         }
@@ -125,7 +125,7 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
           !first.contains("Welcome to mpost") {
           fail("empty workspace hint missing: \{first}")
         }
-        if !first.contains("Response") {
+        if !first.contains("Idle") {
           fail("Idle response anchor missing: \{first}")
         }
         pty.write("q") catch {
@@ -432,14 +432,14 @@ async test "ws: a 新建请求 + ctrl+s 真落盘" {
         if !editor.contains("(editing)") {
           fail("a did not open the editor: \{editor}")
         }
-        // 光标在 Name 字段；Tab → Method → Url，填 URL 再 Ctrl+S 保存并退出
+        // 光标在 Name 字段；Tab → Method → Url，填 URL 再 Ctrl+S 保存，双 Esc 退出到浏览态
         ws_send(pty, "\u{9}\u{9}")
         ws_send(pty, "127.0.0.1:1/fresh")
         ws_send(pty, "\u{13}")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{1b}")
-        let saved = ws_read_until(pty, "enter to send")
-        if !saved.contains("enter to send") {
+        ws_send(pty, "\u{1b}\u{1b}")
+        let saved = ws_read_plain(pty, "send/fold")
+        if !saved.contains("send/fold") {
           fail("new request was not saved: \{saved}")
         }
         ignore(ws_drain(pty))
@@ -502,13 +502,13 @@ async test "ws: i 编辑工作区请求后 esc 提交写回原文件" {
         if !editor.contains("(editing)") {
           fail("i did not open the editor: \{editor}")
         }
-        // 光标默认在 Url 末尾，追加 `/edited`，Ctrl+S 保存并留在编辑态，Esc 退出
+        // 光标默认在 Url 末尾，追加 `/edited`，Ctrl+S 保存并留在编辑态，双 Esc 退出
         ws_send(pty, "/edited")
         ws_send(pty, "\u{13}")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{1b}")
-        let saved = ws_read_until(pty, "enter to send")
-        if !saved.contains("enter to send") {
+        ws_send(pty, "\u{1b}\u{1b}")
+        let saved = ws_read_plain(pty, "send/fold")
+        if !saved.contains("send/fold") {
           fail("editor did not exit after save: \{saved}")
         }
         ignore(ws_drain(pty))
@@ -560,14 +560,14 @@ async test "ws: i 后改请求名并写回原文件" {
         }
         // 默认焦点在 Url 行；`↑` 直接到标题行的 Name
         ws_send(pty, "\u{1b}[A")
-        // Ctrl+U 清空，敲新名字，Ctrl+S 保存并留在编辑态，Esc 退出
+        // Ctrl+U 清空，敲新名字，Ctrl+S 保存并留在编辑态，双 Esc 退出
         ws_send(pty, "\u{15}")
         ws_send(pty, "renamed")
         ws_send(pty, "\u{13}")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{1b}")
-        let saved = ws_read_until(pty, "enter to send")
-        if !saved.contains("enter to send") {
+        ws_send(pty, "\u{1b}\u{1b}")
+        let saved = ws_read_plain(pty, "send/fold")
+        if !saved.contains("send/fold") {
           fail("editor did not exit after save: \{saved}")
         }
         ignore(ws_drain(pty))
@@ -682,16 +682,16 @@ async test "ws: v 编辑环境变量并写回 workspace.json" {
           fail("v did not open the globals editor: \{env}")
         }
         ignore(ws_drain(pty))
-        // 结构化表格：`a` 新增一行并直接进 Key 格，Tab 切到 Value 格
+        // 结构化表格：`a` 新增一行并直接进 Key 格，Tab 切到 Value 格，Enter 进格编辑后 Ctrl+S 保存
         ws_send(pty, "a")
         ignore(ws_drain(pty))
         ws_send(pty, "baseUrl")
         ws_send(pty, "\u{9}")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ws_send(pty, "http://127.0.0.1:9")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{11}")
+        ws_send(pty, "\u{13}")
         ignore(ws_drain(pty))
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
@@ -869,14 +869,14 @@ async test "ws: a 新建后光标落到新请求上，Enter 直接发出去" {
           ws_send(pty, "Toggle http/https")
           ws_send(pty, "\r")
           ignore(ws_drain(pty))
-          // Tab → Method → Url 填写地址，Ctrl+S 保存并留在编辑态，Esc 退出
+          // Tab → Method → Url 填写地址，Ctrl+S 保存并留在编辑态，双 Esc 退出
           ws_send(pty, "\u{9}\u{9}")
           ws_send(pty, "127.0.0.1:\{port}/fresh")
           ws_send(pty, "\u{13}")
           ignore(ws_drain(pty))
-          ws_send(pty, "\u{1b}")
-          let saved = ws_read_until(pty, "enter to send")
-          if !saved.contains("enter to send") {
+          ws_send(pty, "\u{1b}\u{1b}")
+          let saved = ws_read_plain(pty, "send/fold")
+          if !saved.contains("send/fold") {
             fail("new request was not saved: \{saved}")
           }
           // 保存完直接 Enter：光标已经在新请求上，发出去的是它
@@ -930,12 +930,16 @@ async test "ws: 帮助浮层之后、窄窗口里按 o 都有反应" {
       pty => {
         ignore(ws_read_until(pty, "uptop"))
         ignore(ws_drain(pty))
-        // 1. 开帮助再按 `o`：浮层关掉、选择器开出来
+        // 1. 开帮助：第 1 层屏蔽穿透，Esc 关闭后按 `o` 打开选择器
         ws_send(pty, "?")
         let help = ws_read_plain(pty, "Help")
         if !help.contains("Help") {
           fail("help overlay was not drawn: \{help}")
         }
+        ws_send(pty, "o")
+        ignore(ws_drain(pty))
+        ws_send(pty, "\u{1b}")
+        ignore(ws_drain(pty))
         ws_send(pty, "o")
         let picker = ws_read_plain(pty, "↑↓ pick")
         if !picker.contains("↑↓ pick") {
@@ -1137,7 +1141,7 @@ async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
           ws_send(pty, "\u{7f}")
         }
         ws_send(pty, "1500")
-        ws_send(pty, "\u{11}")
+        ws_send(pty, "\u{13}")
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
             let path = "\{root}/.mpost/workspace.json"
@@ -1325,11 +1329,11 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "baseUrl")
         ws_send(pty, "\u{9}")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ws_send(pty, "http://127.0.0.1:4321")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{11}")
+        ws_send(pty, "\u{13}")
         // macOS 的 pty 输出缓冲很小：不持续读走重绘输出，主循环会卡在写字上，
         // 排在后面的 Ctrl+S 就永远处理不到。边轮询边把输出抽干。
         ignore(ws_drain(pty))
@@ -1407,11 +1411,11 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
         ignore(ws_drain(pty))
         ws_send(pty, "x")
         ws_send(pty, "\u{9}")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ws_send(pty, "1")
-        ws_send(pty, "\u{13}")
+        ws_send(pty, "\r")
         ignore(ws_drain(pty))
-        ws_send(pty, "\u{11}")
+        ws_send(pty, "\u{13}")
         ignore(ws_drain(pty))
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
@@ -1494,7 +1498,8 @@ async test "ws: settings 标签 s 内联切换当前请求 verify_tls / follow_r
           fail("planted request not drawn: \{first}")
         }
         ignore(ws_drain(pty))
-        ws_send(pty, "s")
+        // Tab 焦点切 Request，]]] 切 Settings 标签，i 进入就地 Settings 编辑
+        ws_send(pty, "\u{9}]]]i")
         let screen = ws_read_plain(pty, "(editing)")
         if !screen.contains("(editing)") || !screen.contains("Settings") {
           fail("inline request settings tab missing: \{screen}")
@@ -1505,7 +1510,7 @@ async test "ws: settings 标签 s 内联切换当前请求 verify_tls / follow_r
         ws_send(pty, " ")
         ws_send(pty, "\u{1b}[B")
         ws_send(pty, " ")
-        ws_send(pty, "\u{11}")
+        ws_send(pty, "\u{13}")
         if !wait_until(async fn() {
             ignore(ws_drain(pty))
             let path = "\{root}/.mpost/requests/req-planted0000000a.json"

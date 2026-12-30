@@ -360,10 +360,10 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
         if !drawn.contains("\"alpha\"") {
           fail("JSON response was not drawn: \{drawn}")
         }
-        // 左键点响应第 13 行（`"alpha": {` 那行）→ 落光标并直接折叠 `"alpha"`，
+        // 左键点响应第 14 行（`"alpha": {` 那行）→ 落光标并直接折叠 `"alpha"`，
         // 再按 `l`（Expand）展开回来，验证鼠标点击折叠与键盘展开都能正常工作。
         let _ = pty_drain(pty)
-        pty_write(pty, "\u{1b}[<0;63;13M")
+        pty_write(pty, "\u{1b}[<0;63;14M")
         let clicked = pty_read_until(pty, "...")
         if !clicked.contains("...") {
           fail("left click did not fold the JSON node: \{clicked}")
@@ -374,14 +374,14 @@ async test "pty: mouse clicks move the detail cursor and fold JSON" {
           fail("l did not unfold the JSON node: \{reopened}")
         }
 
-        // 右键点第 12 行的 JSON 根节点 → 折叠成 `+ { ... }`
-        pty_write(pty, "\u{1b}[<2;63;12M")
+        // 右键点第 13 行的 JSON 根节点 → 折叠成 `+ { ... }`
+        pty_write(pty, "\u{1b}[<2;63;13M")
         let folded = pty_read_until(pty, "...")
         if !folded.contains("+") || !folded.contains("...") {
           fail("right click did not fold the JSON node: \{folded}")
         }
         // 再右键一次 → 展开回来
-        pty_write(pty, "\u{1b}[<2;63;12M")
+        pty_write(pty, "\u{1b}[<2;63;13M")
         let unfolded = pty_read_until(pty, "\"beta\"")
         if !unfolded.contains("\"beta\"") {
           fail("right click again did not unfold the JSON node: \{unfolded}")
@@ -492,12 +492,12 @@ async test "pty: p3 keys drive help, view switch, filter and edit" {
           pty_write(pty, "\u{7f}")
         }
         pty_write(pty, "/edited")
-        // `Ctrl+S` 保存并留在编辑态，`Esc` 退出后 `Enter` 就是发送
+        // `Ctrl+S` 保存并留在编辑态，双 `Esc` 退出后 `Enter` 就是发送
         pty_write(pty, "\u{13}")
         ignore(pty_drain(pty))
-        pty_write(pty, "\u{1b}")
-        let saved = pty_read_until(pty, "draft saved")
-        if !saved.contains("draft saved") {
+        pty_write(pty, "\u{1b}\u{1b}")
+        let saved = ws_read_plain(pty, "esc clear")
+        if !saved.contains("esc clear") {
           fail("esc did not commit the edit: \{saved}")
         }
         // `rrr` 转一圈回到 body 视图（Body → Headers → Raw → Timeline → Body，此时在 Headers 上）
@@ -746,7 +746,7 @@ async test "pty: sse streams events incrementally and x stops it" {
         if !drawn.contains("alpha") || !drawn.contains("beta") {
           fail("sse events were not drawn: \{drawn}")
         }
-        if !drawn.contains("200 OK") || !drawn.contains("SSE") {
+        if !drawn.contains("SSE") || !drawn.contains("ev") {
           fail("sse status was not drawn: \{drawn}")
         }
         // `x` 停流
@@ -894,7 +894,7 @@ async test "pty: narrow single column switches views with 1/2/3" {
         // 挪到 health 并按 Tab 切到请求视图
         pty_write(pty, "\u{1b}[B\u{1b}[B")
         pty_write(pty, "\u{9}")
-        let req_view = pty_read_until(pty, "health")
+        let req_view = pty_read_until(pty, "[GET]")
         if !req_view.contains("GET") {
           fail("single-column request view not drawn: \{req_view}")
         }
