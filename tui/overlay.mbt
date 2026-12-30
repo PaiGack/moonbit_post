@@ -64,7 +64,6 @@ fn draw_file_selector_popup(
   cursor : Int32,
   offset : Int32,
   error : String?,
-  hint : String,
 ) -> Unit {
   let pane = match popup_pane(layout, title) {
     Some(pane) => pane
@@ -88,8 +87,9 @@ fn draw_file_selector_popup(
     style_active,
   )
   let mut row = top + 1
+  let list_bottom = if error is Some(_) { bottom - 1 } else { bottom }
   if files.is_empty() {
-    if row <= bottom {
+    if row <= list_bottom {
       screen.write_styled(
         left,
         row,
@@ -99,7 +99,7 @@ fn draw_file_selector_popup(
     }
   } else {
     let mut index = offset
-    while row <= bottom - 1 && index < files.length() {
+    while row <= list_bottom && index < files.length() {
       let selected = index == cursor
       let mark = if selected { ">" } else { " " }
       let text = "\{mark} \{files[index]}"
@@ -117,23 +117,17 @@ fn draw_file_selector_popup(
       index = index + 1
     }
   }
-  if row <= bottom {
-    match error {
-      Some(message) =>
+  match error {
+    Some(message) =>
+      if bottom >= top + 1 {
         screen.write_styled(
           left,
           bottom,
           truncate_to_width(message, width),
           style_removed,
         )
-      None =>
-        screen.write_styled(
-          left,
-          bottom,
-          truncate_to_width(hint, width),
-          style_dim,
-        )
-    }
+      }
+    None => ()
   }
 }
 
@@ -148,17 +142,15 @@ fn draw_importer(
   let title = picker_popup_title("import file", importer.dir, importer.abs_dir)
   if !importer.files.is_empty() {
     match popup_pane(layout, title) {
-      Some(pane) => importer.ensure_visible(max(pane.inner_height() - 3, 1))
+      Some(pane) => {
+        let reserve = if importer.error is Some(_) { 2 } else { 1 }
+        importer.ensure_visible(max(pane.inner_height() - reserve, 1))
+      }
       None => return
     }
   }
   let curl_mode = importer.is_curl_input()
   let prompt = if curl_mode { "curl: " } else { "path: " }
-  let hint = if curl_mode {
-    "enter import curl  esc cancel"
-  } else {
-    "↑↓ pick  enter open/import  esc cancel  (paste a curl command to import it)"
-  }
   draw_file_selector_popup(
     screen,
     layout,
@@ -169,7 +161,6 @@ fn draw_importer(
     importer.cursor,
     importer.offset,
     importer.error,
-    hint,
   )
   let _ = frame
 }
@@ -185,7 +176,10 @@ fn draw_file_picker(
   let title = picker_popup_title("pick file", picker.dir, picker.abs_dir)
   if !picker.files.is_empty() {
     match popup_pane(layout, title) {
-      Some(pane) => picker.ensure_visible(max(pane.inner_height() - 3, 1))
+      Some(pane) => {
+        let reserve = if picker.error is Some(_) { 2 } else { 1 }
+        picker.ensure_visible(max(pane.inner_height() - reserve, 1))
+      }
       None => return
     }
   }
@@ -199,7 +193,6 @@ fn draw_file_picker(
     picker.cursor,
     picker.offset,
     picker.error,
-    "↑↓ pick  enter open dir/select file  esc cancel  (relative path & {{var}})",
   )
   let _ = frame
 }
@@ -242,7 +235,7 @@ fn draw_env_editor(
     screen.write_styled(left + width - sec_w, top, sec_label, style_title)
   }
   let list_top = top + 1
-  let list_last = max(bottom - 1, list_top)
+  let list_last = max(bottom, list_top)
   let vis_h = max(list_last - list_top + 1, 1)
   let total_rows = editor.rows.length() + 1
   let start = if editor.cursor >= vis_h { editor.cursor - vis_h + 1 } else { 0 }
@@ -335,19 +328,29 @@ fn draw_env_editor(
     row = row + 1
     idx = idx + 1
   }
-  if bottom > top {
-    let hint = if editor.editing_cell {
-      "type edit  enter/tab commit  ctrl+s save  esc stop"
-    } else {
-      "enter edit/add  tab col  space secret  m mask  ctrl+d del  ctrl+s save  esc close"
-    }
-    screen.write_styled(
-      left,
-      bottom,
-      truncate_to_width(hint, width, ascii=frame.accessible),
-      style_dim,
-    )
+}
+
+///|
+/// 环境管理器内部布局（渲染与鼠标命中共用）。
+fn env_manager_inner_layout(
+  pane : Pane,
+  has_error : Bool,
+) -> (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Int32) {
+  let width = pane.inner_width()
+  let left = pane.inner_left()
+  let top = pane.inner_top()
+  let bottom = pane.inner_bottom()
+  let footer_rows = if has_error { 1 } else { 0 }
+  let last = max(bottom - footer_rows, top)
+  let split_col = if width >= 46 {
+    left + min(max(width * 2 / 5, 22), 28)
+  } else {
+    left + width
   }
+  let left_w = max(split_col - left - 1, 8)
+  let right_left = split_col + 2
+  let right_w = max(left + width - right_left, 0)
+  (left, top, bottom, last, split_col, left_w, right_left, right_w)
 }
 
 ///|
@@ -394,20 +397,8 @@ fn draw_env_manager(
           None => ()
         }
       }
-      if bottom > top {
-        screen.write_styled(
-          left,
-          bottom,
-          truncate_to_width(
-            "enter create  esc cancel",
-            width,
-            ascii=frame.accessible,
-          ),
-          style_dim,
-        )
-      }
     }
-    EnvManagerMode::ConfirmDelete(name) => {
+    EnvManagerMode::ConfirmDelete(name) =>
       screen.write_text(
         left,
         top,
@@ -417,19 +408,6 @@ fn draw_env_manager(
           ascii=frame.accessible,
         ),
       )
-      if top + 1 <= bottom {
-        screen.write_styled(
-          left,
-          top + 1,
-          truncate_to_width(
-            "y delete  esc cancel",
-            width,
-            ascii=frame.accessible,
-          ),
-          style_dim,
-        )
-      }
-    }
     EnvManagerMode::Browse =>
       if !manager.envs.loaded {
         screen.write_styled(
@@ -442,26 +420,12 @@ fn draw_env_manager(
           ),
           style_dim,
         )
-        if bottom > top {
-          screen.write_styled(
-            left,
-            bottom,
-            truncate_to_width("esc close", width, ascii=frame.accessible),
-            style_dim,
-          )
-        }
       } else {
         let rows = manager.rows()
-        let footer_rows = if manager.error is Some(_) { 2 } else { 1 }
-        let last = max(bottom - footer_rows, top)
-        let split_col = if width >= 46 {
-          left + min(max(width * 2 / 5, 22), 28)
-        } else {
-          left + width
-        }
-        let left_w = max(split_col - left - 1, 8)
-        let right_left = split_col + 2
-        let right_w = max(left + width - right_left, 0)
+        let (_, _, _, last, split_col, left_w, right_left, right_w) = env_manager_inner_layout(
+          pane,
+          manager.error is Some(_),
+        )
         // 左栏标题
         screen.write_styled(
           left,
@@ -684,28 +648,15 @@ fn draw_env_manager(
         }
         match manager.error {
           Some(message) =>
-            if bottom > top {
+            if bottom >= top {
               screen.write_styled(
                 left,
-                bottom - 1,
+                bottom,
                 truncate_to_width(message, width, ascii=frame.accessible),
                 style_removed,
               )
             }
           None => ()
-        }
-        if bottom >= top {
-          let hint = if frame.env_busy {
-            "working..."
-          } else {
-            "↑↓/jk preview  enter activate  e edit  a new  d del  tab globals  m secrets  esc close"
-          }
-          screen.write_styled(
-            left,
-            bottom,
-            truncate_to_width(hint, width, ascii=frame.accessible),
-            style_dim,
-          )
         }
       }
   }
@@ -740,18 +691,6 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
     screen.write_styled(x + 2, y + 2, "[y] Delete", style_dim)
     screen.write_styled(x + 18, y + 2, "[ Cancel ]", style_selected)
   }
-  if pane.inner_height() >= 4 {
-    screen.write_styled(
-      x,
-      y + 3,
-      truncate_to_width(
-        "y delete   enter/n/esc cancel",
-        inner,
-        ascii=frame.accessible,
-      ),
-      style_dim,
-    )
-  }
 }
 
 ///|
@@ -779,16 +718,6 @@ fn draw_quit_confirm(
       screen.write_styled(x + 2, y + 2, "[ Cancel ]", style_selected)
       screen.write_styled(x + 18, y + 2, "[ Quit ]", style_dim)
     }
-  }
-  if pane.inner_height() >= 4 {
-    screen.write_styled(
-      x,
-      y + 3,
-      truncate_to_width(
-        "←→/tab pick   enter confirm   y/q quit   esc cancel", inner,
-      ),
-      style_dim,
-    )
   }
 }
 
@@ -845,16 +774,34 @@ fn draw_unsaved_confirm(
       },
     )
   }
-  if pane.inner_height() >= 4 {
-    screen.write_styled(
-      x,
-      y + 3,
-      truncate_to_width(
-        "s save   d discard   ←→/tab pick   esc cancel", inner,
-      ),
-      style_dim,
-    )
+}
+
+///|
+/// Workspace Settings 浮层里 `Path Display` 行各模式选项的列区间（相对 `inner_left`）。
+fn settings_path_mode_at_col(
+  current : PathDisplayMode,
+  col_in_inner : Int32,
+) -> PathDisplayMode? {
+  let mut x : Int32 = 17
+  for
+    mode in [
+      PathDisplayMode::Auto,
+      PathDisplayMode::Cwd,
+      PathDisplayMode::Home,
+      PathDisplayMode::Absolute,
+    ] {
+    let tag = if mode == current {
+      "[" + mode.label() + "]"
+    } else {
+      mode.label()
+    }
+    let w = display_width(tag)
+    if col_in_inner >= x && col_in_inner < x + w {
+      return Some(mode)
+    }
+    x = x + w + 2
   }
+  None
 }
 
 ///|
@@ -875,7 +822,7 @@ fn draw_settings_editor(
   let left = pane.inner_left()
   let top = pane.inner_top()
   let bottom = pane.inner_bottom()
-  let last = max(bottom - 1, top)
+  let last = if editor.error is Some(_) { max(bottom - 1, top) } else { bottom }
   let mut row = top
   for i = 0; i < settings_field_count; i = i + 1 {
     if row > last {
@@ -976,17 +923,7 @@ fn draw_settings_editor(
         truncate_to_width(message, width, ascii=frame.accessible),
         style_removed,
       )
-    None =>
-      screen.write_styled(
-        left,
-        bottom,
-        truncate_to_width(
-          "↑↓/jk field  ←→/space toggle  ctrl+s save  esc cancel",
-          width,
-          ascii=frame.accessible,
-        ),
-        style_dim,
-      )
+    None => ()
   }
 }
 
@@ -1133,8 +1070,8 @@ fn draw_import_summary(
       ])
     }
   }
-  if bottom - 1 >= y {
-    let btn_row = bottom - 1
+  if bottom >= y {
+    let btn_row = bottom
     screen.write_styled(
       x + 6,
       btn_row,
@@ -1156,16 +1093,6 @@ fn draw_import_summary(
       },
     )
   }
-  screen.write_styled(
-    x,
-    bottom,
-    truncate_to_width(
-      "enter confirm  tab switch  esc/q close",
-      w,
-      ascii=frame.accessible,
-    ),
-    style_dim,
-  )
 }
 
 ///|
@@ -1224,7 +1151,7 @@ fn draw_curl_preview(
   let start = clamp(preview.scroll, 0, max(raw_lines.length() - 1, 0))
   let mut row = y + 1
   let mut idx = start
-  while row < bottom && idx < raw_lines.length() {
+  while row <= bottom && idx < raw_lines.length() {
     screen.write_text(
       x,
       row,
@@ -1233,16 +1160,6 @@ fn draw_curl_preview(
     row = row + 1
     idx = idx + 1
   }
-  screen.write_styled(
-    x,
-    bottom,
-    truncate_to_width(
-      "y copy (wysiwyg)  m show secrets  ↑↓ scroll  esc/q close",
-      w,
-      ascii=frame.accessible,
-    ),
-    style_dim,
-  )
 }
 
 ///|
@@ -1275,7 +1192,7 @@ fn draw_command_palette(
     }
   }
   let list_top = y + 2
-  let list_last = max(bottom - 1, list_top)
+  let list_last = max(bottom, list_top)
   let vis_h = max(list_last - list_top + 1, 1)
   let entries = palette_entries_for_frame(frame, palette.query.text())
   let cur = clamp(palette.cursor, 0, max(entries.length() - 1, 0))
@@ -1319,16 +1236,6 @@ fn draw_command_palette(
   if entries.is_empty() && list_top <= list_last {
     screen.write_styled(x + 2, list_top, "(no matching commands)", style_dim)
   }
-  screen.write_styled(
-    x,
-    bottom,
-    truncate_to_width(
-      "type search  ↑↓ pick  enter run  esc cancel",
-      w,
-      ascii=frame.accessible,
-    ),
-    style_dim,
-  )
 }
 
 ///|

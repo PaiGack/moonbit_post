@@ -3515,10 +3515,6 @@ async fn draw_frame(
 ) -> Unit {
   state.spinner_tick = (state.spinner_tick + 1) % 10
   let size = window_size(tty)
-  let req_title = match state.details {
-    Some(d) => if d.path == "" { "Request" } else { "Request · /" + d.path }
-    None => "Request"
-  }
   let layout = calculate_layout(
     size.cols,
     size.rows,
@@ -3528,7 +3524,7 @@ async fn draw_frame(
     help_visible=state.help_visible,
     overlay_title="Help",
     list_title="Workspace",
-    request_title=req_title,
+    request_title="Request",
     response_title="Response",
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
@@ -3971,8 +3967,6 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     state.importer is Some(_) ||
     state.file_picker is Some(_) ||
     state.env_editor is Some(_) ||
-    state.env_manager is Some(_) ||
-    state.settings_editor is Some(_) ||
     state.command_palette is Some(_) ||
     state.confirm_unsaved is Some(_) ||
     state.confirm_delete is Some(_) ||
@@ -3982,6 +3976,146 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   let action = action_of_mouse(event)
   if action == MouseAction::None {
     return false
+  }
+  match state.settings_editor {
+    Some(editor) => {
+      let layout = match state.last_layout {
+        Some(l) => l
+        None => return false
+      }
+      if action == MouseAction::ScrollUp {
+        editor.move_field(-1)
+        return false
+      }
+      if action == MouseAction::ScrollDown {
+        editor.move_field(1)
+        return false
+      }
+      if action != MouseAction::Select {
+        return false
+      }
+      let pane = match
+        centered_popup_pane(layout, "Workspace Settings", 60, 13) {
+        Some(p) => p
+        None => return false
+      }
+      let col0 = event.col - 1
+      let row0 = event.row - 1
+      let left = pane.inner_left()
+      let right = pane.inner_right()
+      let top = pane.inner_top()
+      let bottom = pane.inner_bottom()
+      if col0 < left || col0 > right || row0 < top || row0 > bottom {
+        return false
+      }
+      let rel_row = row0 - top
+      if rel_row >= 0 && rel_row < 5 {
+        editor.active = rel_row
+        editor.error = None
+        if editor.active_is_bool() {
+          editor.toggle_active()
+        }
+      } else if rel_row == 6 {
+        editor.active = 5
+        editor.error = None
+        match settings_path_mode_at_col(editor.path_mode, col0 - left) {
+          Some(mode) => editor.path_mode = mode
+          None => editor.cycle_path_mode(1)
+        }
+      }
+      return false
+    }
+    None => ()
+  }
+  match state.env_manager {
+    Some(manager) => {
+      if manager.mode != EnvManagerMode::Browse || !manager.envs.loaded {
+        return false
+      }
+      let layout = match state.last_layout {
+        Some(l) => l
+        None => return false
+      }
+      if action == MouseAction::ScrollUp {
+        if manager.focus_globals {
+          manager.globals_cursor = max(manager.globals_cursor - 1, 0)
+        } else {
+          manager.move_by(-1)
+        }
+        return false
+      }
+      if action == MouseAction::ScrollDown {
+        if manager.focus_globals {
+          let max_g = max(manager.globals.length() - 1, 0)
+          manager.globals_cursor = min(manager.globals_cursor + 1, max_g)
+        } else {
+          manager.move_by(1)
+        }
+        return false
+      }
+      if action != MouseAction::Select {
+        return false
+      }
+      let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
+        Some(p) => p
+        None => return false
+      }
+      let (left, top, _, last, split_col, _, right_left, right_w) = env_manager_inner_layout(
+        pane,
+        manager.error is Some(_),
+      )
+      let col0 = event.col - 1
+      let row0 = event.row - 1
+      let mask_btn = if manager.show_secrets {
+        "[hide secrets]"
+      } else {
+        "[show secrets]"
+      }
+      let mb_w = display_width(mask_btn)
+      if row0 == top &&
+        right_w >= 14 &&
+        right_w > mb_w + 6 &&
+        col0 >= right_left + right_w - mb_w &&
+        col0 < right_left + right_w {
+        manager.toggle_secrets()
+        return false
+      }
+      let list_top = top + 1
+      if row0 < list_top || row0 > last {
+        return false
+      }
+      if col0 >= left && col0 < split_col {
+        let vis_h = max(last - list_top + 1, 1)
+        let start = manager.visible_start(vis_h)
+        let idx = start + (row0 - list_top)
+        let rows = manager.rows()
+        if idx >= 0 && idx < rows.length() {
+          manager.focus_globals = false
+          if idx == manager.cursor {
+            state.activate_env_selected()
+          } else {
+            manager.cursor = idx
+          }
+        }
+      } else if right_w >= 14 &&
+        col0 >= right_left &&
+        col0 < right_left + right_w {
+        let env_line_count = match manager.preview_entry() {
+          Some(entry) => max(entry.values.length(), 1)
+          None => 1
+        }
+        let globals_header_row = list_top + env_line_count + 1
+        if row0 >= globals_header_row {
+          manager.focus_globals = true
+          let g_idx = row0 - globals_header_row - 1
+          if g_idx >= 0 && g_idx < manager.globals.length() {
+            manager.globals_cursor = g_idx
+          }
+        }
+      }
+      return false
+    }
+    None => ()
   }
   // 只读浮层（Help / cURL 预览 / 导入摘要）：点击浮层外部关闭
   if state.help_visible {
@@ -4032,7 +4166,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 > rect.bottom
       ) {
       state.import_summary = None
-    } else if action == MouseAction::Select && row0 == rect.bottom - 2 {
+    } else if action == MouseAction::Select && row0 == rect.bottom - 1 {
       let mid = (rect.left + rect.right) / 2
       if col0 < mid {
         summary.show_details = !summary.show_details
@@ -4261,26 +4395,47 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             ) {
             TabStripHit::Tab(i) => {
               let has_ws = is_websocket_url(editor.url_text())
-              editor.toggle_tab(
-                match i {
-                  0 => RequestTab::Params
-                  1 => RequestTab::Body
-                  2 => RequestTab::Auth
-                  3 => RequestTab::Headers
-                  4 =>
-                    if has_ws {
-                      RequestTab::Ws
-                    } else {
-                      RequestTab::Settings
+              let tab_order : Array[RequestTab] = [
+                RequestTab::Params,
+                RequestTab::Body,
+                RequestTab::Auth,
+                RequestTab::Headers,
+              ]
+              if has_ws {
+                tab_order.push(RequestTab::Ws)
+              }
+              tab_order.push(RequestTab::Settings)
+              if i >= 0 && i < tab_order.length() {
+                let tab = tab_order[i]
+                let was_empty_headers = tab == RequestTab::Headers &&
+                  editor.headers.is_empty()
+                editor.toggle_tab(tab)
+                if editor.tab == Some(tab) {
+                  if !(was_empty_headers &&
+                    editor.active == EditField::HeaderKey) {
+                    editor.cell_editing = false
+                    editor.active = match tab {
+                      RequestTab::Params =>
+                        if editor.params.is_empty() {
+                          EditField::Tab
+                        } else {
+                          EditField::ParamKey
+                        }
+                      RequestTab::Body => EditField::BodyMode
+                      RequestTab::Auth => EditField::AuthType
+                      RequestTab::Headers =>
+                        if editor.builtin_header_count() > 0 {
+                          EditField::BuiltinHeaders
+                        } else {
+                          EditField::HeaderKey
+                        }
+                      RequestTab::Ws => EditField::WsMessage
+                      RequestTab::Settings => EditField::SettingTimeout
+                      RequestTab::Curl => EditField::Tab
                     }
-                  _ =>
-                    if has_ws {
-                      RequestTab::Settings
-                    } else {
-                      RequestTab::Params
-                    }
-                },
-              )
+                  }
+                }
+              }
             }
             TabStripHit::LeftArrow => state.request_tab_hscroll = strip.step(-1)
             TabStripHit::RightArrow => state.request_tab_hscroll = strip.step(1)
@@ -4521,7 +4676,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     layout.header_row >= 0 &&
     event.row - 1 == layout.header_row {
     let col0 = event.col - 1
-    if col0 >= layout.cols - 11 {
+    if col0 >= layout.cols - display_width("[Settings]") {
       state.open_settings_editor()
     } else if top_bar_env_hit(layout, state, col0) {
       state.open_env_manager()
@@ -4871,6 +5026,7 @@ pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
           ),
         )
       }
+      labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
     }
     None =>
       match self.details {
@@ -4916,10 +5072,9 @@ pub fn AppState::request_tab_row_width(self : AppState) -> Int32 {
     Some(pane) => pane
     None => return 0
   }
-  let mut prefix = 0
-  match self.editor {
-    Some(editor) => if editor.active == EditField::Tab { prefix = 2 }
-    None => ()
+  let prefix : Int32 = match self.editor {
+    Some(_) => 2
+    None => 0
   }
   tab_row_width(pane.inner_width(), prefix)
 }
@@ -5070,7 +5225,6 @@ fn editor_tab_strip(
   pane_width : Int32,
   hscroll : Int32,
 ) -> TabStrip {
-  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
   let labels = [
     params_tab_label(
       editor.tab == Some(RequestTab::Params),
@@ -5090,27 +5244,21 @@ fn editor_tab_strip(
     )
   }
   labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
-  tab_strip_with_gap(
-    labels,
-    tab_row_width(pane_width, prefix),
-    hscroll,
-    gap_width=3,
-  )
+  tab_strip_with_gap(labels, tab_row_width(pane_width, 2), hscroll, gap_width=3)
 }
 
 ///|
-/// 编辑态标签行点击结果：标签 / 箭头 / 空。
+/// 编辑态标签行点击结果：标签 / 箭头 / 空（固定预留 2 列光标槽）。
 fn editor_tab_hit_at_col(
   editor : EditorState,
   pane_width : Int32,
   col_in_pane : Int32,
   hscroll : Int32,
 ) -> TabStripHit {
-  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
-  if col_in_pane < prefix {
+  if col_in_pane < 2 {
     return TabStripHit::None
   }
-  editor_tab_strip(editor, pane_width, hscroll).hit_at(col_in_pane - prefix)
+  editor_tab_strip(editor, pane_width, hscroll).hit_at(col_in_pane - 2)
 }
 
 ///|
@@ -5232,15 +5380,24 @@ pub fn AppState::select_response_tab_at_col(
 }
 
 ///|
-/// 计算顶栏 `env: <name>` 点击命中区间。
+/// 计算顶栏 `env: <name>` 点击命中区间（与 `header_left_layout` 共用同一份列计算）。
 fn top_bar_env_hit(layout : Layout, state : AppState, col0 : Int32) -> Bool {
-  ignore(layout)
-  match state.workspace_paths.config {
+  let button_width = display_width("[Settings]")
+  if button_width >= layout.cols {
+    return false
+  }
+  let budget = max(layout.cols - button_width - 2, 0)
+  let (_, env_bounds) = header_left_layout(
+    layout.cols,
+    min(budget, layout.cols),
+    state.workspace_paths,
+    state.active_env,
+    state.read_only,
+    state.accessible,
+  )
+  match env_bounds {
+    Some((start, end)) => col0 >= start && col0 < end
     None => false
-    Some(_) => {
-      let env_pos = layout.cols - 35
-      col0 >= env_pos && col0 < layout.cols - 11
-    }
   }
 }
 

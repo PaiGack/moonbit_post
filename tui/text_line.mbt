@@ -22,7 +22,7 @@ pub(all) struct DetailLine {
   spans : Array[Span]
   /// 可折叠 JSON 节点的路径；普通行给 `None`
   fold_path : String?
-  /// 分组标签行（`[± builtin (n)]` / `[custom]`）：滚动出视口时吸顶显示（issue #61）
+  /// 分组标签行（`▸ Builtin (n)` / `  Custom (n)`）：滚动出视口时吸顶显示（issue #61）
   group_label : Bool
 }
 

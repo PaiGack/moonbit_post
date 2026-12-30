@@ -295,9 +295,9 @@ async test "request pane renders banner, single-select tabs and active content" 
     headers_texts[1],
     "Params   Body (raw)   Auth   ▸ Headers (7)   Settings",
   )
-  // builtin / custom 两个分类标签始终显示，即使内置头是折叠状态
-  assert_eq(headers_texts[2], "▸ builtin (7)")
-  assert_eq(headers_texts[3], "[custom]")
+  // Builtin / Custom 两个分类标签始终显示，即使内置头是折叠状态
+  assert_eq(headers_texts[2], "▸ Builtin (7)")
+  assert_eq(headers_texts[3], "  Custom (2)")
   assert_true(headers_texts[4].contains("[*] Content-Type"))
   assert_true(headers_texts[5].contains("[ ] X-Legacy"))
   assert_eq(headers_texts.length(), 6)
@@ -323,12 +323,12 @@ async test "request pane renders banner, single-select tabs and active content" 
     shown_texts[1],
     "Params   Body (raw)   Auth   ▸ Headers (7)   Settings",
   )
-  assert_eq(shown_texts[2], "▾ builtin (7)")
+  assert_eq(shown_texts[2], "▾ Builtin (7)")
   assert_true(shown_texts[3].contains("Content-Type"))
   assert_true(shown_texts[3].contains("(overridden)"))
   assert_eq(shown_lines[3].spans[0].style, style_dim)
   assert_eq(shown_lines[3].spans[1].style, style_dim)
-  assert_eq(shown_texts[10], "[custom]")
+  assert_eq(shown_texts[10], "  Custom (2)")
   let joined_headers = shown_texts.join("\n")
   assert_false(joined_headers.contains("[mpost default]"))
   assert_false(joined_headers.contains("[body content-type]"))
@@ -411,7 +411,7 @@ async test "auth config generates request header and displays in headers and aut
   )
   let hidden_text = hidden_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(hidden_text.contains("▸ Headers (6)"))
-  assert_true(hidden_text.contains("▸ builtin (6)"))
+  assert_true(hidden_text.contains("▸ Builtin (6)"))
   assert_false(hidden_text.contains("Authorization"))
   let header_lines = request_lines_for(
     details,
@@ -421,7 +421,7 @@ async test "auth config generates request header and displays in headers and aut
   )
   let header_text = header_lines.map(fn(l) { l.text() }).join("\n")
   assert_true(header_text.contains("▸ Headers (6)"))
-  assert_true(header_text.contains("▾ builtin (6)"))
+  assert_true(header_text.contains("▾ Builtin (6)"))
   assert_false(header_text.contains("[auth]"))
   assert_true(header_text.contains("Authorization"))
   // auth 凭据默认遮蔽，展开内置头也不能直接看到明文
@@ -607,7 +607,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
       overridden: false,
     }),
   )
-  // 默认隐藏：顶部显示 `▸ Headers (9)`，正文只有 X-Custom 和 `▸ builtin (8)`
+  // 默认隐藏：顶部显示 `▸ Headers (9)`，正文只有 X-Custom 和 `▸ Builtin (8)`
   let hidden = request_lines_for(
       details,
       tab=Some(RequestTab::Headers),
@@ -617,7 +617,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     .join("\n")
   assert_true(hidden.contains("▸ Headers (9)"))
   assert_true(hidden.contains("X-Custom"))
-  assert_true(hidden.contains("▸ builtin (8)"))
+  assert_true(hidden.contains("▸ Builtin (8)"))
   assert_false(hidden.contains("Authorization"))
   assert_false(hidden.contains("application/x-www-form-urlencoded"))
   assert_false(hidden.contains("User-Agent"))
@@ -631,7 +631,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(shown.contains("▸ Headers (9)"))
-  assert_true(shown.contains("▾ builtin (8)"))
+  assert_true(shown.contains("▾ Builtin (8)"))
   assert_true(shown.contains("Bearer *****"))
   assert_false(shown.contains("tok-1"))
   let shown_revealed = request_lines_for(
@@ -646,7 +646,7 @@ async test "builtin headers include auth, body content-type, and mpost defaults"
   assert_true(shown_revealed.contains("Bearer tok-1"))
   assert_true(shown.contains("application/x-www-form-urlencoded"))
   assert_true(shown.contains("User-Agent"))
-  assert_true(shown.contains("[custom]"))
+  assert_true(shown.contains("  Custom (1)"))
   assert_false(shown.contains("[auth]"))
   assert_false(shown.contains("[body content-type]"))
   assert_false(shown.contains("[mpost default]"))

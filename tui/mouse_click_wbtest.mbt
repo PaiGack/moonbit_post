@@ -561,7 +561,7 @@ async test "click params tab and body mode dropdown" {
 }
 
 ///|
-/// 浏览态与编辑态下左键点击 `[+ builtin (n)]` / `[- builtin (n)]` 可展开/隐藏内置请求头；
+/// 浏览态与编辑态下左键点击 `▸ Builtin (n)` / `▾ Builtin (n)` 可展开/隐藏内置请求头；
 /// 点击内置/自定义勾选框可切换启用状态；双击自定义请求头可直接进入编辑模式。
 async test "click builtin headers toggle in browse and edit modes" {
   let state = click_state()
@@ -569,8 +569,8 @@ async test "click builtin headers toggle in browse and edit modes" {
   assert_false(state.show_builtin_headers)
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  // 浏览态：内置切换行在最前面（第 4 行，1-based = inner_top + 4 + 1），
-  // 其下是 `[custom]` 分组标签（第 5 行），自定义头在下方第 6 行起
+  // 浏览态：内置切换行在最前面（第 2 行），
+  // 其下是 `  Custom (n)` 分组标签（第 3 行），自定义头在下方第 4 行起
   let toggle_row = req_pane.inner_top() + 2 + 1
   let toggle_col = req_pane.inner_left() + 3
   ignore(
@@ -1253,4 +1253,254 @@ async test "click settings tab content row enters inline settings editor" {
   let editor = state.editor.unwrap()
   assert_eq(editor.tab, Some(RequestTab::Settings))
   assert_eq(editor.active, EditField::SettingVerifyTls)
+}
+
+///|
+/// 顶栏点击 `env: dev` 打开 Environments 管理器（而不是误开 Workspace Settings）。
+async test "click top bar env label opens env manager" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+    workspace_paths=WorkspacePaths::new(
+      config=Some("/work/demo/.mpost"),
+      env=Some("/work/demo/.mpost/env/dev.json"),
+    ),
+  )
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let screen = Screen::new(80, 24)
+  let frame = Frame::{
+    layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: false,
+    show_auth_secrets: false,
+    folds: Map([]),
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    command_palette: None,
+    curl_preview: None,
+    import_summary: None,
+    confirm_unsaved: None,
+    response_stale: false,
+    active_env: state.active_env,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  }
+  draw(screen, frame)
+  let env_col0 = screen.row_string(0).find("env: dev").unwrap()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        layout.header_row + 1,
+        env_col0 + 2,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is Some(_))
+  assert_true(state.settings_editor is None)
+}
+
+///|
+/// Workspace Settings 弹窗支持鼠标点击切换字段、翻转布尔开关、直接选中 Path Display 选项。
+async test "click inside settings editor switches fields, bools, and path mode" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  state.open_settings_editor()
+  let pane = centered_popup_pane(layout, "Workspace Settings", 60, 13).unwrap()
+  let editor = state.settings_editor.unwrap()
+  assert_eq(editor.active, 0)
+  // 点击 connect_timeout_ms（内行 1）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 1 + 1,
+        pane.inner_left() + 5 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.active, 1)
+  // 点击 verify_tls（内行 3）：选中并翻转 true -> false
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 3 + 1,
+        pane.inner_left() + 5 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.active, 3)
+  assert_eq(editor.fields[3].text(), "false")
+  // 点击 Path Display 的 `home` 选项（内行 6）
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 6 + 1,
+        pane.inner_left() + 30 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.active, 5)
+  assert_eq(editor.path_mode, PathDisplayMode::Home)
+}
+
+///|
+/// Environments 管理器弹窗支持鼠标点击选择/二次点击激活以及切换 secrets 显隐。
+async test "click inside env manager selects, activates, and toggles secrets" {
+  let state = AppState::new(
+    wb_collection(),
+    start=StartConfig::new(),
+    backend=Some(fn(_) { EffectOutcome::done() }),
+  )
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  state.env_info = EnvInfo::new(Some("dev"), [
+    EnvEntry::new("dev", [("token", "secret-1")], secrets=["token"]),
+    EnvEntry::new("prod", [("token", "secret-2")], secrets=["token"]),
+  ])
+  state.env_manager = Some(EnvManagerState::from_info(state.env_info))
+  let manager = state.env_manager.unwrap()
+  let pane = centered_popup_pane(layout, "Environments", 70, 14).unwrap()
+  let (left, top, _, _, _, _, right_left, right_w) = env_manager_inner_layout(
+    pane, false,
+  )
+  // 点击右上角 [show secrets]
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        top + 1,
+        right_left + right_w - 2 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(manager.show_secrets)
+  // 点击左侧第 2 行（prod）：第一次选中预览，第二次激活
+  assert_eq(manager.cursor, 1)
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        top + 3 + 1,
+        left + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(manager.cursor, 2)
+  assert_true(state.env_manager is Some(_))
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        top + 3 + 1,
+        left + 3 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.env_manager is None)
+  assert_true(state.pending_effect is Some(Effect::ActivateEnv(Some("prod"))))
+}
+
+///|
+/// 编辑态 request_tab_strip 包含 Settings 且点击标签后 editor.active 同步落到对应标签，
+/// 并且光标进出 Tab 行时标签位置不再横跳 2 列。
+async test "edit mode tab click updates active field and keeps strip positions stable" {
+  let state = click_state()
+  state.open_editor()
+  let editor = state.editor.unwrap()
+  let layout = state.last_layout.unwrap()
+  let pane = layout.pane(PaneId::Request).unwrap()
+  // request_tab_strip 在编辑态必须包含 Settings（共 5 项）
+  let strip = state.request_tab_strip(pane.inner_width())
+  assert_eq(strip.items.length(), 5)
+  // 切换 active = Tab / Url 时，标签起始列位置完全一致
+  editor.active = EditField::Tab
+  let tab_line_focused = editor_lines(editor, max_width=pane.inner_width())[1].text()
+  editor.active = EditField::Url
+  let tab_line_unfocused = editor_lines(editor, max_width=pane.inner_width())[1].text()
+  assert_eq(
+    tab_line_focused.find("Params").unwrap(),
+    tab_line_unfocused.find("Params").unwrap(),
+  )
+  // 点击 Auth 标签后，editor.tab 与 editor.active 同步切换
+  let auth_col_in_pane = 2 + strip.items[2].0 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 1 + 1,
+        pane.inner_left() + auth_col_in_pane + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.tab, Some(RequestTab::Auth))
+  assert_eq(editor.active, EditField::AuthType)
+  // 点击 Headers 标签后，editor.tab 与 editor.active 同步切换
+  let hdr_strip = state.request_tab_strip(pane.inner_width())
+  let hdr_col_in_pane = 2 + hdr_strip.items[3].0 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        pane.inner_top() + 1 + 1,
+        pane.inner_left() + hdr_col_in_pane + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.tab, Some(RequestTab::Headers))
+  assert_eq(editor.active, EditField::BuiltinHeaders)
 }

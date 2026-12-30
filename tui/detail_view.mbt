@@ -153,13 +153,19 @@ pub fn headers_tab_label(
 }
 
 ///|
-/// 内置请求头折叠/展开行文本：`▸ builtin (n)` / `▾ builtin (n)`。
+/// 内置请求头折叠/展开行文本：`▸ Builtin (n)` / `▾ Builtin (n)`。
 pub fn builtin_headers_toggle_label(
   show_builtin : Bool,
   builtin_count : Int32,
 ) -> String {
   let mark = if show_builtin { "▾" } else { "▸" }
-  "\{mark} builtin (\{builtin_count})"
+  "\{mark} Builtin (\{builtin_count})"
+}
+
+///|
+/// 自定义请求头分组标题文本：`  Custom (n)`（前导 2 格与 `▸ Builtin (n)` 文本列对齐）。
+pub fn custom_headers_label(custom_count : Int32) -> String {
+  "  Custom (\{custom_count})"
 }
 
 ///|
@@ -376,7 +382,7 @@ pub fn header_enabled_box(enabled : Bool) -> String {
 /// 构造 `headers` 内容区的行列表及每行对应的交互目标（渲染与命中复用同一套布局）：
 /// - 内置请求头始终在最前面（`[± builtin (n)]` + 条目，不再按来源细分小标题）
 /// - 被启用的自定义头覆盖的内置头显示为阴影并带 `(overridden)`
-/// - 内置和自定义两组标签（`[± builtin (n)]` / `[custom]`）始终显示，组内为空时不显示
+/// - 内置和自定义两组标签（`▸ Builtin (n)` / `  Custom (n)`）始终显示，组内为空时不显示
 /// - 内置和自定义请求头均带 `[*]` / `[ ]` 启用勾选框
 fn build_request_header_rows(
   request : PreparedRequest,
@@ -455,7 +461,11 @@ fn build_request_header_rows(
   }
   // 2. 自定义请求头在内置请求头之后，分组标签始终显示
   if !custom_headers.is_empty() {
-    lines.push(DetailLine::group_label_line([Span::new("[custom]", style_dim)]))
+    lines.push(
+      DetailLine::group_label_line([
+        Span::new(custom_headers_label(custom_headers.length()), style_dim),
+      ]),
+    )
     targets.push(None)
   }
   for index, entry in custom_headers {

@@ -387,7 +387,9 @@ fn method_badge_width(view : ListView) -> Int32 {
 }
 
 ///|
-/// 列表单行 spans：`<缩进><折叠标记><名称> [stream] <定宽彩色方法徽标>`（缩进封顶 3 层）。
+/// 列表单行 spans：
+/// - 文件夹：`<光标><缩进><折叠标记><名称>`
+/// - 请求：`<光标/流标记><定宽彩色方法徽标> <缩进><名称>`（方法徽标统一紧贴左侧光标列对齐，层级缩进体现在名称前，缩进封顶 3 层）。
 fn format_row_spans(
   item : Row,
   view : ListView,
@@ -398,11 +400,20 @@ fn format_row_spans(
   has_stream~ : Bool = false,
   ascii~ : Bool = false,
 ) -> Array[Span] {
-  let cursor = if !selected { " " } else if focused { ">" } else { " " }
   let indent_level = min(max(item.depth - 1, 0), 2)
   let indent = spaces(indent_level * 2)
-  let marker = if item.is_folder {
-    if view.collapsed.contains(item.path) {
+  let name_style = if selected && focused {
+    style_selected
+  } else if selected {
+    style_active
+  } else if item.is_folder {
+    style_title
+  } else {
+    style_default
+  }
+  if item.is_folder {
+    let cursor = if !selected { " " } else if focused { ">" } else { " " }
+    let marker = if view.collapsed.contains(item.path) {
       if ascii {
         "+ "
       } else {
@@ -413,62 +424,69 @@ fn format_row_spans(
     } else {
       "▾ "
     }
+    let lead = "\{cursor}\{indent}\{marker}"
+    let lead_width = display_width(lead)
+    let name_budget = max(width - lead_width, 1)
+    let name = pad_to_width(
+      truncate_keep_tail(item.name, name_budget),
+      name_budget,
+    )
+    return [
+      Span::new(
+        lead,
+        if selected && focused {
+          style_selected
+        } else {
+          style_dim
+        },
+      ),
+      Span::new(name, name_style),
+    ]
+  }
+  let lead = if selected && focused {
+    ">"
   } else if has_stream {
     if ascii {
-      "* "
+      "*"
     } else {
-      "◍ "
+      "◍"
     }
   } else {
-    "  "
+    " "
   }
-  let lead = "\{cursor}\{indent}\{marker}"
   let lead_width = display_width(lead)
-  let badge_raw = if item.is_folder {
-    ""
-  } else if is_ws {
-    "WS"
-  } else {
-    item.http_method
-  }
-  let tail = if badge_raw == "" {
-    ""
-  } else {
-    let badge_w = method_badge_width(view)
-    pad_to_width(truncate_to_width(badge_raw, badge_w, ascii~), badge_w)
-  }
-  let tail_width = display_width(tail)
-  let name_budget = max(width - lead_width - tail_width - 1, 1)
+  let badge_raw = if is_ws { "WS" } else { item.http_method }
+  let badge_w = method_badge_width(view)
+  let badge = pad_to_width(
+    truncate_to_width(badge_raw, badge_w, ascii~),
+    badge_w,
+  )
+  let badge_width = display_width(badge)
+  let sep_width : Int32 = 1
+  let indent_width = display_width(indent)
+  let name_budget = max(
+    width - lead_width - badge_width - sep_width - indent_width,
+    1,
+  )
   let name = pad_to_width(
     truncate_keep_tail(item.name, name_budget),
     name_budget,
   )
-  let name_style = if selected && focused {
-    style_selected
-  } else if selected {
-    style_active
-  } else if item.is_folder {
-    style_title
-  } else {
-    style_default
-  }
-  let spans : Array[Span] = [
+  [
     Span::new(
       lead,
-      if has_stream && !item.is_folder {
-        style_added
-      } else if selected && focused {
+      if selected && focused {
         style_selected
+      } else if has_stream {
+        style_added
       } else {
         style_dim
       },
     ),
-    Span::new(name + " ", name_style),
+    Span::new(badge, method_badge_style(badge_raw)),
+    Span::new(" " + indent, style_default),
+    Span::new(name, name_style),
   ]
-  if tail != "" {
-    spans.push(Span::new(tail, method_badge_style(badge_raw)))
-  }
-  spans
 }
 
 ///|
@@ -594,16 +612,23 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     height,
   )
   frame.request_scroll.clamp()
+  let editing_name = match frame.editor {
+    Some(editor) => editor.active == EditField::Name
+    None => false
+  }
   let title_suffix = match frame.editor {
-    Some(editor) => {
-      let nm = if editor.name.is_empty() {
-        "(unnamed)"
+    Some(editor) =>
+      if editing_name {
+        ""
       } else {
-        editor.name.text()
+        let nm = if editor.name.is_empty() {
+          "(unnamed)"
+        } else {
+          editor.name.text()
+        }
+        let dirty = if editor.is_dirty() { " *" } else { "" }
+        " · \{nm}\{dirty} (editing)"
       }
-      let dirty = if editor.is_dirty() { " *" } else { "" }
-      " · \{nm}\{dirty} (editing)"
-    }
     None =>
       match frame.details {
         Some(details) =>
@@ -638,14 +663,23 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   match frame.editor {
     Some(editor) if editor.active == EditField::Name => {
       let name_col = request_title_name_col(pane, focused, frame.accessible)
-      let max_col = pane.rect.right - 12
-      if name_col < max_col {
+      let right_limit = pane.rect.right - 1
+      if name_col < right_limit {
+        let avail = max(right_limit - name_col, 1)
+        let dirty = if editor.is_dirty() { " *" } else { "" }
+        let suffix_text = dirty + " (editing) "
+        let suffix_w = display_width(suffix_text)
+        let name_budget = max(avail - suffix_w, 1)
         let chars = editor.name.text().to_array()
         let caret = clamp(editor.name.caret, 0, chars.length())
-        let before = slice_chars(chars, 0, caret)
-        let at = slice_chars(chars, caret, caret + 1)
-        let after = slice_chars(chars, caret + 1, chars.length())
+        let (win_start, win_end) = uri_window(chars, caret, name_budget)
         let spans : Array[Span] = []
+        if win_start > 0 {
+          spans.push(Span::new("‹", style_dim))
+        }
+        let before = slice_chars(chars, win_start, caret)
+        let at = slice_chars(chars, caret, caret + 1)
+        let after = slice_chars(chars, caret + 1, win_end)
         if before != "" {
           spans.push(Span::new(before, style_modified))
         }
@@ -653,15 +687,12 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         if after != "" {
           spans.push(Span::new(after, style_modified))
         }
-        let dirty = if editor.is_dirty() { " *" } else { "" }
-        spans.push(Span::new(dirty + " (editing) ", style_modified))
-        write_spans(
-          screen,
-          name_col,
-          pane.rect.top,
-          max(pane.rect.right - name_col - 1, 1),
-          spans,
-        )
+        if win_end < chars.length() {
+          spans.push(Span::new("›", style_dim))
+        }
+        spans.push(Span::new(suffix_text, style_modified))
+        screen.write_styled(name_col - 2, pane.rect.top, "· ", style_modified)
+        write_spans(screen, name_col, pane.rect.top, avail, spans)
       }
     }
     _ => ()
@@ -674,7 +705,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     height,
     header_rows,
     lines,
-    focused,
+    focused && !editing,
     frame.request_cursor,
     frame.request_scroll.offset,
   )
@@ -721,11 +752,25 @@ fn draw_request_section(
           row >= header_rows &&
           !is_sticky
         if selected {
-          let marker : Array[Span] = [
-            Span::new("> ", style_title),
-            ..line.spans,
-          ]
-          write_spans(screen, origin_col, origin_row + row, width, marker)
+          if line.group_label {
+            // 分组折叠行自身已带 `▸`/`▾`，聚焦时用光标样式高亮而不叠加 `> `
+            let highlighted = line.spans.map(fn(s) {
+              Span::new(s.text, style_cursor)
+            })
+            write_spans(
+              screen,
+              origin_col,
+              origin_row + row,
+              width,
+              highlighted,
+            )
+          } else {
+            let marker : Array[Span] = [
+              Span::new("> ", style_title),
+              ..line.spans,
+            ]
+            write_spans(screen, origin_col, origin_row + row, width, marker)
+          }
         } else {
           write_spans(screen, origin_col, origin_row + row, width, line.spans)
         }
@@ -1123,7 +1168,7 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
 fn status_hint_spans(frame : Frame) -> Array[Span] {
   let pairs : Array[(String, String)] = if frame.confirm_quit {
     [
-      ("←→", "select"),
+      ("←→/tab", "pick"),
       ("enter", "confirm"),
       ("y/q", "quit"),
       ("esc", "cancel"),
@@ -1131,63 +1176,85 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
   } else if frame.confirm_unsaved is Some(_) {
     [("s", "save"), ("d", "discard"), ("←→/tab", "pick"), ("esc", "cancel")]
   } else if frame.confirm_delete is Some(_) {
-    [("y", "delete"), ("enter/esc", "cancel")]
+    [("y", "delete"), ("enter/n/esc", "cancel")]
   } else if frame.command_palette is Some(_) {
     [("type", "search"), ("↑↓", "pick"), ("enter", "run"), ("esc", "close")]
   } else if frame.curl_preview is Some(_) {
-    [("m", "secrets"), ("y", "copy"), ("esc/q", "close")]
+    [("y", "copy"), ("m", "secrets"), ("↑↓", "scroll"), ("esc/q", "close")]
   } else if frame.import_summary is Some(_) {
-    [("tab", "button"), ("enter", "action"), ("esc/q", "close")]
+    [("tab", "switch"), ("enter", "confirm"), ("esc/q", "close")]
   } else if frame.env_manager is Some(manager) {
     match manager.mode {
       EnvManagerMode::NewName(_) => [("enter", "create"), ("esc", "cancel")]
       EnvManagerMode::ConfirmDelete(_) => [("y", "delete"), ("esc", "cancel")]
       EnvManagerMode::Browse =>
-        [
-          ("↑↓", "preview"),
-          ("enter", "activate"),
-          ("e", "edit"),
-          ("m", "secrets"),
-          ("esc", "close"),
-        ]
+        if frame.env_busy {
+          [("", "working...")]
+        } else {
+          [
+            ("↑↓", "pick"),
+            ("enter", "activate"),
+            ("e", "edit"),
+            ("a", "new"),
+            ("d", "del"),
+            ("tab", "globals"),
+            ("m", "mask"),
+            ("esc", "close"),
+          ]
+        }
     }
   } else if frame.file_picker is Some(_) {
     [
-      ("type", "filter"),
+      ("type", "path"),
       ("↑↓", "pick"),
-      ("enter", "select"),
+      ("enter", "open/pick"),
       ("esc", "cancel"),
     ]
-  } else if frame.importer is Some(_) {
-    [("↑↓", "pick"), ("enter", "import"), ("esc", "cancel")]
-  } else if frame.env_editor is Some(_) {
-    [
-      ("tab", "col"),
-      ("enter", "edit"),
-      ("space", "secret"),
-      ("ctrl+s", "save"),
-      ("esc", "close"),
-    ]
+  } else if frame.importer is Some(importer) {
+    if importer.is_curl_input() {
+      [("enter", "import curl"), ("esc", "cancel")]
+    } else {
+      [
+        ("↑↓", "pick"),
+        ("enter", "open/import"),
+        ("esc", "cancel"),
+        ("", "paste curl"),
+      ]
+    }
+  } else if frame.env_editor is Some(editor) {
+    if editor.editing_cell {
+      [
+        ("type", "edit"),
+        ("enter/tab", "commit"),
+        ("ctrl+s", "save"),
+        ("esc", "stop"),
+      ]
+    } else {
+      [
+        ("enter", "edit"),
+        ("tab", "col"),
+        ("space", "sec"),
+        ("m", "mask"),
+        ("ctrl+d", "del"),
+        ("ctrl+s", "save"),
+        ("esc", "close"),
+      ]
+    }
   } else if frame.settings_editor is Some(_) {
     [
-      ("↑↓/tab", "move"),
+      ("↑↓/jk", "field"),
       ("←→/space", "toggle"),
       ("ctrl+s", "save"),
       ("esc", "cancel"),
     ]
+  } else if frame.help_visible {
+    [("esc/q/?", "close help"), ("ctrl+c", "force quit")]
   } else {
     match frame.editor {
       Some(editor) => editor_hint_pairs(editor)
       None =>
         if frame.show_welcome {
-          [
-            ("o", "import"),
-            ("a", "new"),
-            ("v", "env"),
-            ("s", "settings"),
-            ("ctrl+p", "palette"),
-            ("q", "quit"),
-          ]
+          [("esc", "dismiss")]
         } else if frame.response_search_input {
           [("type", "search response"), ("enter", "keep"), ("esc", "clear")]
         } else if frame.filter_input {
@@ -1343,12 +1410,11 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   clear_pane(screen, pane)
   let lines = [
-    "esc / q / ?  close help        ctrl+c  force quit", "global       tab/shift+tab pane   ctrl+p palette   o import",
-    "             v env & globals   s settings   c curl preview", "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search",
-    "             a new   d delete   i edit   enter/space send/fold", "request      [ ] switch tab   y copy curl   ctrl+r retry",
-    "response     [ ] switch tab   r cycle view   w wrap   m more", "             / search body   y copy view   x stop stream/ws",
-    "edit         tab cell   enter edit/add   space toggle   ctrl+d del", "             ctrl+s save (stay)   ctrl+enter save & send   esc back",
-    "mouse        click tab/row   wheel scroll   ctrl+click focus",
+    "global       tab/shift+tab pane   ctrl+p palette   o import", "             v env & globals   s settings   c curl preview",
+    "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search", "             a new   d delete   i edit   enter/space send/fold",
+    "request      [ ] switch tab   y copy curl   ctrl+r retry", "response     [ ] switch tab   r cycle view   w wrap   m more",
+    "             / search body   y copy view   x stop stream/ws", "edit         tab cell   enter edit/add   space toggle   ctrl+d del",
+    "             ctrl+s save (stay)   ctrl+enter save & send   esc back", "mouse        click tab/row   wheel scroll   ctrl+click focus",
   ]
   let height = pane.inner_height()
   let width = pane.inner_width()
@@ -1733,28 +1799,31 @@ fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
 ///|
 
 ///|
-/// Top Bar 左侧 spans：`mpost v0.2.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
-fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
-  let brand = if frame.layout.cols >= 80 {
-    "mpost v" + app_version
-  } else {
-    "mpost"
-  }
+/// Top Bar 左侧 spans 与 `env: <name>` 的精确列区间 `[start, end)`（渲染与鼠标命中共用）。
+fn header_left_layout(
+  cols : Int32,
+  budget : Int32,
+  paths : WorkspacePaths,
+  active_env : String?,
+  read_only : Bool,
+  accessible : Bool,
+) -> (Array[Span], (Int32, Int32)?) {
+  let brand = if cols >= 80 { "mpost v" + app_version } else { "mpost" }
   let spans : Array[Span] = [Span::new(brand, style_title)]
-  match frame.workspace_paths.config {
+  match paths.config {
     None => {
-      if frame.read_only && budget >= display_width(brand) + 14 {
+      if read_only && budget >= display_width(brand) + 14 {
         spans.push(Span::new("   [read-only]", style_dim))
       }
-      spans
+      (spans, None)
     }
     Some(config) => {
       let sep = "   "
       let env_label = "env: "
-      let env_text = match frame.active_env {
+      let env_text = match active_env {
         Some(name) => name
         None =>
-          match frame.workspace_paths.env {
+          match paths.env {
             Some(path) => env_display_name(path)
             None => "(none)"
           }
@@ -1764,13 +1833,13 @@ fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
         display_width(env_label)
       let avail = budget - fixed
       if avail < 10 {
-        return spans
+        return (spans, None)
       }
       let config_shown = display_path(
         config,
-        cwd=frame.workspace_paths.cwd,
-        home=frame.workspace_paths.home,
-        mode=frame.workspace_paths.mode,
+        cwd=paths.cwd,
+        home=paths.home,
+        mode=paths.mode,
       )
       let env_w = min(display_width(env_text), max(avail / 3, 6))
       let cfg_cap = max(avail - env_w, 6)
@@ -1784,20 +1853,41 @@ fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
         avail {
         env_text
       } else {
-        truncate_to_width(env_text, env_w, ascii=frame.accessible)
+        truncate_to_width(env_text, env_w, ascii=accessible)
       }
+      let env_start = display_width(brand) +
+        display_width(sep) +
+        display_width(cfg) +
+        display_width(sep)
+      let env_end = min(
+        env_start + display_width(env_label) + display_width(env_s),
+        budget,
+      )
       spans.push(Span::new(sep, style_dim))
       spans.push(Span::new(cfg, style_default))
       spans.push(Span::new(sep, style_dim))
       spans.push(Span::new(env_label, style_dim))
-      let env_active = frame.active_env is Some(_) ||
-        frame.workspace_paths.env is Some(_)
+      let env_active = active_env is Some(_) || paths.env is Some(_)
       spans.push(
         Span::new(env_s, if env_active { style_title } else { style_dim }),
       )
-      spans
+      (spans, Some((env_start, env_end)))
     }
   }
+}
+
+///|
+/// Top Bar 左侧 spans：`mpost v0.2.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
+fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
+  let (spans, _) = header_left_layout(
+    frame.layout.cols,
+    budget,
+    frame.workspace_paths,
+    frame.active_env,
+    frame.read_only,
+    frame.accessible,
+  )
+  spans
 }
 
 ///|

@@ -319,14 +319,21 @@ async test "narrow terminal drops the detail pane" {
 }
 
 ///|
-/// 帮助浮层：分组两列，顶部一行 `esc close (never quits)`。
+/// 帮助浮层：快捷键分组对照，关闭提示统一放在底部状态行。
 async test "help overlay is drawn over the body" {
   let (screen, frame) = frame_fixture()
   let layout = Layout::compute(80, 24, help_visible=true, overlay_title="Help")
   draw(screen, { ..frame, layout, help_visible: true, })
   let text = rows_text(screen)
   assert_true(text.contains("Help"))
-  assert_true(text.contains("esc / q / ?  close help"))
+  assert_true(screen.row_string(23).contains("esc/q/? close help"))
+  // 浮层内部不重复绘制关闭提示
+  let pane = layout.pane(PaneId::Help).unwrap()
+  let mut inner_text = ""
+  for r = pane.inner_top(); r <= pane.inner_bottom(); r = r + 1 {
+    inner_text = inner_text + screen.row_string(r) + "\n"
+  }
+  assert_false(inner_text.contains("close help"))
 }
 
 ///|
@@ -916,10 +923,12 @@ async test "headers group label sticks to the top while scrolling" {
   })
   let request_pane = layout.pane(PaneId::Request).unwrap()
   let origin = request_pane.inner_top()
-  // 未滚动：`▸ builtin` 在第 2 行（固定 2 行头部之后的第一行），`[custom]` 紧随其后
-  assert_true(screen.row_string(origin + 2).contains("▸ builtin"))
-  assert_true(screen.row_string(origin + 3).contains("[custom]"))
-  // 滚动到底：组名 `[custom]` 仍吸在内容区首行，下面才是被滚到的正文行
+  // 未滚动：`▸ Builtin` 在第 2 行（固定 2 行头部之后的第一行），`  Custom` 紧随其后；
+  // 光标停在 Builtin 折叠行时不再叠加 `> ` 双箭头
+  assert_true(screen.row_string(origin + 2).contains("▸ Builtin"))
+  assert_false(screen.row_string(origin + 2).contains("> ▸"))
+  assert_true(screen.row_string(origin + 3).contains("  Custom (12)"))
+  // 滚动到底：组名 `  Custom (12)` 仍吸在内容区首行，下面才是被滚到的正文行
   state.request_scroll.offset = 9
   state.request_cursor = 9
   let screen2 = Screen::new(layout.cols, layout.rows)
@@ -976,9 +985,9 @@ async test "headers group label sticks to the top while scrolling" {
     theme: ThemeMode::Dark,
     spinner_tick: 0,
   })
-  assert_true(screen2.row_string(origin + 2).contains("[custom]"))
+  assert_true(screen2.row_string(origin + 2).contains("  Custom (12)"))
   assert_false(screen2.row_string(origin + 2).contains("X-H"))
-  // 正文第一行仍然是最后几条自定义头（`[custom]` 占了一行窗口）
+  // 正文第一行仍然是最后几条自定义头（`  Custom (12)` 占了一行窗口）
   assert_true(screen2.row_string(origin + 3).contains("X-H"))
   // 光标高亮标在正文首行，不标在吸顶的组名上
   assert_true(screen2.row_string(origin + 3).contains("> "))
@@ -1300,9 +1309,121 @@ async test "list badge widens for custom methods and keeps alignment" {
   let get_row = screen.row_string(3)
   assert_true(prop_row.contains("PROPFIND"))
   assert_true(get_row.contains("GET"))
-  // 徽标左边界同列（`GET` 补空格到 8 列），两条行宽一致
+  // 徽标紧贴左侧光标列（内列 1，不随目录缩进右移）且位于请求名称左侧，`GET` 补空格到 8 列，两条行宽一致
+  assert_eq(prop_row.find("PROPFIND").unwrap(), 2)
   assert_eq(prop_row.find("PROPFIND").unwrap(), get_row.find("GET").unwrap())
+  assert_true(get_row.find("GET").unwrap() < get_row.find("get").unwrap())
   assert_eq(display_width(prop_row), display_width(get_row))
+}
+
+///|
+/// 不同目录深度的请求方法徽标均紧贴左侧光标列对齐，层级缩进体现在名称前。
+async test "workspace method badges stay flush left across folder depths" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let list_pane = frame.layout.pane(PaneId::List).unwrap()
+  let inner_left = list_pane.inner_left()
+  let badge_cols : Array[Int32] = []
+  for r = list_pane.inner_top(); r <= list_pane.inner_bottom(); r = r + 1 {
+    let sb = StringBuilder()
+    for c = inner_left; c <= list_pane.inner_right(); c = c + 1 {
+      sb.write_string(screen.get(c, r))
+    }
+    let s = sb.to_string()
+    match s.find("POST") {
+      Some(c) => badge_cols.push(c)
+      None =>
+        match s.find("GET") {
+          Some(c) => badge_cols.push(c)
+          None => ()
+        }
+    }
+  }
+  assert_true(badge_cols.length() >= 2)
+  for col in badge_cols {
+    assert_eq(col, 1)
+  }
+}
+
+///|
+/// 编辑态由 `editor_lines` 自己画活动字段光标，`draw_request_section` 不得再叠画浏览态 `> `。
+async test "edit mode does not draw double > cursor on auth/body/settings rows" {
+  let (screen, base_frame) = frame_fixture()
+  let editor = EditorState::blank()
+  editor.tab = Some(RequestTab::Auth)
+  editor.active = EditField::AuthType
+  let layout = Layout::compute(80, 24, editing=true, show_response=false)
+  draw(screen, {
+    ..base_frame,
+    layout,
+    editor: Some(editor),
+    request_cursor: 0,
+  })
+  let req_pane = layout.pane(PaneId::Request).unwrap()
+  let auth_row = screen.row_string(req_pane.inner_top() + 2)
+  assert_true(auth_row.contains("> [none]"))
+  assert_false(auth_row.contains("> >"))
+  // Body 模式行在编辑态同样只画一个 `> `
+  let body_editor = EditorState::blank()
+  body_editor.tab = Some(RequestTab::Body)
+  body_editor.active = EditField::BodyMode
+  let body_screen = Screen::new(80, 24)
+  draw(body_screen, {
+    ..base_frame,
+    layout,
+    editor: Some(body_editor),
+    request_cursor: 0,
+  })
+  let body_row = body_screen.row_string(req_pane.inner_top() + 2)
+  assert_true(body_row.contains("> ["))
+  assert_false(body_row.contains("> >"))
+  // 焦点不在 Builtin 折叠行时，编辑态也不应把浏览态光标高亮叠加到 Builtin 上
+  let hdr_editor = EditorState::blank()
+  hdr_editor.tab = Some(RequestTab::Headers)
+  hdr_editor.add_header()
+  hdr_editor.active = EditField::HeaderKey
+  let hdr_screen = Screen::new(80, 24)
+  draw(hdr_screen, {
+    ..base_frame,
+    layout,
+    editor: Some(hdr_editor),
+    request_cursor: 0,
+  })
+  let hdr_row = req_pane.inner_top() + 2
+  assert_eq(hdr_screen.get(req_pane.inner_left(), hdr_row), "▸")
+  assert_true(
+    hdr_screen.style_at(req_pane.inner_left(), hdr_row) != style_cursor,
+  )
+}
+
+///|
+/// 编辑请求名称时边框标题不重复拼接路径，名称为空或缩短时也不留 `(unnamed)`/`(editing)` 残影。
+async test "editing request name renders cleanly without ghost text" {
+  let (screen, base_frame) = frame_fixture()
+  let editor = EditorState::blank(name_prefix="")
+  editor.active = EditField::Name
+  draw(screen, { ..base_frame, editor: Some(editor), })
+  let title_row = screen.row_string(1)
+  assert_true(title_row.contains("Request · "))
+  assert_true(title_row.contains("(editing)"))
+  assert_false(title_row.contains("/auth/login"))
+  assert_false(title_row.contains("unnamed"))
+  assert_false(title_row.contains("nnamed"))
+  assert_eq(title_row.split("(editing)").count(), 2)
+  // 输入名称后再清空，仍无残影
+  editor.name.insert_text("my-api-endpoint")
+  let screen2 = Screen::new(80, 24)
+  draw(screen2, { ..base_frame, editor: Some(editor), })
+  assert_true(screen2.row_string(1).contains("my-api-endpoint"))
+  assert_eq(screen2.row_string(1).split("(editing)").count(), 2)
+  editor.name.set_text("a")
+  let screen3 = Screen::new(80, 24)
+  draw(screen3, { ..base_frame, editor: Some(editor), })
+  let row3 = screen3.row_string(1)
+  assert_true(row3.contains("Request · a"))
+  assert_true(row3.contains("(editing)"))
+  assert_false(row3.contains("endpoint"))
+  assert_eq(row3.split("(editing)").count(), 2)
 }
 
 ///|

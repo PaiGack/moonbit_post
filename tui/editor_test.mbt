@@ -512,13 +512,18 @@ async test "in-place editor lays out the request row and kv table" {
   let kv = editor_lines(editor)
   assert_true(kv[1].text().contains("Body (raw)"))
   assert_true(kv[1].text().contains("▸ Headers (6)"))
-  // 内置在最前面（第 2 行），`[custom]` 分组标签 + 自定义行在后（第 3 行起）
-  assert_true(kv[2].text().contains("▸ builtin (6)"))
-  assert_true(kv[3].text().contains("[custom]"))
+  // 内置在最前面（第 2 行），`  Custom (2)` 分组标签 + 自定义行在后（第 3 行起）
+  assert_eq(kv[2].text(), "▸ Builtin (6)")
+  assert_eq(kv[3].text(), "  Custom (2)")
   assert_true(kv[4].text().contains("[*] Content-Type"))
   assert_true(kv[4].text().contains("application/json"))
   assert_true(kv[5].text().contains("[ ] X-Legacy"))
   assert_eq(editor_caret_line(editor), 4)
+  // 聚焦 Builtin 折叠行时不叠加 `> ` 双箭头
+  editor.active = EditField::BuiltinHeaders
+  let focused_kv = editor_lines(editor)
+  assert_eq(focused_kv[2].text(), "▸ Builtin (6)")
+  assert_eq(focused_kv[2].spans[0].style, style_cursor)
 }
 
 ///|
@@ -1067,12 +1072,12 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   assert_false(editor.is_dirty())
   let shown_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
   assert_true(shown_text.contains("▸ Headers (6)"))
-  assert_true(shown_text.contains("▾ builtin (6)"))
+  assert_true(shown_text.contains("▾ Builtin (6)"))
   assert_true(shown_text.contains("(overridden)"))
   assert_true(shown_text.contains("User-Agent"))
   assert_false(shown_text.contains("[body content-type]"))
   assert_false(shown_text.contains("[mpost default]"))
-  assert_true(shown_text.contains("[custom]"))
+  assert_true(shown_text.contains("  Custom (2)"))
   // 禁用自定义 Content-Type 后，内置 body Content-Type 自动恢复生效（不再显示 overridden）
   editor.active = EditField::HeaderCheck
   editor.header_index = 0

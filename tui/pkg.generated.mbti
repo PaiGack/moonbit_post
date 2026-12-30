@@ -61,6 +61,8 @@ pub fn curl_tab_label(Bool) -> String
 
 pub fn cursor_cell_for(Layout, Frame) -> (Int32, Int32)
 
+pub fn custom_headers_label(Int32) -> String
+
 pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
 
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?

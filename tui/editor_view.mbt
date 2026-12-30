@@ -397,8 +397,7 @@ pub fn editor_lines(
     @utf8.encode(editor.ws_message.text()).length(),
   )
   let show_ws = is_websocket_url(editor.url_text())
-  // 标签行恒由 `> ` 前缀（聚焦标签行时是光标，否则占位）承载，滚动只发生在标签条内部
-  let prefix = if editor.active == EditField::Tab { 2 } else { 0 }
+  // 标签行恒预留 2 列光标槽（聚焦标签行时为 `> `，否则为空白 `"  "`），避免切换焦点时整行横跳
   let tab_entries : Array[(String, Bool)] = [
     (params_label, params_open),
     (body_label, body_open),
@@ -409,14 +408,13 @@ pub fn editor_lines(
     tab_entries.push((ws_label, ws_open))
   }
   tab_entries.push((settings_tab_label(settings_open), settings_open))
-  let tabs = tab_row_line(tab_entries, max(max_width - prefix, 1), tab_hscroll)
-  if editor.active == EditField::Tab {
-    lines.push(
-      DetailLine::new([Span::new("> ", style_title), ..tabs.spans], None),
-    )
+  let tabs = tab_row_line(tab_entries, max(max_width - 2, 1), tab_hscroll)
+  let tab_prefix = if editor.active == EditField::Tab {
+    Span::new("> ", style_title)
   } else {
-    lines.push(tabs)
+    Span::new("  ", style_dim)
   }
+  lines.push(DetailLine::new([tab_prefix, ..tabs.spans], None))
   // 第 3 行起：仅在有标签展开时画横线与内容
   match editor.tab {
     Some(RequestTab::Body) => {
@@ -1088,10 +1086,9 @@ fn build_editor_header_rows(
   let pad_width = max(key_width + 2, 2)
   let lines : Array[DetailLine] = []
   let targets : Array[EditorHeaderRowTarget] = []
-  // 1. 内置请求头始终在最前面（只读，可勾选是否启用）
+  // 1. 内置请求头始终在最前面（只读，可勾选是否启用；自身已带 `▸`/`▾`，聚焦时不叠加 `> `）
   if !builtin.is_empty() {
     let toggle_active = editor.active == EditField::BuiltinHeaders
-    let mark = if toggle_active { "> " } else { "  " }
     let toggle_text = builtin_headers_toggle_label(
       editor.show_builtin_headers,
       builtin.length(),
@@ -1104,10 +1101,7 @@ fn build_editor_header_rows(
       style_dim
     }
     lines.push(
-      DetailLine::group_label_line([
-        Span::new(mark, style_title),
-        Span::new(toggle_text, toggle_style),
-      ]),
+      DetailLine::group_label_line([Span::new(toggle_text, toggle_style)]),
     )
     targets.push(EditorHeaderRowTarget::BuiltinToggle)
     if editor.show_builtin_headers {
@@ -1161,7 +1155,9 @@ fn build_editor_header_rows(
   // 2. 自定义请求头（可勾选启用 + 可编辑 key/value），分组标签始终显示
   if !editor.headers.is_empty() {
     lines.push(
-      DetailLine::group_label_line([Span::new("  [custom]", style_dim)]),
+      DetailLine::group_label_line([
+        Span::new(custom_headers_label(editor.headers.length()), style_dim),
+      ]),
     )
     targets.push(EditorHeaderRowTarget::None)
   }

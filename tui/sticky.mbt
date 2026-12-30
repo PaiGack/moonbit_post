@@ -1,8 +1,8 @@
 ///|
 /// 分组标签吸顶（issue #61）。
 ///
-/// `headers` 标签下的内容行分成 builtin / custom 两组，组名 `[± builtin (n)]` /
-/// `[custom]` 各占一行。内容比视口长时组名会滚出屏幕：看到第 10 行时
+/// `headers` 标签下的内容行分成 builtin / custom 两组，组名 `▸ Builtin (n)` /
+/// `  Custom (n)` 各占一行。内容比视口长时组名会滚出屏幕：看到第 10 行时
 /// 就看不出这行是内置头还是自定义头了。所以组名滚出顶部后，把它吸在内容区首行。
 ///
 /// 行的组织沿用 `detail_view` / `editor_view` 的口径：`lines` 前 `header_rows` 行是
