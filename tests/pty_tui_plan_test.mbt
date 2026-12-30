@@ -43,6 +43,17 @@ async fn pty_read_until_any(pty : @pty.Pty, expected : Array[String]) -> String 
 }
 
 ///|
+/// 退出 TUI 并等子进程结束：先排空残留输出，避免 macOS PTY 1KB 队列写满阻塞 `q` 与退出。
+async fn pty_quit_and_wait(pty : @pty.Pty) -> Unit {
+  let _ = pty_drain(pty)
+  pty_write(pty, "q")
+  let _ = @async.with_timeout_opt(3000, () => ignore(pty.read_all())) catch {
+    _ => None
+  }
+  let _ = pty.wait()
+}
+
+///|
 /// S01-01 + S04-01：空工作区无参启动 → 自动建 `.mpost/` → `a` 新建 → `Ctrl+S` 落盘 → 重启保留。
 async test "pty plan: S01-01 & S04-01 empty workspace startup, create, save and reload" {
   let app = build_app()
@@ -98,8 +109,7 @@ async test "pty plan: S01-01 & S04-01 empty workspace startup, create, save and 
           if !sent.contains("200 OK") {
             fail("saved request did not receive 200 OK: \{sent}")
           }
-          pty_write(pty, "q")
-          let _ = pty.wait()
+          pty_quit_and_wait(pty)
         })
       },
     )
@@ -123,8 +133,7 @@ async test "pty plan: S01-01 & S04-01 empty workspace startup, create, save and 
         if !reloaded.contains("saved") {
           fail("persisted request not reloaded on restart: \{reloaded}")
         }
-        pty_write(pty, "q")
-        let _ = pty.wait()
+        pty_quit_and_wait(pty)
       },
     )
   })
@@ -156,8 +165,7 @@ async test "pty plan: S01-03 & S04-02 readonly OpenAPI file blocks workspace mut
         if !after_a.contains("no workspace") {
           fail("expected 'no workspace' hint on 'a', got: \{after_a}")
         }
-        pty_write(pty, "q")
-        let _ = pty.wait()
+        pty_quit_and_wait(pty)
       },
     )
   })
@@ -263,8 +271,7 @@ async test "pty plan: S01-09 & S01-10 small terminal guard and dynamic resize" {
       if !wide.contains("health") {
         fail("expected two-column tree after resize to 120x40: \{wide}")
       }
-      pty_write(pty, "q")
-      let _ = pty.wait()
+      pty_quit_and_wait(pty)
     })
   })
 }
@@ -301,8 +308,7 @@ async test "pty plan: S02-01/02/04 request tabs, builtin headers and W on non-WS
         if !after_w.contains("no ws request selected") {
           fail("expected 'no ws request selected' hint, got: \{after_w}")
         }
-        pty_write(pty, "q")
-        let _ = pty.wait()
+        pty_quit_and_wait(pty)
       },
     )
   })
@@ -363,8 +369,7 @@ async test "pty plan: S02-09/11/12 response views cycle, binary hex dump and sof
           if tl_view.length() == 0 {
             fail("timeline view produced empty output")
           }
-          pty_write(pty, "q")
-          let _ = pty.wait()
+          pty_quit_and_wait(pty)
         })
       },
     )
@@ -414,8 +419,7 @@ async test "pty plan: S02-08 chunked encoding and redirect follow" {
           if !out.contains("chunk-hello") {
             fail("expected redirected chunked body 'chunk-hello', got: \{out}")
           }
-          pty_write(pty, "q")
-          let _ = pty.wait()
+          pty_quit_and_wait(pty)
         })
       },
     )
@@ -460,8 +464,7 @@ async test "pty plan: S04-03 delete confirmation modal cancel and confirm" {
         if !after_del.contains("(no request yet)") {
           fail("request was not deleted after confirm: \{after_del}")
         }
-        pty_write(pty, "q")
-        let _ = pty.wait()
+        pty_quit_and_wait(pty)
       },
     )
   })
@@ -541,8 +544,7 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
             )
           }
 
-          pty_write(pty, "q")
-          let _ = pty.wait()
+          pty_quit_and_wait(pty)
         })
       },
     )

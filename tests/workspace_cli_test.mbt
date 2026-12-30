@@ -670,10 +670,13 @@ async test "ws: v 编辑环境变量并写回 workspace.json" {
         if !env.contains("KEY=VALUE") {
           fail("v did not open the env editor: \{env}")
         }
+        ignore(ws_drain(pty))
         // 编辑器是空的（工作区还没有变量）：写一行进去
         ws_send(pty, "baseUrl=http://127.0.0.1:9")
         ws_send(pty, "\u{13}")
+        ignore(ws_drain(pty))
         if !wait_until(async fn() {
+            ignore(ws_drain(pty))
             let path = "\{root}/.mpost/workspace.json"
             @fs.exists(path) &&
             @fs.read_file(path).text().contains("127.0.0.1:9")

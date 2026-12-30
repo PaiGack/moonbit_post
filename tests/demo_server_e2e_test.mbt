@@ -51,26 +51,34 @@ async fn read_server_port(reader : @process.ReadFromProcess) -> Int32 {
 }
 
 ///|
+async fn with_demo_server(cwd : String, f : async (Int32) -> Unit) -> Unit {
+  @async.with_task_group(group => {
+    let (reader, writer) = @process.read_from_process()
+    let proc = @process.spawn(
+      group,
+      "python3",
+      ["-u", "examples/demo_server.py", "0"],
+      stdout=writer,
+      cwd~,
+      cancel_handler=@process.hard_cancel(),
+      no_wait=true,
+    )
+    defer {
+      reader.close()
+      proc.cancel()
+    }
+    let port = read_server_port(reader)
+    f(port)
+  })
+}
+
+///|
 async test "e2e demo_server: 全 HTTP 方法、全数据类型与边界路由全过" {
   let app = build_runner_app()
   let cwd = @env.current_dir().unwrap_or(".")
   let fixture = @fs.read_file("\{cwd}/runner/fixtures/echo_all_collection.json").text()
   @async.with_timeout(30000, () => {
-    @async.with_task_group(group => {
-      let (reader, writer) = @process.read_from_process()
-      let proc = @process.spawn(
-        group,
-        "python3",
-        ["examples/demo_server.py", "0"],
-        stdout=writer,
-        cwd~,
-        no_wait=true,
-      )
-      defer {
-        reader.close()
-        proc.cancel()
-      }
-      let port = read_server_port(reader)
+    with_demo_server(cwd, port => {
       let col_path = "\{cwd}/_build/echo_all_e2e.json"
       let updated = fixture.replace_all(
         old="http://127.0.0.1:8080",
@@ -94,21 +102,7 @@ async test "e2e demo_server: 重定向过多报错" {
   let app = build_runner_app()
   let cwd = @env.current_dir().unwrap_or(".")
   @async.with_timeout(30000, () => {
-    @async.with_task_group(group => {
-      let (reader, writer) = @process.read_from_process()
-      let proc = @process.spawn(
-        group,
-        "python3",
-        ["examples/demo_server.py", "0"],
-        stdout=writer,
-        cwd~,
-        no_wait=true,
-      )
-      defer {
-        reader.close()
-        proc.cancel()
-      }
-      let port = read_server_port(reader)
+    with_demo_server(cwd, port => {
       let col_path = "\{cwd}/_build/redirect_loop_e2e.json"
       @fs.write_file(
         col_path,
@@ -147,21 +141,7 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
     }
   })
   @async.with_timeout(30000, () => {
-    @async.with_task_group(group => {
-      let (reader, writer) = @process.read_from_process()
-      let proc = @process.spawn(
-        group,
-        "python3",
-        ["examples/demo_server.py", "0"],
-        stdout=writer,
-        cwd~,
-        no_wait=true,
-      )
-      defer {
-        reader.close()
-        proc.cancel()
-      }
-      let port = read_server_port(reader)
+    with_demo_server(cwd, port => {
       @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
       @fs.mkdir("\{root}/.mpost/imports", recursive=true, allow_exist=true)
       @fs.mkdir("\{root}/.mpost/env", recursive=true, allow_exist=true)
@@ -219,21 +199,7 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
 async test "e2e demo_server: SSE 流式接收事件" {
   let cwd = @env.current_dir().unwrap_or(".")
   @async.with_timeout(15000, () => {
-    @async.with_task_group(group => {
-      let (reader, writer) = @process.read_from_process()
-      let proc = @process.spawn(
-        group,
-        "python3",
-        ["examples/demo_server.py", "0"],
-        stdout=writer,
-        cwd~,
-        no_wait=true,
-      )
-      defer {
-        reader.close()
-        proc.cancel()
-      }
-      let port = read_server_port(reader)
+    with_demo_server(cwd, port => {
       let url = @http_client.HttpUrl::parse(
         "http://127.0.0.1:" + port.to_string() + "/sse?count=3",
       )
@@ -265,21 +231,7 @@ async test "e2e demo_server: SSE 流式接收事件" {
 async test "e2e demo_server: WebSocket 握手与文本/二进制收发" {
   let cwd = @env.current_dir().unwrap_or(".")
   @async.with_timeout(15000, () => {
-    @async.with_task_group(group => {
-      let (reader, writer) = @process.read_from_process()
-      let proc = @process.spawn(
-        group,
-        "python3",
-        ["examples/demo_server.py", "0"],
-        stdout=writer,
-        cwd~,
-        no_wait=true,
-      )
-      defer {
-        reader.close()
-        proc.cancel()
-      }
-      let port = read_server_port(reader)
+    with_demo_server(cwd, port => {
       let url = @http_client.HttpUrl::parse(
         "ws://127.0.0.1:" + port.to_string() + "/ws",
       )
