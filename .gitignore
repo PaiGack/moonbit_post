@@ -10,5 +10,6 @@ local*
 **/__pycache__/**
 
 CNB_VSCODE_PROXY_URI
-./logs
+logs/
+
 
