@@ -17,10 +17,42 @@
 /// `fg` / `bg` 都用 `Default`：绝大多数格子应当是终端默认色，
 /// 只有 diff 的 added / modified / removed 三类上色，其余保持原样。
 #derive(Eq, Debug)
+pub(all) enum ThemeMode {
+  Dark
+  Light
+  HighContrast
+}
+
+///|
+pub fn ThemeMode::label(self : ThemeMode) -> String {
+  match self {
+    Dark => "dark"
+    Light => "light"
+    HighContrast => "high-contrast"
+  }
+}
+
+///|
+#derive(Eq, Debug)
 pub(all) struct Style {
   fg : @tty_color.Color
   bg : @tty_color.Color
   bold : Bool
+  dim : Bool
+  underline : Bool
+  reverse : Bool
+}
+
+///|
+pub fn Style::make(
+  fg~ : @tty_color.Color = @tty_color.Default,
+  bg~ : @tty_color.Color = @tty_color.Default,
+  bold~ : Bool = false,
+  dim~ : Bool = false,
+  underline~ : Bool = false,
+  reverse~ : Bool = false,
+) -> Style {
+  { fg, bg, bold, dim, underline, reverse, }
 }
 
 ///|
@@ -29,38 +61,64 @@ pub let style_default : Style = {
   fg: @tty_color.Default,
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
-/// 本层新增：亮绿。
+/// 主焦点 / 自定义覆盖 / WS 徽标：亮青（≤4 语义强调色之一）。
+pub let style_focus : Style = {
+  fg: @tty_color.Basic(@tty_color.BrightCyan),
+  bg: @tty_color.Default,
+  bold: true,
+  dim: false,
+  underline: false,
+  reverse: false,
+}
+
+///|
+/// 本层新增 / 成功 / 安全方法（2xx / ✓ / GET·HEAD·OPTIONS）：亮绿。
 pub let style_added : Style = {
   fg: @tty_color.Basic(@tty_color.BrightGreen),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
-/// 本层改写：亮黄。
+/// 本层改写 / 编辑态 / 警告 / 写入方法（3xx / 流式 / POST·PUT·PATCH）：亮黄。
 pub let style_modified : Style = {
   fg: @tty_color.Basic(@tty_color.BrightYellow),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
-/// 未变的行：暗一档，好让「这层动过的」自己跳出来。
+/// 未变 / 次要元信息：真实 ANSI dim（`\e[2m`），适配深浅终端且无色时仍有效。
 pub let style_dim : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightBlack),
+  fg: @tty_color.Default,
   bg: @tty_color.Default,
   bold: false,
+  dim: true,
+  underline: false,
+  reverse: false,
 }
 
 ///|
-/// 亮红：响应失败 / 4xx·5xx 状态码 / 未定义变量的提示色。
+/// 亮红：响应失败 / 4xx·5xx 状态码 / 未定义变量 / DELETE 方法。
 pub let style_removed : Style = {
   fg: @tty_color.Basic(@tty_color.BrightRed),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
@@ -69,6 +127,31 @@ pub let style_title : Style = {
   fg: @tty_color.Default,
   bg: @tty_color.Default,
   bold: true,
+  dim: false,
+  underline: false,
+  reverse: false,
+}
+
+///|
+/// 激活 Tab：亮青 + 加粗 + 下划线（无颜色冗余表达）。
+pub let style_tab_active : Style = {
+  fg: @tty_color.Basic(@tty_color.BrightCyan),
+  bg: @tty_color.Default,
+  bold: true,
+  dim: false,
+  underline: true,
+  reverse: false,
+}
+
+///|
+/// 选中行反显高亮（无颜色终端仍清晰）。
+pub let style_selected : Style = {
+  fg: @tty_color.Default,
+  bg: @tty_color.Default,
+  bold: true,
+  dim: false,
+  underline: false,
+  reverse: true,
 }
 
 ///|
@@ -78,20 +161,79 @@ pub fn Style::is_default(self : Style) -> Bool {
 }
 
 ///|
-/// 一份样式要下发的 SGR 命令，按「前景 → 背景 → 加粗」的顺序。
-///
-/// 只发**偏离默认**的那几项：发 `Default` 前景等于发一条 `\e[39m`，
-/// 每格都带着它会让增量重画的字节数翻好几倍，还会把终端里继承来的样式抹掉。
-pub fn Style::commands(self : Style) -> Array[@tty.Command] {
+/// 按主题与 `NO_COLOR` 规整样式：
+/// - `no_color` 时清除所有前/背景色，保留 `bold` / `dim` / `underline` / `reverse`
+/// - `HighContrast` 收敛为终端基本色/高对比字重
+/// - `Light` 将亮青/亮黄调为在浅底更易读的常规 Cyan / Yellow（不改变语义色槽）
+pub fn Style::resolved(
+  self : Style,
+  theme~ : ThemeMode = ThemeMode::Dark,
+  no_color~ : Bool = false,
+) -> Style {
+  if no_color {
+    return {
+      ..self,
+      fg: @tty_color.Default,
+      bg: @tty_color.Default,
+    }
+  }
+  match theme {
+    Dark => self
+    Light => {
+      let fg = match self.fg {
+        @tty_color.Basic(@tty_color.BrightCyan) =>
+          @tty_color.Basic(@tty_color.Cyan)
+        @tty_color.Basic(@tty_color.BrightYellow) =>
+          @tty_color.Basic(@tty_color.Yellow)
+        @tty_color.Basic(@tty_color.BrightGreen) =>
+          @tty_color.Basic(@tty_color.Green)
+        @tty_color.Basic(@tty_color.BrightRed) =>
+          @tty_color.Basic(@tty_color.Red)
+        other => other
+      }
+      { ..self, fg, }
+    }
+    HighContrast => {
+      let fg = match self.fg {
+        @tty_color.Basic(@tty_color.Magenta)
+        | @tty_color.Basic(@tty_color.BrightBlue) =>
+          @tty_color.Basic(@tty_color.BrightCyan)
+        other => other
+      }
+      { ..self, fg, bold: self.bold || self.fg != @tty_color.Default, dim: false, }
+    }
+  }
+}
+
+///|
+/// 一份样式要下发的 SGR 命令。
+pub fn Style::commands(
+  self : Style,
+  no_color~ : Bool = false,
+) -> Array[@tty.Command] {
+  let effective = if no_color {
+    self.resolved(no_color=true)
+  } else {
+    self
+  }
   let commands : Array[@tty.Command] = []
-  if self.fg != @tty_color.Default {
-    commands.push(@tty.Command::SetForeground(self.fg))
+  if effective.fg != @tty_color.Default {
+    commands.push(@tty.Command::SetForeground(effective.fg))
   }
-  if self.bg != @tty_color.Default {
-    commands.push(@tty.Command::SetBackground(self.bg))
+  if effective.bg != @tty_color.Default {
+    commands.push(@tty.Command::SetBackground(effective.bg))
   }
-  if self.bold {
+  if effective.bold {
     commands.push(@tty.Command::SetBold)
+  }
+  if effective.dim {
+    commands.push(@tty.Command::Print("\u{1b}[2m"))
+  }
+  if effective.underline {
+    commands.push(@tty.Command::SetUnderline)
+  }
+  if effective.reverse {
+    commands.push(@tty.Command::SetReverse)
   }
   commands
 }
@@ -100,16 +242,30 @@ pub fn Style::commands(self : Style) -> Array[@tty.Command] {
 /// 下发给某格的样式串（可直接拼进 `Print`）。
 ///
 /// 空的默认样式给空串：调用方据此判断「这段里根本没有样式切换」。
-pub fn Style::sgr(self : Style) -> String {
+pub fn Style::sgr(self : Style, no_color~ : Bool = false) -> String {
+  let effective = if no_color {
+    self.resolved(no_color=true)
+  } else {
+    self
+  }
   let builder = StringBuilder()
-  if self.fg != @tty_color.Default {
-    builder.write_string(color_sgr(self.fg, false))
+  if effective.fg != @tty_color.Default {
+    builder.write_string(color_sgr(effective.fg, false))
   }
-  if self.bg != @tty_color.Default {
-    builder.write_string(color_sgr(self.bg, true))
+  if effective.bg != @tty_color.Default {
+    builder.write_string(color_sgr(effective.bg, true))
   }
-  if self.bold {
+  if effective.bold {
     builder.write_string("\u{1b}[1m")
+  }
+  if effective.dim {
+    builder.write_string("\u{1b}[2m")
+  }
+  if effective.underline {
+    builder.write_string("\u{1b}[4m")
+  }
+  if effective.reverse {
+    builder.write_string("\u{1b}[7m")
   }
   builder.to_string()
 }
@@ -182,21 +338,25 @@ pub extend Style with Eq::{equal, not_equal}
 pub extend Style with @debug.Debug::{to_repr}
 
 ///|
-/// 未定义变量的提示色：亮红（P2 新增，用于「`{{token}}` 未定义」的标红）。
+/// 未定义变量的提示色：亮红 + 下划线（用于「`{{token}}` 未定义」逐段标红）。
 pub let style_warn : Style = {
   fg: @tty_color.Basic(@tty_color.BrightRed),
   bg: @tty_color.Default,
   bold: true,
+  dim: false,
+  underline: true,
+  reverse: false,
 }
 
 ///|
-/// P3 新增：JSON 语法着色与编辑光标。
-///
-/// 只用 ANSI 16 色槽，深浅终端都读得清：key 青、string 绿、number 黄、bool/null 洋红。
+/// JSON/XML 语法着色与编辑光标。
 pub let style_key : Style = {
   fg: @tty_color.Basic(@tty_color.BrightCyan),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
@@ -204,6 +364,9 @@ pub let style_string : Style = {
   fg: @tty_color.Basic(@tty_color.Green),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
@@ -211,6 +374,9 @@ pub let style_number : Style = {
   fg: @tty_color.Basic(@tty_color.Yellow),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
@@ -218,20 +384,29 @@ pub let style_bool : Style = {
   fg: @tty_color.Basic(@tty_color.Magenta),
   bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: false,
 }
 
 ///|
 /// 编辑光标（反白一格）。
 pub let style_cursor : Style = {
-  fg: @tty_color.Basic(@tty_color.Black),
-  bg: @tty_color.Basic(@tty_color.BrightWhite),
+  fg: @tty_color.Default,
+  bg: @tty_color.Default,
   bold: false,
+  dim: false,
+  underline: false,
+  reverse: true,
 }
 
 ///|
-/// 当前编辑字段 / 当前项的标记色。
+/// 当前编辑字段 / 当前项 / 主焦点的标记色（亮青加粗，≤4 强调色之一）。
 pub let style_active : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightBlue),
+  fg: @tty_color.Basic(@tty_color.BrightCyan),
   bg: @tty_color.Default,
   bold: true,
+  dim: false,
+  underline: false,
+  reverse: false,
 }

@@ -16,33 +16,29 @@ pub(all) enum Action {
   PageDown
   Home
   End
-  /// 展开文件夹 / 进入子项（`→` / `l`）
+  /// 展开节点（`→` / `l`）
   Expand
-  /// 收起文件夹 / 回到父文件夹（`←` / `h`）
+  /// 收起节点（`←` / `h`）
   Collapse
-  /// 折叠 / 展开（`Space`，非编辑态已改为发送；折叠归 `←→` / `z` / `Z`）
+  /// 空格动作：请求行/不可折叠行发送，可折叠容器行切换折叠（`Space`）
   Toggle
-  /// 全折叠 / 全展开（`z` / `Z`，`Ctrl+Space` 保留为备选）
+  /// 全折叠 / 全展开（`z` / `Ctrl+Space`）
   ToggleCollapseAll
   FoldAll
   UnfoldAll
-  /// 发送当前请求（`Enter` / `Space`，三焦点一致）
+  /// 发送当前请求（`Enter`）
   Send
   /// 切到下一个面板（`Tab`）
   NextFocus
   /// 切到上一个面板（`Shift+Tab`）
   PrevFocus
-  /// 焦点直达左栏（`1`，工作区请求树）
-  FocusList
-  /// 焦点直达右栏请求区（`2`）
-  FocusDetail
-  /// 焦点直达右栏响应区（`3`）
-  FocusResponse
+  /// 当前面板切到上一个标签（`[`）
+  PrevTab
+  /// 当前面板切到下一个标签（`]`）
+  NextTab
   /// 开关帮助浮层（`?`）
   ToggleHelp
-  /// 打开路径浮层（`P`）：查看完整路径并切换显示模式
-  ShowPaths
-  /// 进入请求编辑模式（`i`）：右栏 `request` 面板就地变成表单
+  /// 进入请求编辑模式（`i`）：右栏 `Request` 面板就地变成表单
   Edit
   /// 新建请求（`a`）
   NewRequest
@@ -54,33 +50,24 @@ pub(all) enum Action {
   ToggleWrap
   /// 加载更多响应体字节（`m`）
   LoadMoreResponse
-  /// 编辑 env / 工作区变量（`v`）
-  EditEnv
-  /// 打开环境管理器（`V`）
+  /// 打开环境与全局变量管理器（`v`）
   ManageEnvs
-  /// 就地进入当前请求编辑态的 settings 标签（`s`，或 req 页 settings 标签下按 `i`）
-  EditSettings
-  /// 打开 workspace 设置浮层（`S`，或点左侧 workspace 面板底部的 settings 入口）
+  /// 打开 workspace 设置浮层（`s`）
   EditWorkspaceSettings
-  /// 切换响应视图 body / headers / raw（`r`）
+  /// 切换响应视图 Body / Headers / Raw / Timeline（`r`）
   SwitchView
-  /// 进入过滤输入（`/`）
+  /// 重试/重发当前请求（`Ctrl+R`）
+  RetryRequest
+  /// 进入搜索输入（`/`）
   StartFilter
-  /// 切到请求内容标签 body / headers / auth / params（`Ctrl+B` / `Ctrl+H` / `Ctrl+T` / `Ctrl+Q` 编辑态；`b` / `H` / `A` / `p` 浏览态）
-  RequestTabBody
-  RequestTabHeaders
-  RequestTabAuth
-  RequestTabParams
-  /// 展开 / 收起 `curl` 标签（浏览态 `c`）
-  RequestTabCurl
-  /// 展开 / 收起 `ws` 标签（浏览态 `W`，只有 ws 请求才有这个标签）
-  RequestTabWs
-  /// 复制当前请求的 curl 命令到剪贴板（浏览态 `y`）
-  CopyCurl
-  /// 停掉当前这条流（浏览态 `x`）
+  /// 打开只读 cURL 预览浮层（`c`）
+  OpenCurlPreview
+  /// 唤出命令面板（`Ctrl+P`）
+  OpenPalette
+  /// 复制当前上下文（`y`）
+  CopyContext
+  /// 停掉当前这条流（`x`）
   StopStream
-  /// 查看 / 隐藏请求内置请求头（`B` 浏览态）
-  ToggleBuiltinHeaders
   Quit
   /// 最外层按 `Esc` 弹出退出确认
   ConfirmQuit
@@ -89,7 +76,7 @@ pub(all) enum Action {
 }
 
 ///|
-/// 把一次按键翻成动作（方案 §4.2）。
+/// 把一次按键翻成动作（§6.2 统一全小写快捷键）。
 pub fn action_of_key(event : @input.KeyEvent) -> Action {
   match event.kind {
     @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
@@ -105,10 +92,8 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     return match event.code {
       @input.KeyCode::Char('c') => Action::Quit
       @input.KeyCode::Char(' ') => Action::ToggleCollapseAll
-      @input.KeyCode::Char('b') => Action::RequestTabBody
-      @input.KeyCode::Char('h') => Action::RequestTabHeaders
-      @input.KeyCode::Char('t') => Action::RequestTabAuth
-      @input.KeyCode::Char('q') => Action::RequestTabParams
+      @input.KeyCode::Char('p') => Action::OpenPalette
+      @input.KeyCode::Char('r') => Action::RetryRequest
       _ => Action::None
     }
   }
@@ -122,7 +107,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Left => Action::Collapse
     @input.KeyCode::Right => Action::Expand
     @input.KeyCode::Enter => Action::Send
-    @input.KeyCode::Char(' ') => Action::Send
+    @input.KeyCode::Char(' ') => Action::Toggle
     @input.KeyCode::Escape => Action::ConfirmQuit
     @input.KeyCode::Char('q') => Action::Quit
     @input.KeyCode::Char('j') => Action::MoveDown
@@ -130,34 +115,22 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     @input.KeyCode::Char('h') => Action::Collapse
     @input.KeyCode::Char('l') => Action::Expand
     @input.KeyCode::Char('g') => Action::Home
-    @input.KeyCode::Char('G') => Action::End
     @input.KeyCode::Char('?') => Action::ToggleHelp
-    @input.KeyCode::Char('P') => Action::ShowPaths
     @input.KeyCode::Char('a') => Action::NewRequest
     @input.KeyCode::Char('d') => Action::DeleteRequest
     @input.KeyCode::Char('i') => Action::Edit
     @input.KeyCode::Char('o') => Action::ImportFile
-    @input.KeyCode::Char('v') => Action::EditEnv
-    @input.KeyCode::Char('V') => Action::ManageEnvs
-    @input.KeyCode::Char('s') => Action::EditSettings
-    @input.KeyCode::Char('S') => Action::EditWorkspaceSettings
-    @input.KeyCode::Char('1') => Action::FocusList
-    @input.KeyCode::Char('2') => Action::FocusDetail
-    @input.KeyCode::Char('3') => Action::FocusResponse
+    @input.KeyCode::Char('v') => Action::ManageEnvs
+    @input.KeyCode::Char('s') => Action::EditWorkspaceSettings
     @input.KeyCode::Char('r') => Action::SwitchView
     @input.KeyCode::Char('w') => Action::ToggleWrap
     @input.KeyCode::Char('m') => Action::LoadMoreResponse
-    @input.KeyCode::Char('b') => Action::RequestTabBody
-    @input.KeyCode::Char('H') => Action::RequestTabHeaders
-    @input.KeyCode::Char('A') => Action::RequestTabAuth
-    @input.KeyCode::Char('p') => Action::RequestTabParams
-    @input.KeyCode::Char('c') => Action::RequestTabCurl
-    @input.KeyCode::Char('W') => Action::RequestTabWs
-    @input.KeyCode::Char('y') => Action::CopyCurl
+    @input.KeyCode::Char('[') => Action::PrevTab
+    @input.KeyCode::Char(']') => Action::NextTab
+    @input.KeyCode::Char('c') => Action::OpenCurlPreview
+    @input.KeyCode::Char('y') => Action::CopyContext
     @input.KeyCode::Char('x') => Action::StopStream
-    @input.KeyCode::Char('B') => Action::ToggleBuiltinHeaders
-    @input.KeyCode::Char('z') => Action::FoldAll
-    @input.KeyCode::Char('Z') => Action::UnfoldAll
+    @input.KeyCode::Char('z') => Action::ToggleCollapseAll
     @input.KeyCode::Char('/') => Action::StartFilter
     _ => Action::None
   }
@@ -205,10 +178,6 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.help_visible = !state.help_visible
       return false
     }
-    Action::ShowPaths => {
-      state.open_paths_popup()
-      return false
-    }
     Action::Edit => {
       state.open_editor()
       return false
@@ -225,23 +194,28 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.open_importer()
       return false
     }
-    Action::EditEnv => {
-      state.open_env_editor()
-      return false
-    }
     Action::ManageEnvs => {
       state.open_env_manager()
-      return false
-    }
-    Action::EditSettings => {
-      state.open_request_settings_editor()
       return false
     }
     Action::EditWorkspaceSettings => {
       state.open_settings_editor()
       return false
     }
+    Action::OpenCurlPreview => {
+      state.open_curl_preview()
+      return false
+    }
+    Action::OpenPalette => {
+      state.open_command_palette()
+      return false
+    }
     Action::SwitchView => {
+      if state.focus.canonical() == Focus::Response &&
+        state.response is ResponseState::Failed(_) {
+        state.retry_request()
+        return false
+      }
       state.response_view = match state.response_view {
         Some(view) => Some(view.next())
         None => Some(ResponseView::Body)
@@ -253,81 +227,41 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.response_scroll.to_top()
       return false
     }
-    Action::RequestTabBody => {
-      state.request_tab = if state.request_tab == Some(RequestTab::Body) {
-        None
-      } else {
-        Some(RequestTab::Body)
-      }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
+    Action::RetryRequest => {
+      state.retry_request()
       return false
     }
-    Action::RequestTabHeaders => {
-      state.request_tab = if state.request_tab == Some(RequestTab::Headers) {
-        None
-      } else {
-        Some(RequestTab::Headers)
-      }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
+    Action::ToggleWrap => {
+      state.toggle_response_wrap()
+      state.set_status(
+        if state.response_wrap {
+          "response wrap: on"
+        } else {
+          "response wrap: off (use ←/→ to scroll)"
+        },
+      )
       return false
     }
-    Action::RequestTabAuth => {
-      state.request_tab = if state.request_tab == Some(RequestTab::Auth) {
-        None
-      } else {
-        Some(RequestTab::Auth)
+    Action::LoadMoreResponse => {
+      if !state.load_more_response_bytes() {
+        state.set_status("already showing full response")
       }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
       return false
     }
-    Action::RequestTabParams => {
-      state.request_tab = if state.request_tab == Some(RequestTab::Params) {
-        None
-      } else {
-        Some(RequestTab::Params)
-      }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
+    Action::PrevTab => {
+      state.step_active_panel_tab(-1)
       return false
     }
-    Action::RequestTabCurl => {
-      state.request_tab = if state.request_tab == Some(RequestTab::Curl) {
-        None
-      } else {
-        Some(RequestTab::Curl)
-      }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
+    Action::NextTab => {
+      state.step_active_panel_tab(1)
       return false
     }
-    Action::RequestTabWs => {
-      // 只有 ws 请求才有 `ws` 标签
-      let is_ws = match state.details {
-        Some(details) =>
-          match details.request {
-            Some(request) => request.is_websocket()
-            None => false
-          }
-        None => false
-      }
-      if !is_ws {
-        state.set_status("no ws request selected", error=true)
-        return false
-      }
-      state.request_tab = if state.request_tab == Some(RequestTab::Ws) {
-        None
+    Action::CopyContext => {
+      if state.focus.canonical() == Focus::Response {
+        state.copy_response_context()
       } else {
-        Some(RequestTab::Ws)
+        state.copy_current_curl()
       }
-      state.request_cursor = 0
-      state.request_scroll.to_top()
-      return false
-    }
-    Action::CopyCurl => {
-      state.copy_current_curl()
       return false
     }
     Action::StopStream => {
@@ -338,20 +272,13 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       return false
     }
-    Action::ToggleBuiltinHeaders => {
-      if state.request_tab == Some(RequestTab::Headers) {
-        state.toggle_builtin_headers()
-      } else {
-        state.request_tab = Some(RequestTab::Headers)
-        state.show_builtin_headers = true
-        state.request_cursor = 0
-        state.request_scroll.to_top()
-      }
-      return false
-    }
     Action::StartFilter => {
-      state.filter_input = true
-      state.focus = Focus::List
+      if state.focus.canonical() == Focus::Response {
+        state.response_search_input = true
+      } else {
+        state.filter_input = true
+        state.focus = Focus::List
+      }
       return false
     }
     Action::NextFocus => {
@@ -366,30 +293,64 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
-    Action::FocusList => {
-      state.focus_list_pane()
-      state.single_view = Tree
-      state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
-      return false
-    }
-    Action::FocusDetail => {
-      state.focus_detail_pane()
-      return false
-    }
-    Action::FocusResponse => {
-      state.focus_response_pane()
-      return false
-    }
     Action::Send => {
-      state.request_send()
+      if state.focus.canonical() == Focus::List {
+        match state.view.cursor_row() {
+          Some(row) if row.is_folder => state.view.toggle()
+          _ => state.request_send()
+        }
+      } else {
+        state.request_send()
+      }
       return false
+    }
+    Action::Toggle => {
+      if state.focus.canonical() == Focus::List {
+        match state.view.cursor_row() {
+          Some(row) if row.is_folder => state.view.toggle()
+          _ => state.request_send()
+        }
+        return false
+      } else if state.focus.canonical() == Focus::Response {
+        if state.response_cursor_has_fold() {
+          state.toggle_fold_at_cursor()
+          state.ensure_pane_cursor_visible(PaneId::Response)
+        } else {
+          state.request_send()
+        }
+        return false
+      } else if state.focus.canonical() == Focus::Request {
+        if state.request_tab == Some(RequestTab::Headers) {
+          match state.request_header_target_at_cursor() {
+            Some(RequestHeaderRowTarget::BuiltinToggle) => {
+              state.toggle_builtin_headers()
+              return false
+            }
+            Some(RequestHeaderRowTarget::BuiltinRow(key)) => {
+              state.toggle_builtin_header_by_name(key)
+              return false
+            }
+            Some(RequestHeaderRowTarget::CustomRow(idx)) => {
+              state.toggle_custom_header_enabled(idx)
+              return false
+            }
+            None => ()
+          }
+        }
+        if state.request_cursor_has_fold() {
+          ignore(state.toggle_request_fold_at_cursor())
+          state.ensure_pane_cursor_visible(PaneId::Request)
+        } else {
+          state.request_send()
+        }
+        return false
+      }
     }
     _ => ()
   }
   if state.focus.canonical() == Focus::Response {
-    // 响应焦点：↑↓ 移响应区光标，←→ / Space 折叠响应区 JSON 节点
+    // 响应焦点：↑↓ 移响应区光标，←→ 折叠响应区 JSON/XML 节点或水平滚
     let pane = PaneId::Response
-    // 手动滚了就解除「跟到流尾」，不再自动跳到最新一条
     match action {
       Action::MoveUp
       | Action::MoveDown
@@ -426,20 +387,11 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         } else {
           state.scroll_response_horizontal(8)
         }
-      Action::Toggle => state.toggle_fold_at_cursor()
-      Action::ToggleWrap => {
-        state.toggle_response_wrap()
-        state.set_status(
-          if state.response_wrap {
-            "response wrap: on"
-          } else {
-            "response wrap: off (use ←/→ to scroll)"
-          },
-        )
-      }
-      Action::LoadMoreResponse =>
-        if !state.load_more_response_bytes() {
-          state.set_status("already showing full response")
+      Action::ToggleCollapseAll =>
+        if state.folds.is_empty() {
+          state.fold_json_all()
+        } else {
+          state.unfold_json_all()
         }
       Action::FoldAll => state.fold_json_all()
       Action::UnfoldAll => state.unfold_json_all()
@@ -449,7 +401,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     return false
   }
   if state.focus.canonical() == Focus::Request {
-    // 请求焦点：↑↓ 逐行读请求内容，←→ 不动
+    // 请求焦点：↑↓ 逐行读请求内容，←→ 折叠正文节点或 builtin 分组
     let pane = PaneId::Request
     match action {
       Action::MoveUp => state.move_pane_cursor(pane, -1)
@@ -467,7 +419,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       Action::Home => state.set_pane_cursor(pane, 0)
       Action::End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
-      Action::Collapse | Action::Expand | Action::Toggle =>
+      Action::Collapse | Action::Expand =>
         if state.request_tab == Some(RequestTab::Headers) {
           match state.request_header_target_at_cursor() {
             Some(RequestHeaderRowTarget::BuiltinToggle) =>
@@ -480,6 +432,12 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
           }
         } else if state.request_cursor_has_fold() {
           ignore(state.toggle_request_fold_at_cursor())
+        }
+      Action::ToggleCollapseAll =>
+        if state.folds.is_empty() {
+          state.fold_request_all()
+        } else {
+          state.unfold_request_all()
         }
       Action::FoldAll => state.fold_request_all()
       Action::UnfoldAll => state.unfold_request_all()
@@ -536,51 +494,194 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       _ => ()
     }
   }
-  // 退出确认：`cancel` 是默认高亮，支持方向键 / Tab 切换，`Enter` 确认当前选中项，`y` 直接退出，`Esc` / 其他键取消
+  // 退出确认：`Cancel` 是默认高亮，第 1 层全权截获，禁止穿透到全局快捷键
   if state.confirm_quit {
     match event.code {
-      @input.KeyCode::Left | @input.KeyCode::Char('h') => {
+      @input.KeyCode::Left | @input.KeyCode::Char('h') =>
         state.confirm_quit_yes = false
-        return Some(false)
-      }
-      @input.KeyCode::Right | @input.KeyCode::Char('l') => {
+      @input.KeyCode::Right | @input.KeyCode::Char('l') =>
         state.confirm_quit_yes = true
-        return Some(false)
-      }
-      @input.KeyCode::Up | @input.KeyCode::Down | @input.KeyCode::Tab => {
+      @input.KeyCode::Up | @input.KeyCode::Down | @input.KeyCode::Tab =>
         state.confirm_quit_yes = !state.confirm_quit_yes
-        return Some(false)
-      }
       @input.KeyCode::Enter => {
         let confirmed = state.confirm_quit_yes
         state.confirm_quit = false
         state.confirm_quit_yes = false
         return Some(confirmed)
       }
-      _ => {
-        let confirmed = (
-            event.code == @input.KeyCode::Char('y') ||
-            event.code == @input.KeyCode::Char('q')
-          ) &&
-          !event.modifiers.ctrl()
+      @input.KeyCode::Char('y') | @input.KeyCode::Char('q') if !event.modifiers.ctrl() => {
         state.confirm_quit = false
         state.confirm_quit_yes = false
-        return Some(confirmed)
+        return Some(true)
       }
+      @input.KeyCode::Char('n') | @input.KeyCode::Escape if !event.modifiers.ctrl() => {
+        state.confirm_quit = false
+        state.confirm_quit_yes = false
+      }
+      _ => ()
     }
-  }
-  // 删除确认：`cancel` 是默认高亮，`Enter` / `Esc` / 任意非 `y` 键取消
-  if state.confirm_delete is Some(_) {
-    let confirmed = event.code == @input.KeyCode::Char('y') &&
-      !event.modifiers.ctrl()
-    state.resolve_delete_confirm(confirmed)
     return Some(false)
   }
-  // 路径浮层（`P`）：查看完整路径，`←→` 切换显示模式，`Esc` / `P` 关闭
+  // 未保存确认框（`44×6`）：默认焦点 `[ Cancel ]`（2），禁止穿透到全局 `s`/`d`/`y`
+  if state.confirm_unsaved is Some(prompt) {
+    match event.code {
+      @input.KeyCode::Left | @input.KeyCode::Char('h') => prompt.move_focus(-1)
+      @input.KeyCode::Right | @input.KeyCode::Char('l') => prompt.move_focus(1)
+      @input.KeyCode::Tab =>
+        if event.modifiers.shift() {
+          prompt.move_focus(-1)
+        } else {
+          prompt.move_focus(1)
+        }
+      @input.KeyCode::Char('s') if !event.modifiers.ctrl() =>
+        state.resolve_unsaved_confirm(0)
+      @input.KeyCode::Char('d') if !event.modifiers.ctrl() =>
+        state.resolve_unsaved_confirm(1)
+      @input.KeyCode::Char('n') | @input.KeyCode::Escape if !event.modifiers.ctrl() =>
+        state.resolve_unsaved_confirm(2)
+      @input.KeyCode::Enter => state.resolve_unsaved_confirm(prompt.focus)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 删除确认：`[ Cancel ]` 是默认高亮，`y` 确认，`Enter` / `Esc` / `n` 取消，其余全吞
+  if state.confirm_delete is Some(_) {
+    match event.code {
+      @input.KeyCode::Char('y') if !event.modifiers.ctrl() =>
+        state.resolve_delete_confirm(true)
+      @input.KeyCode::Enter
+      | @input.KeyCode::Escape
+      | @input.KeyCode::Char('n') => state.resolve_delete_confirm(false)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 导入完成摘要浮层（`46×9`）：只读浮层，`Esc` / `q` 关闭，`Tab`/`←→` 切按钮，`Enter` 激活
+  if state.import_summary is Some(summary) {
+    match event.code {
+      @input.KeyCode::Escape | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
+        state.import_summary = None
+      @input.KeyCode::Tab
+      | @input.KeyCode::Left
+      | @input.KeyCode::Right
+      | @input.KeyCode::Char('h')
+      | @input.KeyCode::Char('l') =>
+        summary.focus_details = !summary.focus_details
+      @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+        summary.scroll = max(summary.scroll - 1, 0)
+      @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+        summary.scroll = summary.scroll + 1
+      @input.KeyCode::Enter =>
+        if summary.focus_details {
+          summary.show_details = !summary.show_details
+        } else {
+          state.import_summary = None
+        }
+      _ => ()
+    }
+    return Some(false)
+  }
+  // cURL 预览浮层（`c` 打开）：`Esc` / `q` 关闭，`m` 显隐密钥，`y` 所见即所得复制
+  if state.curl_preview is Some(preview) {
+    match event.code {
+      @input.KeyCode::Escape
+      | @input.KeyCode::Char('q')
+      | @input.KeyCode::Char('c') if !event.modifiers.ctrl() =>
+        state.curl_preview = None
+      @input.KeyCode::Char('m') if !event.modifiers.ctrl() =>
+        preview.show_secrets = !preview.show_secrets
+      @input.KeyCode::Char('y') if !event.modifiers.ctrl() =>
+        if preview.show_secrets {
+          state.copy_curl_include_secrets()
+        } else {
+          state.copy_current_curl()
+        }
+      @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+        preview.scroll = max(preview.scroll - 1, 0)
+      @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+        preview.scroll = preview.scroll + 1
+      @input.KeyCode::PageUp => preview.scroll = max(preview.scroll - 8, 0)
+      @input.KeyCode::PageDown => preview.scroll = preview.scroll + 8
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 命令面板（`Ctrl+P`）：`Esc` 取消关闭，`q` 作为搜索字符输入
+  if state.command_palette is Some(palette) {
+    let entries = palette_entries_for(state, palette.query.text())
+    if event.modifiers.ctrl() {
+      match event.code {
+        @input.KeyCode::Char('p') | @input.KeyCode::Char('k') =>
+          if !entries.is_empty() {
+            palette.cursor = max(palette.cursor - 1, 0)
+          }
+        @input.KeyCode::Char('n') | @input.KeyCode::Char('j') =>
+          if !entries.is_empty() {
+            palette.cursor = min(palette.cursor + 1, entries.length() - 1)
+          }
+        @input.KeyCode::Char('a') => palette.query.move_home()
+        @input.KeyCode::Char('e') => palette.query.move_end()
+        @input.KeyCode::Char('u') => {
+          palette.query.kill_to_start()
+          palette.cursor = 0
+          palette.offset = 0
+        }
+        @input.KeyCode::Char('w') => {
+          palette.query.delete_word_backward()
+          palette.cursor = 0
+          palette.offset = 0
+        }
+        _ => ()
+      }
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Escape => state.command_palette = None
+      @input.KeyCode::Up =>
+        if !entries.is_empty() {
+          palette.cursor = max(palette.cursor - 1, 0)
+        }
+      @input.KeyCode::Down =>
+        if !entries.is_empty() {
+          palette.cursor = min(palette.cursor + 1, entries.length() - 1)
+        }
+      @input.KeyCode::Enter => {
+        if !entries.is_empty() {
+          let idx = clamp(palette.cursor, 0, entries.length() - 1)
+          let entry = entries[idx]
+          state.command_palette = None
+          ignore(state.execute_palette_entry(entry))
+        } else {
+          state.command_palette = None
+        }
+      }
+      @input.KeyCode::Backspace => {
+        palette.query.backspace()
+        palette.cursor = 0
+        palette.offset = 0
+      }
+      @input.KeyCode::Delete => {
+        palette.query.delete()
+        palette.cursor = 0
+        palette.offset = 0
+      }
+      @input.KeyCode::Left => palette.query.move_left()
+      @input.KeyCode::Right => palette.query.move_right()
+      @input.KeyCode::Home => palette.query.move_home()
+      @input.KeyCode::End => palette.query.move_end()
+      @input.KeyCode::Char(ch) => {
+        palette.query.insert(ch)
+        palette.cursor = 0
+        palette.offset = 0
+      }
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 路径浮层（若由命令面板等内部入口打开）：`Esc` 关闭
   if state.workspace_paths.show_paths {
     match event.code {
-      @input.KeyCode::Escape | @input.KeyCode::Char('P') =>
-        state.close_paths_popup()
+      @input.KeyCode::Escape => state.close_paths_popup()
       @input.KeyCode::Left
       | @input.KeyCode::Char('h')
       | @input.KeyCode::Up
@@ -596,7 +697,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
-  // 环境管理器（`V`）：在 env 编辑器之前处理
+  // 环境管理器（`v`）：带选择/输入语义，统一用 `Esc` 关闭；在 env 编辑器之前处理
   if state.env_manager is Some(manager) {
     match manager.mode {
       EnvManagerMode::NewName(buf) => {
@@ -643,26 +744,49 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       EnvManagerMode::Browse => {
         let loaded = manager.envs.loaded
         match event.code {
-          @input.KeyCode::Escape => state.env_manager = None
+          @input.KeyCode::Escape => {
+            manager.show_secrets = false
+            state.env_manager = None
+          }
+          @input.KeyCode::Tab =>
+            if loaded {
+              manager.toggle_focus_pane()
+            }
+          @input.KeyCode::Char('m') if !event.modifiers.ctrl() =>
+            manager.toggle_secrets()
           @input.KeyCode::Up | @input.KeyCode::Char('k') =>
             if loaded {
-              manager.move_by(-1)
+              if manager.focus_globals {
+                manager.globals_cursor = max(manager.globals_cursor - 1, 0)
+              } else {
+                manager.move_by(-1)
+              }
             }
           @input.KeyCode::Down | @input.KeyCode::Char('j') =>
             if loaded {
-              manager.move_by(1)
+              if manager.focus_globals {
+                manager.globals_cursor = manager.globals_cursor + 1
+              } else {
+                manager.move_by(1)
+              }
             }
           @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
-            state.activate_env_selected()
+            if !manager.focus_globals {
+              state.activate_env_selected()
+            }
           @input.KeyCode::Char('e') =>
             if state.env_busy {
               state.set_status_now("env operation in progress")
             } else if loaded {
-              match manager.selected_row() {
-                EnvRow::Env(name) => state.open_named_env_editor(name)
-                EnvRow::MissingEnv(name) =>
-                  state.set_status("env \{name} is missing", error=true)
-                EnvRow::NoEnv => ()
+              if manager.focus_globals {
+                state.open_globals_editor()
+              } else {
+                match manager.selected_row() {
+                  EnvRow::Env(name) => state.open_named_env_editor(name)
+                  EnvRow::MissingEnv(name) =>
+                    state.set_status("env \{name} is missing", error=true)
+                  EnvRow::NoEnv => ()
+                }
               }
             }
           @input.KeyCode::Char('a') =>
@@ -687,28 +811,101 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
-  // env 编辑器
+  // 结构化 env / globals 变量表编辑器（Key / Value / [secret]）
   if state.env_editor is Some(editor) {
-    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
-      state.confirm_env()
+    if event.modifiers.ctrl() {
+      match event.code {
+        @input.KeyCode::Char('s') => state.confirm_env()
+        @input.KeyCode::Char('d') => editor.delete_current_row()
+        _ => ()
+      }
+      return Some(false)
+    }
+    if editor.editing_cell {
+      match event.code {
+        @input.KeyCode::Escape | @input.KeyCode::Enter => {
+          editor.editing_cell = false
+          editor.sync_buf_from_rows()
+        }
+        @input.KeyCode::Tab => {
+          editor.editing_cell = false
+          editor.sync_buf_from_rows()
+          editor.cycle_col(if event.modifiers.shift() { -1 } else { 1 })
+        }
+        @input.KeyCode::Backspace => {
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.backspace()
+            None => ()
+          }
+          editor.sync_buf_from_rows()
+        }
+        @input.KeyCode::Delete => {
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.delete()
+            None => ()
+          }
+          editor.sync_buf_from_rows()
+        }
+        @input.KeyCode::Left =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_left()
+            None => ()
+          }
+        @input.KeyCode::Right =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_right()
+            None => ()
+          }
+        @input.KeyCode::Home =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_home()
+            None => ()
+          }
+        @input.KeyCode::End =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_end()
+            None => ()
+          }
+        @input.KeyCode::Char(ch) => {
+          if ch == '\n' {
+            editor.editing_cell = false
+          } else {
+            match editor.active_cell_buffer() {
+              Some(buf) => buf.insert(ch)
+              None => ()
+            }
+          }
+          editor.sync_buf_from_rows()
+        }
+        _ => ()
+      }
       return Some(false)
     }
     match event.code {
       @input.KeyCode::Escape => state.env_editor = None
-      @input.KeyCode::Enter => editor.buf.insert('\n')
-      @input.KeyCode::Backspace => editor.buf.backspace()
-      @input.KeyCode::Delete => editor.buf.delete()
-      @input.KeyCode::Left => editor.buf.move_left()
-      @input.KeyCode::Right => editor.buf.move_right()
-      @input.KeyCode::Home => editor.buf.move_home()
-      @input.KeyCode::End => editor.buf.move_end()
-      @input.KeyCode::Char(ch) => editor.buf.insert(ch)
+      @input.KeyCode::Tab =>
+        editor.cycle_col(if event.modifiers.shift() { -1 } else { 1 })
+      @input.KeyCode::Up | @input.KeyCode::Char('k') => editor.move_row(-1)
+      @input.KeyCode::Down | @input.KeyCode::Char('j') => editor.move_row(1)
+      @input.KeyCode::Left | @input.KeyCode::Char('h') => editor.cycle_col(-1)
+      @input.KeyCode::Right | @input.KeyCode::Char('l') => editor.cycle_col(1)
+      @input.KeyCode::Char('m') => editor.show_secrets = !editor.show_secrets
+      @input.KeyCode::Char('a') => editor.add_row()
+      @input.KeyCode::Char(' ') => editor.toggle_current_secret()
+      @input.KeyCode::Enter =>
+        if editor.cursor >= editor.rows.length() {
+          editor.add_row()
+        } else if editor.col == 2 {
+          editor.toggle_current_secret()
+        } else {
+          editor.editing_cell = true
+        }
       _ => ()
     }
     return Some(false)
   }
-  // workspace 设置浮层：`↑↓` / `Tab` 换字段，数值吃数字、布尔 `Space` / `Enter` / `←→`
-  // 切换，`Ctrl+S` 保存，`Esc` 取消
+  // workspace 设置浮层（含 Path Display）：`↑↓` / `Tab` 换字段，数值吃数字、
+  // 布尔/路径模式 `Space` / `Enter` / `←→` 切换，`Ctrl+S` 保存，`Esc` 取消
   if state.settings_editor is Some(editor) {
     if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
       state.confirm_settings()
@@ -723,37 +920,50 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       @input.KeyCode::Up | @input.KeyCode::Char('k') => editor.move_field(-1)
       @input.KeyCode::Down | @input.KeyCode::Char('j') | @input.KeyCode::Tab =>
         editor.move_field(1)
-      @input.KeyCode::Enter => editor.toggle_active()
+      @input.KeyCode::Enter =>
+        if editor.active_is_path_mode() {
+          editor.cycle_path_mode(1)
+        } else {
+          editor.toggle_active()
+        }
       @input.KeyCode::Backspace =>
-        if !editor.active_is_bool() {
+        if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().backspace()
         }
       @input.KeyCode::Delete =>
-        if !editor.active_is_bool() {
+        if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().delete()
         }
-      @input.KeyCode::Left =>
-        if editor.active_is_bool() {
+      @input.KeyCode::Left | @input.KeyCode::Char('h') =>
+        if editor.active_is_path_mode() {
+          editor.cycle_path_mode(-1)
+        } else if editor.active_is_bool() {
           editor.toggle_active()
-        } else {
+        } else if event.code == @input.KeyCode::Left {
           editor.active_buffer().move_left()
         }
-      @input.KeyCode::Right =>
-        if editor.active_is_bool() {
+      @input.KeyCode::Right | @input.KeyCode::Char('l') =>
+        if editor.active_is_path_mode() {
+          editor.cycle_path_mode(1)
+        } else if editor.active_is_bool() {
           editor.toggle_active()
-        } else {
+        } else if event.code == @input.KeyCode::Right {
           editor.active_buffer().move_right()
         }
       @input.KeyCode::Home =>
-        if !editor.active_is_bool() {
+        if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().move_home()
         }
       @input.KeyCode::End =>
-        if !editor.active_is_bool() {
+        if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().move_end()
         }
       @input.KeyCode::Char(ch) =>
-        if editor.active_is_bool() {
+        if editor.active_is_path_mode() {
+          if ch == ' ' {
+            editor.cycle_path_mode(1)
+          }
+        } else if editor.active_is_bool() {
           match ch {
             ' ' => editor.toggle_active()
             't' | 'T' | 'y' | 'Y' | '1' => editor.set_active_bool(true)
@@ -828,6 +1038,49 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
+  // Help 浮层：只读浮层，`Esc` / `?` / `q` 关闭，`Tab` 不穿透
+  if state.help_visible {
+    match event.code {
+      @input.KeyCode::Escape | @input.KeyCode::Char('?') | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
+        state.help_visible = false
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 空工作区引导卡（Welcome 56×13）：第 1 层接管所有按键
+  if state.show_welcome {
+    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('p') {
+      state.show_welcome = false
+      state.open_command_palette()
+      return Some(false)
+    }
+    if event.modifiers.ctrl() {
+      return Some(false)
+    }
+    match event.code {
+      @input.KeyCode::Char('o') => {
+        state.show_welcome = false
+        state.open_importer()
+      }
+      @input.KeyCode::Char('a') => {
+        state.show_welcome = false
+        state.open_new_editor()
+      }
+      @input.KeyCode::Char('v') => {
+        state.show_welcome = false
+        state.open_env_manager()
+      }
+      @input.KeyCode::Char('s') => {
+        state.show_welcome = false
+        state.open_settings_editor()
+      }
+      @input.KeyCode::Char('?') => state.help_visible = true
+      @input.KeyCode::Char('q') => return Some(true)
+      @input.KeyCode::Escape => state.show_welcome = false
+      _ => ()
+    }
+    return Some(false)
+  }
   // 兼容：部分 Windows 终端把 Ctrl+Enter 压成与普通 Enter 相同的 CR，
   // 事件里没有 ctrl 修饰位。此刻 Ctrl 物理键仍按着，用 Win32 异步键状态补判。
   if event.code == @input.KeyCode::Enter &&
@@ -842,7 +1095,14 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     match event.code {
       @input.KeyCode::Char('s') => {
         match state.editor {
-          Some(editor) => state.commit_editor(editor)
+          Some(editor) => ignore(state.save_editor_stay(editor))
+          None => ()
+        }
+        return Some(false)
+      }
+      @input.KeyCode::Char('p') => {
+        match state.editor {
+          Some(_) => state.open_command_palette()
           None => ()
         }
         return Some(false)
@@ -858,28 +1118,40 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       }
       @input.KeyCode::Char('b') => {
         match state.editor {
-          Some(editor) => editor.toggle_tab(RequestTab::Body)
+          Some(editor) => {
+            editor.cell_editing = false
+            editor.toggle_tab(RequestTab::Body)
+          }
           None => ()
         }
         return Some(false)
       }
       @input.KeyCode::Char('h') => {
         match state.editor {
-          Some(editor) => editor.toggle_tab(RequestTab::Headers)
+          Some(editor) => {
+            editor.cell_editing = false
+            editor.toggle_tab(RequestTab::Headers)
+          }
           None => ()
         }
         return Some(false)
       }
       @input.KeyCode::Char('t') => {
         match state.editor {
-          Some(editor) => editor.toggle_tab(RequestTab::Auth)
+          Some(editor) => {
+            editor.cell_editing = false
+            editor.toggle_tab(RequestTab::Auth)
+          }
           None => ()
         }
         return Some(false)
       }
       @input.KeyCode::Char('q') => {
         match state.editor {
-          Some(editor) => editor.toggle_tab(RequestTab::Params)
+          Some(editor) => {
+            editor.cell_editing = false
+            editor.toggle_tab(RequestTab::Params)
+          }
           None => ()
         }
         return Some(false)
@@ -890,12 +1162,28 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             match editor.active {
               EditField::HeaderCheck
               | EditField::HeaderKey
-              | EditField::HeaderValue => editor.remove_current_header()
-              EditField::ParamKey | EditField::ParamValue =>
+              | EditField::HeaderValue => {
+                editor.cell_editing = false
+                editor.remove_current_header()
+              }
+              EditField::ParamKey | EditField::ParamValue => {
+                editor.cell_editing = false
                 editor.remove_current_param()
-              EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+              }
+              EditField::FormKey | EditField::FormKind | EditField::FormValue => {
+                editor.cell_editing = false
                 editor.remove_current_form_row()
+              }
               EditField::WsPreset => editor.remove_current_ws_preset()
+              EditField::SettingTimeout
+              | EditField::SettingConnectTimeout
+              | EditField::SettingMaxBody
+              | EditField::SettingVerifyTls
+              | EditField::SettingFollowRedirects =>
+                if editor.reset_current_setting() {
+                  editor.cell_editing = false
+                  state.set_status("reset setting to inherited")
+                }
               EditField::BodyTree =>
                 if editor.tree_editing_active() {
                   match editor.tree_editing_buffer() {
@@ -959,16 +1247,6 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != EditField::Tab && !editor.active.is_select() {
               editor.active_buffer().delete_word_backward()
               sync_editor_url_params(editor)
-            }
-          None => ()
-        }
-        return Some(false)
-      }
-      @input.KeyCode::Char('p') => {
-        match state.editor {
-          Some(editor) =>
-            if editor.active == EditField::Url {
-              editor.toggle_url_scheme()
             }
           None => ()
         }
@@ -1090,7 +1368,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         return Some(false)
       }
       match event.code {
-        @input.KeyCode::Escape => state.commit_editor(editor)
+        @input.KeyCode::Escape =>
+          if editor.cell_editing {
+            editor.cell_editing = false
+          } else {
+            state.try_close_editor()
+          }
         @input.KeyCode::Tab =>
           if event.modifiers.shift() {
             editor.prev_field()
@@ -1098,10 +1381,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.next_field()
           }
         // ↑↓ 在标签行 / 请求行 / header 行之间上下移动；body 里上下移动光标行
-        @input.KeyCode::Up => editor_move_up(editor)
-        @input.KeyCode::Down => editor_move_down(editor)
-        // Enter：标签行聚焦时切换当前标签；请求行聚焦时移到标签行；
-        // headers k/v 表中新增一条空 header；body 里换行
+        @input.KeyCode::Up => {
+          editor.cell_editing = false
+          editor_move_up(editor)
+        }
+        @input.KeyCode::Down => {
+          editor.cell_editing = false
+          editor_move_down(editor)
+        }
+        // Enter：标签行切换标签；文本单元格先进入第 2 层编辑（已编辑则退出格）；body 里换行
         @input.KeyCode::Enter =>
           match editor.active {
             EditField::Tab =>
@@ -1121,26 +1409,78 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             | EditField::SettingFollowRedirects => editor.cycle_next()
             EditField::SettingTimeout
             | EditField::SettingConnectTimeout
-            | EditField::SettingMaxBody => editor_move_down(editor)
-            EditField::Name => editor.active = EditField::Method
-            EditField::Url => editor.active = EditField::Tab
-            EditField::HeaderKey | EditField::HeaderValue => editor.add_header()
-            EditField::ParamKey | EditField::ParamValue => editor.add_param()
-            EditField::FormKey => editor.add_form_row()
+            | EditField::SettingMaxBody =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+                editor_move_down(editor)
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::Name =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+                editor.active = EditField::Method
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::Url =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+                editor.active = EditField::Tab
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::HeaderKey | EditField::HeaderValue =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::ParamKey | EditField::ParamValue =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::FormKey =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+              } else {
+                editor.cell_editing = true
+              }
             EditField::FormValue =>
               if editor.can_pick_file() {
                 state.open_file_picker()
+              } else if editor.cell_editing {
+                editor.cell_editing = false
               } else {
-                editor.add_form_row()
+                editor.cell_editing = true
               }
-            EditField::Body => editor.body.insert('\n')
-            EditField::GraphQLQuery => editor.graphql_query.insert('\n')
-            EditField::GraphQLVariables => editor.graphql_variables.insert('\n')
+            EditField::Body => {
+              editor.cell_editing = true
+              editor.body.insert('\n')
+            }
+            EditField::GraphQLQuery => {
+              editor.cell_editing = true
+              editor.graphql_query.insert('\n')
+            }
+            EditField::GraphQLVariables => {
+              editor.cell_editing = true
+              editor.graphql_variables.insert('\n')
+            }
             EditField::BodyTree => ignore(editor.tree_activate())
             EditField::BodyFile => state.open_file_picker()
             EditField::AuthField1 | EditField::AuthField2 =>
-              editor_move_down(editor)
-            EditField::WsMessage => editor.ws_message.insert('\n')
+              if editor.cell_editing {
+                editor.cell_editing = false
+                editor_move_down(editor)
+              } else {
+                editor.cell_editing = true
+              }
+            EditField::WsMessage => {
+              editor.cell_editing = true
+              editor.ws_message.insert('\n')
+            }
             EditField::WsPreset =>
               if editor.ws_preset_index >= editor.ws_presets.length() {
                 editor.save_ws_preset()
@@ -1212,17 +1552,43 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             sync_editor_url_params(editor)
           }
         @input.KeyCode::Backspace => {
+          if editor.is_text_cell() {
+            editor.cell_editing = true
+          }
           editor.active_buffer().backspace()
           sync_editor_url_params(editor)
         }
         @input.KeyCode::Delete => {
+          if editor.is_text_cell() {
+            editor.cell_editing = true
+          }
           editor.active_buffer().delete()
           sync_editor_url_params(editor)
         }
         @input.KeyCode::Home => editor.active_buffer().move_home()
         @input.KeyCode::End => editor.active_buffer().move_end()
         @input.KeyCode::Char(ch) =>
-          if editor.active == EditField::Method {
+          if !editor.cell_editing && (ch == '[' || ch == ']') {
+            let delta = if ch == '[' { -1 } else { 1 }
+            let tabs : Array[RequestTab] = [
+              RequestTab::Params,
+              RequestTab::Body,
+              RequestTab::Auth,
+              RequestTab::Headers,
+            ]
+            if is_websocket_url(editor.url_text()) {
+              tabs.push(RequestTab::Ws)
+            }
+            tabs.push(RequestTab::Settings)
+            let cur = match editor.tab {
+              Some(t) =>
+                tabs.search_by(fn(x) { x == t }).unwrap_or(0)
+              None => 0
+            }
+            let next = ((cur + delta) % tabs.length() + tabs.length()) %
+              tabs.length()
+            editor.tab = Some(tabs[next])
+          } else if editor.active == EditField::Method {
             if !editor.append_verb_char(ch) {
               state.set_status(
                 "invalid method: 只能 tchar 字符且 ≤32 位",
@@ -1245,6 +1611,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             }
             if allowed &&
               (!is_single_line || (ch != '\n' && ch != '\r' && ch != '\t')) {
+              editor.cell_editing = true
               editor.active_buffer().insert(ch)
               sync_editor_url_params(editor)
             }
@@ -1254,7 +1621,28 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       Some(false)
     }
     None =>
-      if state.filter_input {
+      if state.response_search_input {
+        match event.code {
+          @input.KeyCode::Escape => {
+            state.response_search_input = false
+            state.set_response_search("")
+          }
+          @input.KeyCode::Enter => state.response_search_input = false
+          @input.KeyCode::Backspace => {
+            let chars = state.response_search_query.to_array()
+            if !chars.is_empty() {
+              let next = slice_chars(chars, 0, chars.length() - 1)
+              state.set_response_search(next)
+            }
+          }
+          @input.KeyCode::Char(ch) =>
+            state.set_response_search(
+              state.response_search_query + ch.to_string(),
+            )
+          _ => ()
+        }
+        Some(false)
+      } else if state.filter_input {
         match event.code {
           @input.KeyCode::Escape => {
             state.filter_input = false
@@ -1632,7 +2020,7 @@ fn handle_body_tree_key(
     return Some(false)
   }
   match event.code {
-    @input.KeyCode::Escape => state.commit_editor(editor)
+    @input.KeyCode::Escape => state.try_close_editor()
     @input.KeyCode::Tab =>
       if event.modifiers.shift() {
         editor.prev_field()

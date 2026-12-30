@@ -1,0 +1,279 @@
+///|
+/// 命令面板（`ctrl+p`）、cURL 预览浮层（`c`）、导入摘要浮层与未保存确认框状态模型。
+
+///|
+/// 未保存修改离开时的目标去向。
+#derive(Eq, Debug)
+pub(all) enum UnsavedTarget {
+  ExitEditor
+  SwitchToRow(Int32)
+  OpenPalette
+}
+
+///|
+/// 未保存确认框：`[Save]` (0) / `[Discard]` (1) / `[ Cancel ]` (2，默认焦点)。
+#derive(Eq, Debug)
+pub(all) struct UnsavedPrompt {
+  target : UnsavedTarget
+  mut focus : Int32
+}
+
+///|
+pub fn UnsavedPrompt::new(target : UnsavedTarget) -> UnsavedPrompt {
+  { target, focus: 2 }
+}
+
+///|
+pub fn UnsavedPrompt::move_focus(self : UnsavedPrompt, delta : Int32) -> Unit {
+  self.focus = ((self.focus + delta) % 3 + 3) % 3
+}
+
+///|
+/// 居中只读 cURL 预览浮层（`c` 打开）：默认脱敏，`m` 切换 `[show secrets]`，
+/// `y` 按当前显示内容所见即所得复制。
+#derive(Eq, Debug)
+pub(all) struct CurlPreviewState {
+  mut show_secrets : Bool
+  mut scroll : Int32
+}
+
+///|
+pub fn CurlPreviewState::new() -> CurlPreviewState {
+  { show_secrets: false, scroll: 0 }
+}
+
+///|
+/// 导入完成摘要浮层状态：`[View Details]` (true) / `[Close]` (false)。
+#derive(Eq, Debug)
+pub(all) struct ImportSummaryState {
+  summary : ImportSummary
+  mut focus_details : Bool
+  mut show_details : Bool
+  mut scroll : Int32
+}
+
+///|
+pub fn ImportSummaryState::new(summary : ImportSummary) -> ImportSummaryState {
+  { summary, focus_details: false, show_details: false, scroll: 0 }
+}
+
+///|
+/// 命令面板条目动作类型。
+#derive(Eq, Debug)
+pub(all) enum PaletteAction {
+  JumpRow(Int32)
+  ActivateEnv(String?)
+  RunAction(Action)
+  ToggleHttpHttps
+  CopyCurlIncludeSecrets
+  DuplicateRequest
+  RenameRequest
+  SetTheme(ThemeMode)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct PaletteEntry {
+  category : String
+  label : String
+  shortcut : String
+  action : PaletteAction
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct CommandPaletteState {
+  query : TextBuffer
+  mut cursor : Int32
+  mut offset : Int32
+}
+
+///|
+pub fn CommandPaletteState::new() -> CommandPaletteState {
+  { query: TextBuffer::from_string(""), cursor: 0, offset: 0 }
+}
+
+///|
+/// 按模糊子串匹配过滤命令面板条目（大小写不敏感）。
+pub fn palette_entries_for(
+  state : AppState,
+  query : String,
+) -> Array[PaletteEntry] {
+  let all : Array[PaletteEntry] = [
+    {
+      category: "Request",
+      label: "Send Request",
+      shortcut: "enter",
+      action: PaletteAction::RunAction(Action::Send),
+    },
+    {
+      category: "Request",
+      label: "Edit Request",
+      shortcut: "i",
+      action: PaletteAction::RunAction(Action::Edit),
+    },
+    {
+      category: "Request",
+      label: "New Request",
+      shortcut: "a",
+      action: PaletteAction::RunAction(Action::NewRequest),
+    },
+    {
+      category: "Request",
+      label: "Rename Request",
+      shortcut: "",
+      action: PaletteAction::RenameRequest,
+    },
+    {
+      category: "Request",
+      label: "Duplicate Request",
+      shortcut: "",
+      action: PaletteAction::DuplicateRequest,
+    },
+    {
+      category: "Request",
+      label: "Delete Request",
+      shortcut: "d",
+      action: PaletteAction::RunAction(Action::DeleteRequest),
+    },
+    {
+      category: "Request",
+      label: "Toggle http/https",
+      shortcut: "",
+      action: PaletteAction::ToggleHttpHttps,
+    },
+    {
+      category: "cURL",
+      label: "Preview cURL",
+      shortcut: "c",
+      action: PaletteAction::RunAction(Action::OpenCurlPreview),
+    },
+    {
+      category: "cURL",
+      label: "Copy cURL (secrets redacted)",
+      shortcut: "y",
+      action: PaletteAction::RunAction(Action::CopyContext),
+    },
+    {
+      category: "cURL",
+      label: "Copy cURL (include secrets)",
+      shortcut: "",
+      action: PaletteAction::CopyCurlIncludeSecrets,
+    },
+    {
+      category: "Workspace",
+      label: "Import File / cURL",
+      shortcut: "o",
+      action: PaletteAction::RunAction(Action::ImportFile),
+    },
+    {
+      category: "Workspace",
+      label: "Environments & Globals",
+      shortcut: "v",
+      action: PaletteAction::RunAction(Action::ManageEnvs),
+    },
+    {
+      category: "Workspace",
+      label: "Workspace Settings",
+      shortcut: "s",
+      action: PaletteAction::RunAction(Action::EditWorkspaceSettings),
+    },
+    {
+      category: "Response",
+      label: "Switch Response View",
+      shortcut: "r",
+      action: PaletteAction::RunAction(Action::SwitchView),
+    },
+    {
+      category: "Response",
+      label: "Toggle Soft Wrap",
+      shortcut: "w",
+      action: PaletteAction::RunAction(Action::ToggleWrap),
+    },
+    {
+      category: "Response",
+      label: "Stop Stream / Disconnect WS",
+      shortcut: "x",
+      action: PaletteAction::RunAction(Action::StopStream),
+    },
+    {
+      category: "Theme",
+      label: "Theme: Dark",
+      shortcut: "",
+      action: PaletteAction::SetTheme(ThemeMode::Dark),
+    },
+    {
+      category: "Theme",
+      label: "Theme: Light",
+      shortcut: "",
+      action: PaletteAction::SetTheme(ThemeMode::Light),
+    },
+    {
+      category: "Theme",
+      label: "Theme: High-Contrast",
+      shortcut: "",
+      action: PaletteAction::SetTheme(ThemeMode::HighContrast),
+    },
+    {
+      category: "App",
+      label: "Help",
+      shortcut: "?",
+      action: PaletteAction::RunAction(Action::ToggleHelp),
+    },
+    {
+      category: "App",
+      label: "Quit",
+      shortcut: "q",
+      action: PaletteAction::RunAction(Action::Quit),
+    },
+  ]
+  for entry in state.env_info.entries {
+    all.push({
+      category: "Env",
+      label: "Activate env: " + entry.name,
+      shortcut: "",
+      action: PaletteAction::ActivateEnv(Some(entry.name)),
+    })
+  }
+  all.push({
+    category: "Env",
+    label: "Activate env: (none)",
+    shortcut: "",
+    action: PaletteAction::ActivateEnv(None),
+  })
+  for idx, row in state.view.all_rows {
+    if !row.is_folder {
+      all.push({
+        category: row.http_method,
+        label: "/" + row.path,
+        shortcut: "",
+        action: PaletteAction::JumpRow(idx),
+      })
+    }
+  }
+  let q = query.trim().to_lower().to_owned()
+  if q == "" {
+    return all
+  }
+  all.filter(fn(item) {
+    fuzzy_contains(item.label.to_lower(), q) ||
+    fuzzy_contains(item.category.to_lower(), q)
+  })
+}
+
+///|
+fn fuzzy_contains(haystack : String, needle : String) -> Bool {
+  if haystack.contains(needle) {
+    return true
+  }
+  // 顺序子序列模糊匹配
+  let h = haystack.to_array()
+  let n = needle.to_array()
+  let mut ni = 0
+  for ch in h {
+    if ni < n.length() && ch == n[ni] {
+      ni = ni + 1
+    }
+  }
+  ni == n.length()
+}

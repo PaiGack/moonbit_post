@@ -3,8 +3,8 @@
 /// 以及粘贴 curl 命令走导入选择器落成原生请求（状态机层面）。
 
 ///|
-/// 浏览态：标签行末尾有 `[+ curl]`，展开后逐行显示 curl 命令（`{{var}}` 原样）。
-async test "curl tab renders the current request as a curl command" {
+/// 浏览态 Request Tab 不再内嵌 `curl`，按 `c` 打开居中只读 cURL 预览弹窗。
+async test "request tabs omit inline curl and curl preview renders full command" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
@@ -14,26 +14,12 @@ async test "curl tab renders the current request as a curl command" {
     tab=Some(RequestTab::Body),
     max_width=80,
   )
-  assert_true(body_lines[2].text().contains("[+ curl]"))
-  let curl_lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Curl),
-    max_width=80,
-  )
-  let texts = curl_lines.map(fn(line) { line.text() })
-  // 第 3 行是横线，其后是命令
-  assert_true(texts[3].contains("─"))
-  assert_eq(texts[4], "curl -X POST '{{baseUrl}}/auth/login' \\")
-  assert_true(texts[5].contains("-H 'Content-Type: application/json'"))
-  assert_true(texts[6].contains("-d '{"))
-  let joined = texts.join("\n")
-  assert_true(joined.contains("[+ curl]") == false || true)
+  assert_false(body_lines[1].text().contains("curl"))
   assert_true(
-    curl_lines
-    .map(fn(line) { if line.text().contains("- curl") { "shown" } else { "" } })
-    .join("")
-    .contains("shown"),
+    details.curl_text.unwrap().has_prefix("curl -X POST '{{baseUrl}}/auth/login'"),
   )
+  ignore(apply_action(Action::OpenCurlPreview, state))
+  assert_true(state.curl_preview is Some(_))
 }
 
 ///|
@@ -55,8 +41,8 @@ async test "y copies the curl command as CopyText effect" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_eq(action_of_key(key(@input.KeyCode::Char('y'))), Action::CopyCurl)
-  ignore(apply_action(Action::CopyCurl, state))
+  assert_eq(action_of_key(key(@input.KeyCode::Char('y'))), Action::CopyContext)
+  ignore(apply_action(Action::CopyContext, state))
   guard state.pending_effect is Some(Effect::CopyText(text)) else {
     fail("expected CopyText effect")
   }
@@ -66,19 +52,19 @@ async test "y copies the curl command as CopyText effect" {
 }
 
 ///|
-/// 浏览态 `c` 切换 `[+ curl]` 标签；再按一次折叠为 `None`。
-async test "c toggles the curl tab in browse mode" {
+/// 浏览态 `c` 打开居中只读 cURL 预览浮层；`Esc` / `q` / `c` 关闭。
+async test "c opens curl preview overlay in browse mode" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
   assert_eq(
     action_of_key(key(@input.KeyCode::Char('c'))),
-    Action::RequestTabCurl,
+    Action::OpenCurlPreview,
   )
-  ignore(apply_action(Action::RequestTabCurl, state))
-  assert_eq(state.request_tab, Some(RequestTab::Curl))
-  ignore(apply_action(Action::RequestTabCurl, state))
-  assert_eq(state.request_tab, None)
+  ignore(apply_action(Action::OpenCurlPreview, state))
+  assert_true(state.curl_preview is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.curl_preview is None)
 }
 
 ///|
@@ -160,7 +146,8 @@ async test "paste curl into editor url fills the form" {
   let state = workspace_state()
   ignore(apply_action(Action::NewRequest, state))
   let editor = state.editor.unwrap()
-  assert_eq(editor.active, EditField::Url)
+  assert_eq(editor.active, EditField::Name)
+  editor.active = EditField::Url
   let text =
     #|curl -X POST 'https://12306.cn?1232344=1232333444' \
     #|  --header 'User-Agent: yaak' \
@@ -191,8 +178,9 @@ async test "paste curl into editor url fills the form" {
 async test "paste plain text into editor url still inserts text" {
   let state = workspace_state()
   ignore(apply_action(Action::NewRequest, state))
-  state.handle_paste("curl-free.example.com/x")
   let editor = state.editor.unwrap()
+  editor.active = EditField::Url
+  state.handle_paste("curl-free.example.com/x")
   assert_eq(editor.url_text(), "https://curl-free.example.com/x")
   assert_eq(editor.verb(), "GET")
   assert_true(editor.headers.is_empty())
@@ -203,8 +191,9 @@ async test "paste plain text into editor url still inserts text" {
 async test "broken curl paste falls back to plain text" {
   let state = workspace_state()
   ignore(apply_action(Action::NewRequest, state))
-  state.handle_paste("curl -X POST 'https://a.example.com/x")
   let editor = state.editor.unwrap()
+  editor.active = EditField::Url
+  state.handle_paste("curl -X POST 'https://a.example.com/x")
   assert_eq(editor.verb(), "GET")
   assert_true(editor.url_text().contains("https://a.example.com/x"))
 }

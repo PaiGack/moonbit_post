@@ -136,7 +136,7 @@ pub(all) struct Layout {
   /// 终端总列数 / 行数
   cols : Int32
   rows : Int32
-  /// 标题行所在行（0 起）
+  /// 标题行所在行（0 起，隐藏 Top Bar 时为 -1）
   header_row : Int32
   /// 主体第一行 / 最后一行（含）
   body_top : Int32
@@ -144,124 +144,179 @@ pub(all) struct Layout {
   /// 左栏（请求树）列区间 [left_start, left_end]
   left_start : Int32
   left_end : Int32
-  /// 右栏列区间 [right_start, right_end]；右栏宽度不足时为 -1（退化单栏）
+  /// 右栏列区间 [right_start, right_end]；单栏时为 -1
   right_start : Int32
   right_end : Int32
   /// 状态行
   status_row : Int32
   /// 各面板（含边框与可聚焦标记）
   panes : Array[Pane]
-  /// 帮助浮层是否展开；展开时它盖在主体上，主体按 `body_bottom` 收窄
+  /// 帮助浮层是否展开
   help_visible : Bool
-  /// 主体区域的外框；窄屏退化时右边界收到左栏
+  /// 左栏外框；单栏时吃满宽度
   list_pane : Rect
-  /// 右栏上段（请求）外框；退化时为 0 宽
+  /// 右栏上段（请求）外框；单栏时为 0 宽
   request_pane : Rect
-  /// 右栏下段（响应）外框；退化时为 0 宽
+  /// 右栏下段（响应）外框；单栏时为 0 宽
   response_pane : Rect
   /// 旧称：与 `request_pane` 同值，保留给兼容代码
   detail_pane : Rect
   /// 帮助浮层外框；没展开时 0 高
   help_pane : Rect
-  /// 是否退化成单栏（右栏放不下）
+  /// 是否退化成单栏（w < 57 或 4 <= h <= 13）
   single_column : Bool
-  /// 双栏时请求区固定占几行（`── response ───` 的行号因此绝对不漂移）
+  /// 双栏时请求区外框行数
   request_rows : Int32
+  /// 极限保护模式（w < 20 或 h < 4）
+  tiny_mode : Bool
+  /// 是否隐藏 Top Bar（h <= 7）
+  hide_header : Bool
+  /// 左右栏间距（w >= 110 为 1，其余双栏为 0）
+  gap : Int32
 }
 
 ///|
-/// 右栏最小可用列宽：再窄就只剩树，右栏退化掉，别把两个字符格宽的面板挤成竖条。
-let min_right_width : Int32 = 26
-
-///|
-/// 左栏在 80 列下的目标宽度：外层 22 列（内容 20 列），仅占 27%，
-/// 把 57 列（71%）让给右侧主体 request / response。
-let preferred_left_width : Int32 = 22
-
-///|
-/// 左栏宽度上限（120 列以上也不让树无限吃宽）。
-let max_left_width : Int32 = 24
-
-///|
-/// 分隔两栏的竖线所在的列数（左栏右竖线与右栏之间留 1 列）。
-let gap_width : Int32 = 1
-
-///|
-/// 80×24 下请求区固定 6 行，中间留 1 行空行，响应区拿剩下的 15 行（浏览态与编辑态一致）。
-/// 主体高度不同时按这个比例伸缩，但保底请求 1 行、响应 4 行。
-fn split_request_rows(body_height : Int32, hint~ : Int32? = None) -> Int32 {
-  let gap = if body_height > 2 { 1 } else { 0 }
-  let max_with_min_resp = max(body_height - 4 - gap, 1)
-  if body_height <= 9 {
-    return match hint {
-      Some(desired) => clamp(desired, 1, max_with_min_resp)
-      None => max_with_min_resp
-    }
-  }
-  match hint {
-    Some(desired) => {
-      let max_rows = clamp(body_height / 2, 5, max_with_min_resp)
-      clamp(desired, 1, max_rows)
-    }
-    None => clamp(body_height / 3 - 1, 5, max_with_min_resp)
+/// 居中浮层统一尺寸钳位公式（§5）：
+/// `overlay_width  = min(preferred_width,  max(20, terminal_width  - 4))`
+/// `overlay_height = min(preferred_height, max(6,  terminal_height - 4))`
+pub fn clamp_overlay_rect(
+  cols : Int32,
+  rows : Int32,
+  preferred_width : Int32,
+  preferred_height : Int32,
+) -> Rect {
+  let w = min(preferred_width, max(20, cols - 4))
+  let h = min(preferred_height, max(6, rows - 4))
+  let actual_w = min(w, max(cols, 1))
+  let actual_h = min(h, max(rows, 1))
+  let left = max((cols - actual_w) / 2, 0)
+  let top = max((rows - actual_h) / 2, 0)
+  {
+    left,
+    top,
+    right: min(left + actual_w - 1, cols - 1),
+    bottom: min(top + actual_h - 1, rows - 1),
   }
 }
 
 ///|
-/// 从终端尺寸算出分栏。
-///
-/// 行数不足 3 时（极端小窗）压缩成「只剩列表区」，不 crash：
-/// 布局函数不许抛错，否则每帧都要处理错误路径，画面代码会被错误处理淹没。
-///
-/// `help_visible` 打开时，帮助浮层占主体下半部分（至多一半，最少 3 行），
-/// 铺满宽度——比把主体挤窄更好读，也不会把详情面板压没。
-/// `overlay_title` 是这块浮层的框标题（本仓只有帮助浮层一档，给 `keys`）。
+/// 纯函数计算响应式布局（§6.3 宽度与高度连续降级）：
+/// - `w >= 110`: gap=1, left=clamp(w/4, 28, 32), right=w-left-1
+/// - `80 <= w <= 109`: gap=0, left=clamp(w-56, 24, 28), right=w-left
+/// - `57 <= w <= 79`: gap=0, left=clamp(w-39, 18, 24), right=w-left
+/// - `20 <= w < 57`: 单栏模式
+/// - `w < 20 || h < 4`: 极限保护模式
+pub fn calculate_layout(
+  cols : Int32,
+  rows : Int32,
+  active_panel : Focus,
+  editing : Bool,
+  response_idle : Bool,
+  with_border~ : Bool = true,
+  help_visible~ : Bool = false,
+  overlay_title~ : String = "Help",
+  list_title~ : String = "Workspace",
+  request_title~ : String = "Request",
+  response_title~ : String = "Response",
+) -> Layout {
+  Layout::compute(
+    cols,
+    rows,
+    with_border~,
+    help_visible~,
+    overlay_title~,
+    show_response=!response_idle,
+    list_title~,
+    editing~,
+    focus=active_panel,
+    request_title~,
+    response_title~,
+  )
+}
+
+///|
+/// 算右栏上段（Request）与下段（Response）的外框行数，合计等于 `body_h`：
+/// - `h >= 24`（`body_h >= 22`）：Idle 固定 Response=3；编辑态 Response=7；浏览态 Request=9
+/// - `14 <= h <= 23`（`12 <= body_h <= 21`）：紧凑双栏，活动/编辑面板保底 5 行正文（7 外框行；编辑态 Request 至少 9 行），非活动面板最小 3 外框行；Idle 恒为 3
+fn split_right_heights(
+  body_h : Int32,
+  editing : Bool,
+  show_response : Bool,
+  focus : Focus,
+) -> (Int32, Int32) {
+  if !show_response {
+    let resp_h = min(3, body_h)
+    let req_h = max(body_h - resp_h, 1)
+    return (req_h, resp_h)
+  }
+  if body_h >= 22 {
+    if editing {
+      let resp_h : Int32 = 7
+      return (body_h - resp_h, resp_h)
+    } else {
+      let req_h : Int32 = 9
+      return (req_h, body_h - req_h)
+    }
+  }
+  // 14 <= h <= 23（12 <= body_h <= 21）
+  if editing {
+    let resp_h = clamp(body_h - 9, 3, 7)
+    return (max(body_h - resp_h, 1), resp_h)
+  }
+  match focus.canonical() {
+    Focus::Response => {
+      let req_h = clamp(body_h - 7, 3, 9)
+      (req_h, max(body_h - req_h, 1))
+    }
+    _ => {
+      let req_h = clamp(body_h - 3, 7, 9)
+      (req_h, max(body_h - req_h, 1))
+    }
+  }
+}
+
+///|
+/// 从终端尺寸算出分栏（三块独立闭合圆角框）。
 pub fn Layout::compute(
   cols : Int32,
   rows : Int32,
   with_border~ : Bool = true,
   help_visible~ : Bool = false,
-  overlay_title~ : String = "keys",
+  overlay_title~ : String = "Help",
   request_rows_hint~ : Int32? = None,
   show_response~ : Bool = true,
-  list_title~ : String = "",
+  list_title~ : String = "Workspace",
+  editing~ : Bool = false,
+  focus~ : Focus = Focus::List,
+  request_title~ : String = "Request",
+  response_title~ : String = "Response",
 ) -> Layout {
+  ignore(request_rows_hint)
   let cols = max(cols, 1)
   let rows = max(rows, 1)
-  let header_row = 0
+  let tiny_mode = cols < 20 || rows < 4
+  let hide_header = rows <= 7
+  let header_row = if hide_header { -1 } else { 0 }
   let status_row = max(rows - 1, 0)
-  let body_top = min(1, rows - 1)
-  let mut body_bottom = max(status_row - 1, body_top)
-  // 帮助浮层从主体里切一块出来（至多一半，至少 3 行）。
-  // 主体 < 4 行时不给浮层：切完主体只剩一两行，读树都读不成，
-  // 不如把整个主体让给树，帮助内容按状态行提示触达。
-  let mut help_pane : Rect = { left: 0, top: 0, right: -1, bottom: -1, }
-  let body_height_total = body_bottom - body_top + 1
-  if help_visible && body_height_total >= 4 {
-    let help_height = clamp(body_height_total / 2, 3, body_height_total - 1)
-    let help_top = body_bottom - help_height + 1
-    help_pane = {
-      left: 0,
-      top: help_top,
-      right: cols - 1,
-      bottom: body_bottom,
-    }
-    body_bottom = help_top - 1
-  }
-  // 左栏优先 22 列（内容 20 列），封顶 24，至少给右栏留下 min_right_width。
-  // 窄到放不下两块就单栏：左栏占满，焦点用 1/2/3 切三视图。
-  let has_right = cols >= min_right_width * 2 + gap_width && cols >= 40
-  let left_end = if has_right {
-    clamp(
-      min(preferred_left_width, max_left_width) - 1,
-      0,
-      cols - min_right_width - gap_width - 1,
-    )
+  let body_top = if hide_header { 0 } else { min(1, rows - 1) }
+  let body_bottom = if rows <= 1 { 0 } else { max(status_row - 1, body_top) }
+  let body_h = max(body_bottom - body_top + 1, 1)
+  let effective_border = with_border && !tiny_mode
+  // 高度 4..=13 或宽度 < 57 时退化成单栏
+  let has_right = !tiny_mode && cols >= 57 && rows >= 14
+  let gap : Int32 = if has_right && cols >= 110 { 1 } else { 0 }
+  let left_w = if !has_right {
+    cols
+  } else if cols >= 110 {
+    clamp(cols / 4, 28, 32)
+  } else if cols >= 80 {
+    clamp(cols - 56, 24, 28)
   } else {
-    cols - 1
+    clamp(cols - 39, 18, 24)
   }
+  let left_end = left_w - 1
   let (right_start, right_end) = if has_right {
-    (left_end + gap_width + 1, cols - 1)
+    (left_end + gap + 1, cols - 1)
   } else {
     (-1, -1)
   }
@@ -271,49 +326,36 @@ pub fn Layout::compute(
     right: left_end,
     bottom: body_bottom,
   }
-  // 右栏上下分节：请求区与响应区之间固定留 1 行空行，避免折叠时标签行紧贴 `── response ───`。
-  // 空工作区或请求未发送时隐藏响应区，让请求区占满右栏。
-  let right_height = body_bottom - body_top + 1
-  let request_height = if has_right {
-    if show_response {
-      split_request_rows(right_height, hint=request_rows_hint)
-    } else {
-      right_height
-    }
+  let (request_height, _response_height) = if has_right {
+    split_right_heights(body_h, editing, show_response, focus)
   } else {
-    0
-  }
-  let request_response_gap = if show_response && right_height > 2 {
-    1
-  } else {
-    0
+    (0, 0)
   }
   let split = body_top + request_height - 1
   let (request_rect, response_rect) = if has_right {
     (
       { left: right_start, top: body_top, right: right_end, bottom: split, },
-      if show_response {
-        {
-          left: right_start,
-          top: min(split + 1 + request_response_gap, body_bottom),
-          right: right_end,
-          bottom: body_bottom,
-        }
-      } else {
-        { left: 0, top: body_top, right: -1, bottom: body_top, }
+      {
+        left: right_start,
+        top: min(split + 1, body_bottom),
+        right: right_end,
+        bottom: body_bottom,
       },
     )
   } else {
     let empty : Rect = { left: 0, top: body_top, right: -1, bottom: body_top, }
     (empty, empty)
   }
-  // 右栏不画双层方框：只画直角/横线分节（左栏画直角框），
-  // 所以右栏面板的 bordered=false，内容区从 right_start 起、宽满 57 列。
+  let help_pane : Rect = if help_visible && !tiny_mode && cols >= 20 && rows >= 6 {
+    clamp_overlay_rect(cols, rows, 70, 15)
+  } else {
+    { left: 0, top: 0, right: -1, bottom: -1, }
+  }
   let panes : Array[Pane] = [
     {
       id: PaneId::List,
       rect: list_rect,
-      bordered: with_border,
+      bordered: effective_border,
       title: list_title,
       focusable: true,
     },
@@ -322,24 +364,21 @@ pub fn Layout::compute(
     panes.push({
       id: PaneId::Request,
       rect: request_rect,
-      bordered: false,
-      title: "",
+      bordered: effective_border,
+      title: request_title,
       focusable: true,
     })
-    if show_response {
-      panes.push({
-        id: PaneId::Response,
-        rect: response_rect,
-        bordered: false,
-        title: "",
-        focusable: true,
-      })
-    }
+    panes.push({
+      id: PaneId::Response,
+      rect: response_rect,
+      bordered: effective_border,
+      title: response_title,
+      focusable: true,
+    })
   }
   panes.push({
     id: PaneId::Status,
     rect: { left: 0, top: status_row, right: cols - 1, bottom: status_row, },
-    // 状态行贴着屏幕底边，画框反而占掉唯一一行内容
     bordered: false,
     title: "",
     focusable: false,
@@ -348,7 +387,7 @@ pub fn Layout::compute(
     panes.push({
       id: PaneId::Help,
       rect: help_pane,
-      bordered: with_border,
+      bordered: effective_border,
       title: overlay_title,
       focusable: false,
     })
@@ -365,8 +404,6 @@ pub fn Layout::compute(
     right_end,
     status_row,
     panes,
-    // 浮层真的建出来了才算「展开」：放不下时按没展开处理，
-    // 免得渲染层兴冲冲去画一块 0 高的框
     help_visible: help_pane.height() > 0,
     list_pane: list_rect,
     request_pane: request_rect,
@@ -375,6 +412,9 @@ pub fn Layout::compute(
     help_pane,
     single_column: !has_right,
     request_rows: request_height,
+    tiny_mode,
+    hide_header,
+    gap,
   }
 }
 

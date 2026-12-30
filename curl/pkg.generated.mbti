@@ -8,6 +8,8 @@ import {
 // Values
 pub fn curl_of(@collection.Request) -> String
 
+pub fn curl_of_redacted(@collection.Request, secret_keys? : Array[String]) -> String
+
 pub fn error_text(CurlError) -> String
 
 pub fn import_curl(StringView) -> @collection.Collection raise CurlError

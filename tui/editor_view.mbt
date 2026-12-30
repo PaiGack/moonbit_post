@@ -22,77 +22,77 @@ fn find_editor_header_line(
 ) -> Int32? {
   for i, target in targets {
     if target == wanted {
-      return Some(4 + i)
+      return Some(2 + i)
     }
   }
   None
 }
 
 ///|
-/// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐）。
+/// 编辑光标落在第几行（从 0 起，与 `editor_lines` 的下标对齐；`Name` 位于边框标题栏，返回 -1）。
 pub fn editor_caret_line(editor : EditorState) -> Int32 {
   match editor.active {
-    EditField::Name => 0
-    EditField::Method | EditField::Url => 1
-    EditField::Tab => 2
+    EditField::Name => -1
+    EditField::Method | EditField::Url => 0
+    EditField::Tab => 1
     EditField::BodyMode =>
       if editor.tab == Some(RequestTab::Body) {
-        4
-      } else {
         2
+      } else {
+        1
       }
     EditField::Body =>
       if editor.tab == Some(RequestTab::Body) {
         let base = match editor.body_mode {
-          Json | Xml if editor.body_tree is None => 6
-          _ => 5
+          Json | Xml if editor.body_tree is None => 4
+          _ => 3
         }
         base + caret_line_offset(editor.body)
       } else {
-        2
+        1
       }
     EditField::BodyTree =>
       if editor.tab == Some(RequestTab::Body) {
         editor_tree_caret_line(editor)
       } else {
-        2
+        1
       }
     EditField::BodyFile =>
       if editor.tab == Some(RequestTab::Body) {
-        5
+        3
       } else {
-        2
+        1
       }
     EditField::GraphQLQuery =>
       if editor.tab == Some(RequestTab::Body) {
-        6 + caret_line_offset(editor.graphql_query)
+        4 + caret_line_offset(editor.graphql_query)
       } else {
-        2
+        1
       }
     EditField::GraphQLVariables =>
       if editor.tab == Some(RequestTab::Body) {
-        7 +
+        5 +
         buffer_line_count(editor.graphql_query) +
         caret_line_offset(editor.graphql_variables)
       } else {
-        2
+        1
       }
     EditField::FormKey | EditField::FormKind | EditField::FormValue =>
       if editor.tab == Some(RequestTab::Body) {
-        5 +
+        3 +
         clamp(
           editor.form_index,
           0,
           max(editor.active_form_rows().length() - 1, 0),
         )
       } else {
-        2
+        1
       }
     EditField::BuiltinHeaders =>
       if editor.tab == Some(RequestTab::Headers) {
-        4
-      } else {
         2
+      } else {
+        1
       }
     EditField::BuiltinItem =>
       if editor.tab == Some(RequestTab::Headers) {
@@ -100,16 +100,16 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
         find_editor_header_line(
           targets,
           EditorHeaderRowTarget::BuiltinRow(editor.builtin_index),
-        ).unwrap_or(4)
+        ).unwrap_or(2)
       } else {
-        2
+        1
       }
     EditField::HeaderCheck | EditField::HeaderKey | EditField::HeaderValue =>
       if editor.tab == Some(RequestTab::Headers) {
         let (_, targets, _) = build_editor_header_rows(editor)
         if editor.headers.is_empty() {
           find_editor_header_line(targets, EditorHeaderRowTarget::AddHeader).unwrap_or(
-            4,
+            2,
           )
         } else {
           let idx = clamp(
@@ -120,51 +120,51 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
           find_editor_header_line(
             targets,
             EditorHeaderRowTarget::CustomRow(idx),
-          ).unwrap_or(4)
+          ).unwrap_or(2)
         }
       } else {
-        2
+        1
       }
     EditField::ParamKey | EditField::ParamValue =>
       if editor.tab == Some(RequestTab::Params) {
-        4 + clamp(editor.param_index, 0, max(editor.params.length() - 1, 0))
+        2 + clamp(editor.param_index, 0, max(editor.params.length() - 1, 0))
       } else {
-        2
+        1
       }
     EditField::AuthType =>
       if editor.tab == Some(RequestTab::Auth) {
-        4
-      } else {
         2
+      } else {
+        1
       }
     EditField::AuthField1 =>
       if editor.tab == Some(RequestTab::Auth) {
-        5
+        3
       } else {
-        2
+        1
       }
     EditField::AuthField2 =>
       if editor.tab == Some(RequestTab::Auth) {
-        6
+        4
       } else {
-        2
+        1
       }
     EditField::AuthIn =>
       if editor.tab == Some(RequestTab::Auth) {
-        7
+        5
       } else {
-        2
+        1
       }
     EditField::WsMessage =>
       if editor.tab == Some(RequestTab::Ws) {
-        // 第 4 行是 `> send message` 头，第 5 行起是消息正文
-        5 + caret_line_offset(editor.ws_message)
+        // 第 2 行是 `> send message` 头，第 3 行起是消息正文
+        3 + caret_line_offset(editor.ws_message)
       } else {
-        2
+        1
       }
     EditField::WsPreset =>
       if editor.tab == Some(RequestTab::Ws) {
-        5 +
+        3 +
         editor.ws_message.text().split("\n").count() +
         1 +
         clamp(
@@ -173,37 +173,37 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
           max(editor.ws_preset_row_count() - 1, 0),
         )
       } else {
-        2
+        1
       }
     EditField::SettingTimeout =>
       if editor.tab == Some(RequestTab::Settings) {
-        4
-      } else {
         2
+      } else {
+        1
       }
     EditField::SettingConnectTimeout =>
       if editor.tab == Some(RequestTab::Settings) {
-        5
+        3
       } else {
-        2
+        1
       }
     EditField::SettingMaxBody =>
       if editor.tab == Some(RequestTab::Settings) {
-        6
+        4
       } else {
-        2
+        1
       }
     EditField::SettingVerifyTls =>
       if editor.tab == Some(RequestTab::Settings) {
-        7
+        5
       } else {
-        2
+        1
       }
     EditField::SettingFollowRedirects =>
       if editor.tab == Some(RequestTab::Settings) {
-        8
+        6
       } else {
-        2
+        1
       }
   }
 }
@@ -300,98 +300,10 @@ pub fn url_caret_at_col(
 }
 
 ///|
-/// 编辑态标题行 `── request · /<path> ──`。
-///
-/// 聚焦 `Name` 时不占新行：沿用「`/<path 父目录>/` + 名字」的结构，
-/// 只把名字段按光标拆成 spans 画光标（空名显示 `(unnamed)` 占位）；未聚焦时
-/// 与浏览态同一份 `request_title_line`。
-fn editor_title_line(
-  path : String,
-  name_buf : TextBuffer,
-  name_sel : Bool,
-  max_width~ : Int32 = 57,
-) -> DetailLine {
-  let display_path = editor_display_path(path, name_buf.text())
-  if !name_sel {
-    return request_title_line(display_path, max_width~)
-  }
-  let parent = parent_dir_of(path.trim().to_owned())
-  let dir = if parent != "" { "/\{parent}/" } else { "/" }
-  let raw = name_buf.text()
-  let chars = raw.to_array()
-  let caret = clamp(name_buf.caret, 0, chars.length())
-  let spans : Array[Span] = [Span::new("── request · ", style_title)]
-  let tail = " ──"
-  let budget = max(max_width - 17, 4)
-  let inner_budget = max(budget - display_width(tail), 4)
-  if display_width(dir) + 1 > inner_budget {
-    // 目录前缀太长就整体让位给名字，别把标题预算吃光
-    spans.push(Span::new("›", style_dim))
-  } else {
-    if dir != "" {
-      spans.push(Span::new(dir, style_title))
-    }
-    let name_budget = max(inner_budget - display_width(dir), 2)
-    if chars.is_empty() {
-      let placeholder = "(unnamed)"
-      spans.push(Span::new(placeholder[0:1].to_owned(), style_cursor))
-      spans.push(Span::new(placeholder[1:].to_owned(), style_dim))
-    } else {
-      let (win_start, win_end) = uri_window(chars, caret, name_budget)
-      if win_start > 0 {
-        spans.push(Span::new("‹", style_dim))
-      }
-      let before = slice_chars(chars, win_start, caret)
-      if before != "" {
-        spans.push(Span::new(before, style_default))
-      }
-      let at = slice_chars(chars, caret, caret + 1)
-      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-      let after = slice_chars(chars, caret + 1, win_end)
-      if after != "" {
-        spans.push(Span::new(after, style_default))
-      }
-      if win_end < chars.length() {
-        spans.push(Span::new("›", style_dim))
-      }
-    }
-  }
-  spans.push(Span::new(tail, style_title))
-  DetailLine::new(spans, None)
-}
-
-///|
-/// 编辑态标题行的显示路径：已有请求保留父目录 + 当前名字（名字编辑实时
-/// 反映），新建请求的名字本身可以带 `folder/name` 路径。
-fn editor_display_path(path : String, name : String) -> String {
-  let p = path.trim().to_owned()
-  let n = name.trim().to_owned()
-  if n == "" {
-    return p
-  }
-  let parent = parent_dir_of(p)
-  if parent != "" {
-    "\{parent}/\{n}"
-  } else {
-    n
-  }
-}
-
-///|
-/// 路径的父目录（`auth/login` → `auth`）；顶层路径与空串给 `""`。
-fn parent_dir_of(path : String) -> String {
-  match path.rev_find("/") {
-    Some(index) => path[0:index].to_owned()
-    None => ""
-  }
-}
-
-///|
 /// 请求编辑态要画的行：
-/// 第 0 行 `── request · /<path> ──`；
-/// 第 1 行 `[POST] > <url>`（请求方法与完整 URL 同行，URL 支持水平滚动与 `‹` / `›` 溢出提示）；
-/// 第 2 行 `[+ body]  [- headers (2)]`（支持同时折叠）；
-/// 第 3 行起（展开时）横线 + 当前标签内容（body 多行文本 / headers k/v 表）。
+/// 第 0 行 `[POST▾] > <url>`（请求方法与完整 URL 同行）；
+/// 第 1 行 `Params   Body   Auth   Headers`；
+/// 第 2 行起 当前标签内容（标题 Name 在边框标题栏编辑）。
 pub fn editor_lines(
   editor : EditorState,
   max_width~ : Int32 = 57,
@@ -401,10 +313,7 @@ pub fn editor_lines(
   let lines : Array[DetailLine] = []
   let method_sel = editor.active == EditField::Method
   let url_sel = editor.active == EditField::Url
-  let name_sel = editor.active == EditField::Name
-  // 第 0 行：请求标题行；聚焦 `Name` 时标题段就地变成输入框
-  lines.push(editor_title_line(editor.path, editor.name, name_sel, max_width~))
-  // 第 1 行：[METHOD] + URL 同一行，URL 围绕光标水平滚动
+  // 第 0 行：[METHOD▾] + URL 同一行，URL 围绕光标水平滚动（标题 Name 位于边框标题栏）
   let uri_spans : Array[Span] = [Span::new("[", style_title)]
   if method_sel {
     // 聚焦 method 时按光标拆成「前 / 光标格 / 后」，与 url 输入框一致
@@ -511,7 +420,6 @@ pub fn editor_lines(
   // 第 3 行起：仅在有标签展开时画横线与内容
   match editor.tab {
     Some(RequestTab::Body) => {
-      lines.push(separator_line(1))
       let mode_active = editor.active == EditField::BodyMode
       let mode_mark = if mode_active { "> " } else { "  " }
       lines.push(
@@ -592,14 +500,12 @@ pub fn editor_lines(
       }
     }
     Some(RequestTab::Headers) => {
-      lines.push(separator_line(1))
       let (hdr_lines, _, _) = build_editor_header_rows(editor)
       for line in hdr_lines {
         lines.push(line)
       }
     }
     Some(RequestTab::Params) => {
-      lines.push(separator_line(1))
       emit_kv_table_lines(
         lines,
         editor.params,
@@ -611,7 +517,6 @@ pub fn editor_lines(
       )
     }
     Some(RequestTab::Auth) => {
-      lines.push(separator_line(1))
       let type_active = editor.active == EditField::AuthType
       let mark = if type_active { "> " } else { "  " }
       let type_spans : Array[Span] = [
@@ -698,14 +603,8 @@ pub fn editor_lines(
         None => ()
       }
     }
-    Some(RequestTab::Ws) => {
-      lines.push(separator_line(1))
-      emit_editor_ws_lines(lines, editor)
-    }
-    Some(RequestTab::Settings) => {
-      lines.push(separator_line(1))
-      emit_editor_settings_lines(lines, editor)
-    }
+    Some(RequestTab::Ws) => emit_editor_ws_lines(lines, editor)
+    Some(RequestTab::Settings) => emit_editor_settings_lines(lines, editor)
     Some(RequestTab::Curl) | None => ()
   }
   lines
@@ -718,39 +617,64 @@ fn emit_editor_settings_lines(
   lines : Array[DetailLine],
   editor : EditorState,
 ) -> Unit {
+  let append_override = fn(line : DetailLine, field : EditField) -> DetailLine {
+    let tag = if editor.is_setting_overridden(field) {
+      Span::new("  [custom]", style_title)
+    } else {
+      Span::new("  (inherited)", style_dim)
+    }
+    let spans = line.spans.copy()
+    spans.push(tag)
+    DetailLine::new(spans, line.fold_path)
+  }
   lines.push(
-    auth_input_line(
-      "timeout_ms",
-      editor.settings_timeout,
-      editor.active == EditField::SettingTimeout,
+    append_override(
+      auth_input_line(
+        "timeout_ms",
+        editor.settings_timeout,
+        editor.active == EditField::SettingTimeout,
+      ),
+      EditField::SettingTimeout,
     ),
   )
   lines.push(
-    auth_input_line(
-      "connect_timeout_ms",
-      editor.settings_connect_timeout,
-      editor.active == EditField::SettingConnectTimeout,
+    append_override(
+      auth_input_line(
+        "connect_timeout_ms",
+        editor.settings_connect_timeout,
+        editor.active == EditField::SettingConnectTimeout,
+      ),
+      EditField::SettingConnectTimeout,
     ),
   )
   lines.push(
-    auth_input_line(
-      "max_body_bytes",
-      editor.settings_max_body,
-      editor.active == EditField::SettingMaxBody,
+    append_override(
+      auth_input_line(
+        "max_body_bytes",
+        editor.settings_max_body,
+        editor.active == EditField::SettingMaxBody,
+      ),
+      EditField::SettingMaxBody,
     ),
   )
   lines.push(
-    setting_bool_line(
-      "verify_tls",
-      editor.settings_verify_tls,
-      editor.active == EditField::SettingVerifyTls,
+    append_override(
+      setting_bool_line(
+        "verify_tls",
+        editor.settings_verify_tls,
+        editor.active == EditField::SettingVerifyTls,
+      ),
+      EditField::SettingVerifyTls,
     ),
   )
   lines.push(
-    setting_bool_line(
-      "follow_redirects",
-      editor.settings_follow_redirects,
-      editor.active == EditField::SettingFollowRedirects,
+    append_override(
+      setting_bool_line(
+        "follow_redirects",
+        editor.settings_follow_redirects,
+        editor.active == EditField::SettingFollowRedirects,
+      ),
+      EditField::SettingFollowRedirects,
     ),
   )
 }

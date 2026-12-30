@@ -50,6 +50,21 @@ fn frame_fixture(
       env_manager: None,
       env_busy: false,
       settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
     },
   )
 }
@@ -60,59 +75,62 @@ async test "draw paints header, list, request and response" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let text = rows_text(screen)
-  assert_true(screen.row_string(0).contains("mpost v0.1.0"))
-  assert_false(screen.row_string(0).contains("[SEND]"))
-  assert_true(screen.row_string(1).contains("── request · "))
+  assert_true(screen.row_string(0).contains("mpost v0.2.0"))
+  assert_true(screen.row_string(0).contains("[Settings]"))
+  assert_false(screen.row_string(0).contains("[Send]"))
+  assert_true(screen.row_string(1).contains("Request · "))
   assert_true(screen.row_string(1).contains("/auth/login"))
-  assert_false(screen.row_string(1).contains("[SEND]"))
-  assert_true(screen.row_string(2).contains("[SEND]"))
+  assert_false(screen.row_string(1).contains("[Send]"))
+  assert_true(screen.row_string(2).contains("[Send]"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
   assert_true(text.contains("users"))
   assert_true(text.contains("[POST]"))
   assert_true(text.contains("http://127.0.0.1:8080/auth/login"))
-  // 标签行 5 个标签（带类型后缀 67 列）> 右栏 57 列：水平滚动，末尾 `›` 提示还有内容
+  // 无括号当前页签 `▸ Body (raw)` + 两栏/三卡片圆角独立边框
   assert_true(
-    text.contains("[+ params]  [- body (raw)]  [+ auth]  [+ headers (1+6)]"),
+    text.contains("Params   ▸ Body (raw)   Auth   Headers (7)"),
   )
-  assert_true(screen.row_string(3).contains("›"))
-  assert_false(text.contains("── response"))
-  assert_eq(screen.get(frame.layout.left_end, 1), "┬")
-  assert_eq(screen.get(frame.layout.left_end + 1, 1), "─")
-  assert_eq(screen.get(frame.layout.left_end, frame.layout.body_bottom), "┴")
-  assert_eq(
-    screen.get(frame.layout.left_end + 1, frame.layout.body_bottom),
-    "─",
-  )
-  assert_eq(screen.get(frame.layout.cols - 1, frame.layout.body_bottom), "─")
-  assert_true(screen.row_string(23).contains("↵/space send"))
+  assert_true(text.contains("Response"))
+  let list_pane = frame.layout.pane(PaneId::List).unwrap()
+  let req_pane = frame.layout.pane(PaneId::Request).unwrap()
+  assert_eq(screen.get(list_pane.rect.left, 1), "╭")
+  assert_eq(screen.get(list_pane.rect.right, 1), "╮")
+  assert_eq(screen.get(req_pane.rect.left, 1), "╭")
+  assert_eq(screen.get(req_pane.rect.right, 1), "╮")
+  assert_eq(screen.get(list_pane.rect.left, list_pane.rect.bottom), "╰")
+  assert_eq(screen.get(req_pane.rect.right, req_pane.rect.bottom), "╯")
+  assert_true(screen.row_string(23).contains("enter/space send/fold"))
+  assert_true(screen.row_string(23).contains("2/5"))
 }
 
 ///|
-/// 光标行用 `>` 标出，非焦点面板用 `:`。
-async test "cursor row is marked by arrow or colon" {
+/// 光标行在焦点列表用 `>` 与反色，非焦点列表保留激活态高亮、去掉 `>`。
+async test "cursor row is marked by arrow or active style" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   assert_true(screen.row_string(3).contains(">"))
   let unfocused_frame = { ..frame, focus: Focus::Request, }
   let (screen2, _) = frame_fixture()
   draw(screen2, unfocused_frame)
-  assert_true(screen2.row_string(3).contains(":"))
+  assert_false(screen2.row_string(3).contains(">"))
+  let name_col = screen2.row_string(3).find("login").unwrap()
+  assert_eq(screen2.style_at(name_col, 3), style_active)
 }
 
 ///|
-/// 文件夹前有 `-`（展开）/ `+`（收起）。
+/// 文件夹前有 `▾`（展开）/ `▸`（收起）。
 async test "folders carry fold markers" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
-  assert_true(screen.row_string(2).contains("- auth"))
+  assert_true(screen.row_string(2).contains("▾ auth"))
   frame.view.move_to(0)
   frame.view.toggle()
   let (screen2, frame2) = frame_fixture()
   frame2.view.collapsed.set("auth", ())
   frame2.view.refresh()
   draw(screen2, frame2)
-  assert_true(screen2.row_string(2).contains("+ auth"))
+  assert_true(screen2.row_string(2).contains("▸ auth"))
 }
 
 ///|
@@ -197,17 +215,32 @@ async test "empty workspace keeps the request pane template with new/import hint
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
-  assert_true(screen.row_string(1).contains("── request ──"))
-  assert_true(text.contains("(no request yet)"))
-  assert_true(text.contains("[a] new request"))
-  assert_true(text.contains("[o] import file"))
-  assert_false(text.contains("── response"))
-  // 提示里的 `a` / `o` 用键位色
+  assert_true(screen.row_string(1).contains("Request"))
+  assert_true(text.contains("o import"))
+  assert_true(text.contains("a new"))
+  assert_true(text.contains("Response"))
+  assert_false(text.contains("200 OK"))
+  // 提示里的 `o` / `a` 用键位色
   let origin_col = layout.request_inner_origin().0
   let origin_row = layout.request_inner_origin().1
-  assert_eq(screen.style_at(origin_col, origin_row + 2), style_key)
+  assert_eq(screen.style_at(origin_col, origin_row), style_key)
 }
 
 ///|
@@ -268,6 +301,21 @@ async test "narrow terminal drops the detail pane" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   assert_true(rows_text(screen).contains("auth"))
 }
@@ -276,11 +324,11 @@ async test "narrow terminal drops the detail pane" {
 /// 帮助浮层：分组两列，顶部一行 `esc close (never quits)`。
 async test "help overlay is drawn over the body" {
   let (screen, frame) = frame_fixture()
-  let layout = Layout::compute(80, 24, help_visible=true, overlay_title="keys")
+  let layout = Layout::compute(80, 24, help_visible=true, overlay_title="Help")
   draw(screen, { ..frame, layout, help_visible: true, })
   let text = rows_text(screen)
-  assert_true(text.contains("keys"))
-  assert_true(text.contains("esc close (never quits)"))
+  assert_true(text.contains("Help"))
+  assert_true(text.contains("esc / q / ?  close help"))
 }
 
 ///|
@@ -330,6 +378,21 @@ async test "undefined variables are highlighted" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
   assert_true(text.contains("undefined vars: missing"))
@@ -339,25 +402,24 @@ async test "undefined variables are highlighted" {
 }
 
 ///|
-/// 80 列状态行完整可读、无 `...` 截断；带 `Tip: ` 前缀且按键着色；消息出现时不抹掉键位提示。
+/// 80 列状态行完整可读、无截断；全小写提示按键着色、消息出现时不抹掉键位提示。
 async test "status bar fits 80 columns and keeps hints with a message" {
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let row = screen.row_string(23)
   assert_false(row.contains("..."))
-  assert_true(row.contains("Tip: ↵/space send"))
-  assert_true(row.contains("/ find"))
-  assert_true(row.contains("? keys"))
-  assert_true(row.contains("[2/5]"))
-  assert_eq(screen.style_at(0, 23), style_title)
-  assert_eq(screen.style_at(5, 23), style_key)
-  assert_eq(screen.style_at(13, 23), style_default)
+  assert_false(row.contains("…"))
+  assert_true(row.contains("enter/space send/fold"))
+  assert_true(row.contains("/ search"))
+  assert_true(row.contains("? help"))
+  assert_true(row.contains("2/5"))
+  assert_eq(screen.style_at(0, 23), style_key)
+  assert_eq(screen.style_at(4, 23), style_default)
   let (screen2, _) = frame_fixture()
   draw(screen2, { ..frame, status: Some("saved"), })
   let with_message = screen2.row_string(23)
-  assert_true(with_message.contains("saved"))
-  assert_true(with_message.contains("Tip: ↵/space send"))
-  assert_true(with_message.contains("? keys"))
+  assert_true(with_message.contains("✓ saved"))
+  assert_true(with_message.contains("enter/space send/fold"))
 }
 
 ///|
@@ -365,9 +427,9 @@ async test "status bar fits 80 columns and keeps hints with a message" {
 async test "status bar hints follow focus" {
   for
     (focus, expected) in [
-      (Focus::List, "↵/space send  / find"),
-      (Focus::Request, "click/i edit  ←→ tab"),
-      (Focus::Response, "r view  ↵/space send"),
+      (Focus::List, "enter/space send/fold  / search"),
+      (Focus::Request, "[ ] tab  i edit  c curl"),
+      (Focus::Response, "[ ] tab  r view  w wrap"),
     ] {
     let (screen, frame) = frame_fixture()
     draw(screen, { ..frame, focus, })
@@ -397,7 +459,7 @@ async test "editor paints request row and tabs in place" {
   state.view.move_to(1)
   state.refresh_details_after_action()
   ignore(apply_action(Action::NewRequest, state))
-  let layout = Layout::compute(80, 24)
+  let layout = Layout::compute(80, 24, editing=true)
   let screen = Screen::new(layout.cols, layout.rows)
   draw(screen, {
     layout,
@@ -436,24 +498,40 @@ async test "editor paints request row and tabs in place" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
-  assert_true(screen.row_string(0).contains("[edit]"))
-  assert_false(screen.row_string(0).contains("[SEND]"))
-  assert_true(screen.row_string(1).contains("── request"))
-  assert_false(screen.row_string(1).contains("[SEND]"))
+  assert_false(screen.row_string(0).contains("[edit]"))
+  assert_true(screen.row_string(0).contains("[Settings]"))
+  assert_false(screen.row_string(0).contains("[Send]"))
+  assert_true(screen.row_string(1).contains("Request · "))
+  assert_true(screen.row_string(1).contains("(editing)"))
+  assert_false(screen.row_string(1).contains("[Send]"))
   assert_true(screen.row_string(2).contains("[GET]"))
   assert_true(screen.row_string(2).contains("https://"))
-  assert_true(screen.row_string(2).contains("[SEND]"))
-  // 编辑态标签行同样带滚动：新建空请求 body 为 none
-  assert_true(screen.row_string(3).contains("[+ params]"))
-  assert_true(screen.row_string(3).contains("[- body (none)]"))
-  assert_true(screen.row_string(3).contains("[+ auth]"))
-  assert_true(screen.row_string(3).contains("[+ headers (0+4)]"))
-  assert_false(text.contains("── response"))
-  assert_true(text.contains("esc save"))
-  assert_eq(screen.get(layout.cols - 1, 1), "─")
-  assert_eq(screen.get(layout.cols - 1, 2), "]")
+  assert_true(screen.row_string(2).contains("[Send]"))
+  assert_true(screen.row_string(3).contains("Params"))
+  assert_true(screen.row_string(3).contains("▸ Body"))
+  assert_true(screen.row_string(3).contains("Auth"))
+  assert_true(screen.row_string(3).contains("Headers (4)"))
+  assert_true(screen.row_string(16).contains("Response"))
+  assert_true(text.contains("ctrl+s save"))
+  assert_eq(screen.get(layout.cols - 1, 1), "╮")
+  assert_eq(screen.get(layout.cols - 1, 2), "│")
 }
 
 ///|
@@ -528,18 +606,33 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
-  assert_true(screen.row_string(1).contains("── request"))
+  assert_true(screen.row_string(1).contains("Request"))
   assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("http://127.0.0.1:8080/long"))
-  assert_true(screen.row_string(3).contains("[- body (raw)]"))
-  // 正文首行是 raw 语言的只读徽标，`line-0` 被它顶到下一行
-  assert_true(screen.row_string(6).contains("line-2"))
-  assert_false(screen.row_string(6).contains("line-0"))
+  assert_true(screen.row_string(3).contains("▸ Body (raw)"))
+  // 请求头部固定 2 行（Method/URL + Tabs），正文首行是 `[text]`，`line-2` 在 row 5
+  assert_true(screen.row_string(5).contains("line-2"))
+  assert_false(screen.row_string(5).contains("line-0"))
 }
 
 ///|
-/// 响应区滚动：前 4 行固定，内容按 `response_scroll.offset` 滚动。
+/// 响应区滚动：头部 1 行（Tab 行）固定，内容按 `response_scroll.offset` 滚动。
 async test "response pane scrolls body while keeping divider and tabs pinned" {
   let body_lines : Array[String] = []
   for i = 0; i < 20; i = i + 1 {
@@ -553,12 +646,12 @@ async test "response pane scrolls body while keeping divider and tabs pinned" {
     }),
   )
   frame.response_scroll.set_content(20)
-  frame.response_scroll.window = 12
+  frame.response_scroll.window = 10
   frame.response_scroll.scroll_by(3)
   draw(screen, { ..frame, focus: Focus::Response, })
-  assert_true(screen.row_string(8).contains("── response ──"))
-  assert_true(screen.row_string(9).contains("200 OK"))
-  assert_true(screen.row_string(10).contains("[- body]"))
+  assert_true(screen.row_string(10).contains("Response"))
+  assert_true(screen.row_string(10).contains("200 OK"))
+  assert_true(screen.row_string(11).contains("▸ Body"))
   assert_true(screen.row_string(12).contains("resp-3"))
   assert_false(screen.row_string(12).contains("resp-0"))
 }
@@ -608,22 +701,37 @@ async test "single column renders request and response views by focus" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   }
   let screen_req = Screen::new(layout.cols, layout.rows)
   draw(screen_req, { ..base, focus: Focus::Request, })
   let req_text = rows_text(screen_req)
   assert_true(req_text.contains("[POST]"))
   assert_true(req_text.contains("auth/login"))
-  assert_true(req_text.contains("[- body (raw)]"))
+  assert_true(req_text.contains("▸ Body (raw)"))
   let screen_resp = Screen::new(layout.cols, layout.rows)
   draw(screen_resp, { ..base, focus: Focus::Response, })
   let resp_text = rows_text(screen_resp)
-  assert_true(resp_text.contains("── response ──"))
+  assert_true(resp_text.contains("Response"))
   assert_true(resp_text.contains("200 OK"))
 }
 
 ///|
-/// 双栏响应区内容超出可视高度时，最后一行与光标落在底边横线之上（不被 `└────┴` 盖住）。
+/// 双栏响应区内容超出可视高度时，最后一行与光标落在底边横线之上（不被 `╰────╯` 盖住）。
 async test "response cursor on last overflowing timeline line stays above bottom rule" {
   let timeline : Array[TimelineEntry] = []
   for i in 0..<25 {
@@ -634,7 +742,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
   let response = ResponseState::Received({ ..test_outcome(), timeline, })
   let screen = Screen::new(layout.cols, layout.rows)
   let pane = layout.pane(PaneId::Response).unwrap()
-  let window = max(pane.inner_height() - 4 - 1, 1)
+  let window = max(pane.inner_height() - 1, 1)
   let scroll = Viewport::new(25, window)
   scroll.to_bottom()
   draw(screen, {
@@ -674,55 +782,61 @@ async test "response cursor on last overflowing timeline line stays above bottom
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   assert_true(screen.row_string(pane.rect.bottom - 1).contains("> * step-24"))
-  assert_true(screen.row_string(pane.rect.bottom).contains("└────"))
+  assert_true(screen.row_string(pane.rect.bottom).contains("╰────"))
   assert_false(screen.row_string(pane.rect.bottom).contains("step-24"))
 }
 
 ///|
-/// 退出确认弹窗：仅保留标题与下方的 cancel/quit 选项，中间留 1 行空行，不展示冗余文案。
+/// 退出确认弹窗：居中 `44×6` 圆角卡片，默认高亮 `[ Cancel ]`。
 async test "quit confirm dialog omits redundant text and keeps top spacing" {
   let (screen, frame) = frame_fixture()
   draw(screen, { ..frame, confirm_quit: true, confirm_quit_yes: false, })
-  let mut body = ""
   let mut cancel_row = -1
   for row = 1; row < 23; row = row + 1 {
     let line = screen.row_string(row)
-    if line.contains("[cancel]") {
+    if line.contains("[ Cancel ]") {
       cancel_row = row
     }
-    body = body + line + "\n"
   }
-  assert_false(body.contains("quit mpost?"))
-  assert_false(body.contains("enter ok"))
   assert_true(cancel_row > 2)
-  assert_true(screen.row_string(cancel_row - 2).contains("─> quit ─"))
-  assert_false(screen.row_string(cancel_row - 1).contains("quit"))
-  assert_true(screen.row_string(23).contains("Tip: ←→ select"))
+  assert_true(screen.row_string(cancel_row - 3).contains("Quit mpost"))
+  assert_true(screen.row_string(cancel_row - 2).contains("Exit mpost?"))
+  assert_true(screen.row_string(23).contains("←→"))
   assert_true(screen.row_string(23).contains("y/q quit"))
-  // 两个选项始终保留 `[]` 外框，选中态只改变高亮样式。
   let cancel_line = screen.row_string(cancel_row)
-  assert_true(cancel_line.contains("[cancel]"))
-  assert_true(cancel_line.contains("[quit]"))
-  let cancel_col = cancel_line.find("[cancel]").unwrap()
-  let quit_col = cancel_line.find("[quit]").unwrap()
-  assert_true(cancel_line.contains("│  [cancel]"))
-  assert_true(cancel_line.contains("[cancel]      [quit]"))
-  let top_line = screen.row_string(cancel_row - 2)
-  let right_col = top_line.find("┐").unwrap()
+  assert_true(cancel_line.contains("[ Cancel ]"))
+  assert_true(cancel_line.contains("[ Quit ]"))
+  let cancel_col = cancel_line.find("[ Cancel ]").unwrap()
+  let quit_col = cancel_line.find("[ Quit ]").unwrap()
+  let top_line = screen.row_string(cancel_row - 3)
+  let right_col = top_line.find("╮").unwrap()
   assert_eq(screen.get(right_col, cancel_row), "│")
-  assert_eq(screen.get(right_col, cancel_row + 1), "┘")
-  assert_eq(screen.style_at(cancel_col, cancel_row), style_active)
+  assert_eq(screen.get(right_col, cancel_row + 2), "╯")
+  assert_eq(screen.style_at(cancel_col, cancel_row), style_selected)
   assert_eq(screen.style_at(quit_col, cancel_row), style_dim)
   draw(screen, { ..frame, confirm_quit: true, confirm_quit_yes: true, })
   let quit_line = screen.row_string(cancel_row)
-  assert_true(quit_line.contains("[cancel]"))
-  assert_true(quit_line.contains("[quit]"))
-  let cancel_col2 = quit_line.find("[cancel]").unwrap()
-  let quit_col2 = quit_line.find("[quit]").unwrap()
+  let cancel_col2 = quit_line.find("[ Cancel ]").unwrap()
+  let quit_col2 = quit_line.find("[ Quit ]").unwrap()
   assert_eq(screen.style_at(cancel_col2, cancel_row), style_dim)
-  assert_eq(screen.style_at(quit_col2, cancel_row), style_active)
+  assert_eq(screen.style_at(quit_col2, cancel_row), style_selected)
 }
 
 ///|
@@ -786,12 +900,27 @@ async test "headers group label sticks to the top while scrolling" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let request_pane = layout.pane(PaneId::Request).unwrap()
   let origin = request_pane.inner_top()
-  // 未滚动：`[+ builtin]` 在第 4 行（固定头部之后的第一行），`[custom]` 紧随其后
-  assert_true(screen.row_string(origin + 4).contains("[+ builtin"))
-  assert_true(screen.row_string(origin + 5).contains("[custom]"))
+  // 未滚动：`▸ builtin` 在第 2 行（固定 2 行头部之后的第一行），`[custom]` 紧随其后
+  assert_true(screen.row_string(origin + 2).contains("▸ builtin"))
+  assert_true(screen.row_string(origin + 3).contains("[custom]"))
   // 滚动到底：组名 `[custom]` 仍吸在内容区首行，下面才是被滚到的正文行
   state.request_scroll.offset = 9
   state.request_cursor = 9
@@ -833,14 +962,29 @@ async test "headers group label sticks to the top while scrolling" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
-  assert_true(screen2.row_string(origin + 4).contains("[custom]"))
-  assert_false(screen2.row_string(origin + 4).contains("X-H"))
+  assert_true(screen2.row_string(origin + 2).contains("[custom]"))
+  assert_false(screen2.row_string(origin + 2).contains("X-H"))
   // 正文第一行仍然是最后几条自定义头（`[custom]` 占了一行窗口）
-  assert_true(screen2.row_string(origin + 5).contains("X-H"))
+  assert_true(screen2.row_string(origin + 3).contains("X-H"))
   // 光标高亮标在正文首行，不标在吸顶的组名上
-  assert_true(screen2.row_string(origin + 5).contains("> "))
-  assert_false(screen2.row_string(origin + 4).contains("> "))
+  assert_true(screen2.row_string(origin + 3).contains("> "))
+  assert_false(screen2.row_string(origin + 2).contains("> "))
 }
 
 ///|
@@ -903,6 +1047,21 @@ async test "unified Tip bar switches by mode and field" {
       env_manager: None,
       env_busy: false,
       settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
     }
   }
   // 1. 编辑态 Body -> File：提示在底部 Tip 行，不再内联在 request 区里
@@ -912,12 +1071,12 @@ async test "unified Tip bar switches by mode and field" {
   let screen_file = Screen::new(80, 24)
   draw(screen_file, make_frame(Some(editor), Focus::Request, None))
   assert_true(
-    screen_file.row_string(23).contains("Tip: enter pick file/{{var}}"),
+    screen_file.row_string(23).contains("enter pick file"),
   )
   for r = layout.request_pane.top; r <= layout.request_pane.bottom; r = r + 1 {
     assert_false(screen_file.row_string(r).contains("tip:"))
   }
-  // 2. 编辑态 Body -> FormData [file]：value 格提示选文件，key 格提示 tab 到 value 选文件
+  // 2. 编辑态 Body -> FormData [file]：value 格提示选文件，key 格提示结构化编辑操作
   editor.body_mode = BodyMode::FormData
   editor.formdata.clear()
   editor.formdata.push(
@@ -928,25 +1087,25 @@ async test "unified Tip bar switches by mode and field" {
   let screen_fd_val = Screen::new(80, 24)
   draw(screen_fd_val, make_frame(Some(editor), Focus::Request, None))
   assert_true(
-    screen_fd_val.row_string(23).contains("Tip: enter pick file/{{var}}"),
+    screen_fd_val.row_string(23).contains("enter pick file"),
   )
   editor.active = EditField::FormKey
   let screen_fd_key = Screen::new(80, 24)
   draw(screen_fd_key, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_fd_key.row_string(23).contains("tab→val pick file"))
-  // 3. 编辑态 Headers：显示点击/tab 编辑与勾选提示
+  assert_true(screen_fd_key.row_string(23).contains("tab move"))
+  // 3. 编辑态 Headers：显示结构化编辑提示
   editor.tab = Some(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let screen_hdr = Screen::new(80, 24)
   draw(screen_hdr, make_frame(Some(editor), Focus::Request, None))
-  assert_true(screen_hdr.row_string(23).contains("Tip: click/tab edit"))
-  // 4. 浏览态 Request Headers：提示点击或按 i 编辑
+  assert_true(screen_hdr.row_string(23).contains("enter edit/add"))
+  // 4. 浏览态 Request Headers：提示按 i 编辑
   let screen_browse = Screen::new(80, 24)
   draw(
     screen_browse,
     make_frame(None, Focus::Request, Some(RequestTab::Headers)),
   )
-  assert_true(screen_browse.row_string(23).contains("Tip: click/i edit"))
+  assert_true(screen_browse.row_string(23).contains("i edit"))
 }
 
 ///|
@@ -1008,61 +1167,57 @@ fn empty_frame_fixture(
       env_manager: None,
       env_busy: false,
       settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
     },
   )
 }
 
 ///|
-/// 光标停放格：空工作区停在占位提示 `[a] new request` 的 `a` 上，
-/// 有请求时停在请求 URL 行末尾 `[SEND]` 的 `S` 上（编辑态同样）。
-async test "resting cursor sits on new-request a or SEND" {
-  // 有请求：URL 行末尾 `[SEND]` 的 `S`
+/// 光标停放格：有请求时停在 URL 行末尾 `[Send]` 的 `S`（Name 编辑时跟在边框标题后）；
+/// 无障碍模式停在当前焦点行，单栏树视图退回 Top Bar 右端。
+async test "resting cursor sits on SEND or name edit caret" {
+  // 有请求：URL 行末尾 `[Send]` 的 `S`
   let (screen, frame) = frame_fixture()
   draw(screen, frame)
   let (row, col) = cursor_cell_for(frame.layout, frame)
-  assert_eq(row, frame.layout.request_inner_origin().1 + 1)
+  assert_eq(row, frame.layout.request_inner_origin().1)
   assert_eq(screen.get(col, row), "S")
-  assert_true(screen.row_string(row).contains("[SEND]"))
-  // 编辑态：命令带多一个 `[edit]`，光标仍对准 URL 行的 `[SEND]`
+  assert_true(screen.row_string(row).contains("[Send]"))
+  // 编辑态默认激活 Request Name：光标停在 Request 顶边框标题的 Name 槽
   let editing = { ..frame, editor: Some(EditorState::blank()), }
   let (edit_screen, _) = frame_fixture()
   draw(edit_screen, editing)
   let (erow, ecol) = cursor_cell_for(editing.layout, editing)
-  assert_eq(erow, editing.layout.request_inner_origin().1 + 1)
-  assert_eq(edit_screen.get(ecol, erow), "S")
-  // 空工作区：占位提示 `[a] new request` 的 `a`
-  let (empty_screen, empty_frame) = empty_frame_fixture()
-  assert_true(empty_frame.details is None)
-  draw(empty_screen, empty_frame)
-  let (arow, acol) = cursor_cell_for(empty_frame.layout, empty_frame)
-  assert_eq(empty_screen.get(acol, arow), "a")
-  assert_true(empty_screen.row_string(arow).contains("[a] new request"))
-  // 单栏且停在请求视图：占位提示只画在请求视图里，光标跟过去
-  let (single_screen, single_frame) = empty_frame_fixture(
-    cols=50,
-    rows=24,
-    focus=Focus::Request,
-  )
-  draw(single_screen, single_frame)
-  let (srow, scol) = cursor_cell_for(single_frame.layout, single_frame)
-  assert_eq(single_screen.get(scol, srow), "a")
-  // 单栏且停在树视图：请求顶线没画，不会停在不可见的 `[SEND]` 上
+  assert_eq(erow, editing.layout.request_pane.top)
+  assert_true(edit_screen.row_string(erow).contains("Request · "))
+  assert_true(ecol > editing.layout.request_pane.left)
+  // 无障碍模式（List 焦点）：硬件光标落在当前选中列表行
+  let acc_frame = { ..frame, accessible: true, }
+  let (acc_screen, _) = frame_fixture()
+  draw(acc_screen, acc_frame)
+  let (arow, _) = cursor_cell_for(acc_frame.layout, acc_frame)
+  assert_true(acc_screen.row_string(arow).contains(">"))
+  // 单栏且停在树视图：请求区未画，不会停在不可见的 `[Send]` 上
   let (tree_screen, tree_frame) = empty_frame_fixture(cols=50, rows=24)
   draw(tree_screen, tree_frame)
   let (trow, tcol) = cursor_cell_for(tree_frame.layout, tree_frame)
   assert_eq(trow, 0)
   assert_true(tcol >= 0)
-  assert_false(tree_screen.row_string(trow).contains("[SEND]"))
-  // 浮层打开时不让光标停在被盖住的 `a` 上，也退回 `[SEND]`
-  let (help_screen, _) = empty_frame_fixture()
-  let help_frame = {
-    ..empty_frame,
-    layout: Layout::compute(80, 24, help_visible=true),
-    help_visible: true,
-  }
-  draw(help_screen, help_frame)
-  let (hrow, hcol) = cursor_cell_for(help_frame.layout, help_frame)
-  assert_eq(help_screen.get(hcol, hrow), "S")
+  assert_false(tree_screen.row_string(trow).contains("[Send]"))
 }
 
 ///|
@@ -1128,6 +1283,21 @@ async test "list badge widens for custom methods and keeps alignment" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let all = rows_text(screen)
   assert_true(all.contains("PROPFIND"))
@@ -1142,8 +1312,8 @@ async test "list badge widens for custom methods and keeps alignment" {
 }
 
 ///|
-/// 命令带显示当前 `.mpost` 目录与激活 env 名称（只显示激活名、不显示路径与后缀），
-/// `[SEND]` 在请求顶线末尾；没有 active env 显示 `(none)`，一次性文件入口不显示路径。
+/// Top Bar 显示当前 `.mpost` 路径与激活 env 名称（右侧固定 `[Settings]`），
+/// `[Send]` 在请求内行 0 末尾；没有 active env 显示 `(none)`，一次性文件入口不显示路径。
 async test "header shows workspace config and env file paths" {
   let (screen, frame) = frame_fixture()
   let paths = WorkspacePaths::new(
@@ -1152,21 +1322,20 @@ async test "header shows workspace config and env file paths" {
   )
   draw(screen, { ..frame, workspace_paths: paths, })
   let row = screen.row_string(0)
-  assert_true(row.contains("mpost v0.1.0"))
-  assert_true(row.contains("  │  workspace: /work/demo/.mpost"))
-  assert_true(row.contains("  │  env: dev"))
+  assert_true(row.contains("mpost v0.2.0"))
+  assert_true(row.contains("/work/demo/.mpost"))
+  assert_true(row.contains("env: dev"))
+  assert_true(row.contains("[Settings]"))
   assert_false(row.contains("/env/dev"))
   assert_false(row.contains("workspace.json"))
   assert_false(row.contains("dev.json"))
-  assert_false(row.contains("[SEND]"))
-  // 标签颜色可区分：`workspace:` 青、`env:` 蓝、路径默认色
-  let ws_col = row.find("workspace:").unwrap()
-  assert_eq(screen.style_at(ws_col, 0), style_key)
-  assert_eq(screen.style_at(ws_col + 11, 0), style_default)
+  assert_false(row.contains("[Send]"))
+  let cfg_col = row.find("/work/demo/.mpost").unwrap()
+  assert_eq(screen.style_at(cfg_col, 0), style_default)
   let env_col = row.find("env:").unwrap()
-  assert_eq(screen.style_at(env_col, 0), style_active)
-  assert_eq(screen.style_at(env_col + 5, 0), style_default)
-  assert_true(screen.row_string(2).contains("[SEND]"))
+  assert_eq(screen.style_at(env_col, 0), style_dim)
+  assert_eq(screen.style_at(env_col + 5, 0), style_title)
+  assert_true(screen.row_string(2).contains("[Send]"))
   // 没有 active env
   let (screen2, frame2) = frame_fixture()
   draw(screen2, {
@@ -1174,16 +1343,16 @@ async test "header shows workspace config and env file paths" {
     workspace_paths: WorkspacePaths::new(config=Some("/work/demo/.mpost")),
   })
   let row2 = screen2.row_string(0)
-  assert_true(row2.contains("  │  workspace: /work/demo/.mpost"))
-  assert_true(row2.contains("  │  env: (none)"))
-  assert_eq(screen2.style_at(row2.find("env:").unwrap(), 0), style_dim)
+  assert_true(row2.contains("/work/demo/.mpost"))
+  assert_true(row2.contains("env: (none)"))
+  assert_eq(screen2.style_at(row2.find("env:").unwrap() + 5, 0), style_dim)
   // 一次性文件入口（无 workspace 路径）
   let (screen3, frame3) = frame_fixture()
   draw(screen3, frame3)
   let row3 = screen3.row_string(0)
-  assert_true(row3.contains("mpost v0.1.0"))
+  assert_true(row3.contains("mpost v0.2.0"))
+  assert_true(row3.contains("[Settings]"))
   assert_false(row3.contains("/.mpost"))
-  assert_false(row3.contains("│"))
   assert_false(row3.contains("env:"))
   // 长路径：80 列下截断保留两个路径的尾部
   let (screen4, frame4) = frame_fixture()
@@ -1195,22 +1364,11 @@ async test "header shows workspace config and env file paths" {
     ),
   })
   let row4 = screen4.row_string(0)
-  assert_true(row4.contains("mpost v0.1.0"))
+  assert_true(row4.contains("mpost v0.2.0"))
   assert_true(row4.contains(".mpost"))
-  assert_true(row4.contains("  │  env: production"))
+  assert_true(row4.contains("env: production"))
   assert_false(row4.contains("production.json"))
   assert_false(row4.contains("/env/production"))
-  assert_false(row4.contains("[SEND]"))
-  assert_true(screen4.row_string(2).contains("[SEND]"))
-}
-
-///|
-/// workspace 面板底部固定显示 workspace 设置入口 `[settings]`。
-async test "workspace pane footer shows settings entry" {
-  let (screen, frame) = frame_fixture()
-  draw(screen, frame)
-  let pane = frame.layout.pane(PaneId::List).unwrap()
-  assert_true(screen.row_string(pane.inner_bottom()).contains("[settings]"))
-  // `[settings]` 上方有一条横线把入口和请求树隔开
-  assert_eq(screen.get(pane.inner_left(), pane.inner_bottom() - 1), "─")
+  assert_false(row4.contains("[Send]"))
+  assert_true(screen4.row_string(2).contains("[Send]"))
 }

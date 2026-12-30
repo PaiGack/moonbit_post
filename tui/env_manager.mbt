@@ -22,6 +22,8 @@ pub(all) struct EnvEntry {
   name : String
   /// 可展示的启用变量（key, value），按文件顺序
   values : Array[(String, String)]
+  /// 标记为 secret 的变量键名列表
+  secrets : Array[String]
   load_error : String?
 }
 
@@ -30,8 +32,14 @@ pub fn EnvEntry::new(
   name : String,
   values : Array[(String, String)],
   load_error~ : String? = None,
+  secrets~ : Array[String] = [],
 ) -> EnvEntry {
-  { name, values, load_error, }
+  { name, values, secrets, load_error, }
+}
+
+///|
+pub fn EnvEntry::is_secret(self : EnvEntry, key : String) -> Bool {
+  self.secrets.contains(key)
 }
 
 ///|
@@ -87,6 +95,14 @@ pub(all) struct EnvManagerState {
   mut cursor : Int32
   mut mode : EnvManagerMode
   mut error : String?
+  /// `tab` 在左侧环境列表（false）与右侧 Workspace Globals（true）间切换焦点
+  mut focus_globals : Bool
+  /// 右侧 Workspace Globals 光标行
+  mut globals_cursor : Int32
+  /// `[show secrets]` / `m` 明文切换（关闭浮层自动重置为 false）
+  mut show_secrets : Bool
+  /// Workspace Globals 快照（右栏实时计算覆盖关系）
+  mut globals : Array[(String, String)]
 }
 
 ///|
@@ -96,6 +112,10 @@ pub fn EnvManagerState::from_info(info : EnvInfo) -> EnvManagerState {
     cursor: 0,
     mode: Browse,
     error: None,
+    focus_globals: false,
+    globals_cursor: 0,
+    show_secrets: false,
+    globals: [],
   }
   if info.loaded {
     let target = match info.active {
@@ -113,6 +133,25 @@ pub fn EnvManagerState::from_info(info : EnvInfo) -> EnvManagerState {
     }
   }
   state
+}
+
+///|
+pub fn EnvManagerState::toggle_secrets(self : EnvManagerState) -> Unit {
+  self.show_secrets = !self.show_secrets
+}
+
+///|
+pub fn EnvManagerState::toggle_focus_pane(self : EnvManagerState) -> Unit {
+  self.focus_globals = !self.focus_globals
+}
+
+///|
+/// 左侧当前光标正在预览的环境条目（用于在右侧实时计算覆盖预览）。
+pub fn EnvManagerState::preview_entry(self : EnvManagerState) -> EnvEntry? {
+  match self.selected_row() {
+    Env(name) => self.envs.entry_for(name)
+    _ => None
+  }
 }
 
 ///|

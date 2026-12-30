@@ -42,6 +42,7 @@ pub(all) struct SettingsDraft {
   max_body_bytes : Int32
   verify_tls : Bool
   follow_redirects : Bool
+  path_mode : PathDisplayMode
 }
 
 ///|
@@ -73,11 +74,11 @@ pub fn RequestLimits::with_request_settings(
 }
 
 ///|
-/// 浮层里的五个字段，顺序与 `values()` / `draft()` 一致。
-pub let settings_field_count : Int32 = 5
+/// 浮层里的六个字段（5 项请求限制 + 路径显示模式）。
+pub let settings_field_count : Int32 = 6
 
 ///|
-/// 前三个是数值字段，后两个是布尔字段。
+/// 前三个是数值字段，3..4 是布尔开关，5 是路径显示模式。
 let settings_numeric_field_count : Int32 = 3
 
 ///|
@@ -88,14 +89,20 @@ pub fn settings_field_name(index : Int32) -> String {
     1 => "connect_timeout_ms"
     2 => "max_body_bytes"
     3 => "verify_tls"
-    _ => "follow_redirects"
+    4 => "follow_redirects"
+    _ => "path_display"
   }
 }
 
 ///|
 /// 该字段是不是布尔开关（`verify_tls` / `follow_redirects`）。
 pub fn settings_field_is_bool(index : Int32) -> Bool {
-  index >= settings_numeric_field_count
+  index == 3 || index == 4
+}
+
+///|
+pub fn settings_field_is_path_mode(index : Int32) -> Bool {
+  index == 5
 }
 
 ///|
@@ -113,12 +120,14 @@ pub(all) struct SettingsEditorState {
   fields : Array[TextBuffer]
   mut active : Int32
   mut error : String?
+  mut path_mode : PathDisplayMode
 }
 
 ///|
 /// 从当前生效的限制铺出 workspace 设置浮层：打开就能看见「现在生效的是多少」。
 pub fn SettingsEditorState::from_limits(
   limits : RequestLimits,
+  path_mode~ : PathDisplayMode = PathDisplayMode::Auto,
 ) -> SettingsEditorState {
   let fields = [
     TextBuffer::from_string(limits.timeout_ms.to_string()),
@@ -127,27 +136,51 @@ pub fn SettingsEditorState::from_limits(
     TextBuffer::from_string(settings_bool_text(limits.verify_tls)),
     TextBuffer::from_string(settings_bool_text(limits.follow_redirects)),
   ]
-  { fields, active: 0, error: None, }
+  { fields, active: 0, error: None, path_mode, }
 }
 
 ///|
 /// 浮层标题。
 pub fn SettingsEditorState::title(self : SettingsEditorState) -> String {
   ignore(self)
-  "workspace settings"
+  "Workspace Settings"
 }
 
 ///|
 pub fn SettingsEditorState::active_buffer(
   self : SettingsEditorState,
 ) -> TextBuffer {
-  self.fields[self.active]
+  let idx = clamp(self.active, 0, self.fields.length() - 1)
+  self.fields[idx]
 }
 
 ///|
 /// 当前选中的是不是布尔开关。
 pub fn SettingsEditorState::active_is_bool(self : SettingsEditorState) -> Bool {
   settings_field_is_bool(self.active)
+}
+
+///|
+pub fn SettingsEditorState::active_is_path_mode(
+  self : SettingsEditorState,
+) -> Bool {
+  settings_field_is_path_mode(self.active)
+}
+
+///|
+pub fn SettingsEditorState::cycle_path_mode(
+  self : SettingsEditorState,
+  delta : Int32,
+) -> Unit {
+  if !self.active_is_path_mode() {
+    return
+  }
+  self.path_mode = if delta >= 0 {
+    self.path_mode.next()
+  } else {
+    self.path_mode.prev()
+  }
+  self.error = None
 }
 
 ///|
@@ -163,8 +196,12 @@ pub fn SettingsEditorState::set_active_bool(
 }
 
 ///|
-/// 切换当前布尔字段（`Space` / `Enter` / `←→`）；数值字段上无操作。
+/// 切换当前布尔字段（`Space` / `Enter` / `←→`）；路径模式向前切换。
 pub fn SettingsEditorState::toggle_active(self : SettingsEditorState) -> Unit {
+  if self.active_is_path_mode() {
+    self.cycle_path_mode(1)
+    return
+  }
   if !self.active_is_bool() {
     return
   }
@@ -187,12 +224,12 @@ pub fn SettingsEditorState::move_field(
 }
 
 ///|
-/// 往当前数值字段塞字符：只吃数字（粘贴时把别的字符滤掉）；布尔字段忽略。
+/// 往当前数值字段塞字符：只吃数字（粘贴时把别的字符滤掉）；布尔/路径字段忽略。
 pub fn SettingsEditorState::insert_digits(
   self : SettingsEditorState,
   text : String,
 ) -> Unit {
-  if self.active_is_bool() {
+  if self.active_is_bool() || self.active_is_path_mode() {
     return
   }
   let buf = self.active_buffer()
@@ -283,6 +320,7 @@ pub fn SettingsEditorState::to_draft(
     max_body_bytes: values[2],
     verify_tls,
     follow_redirects,
+    path_mode: self.path_mode,
   })
 }
 

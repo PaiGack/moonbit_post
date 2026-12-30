@@ -38,8 +38,11 @@ async test "readme workspace keys" {
     fail("expected SaveRequest effect")
   }
   assert_eq(draft.name, "smoke")
-  // `v` 打开 env 编辑器：铺成 KEY=VALUE
-  ignore(apply_action(Action::EditEnv, state))
+  // `v` 打开结构化 env 管理器
+  ignore(apply_action(Action::ManageEnvs, state))
+  assert_true(state.env_manager is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  state.open_env_editor()
   let env = state.env_editor.unwrap()
   assert_true(env.buf.text().contains("baseUrl=http://127.0.0.1:8080"))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))

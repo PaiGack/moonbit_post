@@ -43,6 +43,10 @@ async fn handle_effect(
       save_variables(root, pairs, baseline) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    @tui.Effect::SaveVariableEntries(entries, baseline) =>
+      save_variable_entries(root, entries, baseline) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
     @tui.Effect::ListEnvs =>
       list_envs(root) catch {
         err =>
@@ -61,6 +65,14 @@ async fn handle_effect(
       }
     @tui.Effect::SaveEnv(name, pairs, baseline) =>
       save_env_file(root, name, pairs, baseline) catch {
+        err =>
+          @tui.EffectOutcome::env_failed(
+            @tui.EnvOp::SaveOp,
+            @workspace.error_text(err),
+          )
+      }
+    @tui.Effect::SaveEnvEntries(name, entries, baseline) =>
+      save_env_entries_file(root, name, entries, baseline) catch {
         err =>
           @tui.EffectOutcome::env_failed(
             @tui.EnvOp::SaveOp,
@@ -198,6 +210,37 @@ async fn delete_request(
 }
 
 ///|
+/// 统计导入后的结构化摘要：请求数、文件夹数、已转断言数、跳过脚本警告。
+fn build_import_summary(
+  collection : @collection.Collection,
+) -> @tui.ImportSummary {
+  let mut requests : Int32 = 0
+  let mut folders : Int32 = 0
+  let mut assertions : Int32 = 0
+  let warnings : Array[String] = []
+  fn walk(items : Array[@collection.Item]) -> Unit {
+    for item in items {
+      if item.is_folder() {
+        folders = folders + 1
+        walk(item.items)
+      } else if item.request is Some(_) {
+        requests = requests + 1
+        let lines = @collection.test_script_lines(item.extra)
+        if !lines.is_empty() {
+          let parsed = @collection.parse_script(lines)
+          assertions = assertions + parsed.assertions.length()
+          for w in parsed.warnings {
+            warnings.push("\{item.name}: \{w}")
+          }
+        }
+      }
+    }
+  }
+  walk(collection.items)
+  { requests, folders, environments: 0, assertions, warnings, }
+}
+
+///|
 /// 导入一份文件进工作区：读原文 → `import_text` → 与 `mpost <file>` 走同一条
 /// 缓存路径（`imports/<hash>.json` 快照 + 一请求一文件 + `sources` 引用）。
 async fn import_into_workspace(
@@ -217,9 +260,11 @@ async fn import_into_workspace(
   }
   cache_import_at(root, full, text, collection)
   let reloaded = reload_collection(root)
+  let summary = build_import_summary(collection)
   @tui.EffectOutcome::done(
     collection=Some(reloaded),
-    message="imported \{full} (\{collection.request_items().length()} requests)",
+    message="imported \{full} (\{summary.requests} requests)",
+    import_summary=Some(summary),
   )
 }
 
@@ -248,10 +293,12 @@ async fn import_curl_text(
     last_id = id
   }
   let reloaded = reload_collection(root)
+  let summary = build_import_summary(collection)
   @tui.EffectOutcome::done(
     collection=Some(reloaded),
     message="imported \{items.length()} curl request(s)",
     focus_id=if last_id == "" { None } else { Some(last_id) },
+    import_summary=Some(summary),
   )
 }
 
@@ -285,6 +332,28 @@ async fn save_variables(
 }
 
 ///|
+/// 写工作区变量（结构化条目，含 `secret` 标记）。
+async fn save_variable_entries(
+  root : String,
+  items : Array[@tui.EnvVarItem],
+  baseline : Array[String],
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let entries = items.map(fn(item) { (item.key, item.value, item.secret) })
+  let variables = @collection.merge_variable_entries(
+    ws.variables,
+    entries,
+    baseline~,
+  )
+  @workspace.save_workspace(root, ws.with_variables(variables))
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="saved \{variables.length()} variables",
+  )
+}
+
+///|
 /// 启用变量 → (key, value) 展示对（disabled 不展示）。
 fn enabled_pairs(
   values : Array[@collection.Variable],
@@ -297,6 +366,18 @@ fn enabled_pairs(
     pairs.push((variable.key, variable.value))
   }
   pairs
+}
+
+///|
+/// 启用且标记为 secret 的变量键名列表。
+fn enabled_secrets(values : Array[@collection.Variable]) -> Array[String] {
+  let out : Array[String] = []
+  for variable in values {
+    if !variable.disabled && variable.type_ == Some("secret") {
+      out.push(variable.key)
+    }
+  }
+  out
 }
 
 ///|
@@ -327,7 +408,13 @@ async fn env_info(
     }
     match loaded {
       Some(env_file) =>
-        entries.push(@tui.EnvEntry::new(name, enabled_pairs(env_file.values)))
+        entries.push(
+          @tui.EnvEntry::new(
+            name,
+            enabled_pairs(env_file.values),
+            secrets=enabled_secrets(env_file.values),
+          ),
+        )
       None => ()
     }
   }
@@ -387,6 +474,33 @@ async fn save_env_file(
   baseline : Array[String],
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
   let saved = @workspace.save_env_variables(root, name, pairs, baseline~)
+  let collection = reload_collection(root)
+  let info = env_info(root)
+  let enabled_count = saved.values
+    .filter(fn(variable) { !variable.disabled })
+    .length()
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    envs=Some({ op: @tui.EnvOp::SaveOp, info: Some(info), }),
+    message="saved env \{name} (\{enabled_count} variables)",
+  )
+}
+
+///|
+/// `SaveEnvEntries`：带 Secret 标记保存环境文件，返回刷新后的 collection 与列表。
+async fn save_env_entries_file(
+  root : String,
+  name : String,
+  items : Array[@tui.EnvVarItem],
+  baseline : Array[String],
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let entries = items.map(fn(item) { (item.key, item.value, item.secret) })
+  let saved = @workspace.save_env_variable_entries(
+    root,
+    name,
+    entries,
+    baseline~,
+  )
   let collection = reload_collection(root)
   let info = env_info(root)
   let enabled_count = saved.values

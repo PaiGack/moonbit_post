@@ -20,6 +20,9 @@ async test "basic colors map to foreground and background sgr" {
     fg: @tty_color.Default,
     bg: @tty_color.Basic(@tty_color.Black),
     bold: false,
+    dim: false,
+    underline: false,
+    reverse: false,
   }
   assert_eq(on_black.sgr(), "\u{1b}[40m")
 }
@@ -31,6 +34,9 @@ async test "style sgr combines color and bold" {
     fg: @tty_color.Basic(@tty_color.Red),
     bg: @tty_color.Default,
     bold: true,
+    dim: false,
+    underline: false,
+    reverse: false,
   }
   assert_eq(style.sgr(), "\u{1b}[31m\u{1b}[1m")
   assert_eq(sgr_reset(), "\u{1b}[0m")

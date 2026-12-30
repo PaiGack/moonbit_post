@@ -11,28 +11,33 @@
 /// 「进去了但看不见」：画面一动不动，之后所有键都被文本态吃掉，整个 TUI
 /// 像是死了（按 `o` / `a` / `i` / `v` 毫无反应）。宁可在状态行说一句。
 fn popup_fits(layout : Layout) -> Bool {
-  let height_total = layout.body_bottom - layout.body_top + 1
-  height_total >= 4 && layout.cols >= 20
+  layout.rows >= 6 && layout.cols >= 20
 }
 
 ///|
-/// 浮层矩形：铺满主体区（与 `draw_editor` 一个口径）。
-fn popup_pane(layout : Layout, title : String) -> Pane? {
+/// 按首选宽高并执行 §5 响应式钳位生成居中弹窗。
+fn centered_popup_pane(
+  layout : Layout,
+  title : String,
+  pref_w : Int32,
+  pref_h : Int32,
+) -> Pane? {
   if !popup_fits(layout) {
     return None
   }
   Some({
     id: PaneId::Popup,
-    rect: {
-      left: 1,
-      top: layout.body_top,
-      right: layout.cols - 2,
-      bottom: layout.body_bottom,
-    },
+    rect: clamp_overlay_rect(layout.cols, layout.rows, pref_w, pref_h),
     bordered: true,
     title,
     focusable: false,
   })
+}
+
+///|
+/// 浮层矩形（默认 70×16，自适应终端钳位）。
+fn popup_pane(layout : Layout, title : String) -> Pane? {
+  centered_popup_pane(layout, title, 70, 16)
 }
 
 ///|
@@ -200,7 +205,7 @@ fn draw_file_picker(
 }
 
 ///|
-/// env 编辑器：一整块多行文本（`KEY=VALUE`），`Ctrl+S` 写回工作区。
+/// 结构化 env / globals 变量编辑器（Key / Value / [secret] 表格，70×14 自适应钳位）。
 fn draw_env_editor(
   screen : Screen,
   layout : Layout,
@@ -208,80 +213,141 @@ fn draw_env_editor(
   editor : EnvEditorState,
 ) -> Unit {
   let title = match editor.target {
-    EnvTarget::Workspace => "env / workspace variables"
-    EnvTarget::EnvFile(name) => "env / " + name
+    EnvTarget::Workspace => "Workspace Globals"
+    EnvTarget::EnvFile(name) => "Variables · " + name
   }
-  let pane = match popup_pane(layout, title) {
+  let pane = match centered_popup_pane(layout, title, 70, 14) {
     Some(pane) => pane
     None => return
   }
   clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   let width = pane.inner_width()
   let left = pane.inner_left()
-  let mut row = pane.inner_top()
+  let top = pane.inner_top()
   let bottom = pane.inner_bottom()
-  let last = max(bottom - 1, row)
-  let lines : Array[String] = editor.buf
-    .text()
-    .split("\n")
-    .map(fn(line) { line.to_owned() })
-    .collect()
-  let (caret_line, caret_col) = caret_line_and_col(editor.buf)
-  // 光标行要能看见：装不下就把前几行滚掉
-  let mut start = 0
-  if caret_line >= last - row + 1 {
-    start = caret_line - (last - row)
+  if width < 10 || bottom < top {
+    return
   }
-  let mut line_index = start
-  while row <= last && line_index < lines.length() {
-    let text : String = lines[line_index]
-    if line_index == caret_line {
-      let chars : Array[Char] = text.to_array()
-      let caret = clamp(caret_col, 0, chars.length())
-      let before = slice_chars(chars, 0, caret)
-      let at = slice_chars(chars, caret, caret + 1)
-      let after = slice_chars(chars, caret + 1, chars.length())
-      let spans : Array[Span] = []
-      if before != "" {
-        spans.push(Span::new(before, style_default))
+  let sec_label = if editor.show_secrets {
+    "[hide secrets]"
+  } else {
+    "[show secrets]"
+  }
+  screen.write_styled(left, top, "Key", style_dim)
+  let val_col = left + max(min(width / 3, 20), 10)
+  screen.write_styled(val_col, top, "Value", style_dim)
+  let sec_w = display_width(sec_label)
+  if width > sec_w + 18 {
+    screen.write_styled(left + width - sec_w, top, sec_label, style_title)
+  }
+  let list_top = top + 1
+  let list_last = max(bottom - 1, list_top)
+  let vis_h = max(list_last - list_top + 1, 1)
+  let total_rows = editor.rows.length() + 1
+  let start = if editor.cursor >= vis_h { editor.cursor - vis_h + 1 } else { 0 }
+  let key_budget = max(val_col - left - 3, 4)
+  let sec_badge_col = left + width - 10
+  let val_budget = max(sec_badge_col - val_col - 1, 4)
+  let mut row = list_top
+  let mut idx = start
+  while row <= list_last && idx < total_rows {
+    let selected = idx == editor.cursor
+    if idx < editor.rows.length() {
+      let item = editor.rows[idx]
+      let mark = if selected {
+        if frame.accessible { "> " } else { "▸ " }
+      } else {
+        "  "
       }
-      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-      if after != "" {
-        spans.push(Span::new(after, style_default))
+      let key_text = item.key.text()
+      let val_text = if item.secret && !editor.show_secrets && !(selected && editor.editing_cell && editor.col == 1) {
+        let len = item.value.text().length()
+        if len > 4 {
+          let chars = item.value.text().to_array()
+          "****" + slice_chars(chars, chars.length() - 4, chars.length())
+        } else {
+          "****"
+        }
+      } else {
+        item.value.text()
       }
-      write_spans(screen, left, row, width, spans)
+      let key_style = if selected && editor.col == 0 {
+        if editor.editing_cell { style_cursor } else { style_selected }
+      } else {
+        style_key
+      }
+      let val_style = if selected && editor.col == 1 {
+        if editor.editing_cell { style_cursor } else { style_selected }
+      } else {
+        style_default
+      }
+      screen.write_styled(
+        left,
+        row,
+        mark + truncate_to_width(key_text, key_budget, ascii=frame.accessible),
+        key_style,
+      )
+      screen.write_styled(
+        val_col,
+        row,
+        truncate_to_width(val_text, val_budget, ascii=frame.accessible),
+        val_style,
+      )
+      if sec_badge_col > val_col {
+        let sec_tag = if item.secret { "[secret]" } else { "[plain] " }
+        let sec_style = if selected && editor.col == 2 {
+          style_cursor
+        } else if item.secret {
+          style_modified
+        } else {
+          style_dim
+        }
+        screen.write_styled(sec_badge_col, row, sec_tag, sec_style)
+      }
     } else {
-      screen.write_text(left, row, truncate_to_width(text, width))
+      let add_mark = if selected { "> " } else { "  " }
+      screen.write_styled(
+        left,
+        row,
+        add_mark + "+ add variable",
+        if selected { style_title } else { style_dim },
+      )
     }
     row = row + 1
-    line_index = line_index + 1
+    idx = idx + 1
   }
-  if bottom >= pane.inner_top() {
+  if bottom > top {
+    let hint = if editor.editing_cell {
+      "type edit  enter/tab commit  ctrl+s save  esc stop"
+    } else {
+      "enter edit/add  tab col  space secret  m mask  ctrl+d del  ctrl+s save  esc close"
+    }
     screen.write_styled(
       left,
       bottom,
-      truncate_to_width("KEY=VALUE  ctrl+s save  esc cancel", width),
+      truncate_to_width(hint, width, ascii=frame.accessible),
       style_dim,
     )
   }
-  let _ = frame
 }
 
 ///|
-/// 环境管理器（`V`）：列表 / 新建名字输入 / 删除确认三种模式。
+/// 环境与全局变量分栏管理器（`v`，70×14 自适应钳位）：
+/// 左栏 `▸` 标预览行、`(active)` 标生效环境；右栏实时预览环境变量、Workspace Globals
+/// 覆盖状态与动态内置变量；`tab` 切左右栏焦点，`m` 显隐 Secret。
 fn draw_env_manager(
   screen : Screen,
   layout : Layout,
   frame : Frame,
   manager : EnvManagerState,
 ) -> Unit {
-  let pane = match popup_pane(layout, "env") {
+  let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
     Some(pane) => pane
     None => return
   }
   clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   let width = pane.inner_width()
   let left = pane.inner_left()
   let top = pane.inner_top()
@@ -291,7 +357,7 @@ fn draw_env_manager(
       screen.write_styled(
         left,
         top,
-        truncate_to_width("name: " + buf.text() + "_", width),
+        truncate_to_width("New env name: " + buf.text() + "_", width, ascii=frame.accessible),
         style_active,
       )
       if top + 1 <= bottom {
@@ -300,7 +366,7 @@ fn draw_env_manager(
             screen.write_styled(
               left,
               top + 1,
-              truncate_to_width(message, width),
+              truncate_to_width(message, width, ascii=frame.accessible),
               style_removed,
             )
           None => ()
@@ -310,7 +376,7 @@ fn draw_env_manager(
         screen.write_styled(
           left,
           bottom,
-          truncate_to_width("enter create  esc cancel", width),
+          truncate_to_width("enter create  esc cancel", width, ascii=frame.accessible),
           style_dim,
         )
       }
@@ -319,13 +385,13 @@ fn draw_env_manager(
       screen.write_text(
         left,
         top,
-        truncate_to_width("delete env \{name}?", width),
+        truncate_to_width("Delete env \"\{name}\"?", width, ascii=frame.accessible),
       )
       if top + 1 <= bottom {
         screen.write_styled(
           left,
           top + 1,
-          truncate_to_width("y delete  esc cancel", width),
+          truncate_to_width("y delete  esc cancel", width, ascii=frame.accessible),
           style_dim,
         )
       }
@@ -335,41 +401,92 @@ fn draw_env_manager(
         screen.write_styled(
           left,
           top,
-          truncate_to_width("loading environments…", width),
+          truncate_to_width("loading environments...", width, ascii=frame.accessible),
           style_dim,
         )
         if bottom > top {
           screen.write_styled(
             left,
             bottom,
-            truncate_to_width("esc close", width),
+            truncate_to_width("esc close", width, ascii=frame.accessible),
             style_dim,
           )
         }
       } else {
         let rows = manager.rows()
-        let footer = if manager.error is Some(_) { 2 } else { 1 }
-        let last = max(bottom - footer, top)
-        let visible_h = max(last - top + 1, 1)
+        let footer_rows = if manager.error is Some(_) { 2 } else { 1 }
+        let last = max(bottom - footer_rows, top)
+        let split_col = if width >= 46 {
+          left + min(max(width * 2 / 5, 22), 28)
+        } else {
+          left + width
+        }
+        let left_w = max(split_col - left - 1, 8)
+        let right_left = split_col + 2
+        let right_w = max(left + width - right_left, 0)
+        // 左栏标题
+        screen.write_styled(
+          left,
+          top,
+          truncate_to_width("Environments", left_w, ascii=frame.accessible),
+          if !manager.focus_globals { style_title } else { style_dim },
+        )
+        if right_w >= 14 {
+          for r = top; r <= last; r = r + 1 {
+            screen.set_styled(split_col, r, "│", style_dim)
+          }
+          let preview_title = match manager.selected_row() {
+            EnvRow::Env(name) | EnvRow::MissingEnv(name) =>
+              "Variables in \"\{name}\""
+            EnvRow::NoEnv => "Environment (none)"
+          }
+          let mask_btn = if manager.show_secrets {
+            "[hide secrets]"
+          } else {
+            "[show secrets]"
+          }
+          let mb_w = display_width(mask_btn)
+          let title_cap = max(right_w - mb_w - 1, 4)
+          screen.write_styled(
+            right_left,
+            top,
+            truncate_to_width(preview_title, title_cap, ascii=frame.accessible),
+            style_title,
+          )
+          if right_w > mb_w + 6 {
+            screen.write_styled(
+              right_left + right_w - mb_w,
+              top,
+              mask_btn,
+              style_key,
+            )
+          }
+        }
+        let list_top = top + 1
+        let visible_h = max(last - list_top + 1, 1)
         let start = manager.visible_start(visible_h)
-        let mut row = top
+        let mut row = list_top
         let mut index = start
         while row <= last && index < rows.length() {
           let selected = index == manager.cursor
-          let mark = if selected { ">" } else { " " }
+          let mark = if selected {
+            if frame.accessible { "> " } else { "▸ " }
+          } else {
+            "  "
+          }
           let (label, suffix) = match rows[index] {
             EnvRow::NoEnv => ("(none)", "")
-            EnvRow::MissingEnv(name) => (name, "  [active] [missing]")
+            EnvRow::MissingEnv(name) => (name, " (active) [missing]")
             EnvRow::Env(name) => {
               let active = if manager.envs.active == Some(name) {
-                "  [active]"
+                " (active)"
               } else {
                 ""
               }
               let bad = match manager.envs.entry_for(name) {
                 Some(entry) =>
                   match entry.load_error {
-                    Some(_) => "  [error]"
+                    Some(_) => " [error]"
                     None => ""
                   }
                 None => ""
@@ -377,19 +494,86 @@ fn draw_env_manager(
               (name, active + bad)
             }
           }
-          let text = "\{mark} \{label}\{suffix}"
+          let text = "\{mark}\{label}\{suffix}"
           screen.write_styled(
             left,
             row,
-            truncate_to_width(text, width),
-            if selected {
-              style_title
-            } else {
-              style_default
-            },
+            truncate_to_width(text, left_w, ascii=frame.accessible),
+            if selected { style_selected } else { style_default },
           )
           row = row + 1
           index = index + 1
+        }
+        // 右栏预览变量、Workspace Globals 与动态变量
+        if right_w >= 14 {
+          let preview_lines : Array[Array[Span]] = []
+          let preview_keys : Map[String, Unit] = Map([])
+          match manager.preview_entry() {
+            Some(entry) => {
+              if entry.values.is_empty() {
+                preview_lines.push([Span::new("  (no variables)", style_dim)])
+              } else {
+                for pair in entry.values {
+                  let (k, v) = pair
+                  preview_keys[k] = ()
+                  let is_sec = entry.is_secret(k)
+                  let shown_v = if is_sec && !manager.show_secrets {
+                    let chars = v.to_array()
+                    if chars.length() > 4 {
+                      "****" + slice_chars(chars, chars.length() - 4, chars.length())
+                    } else {
+                      "****"
+                    }
+                  } else {
+                    v
+                  }
+                  let spans : Array[Span] = [
+                    Span::new("  " + pad_to_width(truncate_to_width(k, 12, ascii=frame.accessible), 12) + " ", style_key),
+                    Span::new(shown_v, if is_sec && !manager.show_secrets { style_dim } else { style_default }),
+                  ]
+                  if is_sec {
+                    spans.push(Span::new("  (secret)", style_modified))
+                  }
+                  preview_lines.push(spans)
+                }
+              }
+            }
+            None =>
+              preview_lines.push([Span::new("  (no active environment)", style_dim)])
+          }
+          preview_lines.push([])
+          preview_lines.push([
+            Span::new(
+              if manager.focus_globals { "▸ Workspace Globals" } else { "Workspace Globals" },
+              if manager.focus_globals { style_title } else { style_active },
+            ),
+          ])
+          if manager.globals.is_empty() {
+            preview_lines.push([Span::new("  (none)", style_dim)])
+          } else {
+            for gi, pair in manager.globals {
+              let (gk, gv) = pair
+              let gsel = manager.focus_globals && gi == manager.globals_cursor
+              let gmark = if gsel { "▸ " } else { "  " }
+              if preview_keys.contains(gk) {
+                preview_lines.push([
+                  Span::new(gmark + pad_to_width(truncate_to_width(gk, 12, ascii=frame.accessible), 12) + " ", style_dim),
+                  Span::new("(overridden by env)", style_dim),
+                ])
+              } else {
+                preview_lines.push([
+                  Span::new(gmark + pad_to_width(truncate_to_width(gk, 12, ascii=frame.accessible), 12) + " ", if gsel { style_selected } else { style_key }),
+                  Span::new(gv, style_default),
+                ])
+              }
+            }
+          }
+          preview_lines.push([])
+          preview_lines.push([Span::new("Dynamic Builtins (read-only)", style_dim)])
+          preview_lines.push([Span::new("  {{$guid}}  {{$timestamp}}  {{$randomInt}}", style_dim)])
+          for ri = 0; list_top + ri <= last && ri < preview_lines.length(); ri = ri + 1 {
+            write_spans(screen, right_left, list_top + ri, right_w, preview_lines[ri])
+          }
         }
         match manager.error {
           Some(message) =>
@@ -397,7 +581,7 @@ fn draw_env_manager(
               screen.write_styled(
                 left,
                 bottom - 1,
-                truncate_to_width(message, width),
+                truncate_to_width(message, width, ascii=frame.accessible),
                 style_removed,
               )
             }
@@ -405,42 +589,30 @@ fn draw_env_manager(
         }
         if bottom >= top {
           let hint = if frame.env_busy {
-            "working…"
+            "working..."
           } else {
-            "↑↓ pick  enter activate  e edit  a new  d delete  esc close"
+            "↑↓/jk preview  enter activate  e edit  a new  d del  tab globals  m secrets  esc close"
           }
           screen.write_styled(
             left,
             bottom,
-            truncate_to_width(hint, width),
+            truncate_to_width(hint, width, ascii=frame.accessible),
             style_dim,
           )
         }
       }
   }
-  let _ = frame
 }
 
 ///|
-/// 删除确认：小型居中确认框（宽 `min(48, cols-4)`、高 5），默认高亮 `cancel`。
-/// `Enter` / `Esc` / 任意非 `y` 键取消，只有明确按 `y` 才删除（方案 §3.9）。
+/// 删除确认：居中 `44×6` 确认框，默认高亮 `[ Cancel ]`，禁止穿透。
 fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let width = min(48, layout.cols - 4)
-  if width < 16 || layout.body_bottom - layout.body_top + 1 < 5 {
-    return
-  }
-  let box_width = width + 2
-  let left = (layout.cols - box_width) / 2
-  let top = (layout.body_top + layout.body_bottom) / 2 - 2
-  let pane : Pane = {
-    id: PaneId::Popup,
-    rect: { left, top, right: left + box_width - 1, bottom: top + 4, },
-    bordered: true,
-    title: "delete request",
-    focusable: false,
+  let pane = match centered_popup_pane(layout, "Delete Request", 44, 6) {
+    Some(p) => p
+    None => return
   }
   clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   let inner = pane.inner_width()
   let x = pane.inner_left()
   let y = pane.inner_top()
@@ -451,196 +623,218 @@ fn draw_delete_confirm(screen : Screen, layout : Layout, frame : Frame) -> Unit 
   screen.write_text(
     x,
     y,
-    truncate_to_width("delete \"\{name}\" from the workspace?", inner),
+    truncate_to_width("Delete \"\{name}\" from workspace?", inner, ascii=frame.accessible),
   )
-  screen.write_styled(x, y + 1, "[cancel]", style_active)
-  screen.write_styled(x + 10, y + 1, "  y delete", style_dim)
-  screen.write_styled(
-    x,
-    y + 2,
-    truncate_to_width("enter / esc cancels", inner),
-    style_dim,
-  )
-}
-
-///|
-/// 退出确认：小型居中确认框（宽 `min(38, cols-4)`、高 4），默认高亮 `cancel`。
-/// 上方留 1 行空行，支持方向键 / `Tab` 在 `[cancel]` 与 `[quit]` 间切换；两个选项始终带 `[]` 外框，仅高亮不同。`Enter` 执行选中项，`y` 直接退出，`Esc` 取消。
-fn draw_quit_confirm(
-  screen : Screen,
-  layout : Layout,
-  quit_selected : Bool,
-) -> Unit {
-  let width = min(38, layout.cols - 4)
-  if width < 16 || layout.body_bottom - layout.body_top + 1 < 4 {
-    return
+  if pane.inner_height() >= 3 {
+    screen.write_styled(x + 2, y + 2, "[y] Delete", style_dim)
+    screen.write_styled(x + 18, y + 2, "[ Cancel ]", style_selected)
   }
-  let box_width = width + 2
-  let left = (layout.cols - box_width) / 2
-  let top = (layout.body_top + layout.body_bottom) / 2 - 2
-  let pane : Pane = {
-    id: PaneId::Popup,
-    rect: { left, top, right: left + box_width - 1, bottom: top + 3, },
-    bordered: true,
-    title: "quit",
-    focusable: false,
-  }
-  clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
-  let inner = pane.inner_width()
-  let pad = if inner >= 24 { 2 } else if inner >= 20 { 1 } else { 0 }
-  let gap = if inner >= 26 { 6 } else if inner >= 18 { 4 } else { 2 }
-  let x = pane.inner_left() + pad
-  let y = pane.inner_top()
-  let quit_x = x + 8 + gap
-  if quit_selected {
-    screen.write_styled(x, y + 1, "[cancel]", style_dim)
-    screen.write_styled(quit_x, y + 1, "[quit]", style_active)
-  } else {
-    screen.write_styled(x, y + 1, "[cancel]", style_active)
-    screen.write_styled(quit_x, y + 1, "[quit]", style_dim)
-  }
-}
-
-///|
-/// 路径浮层（`P`）：显示 `workspace` / `env` 的完整绝对路径，并可在
-/// `[auto] [cwd] [home] [abs]` 四种命令带显示模式间切换（`←→` / `Tab`，`Esc` 关闭）。
-fn draw_paths_popup(screen : Screen, layout : Layout, frame : Frame) -> Unit {
-  let paths = frame.workspace_paths
-  let pane = match popup_pane(layout, "paths · " + paths.mode.label()) {
-    Some(pane) => pane
-    None => return
-  }
-  clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
-  let width = pane.inner_width()
-  let left = pane.inner_left()
-  let top = pane.inner_top()
-  let bottom = pane.inner_bottom()
-  let mode_spans : Array[Span] = [Span::new("mode: ", style_title)]
-  for
-    mode in [
-      PathDisplayMode::Auto,
-      PathDisplayMode::Cwd,
-      PathDisplayMode::Home,
-      PathDisplayMode::Absolute,
-    ] {
-    let text = "[" + mode.label() + "]"
-    mode_spans.push(
-      Span::new(text, if mode == paths.mode { style_active } else { style_dim }),
-    )
-    mode_spans.push(Span::new("  ", style_default))
-  }
-  write_spans(screen, left, top, width, mode_spans)
-  let ws_row = top + 2
-  if ws_row <= bottom {
-    let raw_ws = match paths.config {
-      Some(config) => absolute_display(config)
-      None => "(none)"
-    }
-    let label = "workspace: "
-    let spans : Array[Span] = [
-      Span::new(label, style_key),
-      Span::new(
-        truncate_keep_tail(raw_ws, max(width - display_width(label), 1)),
-        style_default,
-      ),
-    ]
-    write_spans(screen, left, ws_row, width, spans)
-  }
-  let env_row = top + 3
-  if env_row <= bottom {
-    let label = "env: "
-    let (raw_env, env_style) = match paths.env {
-      Some(path) => (absolute_display(path), style_default)
-      None => ("(none)", style_dim)
-    }
-    let spans : Array[Span] = [
-      Span::new(
-        label,
-        if paths.env is Some(_) {
-          style_active
-        } else {
-          style_dim
-        },
-      ),
-      Span::new(
-        truncate_keep_tail(raw_env, max(width - display_width(label), 1)),
-        env_style,
-      ),
-    ]
-    write_spans(screen, left, env_row, width, spans)
-  }
-  if bottom > top {
+  if pane.inner_height() >= 4 {
     screen.write_styled(
-      left,
-      bottom,
-      truncate_to_width("←→ change mode  esc close", width),
+      x,
+      y + 3,
+      truncate_to_width("y delete   enter/n/esc cancel", inner, ascii=frame.accessible),
       style_dim,
     )
   }
 }
 
 ///|
-/// workspace 设置浮层：五行字段（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS / 是否跟随重定向），
-/// `↑↓` 换行、数字输入 / 布尔开关切换、`Ctrl+S` 保存、`Esc` 取消。
-/// 光标行用 `style_cursor` 标出，非法值在底部一行红字。
+/// 退出确认：居中 `44×6` 确认框，默认高亮 `[ Cancel ]`。
+fn draw_quit_confirm(
+  screen : Screen,
+  layout : Layout,
+  quit_selected : Bool,
+) -> Unit {
+  let pane = match centered_popup_pane(layout, "Quit mpost", 44, 6) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  let inner = pane.inner_width()
+  screen.write_text(
+    x,
+    y,
+    truncate_to_width("Exit mpost?", inner),
+  )
+  if pane.inner_height() >= 3 {
+    if quit_selected {
+      screen.write_styled(x + 2, y + 2, "[ Cancel ]", style_dim)
+      screen.write_styled(x + 18, y + 2, "[ Quit ]", style_selected)
+    } else {
+      screen.write_styled(x + 2, y + 2, "[ Cancel ]", style_selected)
+      screen.write_styled(x + 18, y + 2, "[ Quit ]", style_dim)
+    }
+  }
+  if pane.inner_height() >= 4 {
+    screen.write_styled(
+      x,
+      y + 3,
+      truncate_to_width("←→/tab pick   enter confirm   y/q quit   esc cancel", inner),
+      style_dim,
+    )
+  }
+}
+
+///|
+/// 未保存修改确认框（`44×6`）：默认高亮 `[ Cancel ]`，`s` 保存 / `d` 放弃 / `esc` 取消。
+fn draw_unsaved_confirm(
+  screen : Screen,
+  layout : Layout,
+  prompt : UnsavedPrompt,
+) -> Unit {
+  let pane = match centered_popup_pane(layout, "Unsaved Changes", 44, 6) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane(screen, pane, true)
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  let inner = pane.inner_width()
+  screen.write_text(
+    x,
+    y,
+    truncate_to_width("Save changes before leaving?", inner),
+  )
+  if pane.inner_height() >= 3 {
+    screen.write_styled(
+      x + 2,
+      y + 2,
+      "[Save]",
+      if prompt.focus == 0 { style_selected } else { style_dim },
+    )
+    screen.write_styled(
+      x + 12,
+      y + 2,
+      "[Discard]",
+      if prompt.focus == 1 { style_selected } else { style_dim },
+    )
+    screen.write_styled(
+      x + 25,
+      y + 2,
+      "[ Cancel ]",
+      if prompt.focus == 2 { style_selected } else { style_dim },
+    )
+  }
+  if pane.inner_height() >= 4 {
+    screen.write_styled(
+      x,
+      y + 3,
+      truncate_to_width("s save   d discard   ←→/tab pick   esc cancel", inner),
+      style_dim,
+    )
+  }
+}
+
+///|
+/// Workspace Settings 浮层（`s`，60×13）：合并全局策略 + `Path Display` 模式 + 完整路径。
 fn draw_settings_editor(
   screen : Screen,
   layout : Layout,
   frame : Frame,
   editor : SettingsEditorState,
 ) -> Unit {
-  let pane = match popup_pane(layout, editor.title()) {
+  let pane = match centered_popup_pane(layout, "Workspace Settings", 60, 13) {
     Some(pane) => pane
     None => return
   }
   clear_pane(screen, pane)
-  paint_pane(screen, pane, true)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   let width = pane.inner_width()
   let left = pane.inner_left()
   let top = pane.inner_top()
   let bottom = pane.inner_bottom()
   let last = max(bottom - 1, top)
   let mut row = top
-  for i, buf in editor.fields {
+  for i = 0; i < settings_field_count; i = i + 1 {
     if row > last {
       break
     }
-    let label = settings_field_name(i)
     let selected = i == editor.active
-    let prefix = if selected { "> " } else { "  " }
-    let text = prefix + label + ": " + buf.text()
-    if selected {
-      let chars : Array[Char] = text.to_array()
-      let caret = clamp(
-        display_width(text) - buf.length() + buf.caret,
-        0,
-        chars.length(),
-      )
-      let before = slice_chars(chars, 0, caret)
-      let at = slice_chars(chars, caret, caret + 1)
-      let after = slice_chars(chars, caret + 1, chars.length())
-      let spans : Array[Span] = []
-      if before != "" {
-        spans.push(Span::new(before, style_active))
-      }
-      spans.push(Span::new(if at == "" { " " } else { at }, style_cursor))
-      if after != "" {
-        spans.push(Span::new(after, style_active))
-      }
-      write_spans(screen, left, row, width, spans)
+    let prefix = if selected {
+      if frame.accessible { "> " } else { "▸ " }
     } else {
-      screen.write_text(left, row, truncate_to_width(text, width))
+      "  "
     }
-    row = row + 1
+    if settings_field_is_path_mode(i) {
+      if row < last {
+        for col = left; col < left + width; col = col + 1 {
+          screen.set_styled(col, row, "─", style_dim)
+        }
+        row = row + 1
+      }
+      if row <= last {
+        let spans : Array[Span] = [
+          Span::new(prefix, if selected { style_title } else { style_dim }),
+          Span::new("Path Display   ", if selected { style_active } else { style_key }),
+        ]
+        for mode in [
+          PathDisplayMode::Auto,
+          PathDisplayMode::Cwd,
+          PathDisplayMode::Home,
+          PathDisplayMode::Absolute,
+        ] {
+          let active_mode = mode == editor.path_mode
+          let tag = if active_mode { "[" + mode.label() + "]" } else { mode.label() }
+          spans.push(
+            Span::new(
+              tag,
+              if active_mode { style_title } else { style_dim },
+            ),
+          )
+          spans.push(Span::new("  ", style_default))
+        }
+        write_spans(screen, left, row, width, spans)
+        row = row + 1
+      }
+      if row <= last {
+        let raw_ws = match frame.workspace_paths.config {
+          Some(c) => absolute_display(c)
+          None => "(none)"
+        }
+        let path_spans : Array[Span] = [
+          Span::new("  Workspace      ", style_dim),
+          Span::new(
+            truncate_keep_tail(raw_ws, max(width - 17, 6)),
+            style_default,
+          ),
+        ]
+        write_spans(screen, left, row, width, path_spans)
+        row = row + 1
+      }
+    } else {
+      let label = settings_field_name(i)
+      let buf = editor.fields[i]
+      let unit = if i < 2 { " ms" } else if i == 2 { " B" } else { "" }
+      let text = prefix + pad_to_width(label, 20) + buf.text() + unit
+      if selected {
+        write_spans(
+          screen,
+          left,
+          row,
+          width,
+          [Span::new(truncate_to_width(text, width, ascii=frame.accessible), style_selected)],
+        )
+      } else {
+        screen.write_text(
+          left,
+          row,
+          truncate_to_width(text, width, ascii=frame.accessible),
+        )
+      }
+      row = row + 1
+    }
   }
   match editor.error {
     Some(message) =>
       screen.write_styled(
         left,
         bottom,
-        truncate_to_width(message, width),
+        truncate_to_width(message, width, ascii=frame.accessible),
         style_removed,
       )
     None =>
@@ -648,11 +842,357 @@ fn draw_settings_editor(
         left,
         bottom,
         truncate_to_width(
-          "↑↓ field  space/digits  ctrl+s save  esc cancel  (env MPOST_* wins)",
+          "↑↓/jk field  ←→/space toggle  ctrl+s save  esc cancel",
           width,
+          ascii=frame.accessible,
         ),
         style_dim,
       )
   }
-  let _ = frame
+}
+
+///|
+/// 全新空工作区引导卡（56×13，单字母全小写）。
+fn draw_welcome_card(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+) -> Unit {
+  let pane = match centered_popup_pane(
+    layout,
+    "Welcome to mpost v" + app_version,
+    56,
+    13,
+  ) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let x = pane.inner_left() + 1
+  let y = pane.inner_top()
+  let w = max(pane.inner_width() - 2, 1)
+  let h = pane.inner_height()
+  if h < 3 {
+    return
+  }
+  screen.write_styled(
+    x,
+    y + 1,
+    truncate_to_width("This workspace has no requests yet.", w, ascii=frame.accessible),
+    style_default,
+  )
+  let rows : Array[(String, String)] = [
+    ("o", "Import Postman / OpenAPI / cURL"),
+    ("a", "New Request"),
+    ("v", "Environments & Globals"),
+    ("s", "Workspace Settings"),
+    ("ctrl+p", "Command Palette"),
+    ("?", "Help"),
+    ("q", "Quit"),
+  ]
+  for i, item in rows {
+    let r = y + 3 + i
+    if r > pane.inner_bottom() {
+      break
+    }
+    let (k, desc) = item
+    write_spans(
+      screen,
+      x + 2,
+      r,
+      max(w - 2, 1),
+      [
+        Span::new(pad_to_width(k, 8), style_key),
+        Span::new(desc, style_default),
+      ],
+    )
+  }
+}
+
+///|
+/// 导入完成摘要报告浮层（46×9）。
+fn draw_import_summary(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  state : ImportSummaryState,
+) -> Unit {
+  let pane = match centered_popup_pane(layout, "Import Completed", 46, 9) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let x = pane.inner_left() + 1
+  let y = pane.inner_top()
+  let w = max(pane.inner_width() - 2, 1)
+  let bottom = pane.inner_bottom()
+  let s = state.summary
+  if state.show_details {
+    screen.write_styled(x, y, "Warnings (\{s.warnings.length()}):", style_warn)
+    let mut row = y + 1
+    let mut idx = state.scroll
+    while row < bottom && idx < s.warnings.length() {
+      screen.write_text(
+        x,
+        row,
+        truncate_to_width("  ! " + s.warnings[idx], w, ascii=frame.accessible),
+      )
+      row = row + 1
+      idx = idx + 1
+    }
+    if s.warnings.is_empty() && y + 1 < bottom {
+      screen.write_styled(x, y + 1, "  (no warnings)", style_dim)
+    }
+  } else {
+    write_spans(
+      screen,
+      x,
+      y,
+      w,
+      [
+        Span::new("✓ ", style_added),
+        Span::new(pad_to_width("Imported", 14), style_default),
+        Span::new("\{s.requests} requests", style_active),
+      ],
+    )
+    if y + 1 < bottom {
+      screen.write_text(
+        x + 2,
+        y + 1,
+        truncate_to_width(pad_to_width("Folders", 14) + "\{s.folders}", w, ascii=frame.accessible),
+      )
+    }
+    if y + 2 < bottom {
+      screen.write_text(
+        x + 2,
+        y + 2,
+        truncate_to_width(pad_to_width("Environments", 14) + "\{s.environments}", w, ascii=frame.accessible),
+      )
+    }
+    if y + 3 < bottom {
+      let warn_text = if s.warnings.is_empty() {
+        "0"
+      } else {
+        "\{s.warnings.length()} (\{s.warnings[0]})"
+      }
+      write_spans(
+        screen,
+        x,
+        y + 3,
+        w,
+        [
+          Span::new(if s.warnings.is_empty() { "  " } else { "! " }, if s.warnings.is_empty() { style_dim } else { style_warn }),
+          Span::new(pad_to_width("Warnings", 14), style_default),
+          Span::new(warn_text, if s.warnings.is_empty() { style_dim } else { style_warn }),
+        ],
+      )
+    }
+  }
+  if bottom - 1 >= y {
+    let btn_row = bottom - 1
+    screen.write_styled(
+      x + 6,
+      btn_row,
+      "[View Details]",
+      if state.focus_details { style_selected } else { style_dim },
+    )
+    screen.write_styled(
+      x + 24,
+      btn_row,
+      "[Close]",
+      if !state.focus_details { style_selected } else { style_dim },
+    )
+  }
+  screen.write_styled(
+    x,
+    bottom,
+    truncate_to_width("enter confirm  tab switch  esc/q close", w, ascii=frame.accessible),
+    style_dim,
+  )
+}
+
+///|
+/// 居中只读 cURL 预览浮层（`c`，70×15），默认脱敏 Auth 与 Secret 变量。
+fn draw_curl_preview(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  preview : CurlPreviewState,
+) -> Unit {
+  let pane = match centered_popup_pane(layout, "cURL Preview", 70, 15) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  let w = pane.inner_width()
+  let bottom = pane.inner_bottom()
+  let badge = if preview.show_secrets {
+    "[secrets visible]"
+  } else {
+    "[secrets redacted]"
+  }
+  screen.write_styled(
+    x,
+    y,
+    truncate_to_width(badge + "   [show secrets (m)]", w, ascii=frame.accessible),
+    if preview.show_secrets { style_warn } else { style_title },
+  )
+  let text = match frame.details {
+    Some(d) =>
+      if preview.show_secrets {
+        d.curl_text.unwrap_or("(no request)")
+      } else {
+        match d.masked_curl_text {
+          Some(m) => m
+          None => d.curl_text.unwrap_or("(no request)")
+        }
+      }
+    None => "(no request selected)"
+  }
+  let raw_lines : Array[String] = text
+    .split("\n")
+    .map(fn(l) { l.to_owned() })
+    .collect()
+  let start = clamp(preview.scroll, 0, max(raw_lines.length() - 1, 0))
+  let mut row = y + 1
+  let mut idx = start
+  while row < bottom && idx < raw_lines.length() {
+    screen.write_text(
+      x,
+      row,
+      truncate_to_width(raw_lines[idx], w, ascii=frame.accessible),
+    )
+    row = row + 1
+    idx = idx + 1
+  }
+  screen.write_styled(
+    x,
+    bottom,
+    truncate_to_width("y copy (wysiwyg)  m show secrets  ↑↓ scroll  esc/q close", w, ascii=frame.accessible),
+    style_dim,
+  )
+}
+
+///|
+/// 命令面板浮层（`ctrl+p`，60×14），支持实时模糊匹配与快捷执行。
+fn draw_command_palette(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  palette : CommandPaletteState,
+) -> Unit {
+  let pane = match centered_popup_pane(layout, "Command Palette", 60, 14) {
+    Some(p) => p
+    None => return
+  }
+  clear_pane(screen, pane)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  let w = pane.inner_width()
+  let bottom = pane.inner_bottom()
+  screen.write_styled(
+    x,
+    y,
+    truncate_to_width("> " + palette.query.text(), w, ascii=frame.accessible),
+    style_active,
+  )
+  if y + 1 < bottom {
+    for col = x; col < x + w; col = col + 1 {
+      screen.set_styled(col, y + 1, "─", style_dim)
+    }
+  }
+  let list_top = y + 2
+  let list_last = max(bottom - 1, list_top)
+  let vis_h = max(list_last - list_top + 1, 1)
+  let entries = palette_entries_for_frame(frame, palette.query.text())
+  let cur = clamp(palette.cursor, 0, max(entries.length() - 1, 0))
+  let start = if cur >= vis_h { cur - vis_h + 1 } else { 0 }
+  let mut row = list_top
+  let mut idx = start
+  while row <= list_last && idx < entries.length() {
+    let entry = entries[idx]
+    let selected = idx == cur
+    let mark = if selected {
+      if frame.accessible { "> " } else { "▸ " }
+    } else {
+      "  "
+    }
+    let cat = pad_to_width(truncate_to_width(entry.category, 8, ascii=frame.accessible), 8)
+    let sc_w = display_width(entry.shortcut)
+    let label_budget = max(w - 12 - sc_w - 1, 4)
+    let label = pad_to_width(
+      truncate_to_width(entry.label, label_budget, ascii=frame.accessible),
+      label_budget,
+    )
+    let spans : Array[Span] = [
+      Span::new(mark, if selected { style_title } else { style_dim }),
+      Span::new(cat + " ", style_dim),
+      Span::new(label, if selected { style_selected } else { style_default }),
+    ]
+    if entry.shortcut != "" {
+      spans.push(Span::new(" " + entry.shortcut, style_key))
+    }
+    write_spans(screen, x, row, w, spans)
+    row = row + 1
+    idx = idx + 1
+  }
+  if entries.is_empty() && list_top <= list_last {
+    screen.write_styled(x + 2, list_top, "(no matching commands)", style_dim)
+  }
+  screen.write_styled(
+    x,
+    bottom,
+    truncate_to_width("type search  ↑↓ pick  enter run  esc cancel", w, ascii=frame.accessible),
+    style_dim,
+  )
+}
+
+///|
+/// 从 Frame 构造命令面板可搜条目（与 `palette_entries_for(AppState, ...)` 对齐）。
+fn palette_entries_for_frame(
+  frame : Frame,
+  query : String,
+) -> Array[PaletteEntry] {
+  let base : Array[PaletteEntry] = [
+    { category: "Action", label: "Send Request", shortcut: "enter", action: RunAction(Action::Send) },
+    { category: "Action", label: "Edit Request", shortcut: "i", action: RunAction(Action::Edit) },
+    { category: "Action", label: "New Request", shortcut: "a", action: RunAction(Action::NewRequest) },
+    { category: "Action", label: "Duplicate Current Request", shortcut: "", action: DuplicateRequest },
+    { category: "Action", label: "Toggle http / https", shortcut: "", action: ToggleHttpHttps },
+    { category: "Action", label: "Copy cURL (redacted)", shortcut: "y", action: RunAction(Action::CopyContext) },
+    { category: "Action", label: "Copy cURL (include secrets)", shortcut: "", action: CopyCurlIncludeSecrets },
+    { category: "Action", label: "Open cURL Preview", shortcut: "c", action: RunAction(Action::OpenCurlPreview) },
+    { category: "View", label: "Switch Response View", shortcut: "r", action: RunAction(Action::SwitchView) },
+    { category: "View", label: "Toggle Response Wrap", shortcut: "w", action: RunAction(Action::ToggleWrap) },
+    { category: "Modal", label: "Environments & Globals", shortcut: "v", action: RunAction(Action::ManageEnvs) },
+    { category: "Modal", label: "Workspace Settings", shortcut: "s", action: RunAction(Action::EditWorkspaceSettings) },
+    { category: "Modal", label: "Import Collection / File", shortcut: "o", action: RunAction(Action::ImportFile) },
+    { category: "Modal", label: "Help", shortcut: "?", action: RunAction(Action::ToggleHelp) },
+    { category: "Theme", label: "Theme: Dark", shortcut: "", action: SetTheme(ThemeMode::Dark) },
+    { category: "Theme", label: "Theme: Light", shortcut: "", action: SetTheme(ThemeMode::Light) },
+    { category: "Theme", label: "Theme: High Contrast", shortcut: "", action: SetTheme(ThemeMode::HighContrast) },
+  ]
+  for i, row in frame.view.all_rows {
+    if !row.is_folder {
+      base.push({
+        category: "Request",
+        label: "\{row.http_method} /\{row.path}",
+        shortcut: "",
+        action: JumpRow(i),
+      })
+    }
+  }
+  let q = query.trim().to_lower()
+  if q == "" {
+    return base
+  }
+  base.filter(fn(e) {
+    e.label.to_lower().contains(q) || e.category.to_lower().contains(q)
+  })
 }

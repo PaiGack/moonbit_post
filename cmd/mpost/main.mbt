@@ -21,13 +21,50 @@ let exit_config_error : Int32 = 2
 
 ///|
 fn usage() -> Unit {
-  eprintln("usage: mpost [file]")
+  eprintln("usage: mpost [--accessible] [file]")
+  eprintln("       mpost --version")
   eprintln(
     "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
+}
+
+///|
+fn is_env_truthy(name : String) -> Bool {
+  match @env.get_env_var(name) {
+    Some(v) => {
+      let s = v.trim().to_lower()
+      s != "" && s != "0" && s != "false" && s != "off" && s != "no"
+    }
+    None => false
+  }
+}
+
+///|
+async fn is_fresh_empty_workspace(
+  root : String,
+  ws : @workspace.Workspace,
+  collection : @collection.Collection,
+) -> Bool {
+  if !collection.request_items().is_empty() {
+    return false
+  }
+  let envs = @workspace.list_env_names(root)
+  if !envs.is_empty() {
+    return false
+  }
+  ws.name == "" &&
+  ws.active_env is None &&
+  ws.variables.is_empty() &&
+  ws.sources.is_empty() &&
+  ws.settings.timeout_ms is None &&
+  ws.settings.connect_timeout_ms is None &&
+  ws.settings.max_body_bytes is None &&
+  ws.settings.verify_tls is None &&
+  ws.settings.follow_redirects is None &&
+  ws.settings.extra.is_empty()
 }
 
 ///|
@@ -42,9 +79,38 @@ async fn main {
     }
     _ => ()
   }
-  let (collection, workspace_root, workspace_paths) = match args {
+  let mut accessible = is_env_truthy("MPOST_ACCESSIBLE")
+  let no_color = match @env.get_env_var("NO_COLOR") {
+    Some(v) => v != ""
+    None => false
+  }
+  let positional : Array[String] = []
+  for i = 1; i < args.length(); i = i + 1 {
+    let arg = args[i]
+    if arg == "--version" || arg == "-V" {
+      println("mpost v" + @tui.app_version)
+      exit_process(exit_ok)
+      return
+    } else if arg == "--accessible" {
+      accessible = true
+    } else if arg.has_prefix("-") && arg != "-" {
+      usage()
+      exit_process(exit_config_error)
+      return
+    } else {
+      positional.push(arg)
+    }
+  }
+  let (
+    collection,
+    workspace_root,
+    workspace_paths,
+    show_welcome,
+    read_only,
+    active_env,
+  ) = match positional {
     // 无参：进工作区（没有 `.mpost/` 就在当前目录建一个）
-    [_] => {
+    [] => {
       let root = match resolve_workspace_root() {
         Ok(root) => root
         Err(message) => {
@@ -62,7 +128,8 @@ async fn main {
           return
         }
       } noraise {
-        (ws, collection) =>
+        (ws, collection) => {
+          let fresh_empty = is_fresh_empty_workspace(root, ws, collection)
           (
             collection,
             Some(root),
@@ -75,12 +142,16 @@ async fn main {
               cwd~,
               home~,
             ),
+            fresh_empty,
+            false,
+            ws.active_env,
           )
+        }
       }
     }
-    // 一次性入口：只读打开这份文件，不写工作区（`i` 导入才落盘）。
+    // 一次性入口：只读打开这份文件，不写工作区。
     // `-` 表示从标准输入读（`pbpaste | mpost -`）。
-    [_, path] => {
+    [path] => {
       let text = if path == "-" {
         stdin_text()
       } else {
@@ -101,7 +172,7 @@ async fn main {
           return
         }
       }
-      (collection, None, @tui.WorkspacePaths::empty())
+      (collection, None, @tui.WorkspacePaths::empty(), false, true, None)
     }
     _ => {
       usage()
@@ -109,7 +180,18 @@ async fn main {
       return
     }
   }
-  try launch_tui(collection, workspace_root, workspace_paths) catch {
+  try
+    launch_tui(
+      collection,
+      workspace_root,
+      workspace_paths,
+      show_welcome~,
+      read_only~,
+      accessible~,
+      no_color~,
+      active_env~,
+    )
+  catch {
     err => {
       eprintln("cannot run the interactive browser: " + err.to_string())
       exit_process(exit_config_error)
@@ -154,6 +236,11 @@ async fn launch_tui(
   collection : @collection.Collection,
   workspace_root : String?,
   workspace_paths : @tui.WorkspacePaths,
+  show_welcome~ : Bool = false,
+  read_only~ : Bool = false,
+  accessible~ : Bool = false,
+  no_color~ : Bool = false,
+  active_env~ : String? = None,
 ) -> Int32 {
   // 进 alt screen 之前先探 /dev/tty：拿不到就退化成一行错误提示、不切屏
   match @tui.probe_terminal() {
@@ -186,7 +273,14 @@ async fn launch_tui(
   // 浮层里改的字段也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
   let state = @tui.AppState::new(
     collection,
-    start=@tui.StartConfig::new(),
+    start={
+      ..@tui.StartConfig::new(),
+      show_welcome,
+      read_only,
+      accessible,
+      no_color,
+      active_env,
+    },
     backend~,
     workspace_paths~,
     limits={

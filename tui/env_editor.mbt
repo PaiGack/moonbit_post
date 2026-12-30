@@ -17,12 +17,44 @@ pub(all) enum EnvTarget {
 }
 
 ///|
+/// 结构化变量编辑行（`Key` / `Value` / `[secret]`）。
+#derive(Eq, Debug)
+pub(all) struct EnvVarRow {
+  key : TextBuffer
+  value : TextBuffer
+  mut secret : Bool
+}
+
+///|
+pub fn EnvVarRow::new(
+  key : String,
+  value : String,
+  secret~ : Bool = false,
+) -> EnvVarRow {
+  {
+    key: TextBuffer::from_string(key),
+    value: TextBuffer::from_string(value),
+    secret,
+  }
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) struct EnvEditorState {
   target : EnvTarget
   /// 打开时实际展示的启用变量 key（保存时作为删除基线）
   baseline : Array[String]
   buf : TextBuffer
+  /// 结构化 `Key / Value / [secret]` 表格行
+  rows : Array[EnvVarRow]
+  /// 当前行下标（`rows.length()` 表示 `+ add variable` 动作行）
+  mut cursor : Int32
+  /// 当前列：0 = Key，1 = Value，2 = Secret 开关
+  mut col : Int32
+  /// 是否正在单元格文本输入态（第 2 层）
+  mut editing_cell : Bool
+  /// 是否明文展示 Secret 值
+  mut show_secrets : Bool
 }
 
 ///|
@@ -80,10 +112,28 @@ pub fn EnvEditorState::from_variables(
   variables : Array[@collection.Variable],
 ) -> EnvEditorState {
   let pairs = display_pairs(variables)
+  let rows : Array[EnvVarRow] = []
+  for variable in variables {
+    if variable.disabled || !key_representable(variable.key) {
+      continue
+    }
+    rows.push(
+      EnvVarRow::new(
+        variable.key,
+        variable.value,
+        secret=variable.type_ == Some("secret"),
+      ),
+    )
+  }
   {
     target: Workspace,
     baseline: pairs.map(fn(pair) { pair.0 }),
     buf: TextBuffer::from_string(format_env_lines(pairs)),
+    rows,
+    cursor: 0,
+    col: 0,
+    editing_cell: false,
+    show_secrets: false,
   }
 }
 
@@ -92,13 +142,136 @@ pub fn EnvEditorState::from_variables(
 pub fn EnvEditorState::from_env_pairs(
   name : String,
   pairs : Array[(String, String)],
+  secrets~ : Array[String] = [],
 ) -> EnvEditorState {
   let shown = pairs.filter(fn(pair) { key_representable(pair.0) })
+  let rows = shown.map(fn(pair) {
+    EnvVarRow::new(pair.0, pair.1, secret=secrets.contains(pair.0))
+  })
   {
     target: EnvFile(name),
     baseline: shown.map(fn(pair) { pair.0 }),
     buf: TextBuffer::from_string(format_env_lines(shown)),
+    rows,
+    cursor: 0,
+    col: 0,
+    editing_cell: false,
+    show_secrets: false,
   }
+}
+
+///|
+pub fn EnvEditorState::to_items(self : EnvEditorState) -> Array[EnvVarItem] {
+  let out : Array[EnvVarItem] = []
+  for row in self.rows {
+    let key = row.key.text().trim().to_owned()
+    if key == "" {
+      continue
+    }
+    out.push({ key, value: row.value.text(), secret: row.secret, })
+  }
+  out
+}
+
+///|
+pub fn EnvEditorState::sync_buf_from_rows(self : EnvEditorState) -> Unit {
+  let pairs : Array[(String, String)] = []
+  for row in self.rows {
+    let key = row.key.text().trim().to_owned()
+    if key != "" {
+      pairs.push((key, row.value.text()))
+    }
+  }
+  self.buf.set_text(format_env_lines(pairs))
+}
+
+///|
+pub fn EnvEditorState::move_row(self : EnvEditorState, delta : Int32) -> Unit {
+  self.cursor = clamp(self.cursor + delta, 0, self.rows.length())
+  if self.cursor == self.rows.length() {
+    self.col = 0
+  }
+}
+
+///|
+pub fn EnvEditorState::cycle_col(self : EnvEditorState, delta : Int32) -> Unit {
+  if self.cursor >= self.rows.length() {
+    return
+  }
+  self.col = ((self.col + delta) % 3 + 3) % 3
+}
+
+///|
+pub fn EnvEditorState::add_row(self : EnvEditorState) -> Unit {
+  self.rows.push(EnvVarRow::new("", ""))
+  self.cursor = self.rows.length() - 1
+  self.col = 0
+  self.editing_cell = true
+  self.sync_buf_from_rows()
+}
+
+///|
+pub fn EnvEditorState::delete_current_row(self : EnvEditorState) -> Unit {
+  if self.cursor < 0 || self.cursor >= self.rows.length() {
+    return
+  }
+  ignore(self.rows.remove(self.cursor))
+  self.cursor = clamp(self.cursor, 0, self.rows.length())
+  self.editing_cell = false
+  self.sync_buf_from_rows()
+}
+
+///|
+pub fn EnvEditorState::toggle_current_secret(self : EnvEditorState) -> Unit {
+  if self.cursor >= 0 && self.cursor < self.rows.length() {
+    self.rows[self.cursor].secret = !self.rows[self.cursor].secret
+  }
+}
+
+///|
+pub fn EnvEditorState::active_cell_buffer(self : EnvEditorState) -> TextBuffer? {
+  if self.cursor < 0 || self.cursor >= self.rows.length() {
+    return None
+  }
+  match self.col {
+    0 => Some(self.rows[self.cursor].key)
+    1 => Some(self.rows[self.cursor].value)
+    _ => None
+  }
+}
+
+///|
+/// 批量粘贴多行 `KEY=VALUE` 到结构化变量表。
+pub fn EnvEditorState::paste_lines(self : EnvEditorState, text : String) -> Unit {
+  if self.editing_cell {
+    match self.active_cell_buffer() {
+      Some(buf) => {
+        let flat = text.split("\n").map(fn(line) { trim_cr_end(line) }).join(" ")
+        buf.insert_text(flat)
+        self.sync_buf_from_rows()
+        return
+      }
+      None => ()
+    }
+  }
+  let pairs = parse_env_lines(text)
+  if pairs.is_empty() {
+    return
+  }
+  for (key, value) in pairs {
+    let mut updated = false
+    for row in self.rows {
+      if row.key.text().trim() == key {
+        row.value.set_text(value)
+        updated = true
+        break
+      }
+    }
+    if !updated {
+      self.rows.push(EnvVarRow::new(key, value))
+    }
+  }
+  self.sync_buf_from_rows()
 }
 
 ///|

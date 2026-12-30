@@ -12,6 +12,10 @@
 /// 不用真发请求。
 
 ///|
+/// 应用版本号（与 `moon.mod` 同步，集中供顶栏、Welcome 引导卡与 `--version` 使用）。
+pub let app_version : String = "0.2.0"
+
+///|
 /// 自定义请求头条目（含启用状态）。
 #derive(Eq, Debug)
 pub(all) struct HeaderItem {
@@ -194,6 +198,42 @@ pub(all) enum ResponseState {
   /// WebSocket：握手完成，消息在收发
   Ws(WsOutcome)
   Failed(String)
+}
+
+///|
+/// 按请求键缓存的响应记录（用于跨重命名保留与切换环境/编辑后标记过期）。
+#derive(Eq, Debug)
+pub(all) struct ResponseEntry {
+  request_key : String
+  request_revision : Int32
+  environment_id : String?
+  state : ResponseState
+  received_at : Int64
+}
+
+///|
+pub fn ResponseEntry::new(
+  request_key : String,
+  state : ResponseState,
+  request_revision~ : Int32 = 0,
+  environment_id~ : String? = None,
+  received_at~ : Int64 = 0L,
+) -> ResponseEntry {
+  { request_key, request_revision, environment_id, state, received_at, }
+}
+
+///|
+pub fn ResponseEntry::is_stale(
+  self : ResponseEntry,
+  current_revision : Int32,
+  current_env : String?,
+) -> Bool {
+  match self.state {
+    Idle | Sending => false
+    _ =>
+      self.request_revision != current_revision ||
+      self.environment_id != current_env
+  }
 }
 
 ///|
@@ -1184,6 +1224,7 @@ pub fn detail_source_of(
               })
             Some(request) => {
               let (prepared, undefined_vars) = prepare_request(request, vars)
+              let secret_keys = collection.secret_variable_keys()
               Some({
                 name: item.name,
                 path: row.path,
@@ -1193,14 +1234,7 @@ pub fn detail_source_of(
                 message: None,
                 curl_text: Some(@curl.curl_of(request)),
                 masked_curl_text: Some(
-                  match
-                    AuthConfig::from_collection(request.auth)
-                    .masked()
-                    .to_collection_auth() {
-                    Some(masked_auth) =>
-                      @curl.curl_of(request.with_auth(masked_auth))
-                    None => @curl.curl_of(request)
-                  },
+                  @curl.curl_of_redacted(request, secret_keys~),
                 ),
               })
             }

@@ -39,10 +39,14 @@ pub(all) struct AppState {
   mut view : ListView
   /// 选中项的详情（每帧按光标现算）
   mut details : DetailSource?
-  /// 当前选中请求的响应状态（由 `responses` 按路径同步）
+  /// 当前选中请求的响应状态（由 `responses` 按 `request_key` 同步）
   mut response : ResponseState
-  /// 每条请求最近一次的响应（按层级路径绑定，切回时恢复）
-  mut responses : Map[String, ResponseState]
+  /// 当前选中请求的响应是否已过期（环境或请求修改变化）
+  mut response_stale : Bool
+  /// 每条请求最近一次的响应（按 `request_key` 绑定，切回或重命名时保留）
+  mut responses : Map[String, ResponseEntry]
+  /// 每条请求的修订号（保存修改时递增）
+  request_revisions : Map[String, Int32]
   /// 当前焦点（List / Request / Response；Detail 兼容 Request）
   mut focus : Focus
   /// 请求区（右栏上段）的滚动位置
@@ -57,14 +61,17 @@ pub(all) struct AppState {
   mut last_layout : Layout?
   /// 是否有一个待起的发送任务（`apply_action` 置真、`run_app` 消费）
   mut pending_send : Bool
-  /// 正在跑的流式任务（按 `x` 停止时取消它）；非流式 / 已结束为 `None`
+  /// 正在跑的流式任务（按 `request_key` 索引，支持后台并发）
+  stream_tasks : Map[String, @async.Task[Unit]]
+  /// 按 `request_key` 索引的 WS 发送队列
+  ws_outboxes : Map[String, WsOutbox]
+  /// 正在跑的流式任务（兼容单流单测）
   mut stream_task : @async.Task[Unit]?
-  /// 当前流的请求路径（流结束时清掉）
+  /// 当前流的请求路径（兼容单流单测）
   mut stream_path : String?
   /// 响应区是否跟随流的最新一条（手动上滚就解除）
   mut stream_follow : Bool
-  /// WebSocket 发送队列：主循环 `Enter` 时把输入行内容塞进来，发送 task 取走。
-  /// 每次发起新连接都换一个，免得上一条连接残留的消息串到新连接里。
+  /// WebSocket 发送队列（兼容单流单测）
   mut ws_outbox : WsOutbox
   /// 编辑态里按了 `Ctrl+Enter`：等落盘回执回来就立刻发一次（`commit_editor` 置真、
   /// `apply_effect_outcome` 消费）。落盘是异步的，直接发会发出改之前的旧请求。
@@ -147,8 +154,33 @@ pub(all) struct AppState {
   mut env_info : EnvInfo
   /// 环境类 effect 在途（同一时刻只允许一个）
   mut env_busy : Bool
-  /// workspace 设置浮层（`S` / 点 workspace 面板底部 `[settings]` 打开）
+  /// workspace 设置浮层（`s` 打开，含路径显示模式）
   mut settings_editor : SettingsEditorState?
+  /// 命令面板（`ctrl+p`）
+  mut command_palette : CommandPaletteState?
+  /// 居中 cURL 预览浮层（`c`）
+  mut curl_preview : CurlPreviewState?
+  /// 导入完成摘要浮层
+  mut import_summary : ImportSummaryState?
+  /// 未保存修改确认框（编辑态 `esc` / 切换请求）
+  mut confirm_unsaved : UnsavedPrompt?
+  /// 响应区正文搜索输入态与状态
+  mut response_search_input : Bool
+  mut response_search_query : String
+  /// 首次启动全新空工作区引导卡
+  mut show_welcome : Bool
+  /// 只读模式（`mpost <file>` / `mpost -` 一次性入口）
+  read_only : Bool
+  /// 无障碍屏幕阅读器模式（`--accessible` / `MPOST_ACCESSIBLE=1`）
+  accessible : Bool
+  /// 禁用颜色输出（`NO_COLOR`）
+  no_color : Bool
+  /// 当前主题（Dark / Light / HighContrast）
+  mut theme : ThemeMode
+  /// 当前激活环境名（用于检测旧响应过期）
+  mut active_env : String?
+  /// 帧计数器（驱动发送中 Spinner 动画帧）
+  mut spinner_tick : Int32
   /// 当前生效的 workspace 请求限制与安全选项（后端回执 / 浮层保存都会更新）
   mut limits : RequestLimits
   /// collection 与插值作用域：选中项变化时重建 `details`
@@ -164,12 +196,30 @@ pub(all) struct StartConfig {
   path : String?
   /// 起始焦点
   focus : Focus
+  /// 全新空工作区时展示 Welcome 引导卡
+  show_welcome : Bool
+  /// 一次性文件只读模式
+  read_only : Bool
+  /// 无障碍模式（浏览器焦点光标精确定位）
+  accessible : Bool
+  /// 禁用颜色
+  no_color : Bool
+  /// 初始激活环境名
+  active_env : String?
 }
 
 ///|
 /// 缺省初始态：首行、焦点在请求树。
 pub fn StartConfig::new() -> StartConfig {
-  { path: None, focus: Focus::List, }
+  {
+    path: None,
+    focus: Focus::List,
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    no_color: false,
+    active_env: None,
+  }
 }
 
 ///|
@@ -183,13 +233,23 @@ pub fn AppState::new(
 ) -> AppState {
   let vars = @collection.VarScope::from_collection(collection)
   let view = ListView::from_collection(collection)
+  let active_env = match start.active_env {
+    Some(name) => Some(name)
+    None =>
+      match workspace_paths.env {
+        Some(path) => Some(env_display_name(path))
+        None => None
+      }
+  }
   let state = {
     title: collection.info_name,
     workspace_paths,
     view,
     details: None,
     response: ResponseState::Idle,
+    response_stale: false,
     responses: Map([]),
+    request_revisions: Map([]),
     focus: start.focus,
     request_scroll: Viewport::new(0, 1),
     response_scroll: Viewport::new(0, 1),
@@ -197,6 +257,8 @@ pub fn AppState::new(
     help_visible: false,
     last_layout: None,
     pending_send: false,
+    stream_tasks: Map([]),
+    ws_outboxes: Map([]),
     stream_task: None,
     stream_path: None,
     stream_follow: true,
@@ -242,6 +304,19 @@ pub fn AppState::new(
     env_info: EnvInfo::empty(),
     env_busy: false,
     settings_editor: None,
+    command_palette: None,
+    curl_preview: None,
+    import_summary: None,
+    confirm_unsaved: None,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: start.show_welcome,
+    read_only: start.read_only,
+    accessible: start.accessible,
+    no_color: start.no_color,
+    theme: ThemeMode::Dark,
+    active_env,
+    spinner_tick: 0,
     limits,
     collection,
     vars,
@@ -364,17 +439,83 @@ fn AppState::apply_disabled_builtins(
 }
 
 ///|
+/// 某行对应的稳定缓存键：优先持久 `request_id`，无持久 id 时用唯一路径兜底。
+pub fn row_request_key(row : Row) -> String {
+  match row.item_id {
+    Some(id) => "id:" + id
+    None => "path:" + row.path
+  }
+}
+
+///|
+pub fn AppState::current_request_key(self : AppState) -> String? {
+  match self.view.cursor_row() {
+    Some(row) if !row.is_folder => Some(row_request_key(row))
+    _ => None
+  }
+}
+
+///|
+/// 将路径或键统一解析为 `request_key`（兼容测试直接传 `path`）。
+fn AppState::resolve_request_key(self : AppState, key_or_path : String) -> String {
+  if key_or_path.has_prefix("id:") || key_or_path.has_prefix("path:") {
+    return key_or_path
+  }
+  for row in self.view.all_rows {
+    if row.path == key_or_path {
+      return row_request_key(row)
+    }
+  }
+  "path:" + key_or_path
+}
+
+///|
+pub fn AppState::request_revision_for(self : AppState, key : String) -> Int32 {
+  self.request_revisions.get(key).unwrap_or(0)
+}
+
+///|
+pub fn AppState::bump_request_revision(self : AppState, key : String) -> Unit {
+  let next = self.request_revision_for(key) + 1
+  self.request_revisions.set(key, next)
+}
+
+///|
+/// 该路径对应的请求是否有活跃后台流（用于在 Request 树保留活动标识）。
+pub fn AppState::has_active_stream_for_row(self : AppState, row : Row) -> Bool {
+  if row.is_folder {
+    return false
+  }
+  let key = row_request_key(row)
+  match self.responses.get(key) {
+    Some(entry) =>
+      match entry.state {
+        Streaming(o) => o.running
+        Ws(o) => o.running
+        _ => false
+      }
+    None => false
+  }
+}
+
+///|
 /// 把 `responses` 里当前选中请求的缓存响应同步到 `response`。
 /// 没有响应过的请求显示 `Idle`，绝不把别的请求的响应错配过来。
 pub fn AppState::sync_response(self : AppState) -> Unit {
-  let path = self.view.cursor_path_from_visible()
-  let cached = match path {
-    Some(path) => self.responses.get(path)
+  let cached = match self.current_request_key() {
+    Some(key) => self.responses.get(key)
     None => None
   }
-  self.response = match cached {
-    Some(response) => response
-    None => ResponseState::Idle
+  match cached {
+    Some(entry) => {
+      self.response = entry.state
+      let rev = self.request_revision_for(entry.request_key)
+      self.response_stale = entry.is_stale(rev, self.active_env)
+    }
+    None => {
+      self.response = ResponseState::Idle
+      self.response_stale = false
+    }
   }
   self.response_version = self.response_version + 1
 }
@@ -508,25 +649,6 @@ pub fn AppState::response_cursor_has_fold(self : AppState) -> Bool {
 /// 这时画的是 `request_placeholder_lines` 的三行提示，不是某条请求的详情。
 fn AppState::request_placeholder(self : AppState) -> Bool {
   self.editor is None && self.details is None
-}
-
-///|
-fn AppState::desired_request_rows(self : AppState) -> Int32 {
-  match self.editor {
-    Some(editor) => editor_lines(editor).length()
-    None =>
-      match self.details {
-        Some(details) =>
-          request_lines_for(
-            details,
-            tab=self.request_tab,
-            folds=self.folds,
-            show_builtin=self.show_builtin_headers,
-            show_secrets=self.show_auth_secrets,
-          ).length()
-        None => 3
-      }
-  }
 }
 
 ///|
@@ -1097,6 +1219,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
     self.refuse_small_terminal("edit")
     return
   }
+  self.show_welcome = false
   guard self.details is Some(details) else { return }
   guard details.request is Some(_) else { return }
   guard raw_request_of(self.collection, details.path) is Some(request) else {
@@ -1222,35 +1345,24 @@ pub fn AppState::open_editor_on_header(
 }
 
 ///|
-/// 退出编辑模式（`Esc` / `Ctrl+S`）并提交改动；`then_send` 时提交完立刻发一次
-/// （`Ctrl+Enter`）。
-///
-/// 落盘口径不变：工作区请求（有后端 + 有 id 或新建）写回
-/// `.mpost/requests/<id>.json`；`mpost <file>` 一次性入口的请求没有 id，
-/// 只能存内存草稿（状态行说明）。
-///
-/// 两件与 #53 相关的事：
-/// - **没改过就不落盘**：`Esc` 只是退出编辑模式，不该因为它常常被按而反复写文件；
-/// -落盘是异步的，所以提交的当下就先把内容套在 `draft` 上（`replace_collection`
-///   回执到了会清掉），这样「Esc 完马上 Enter」发出去的是刚改过的内容。
-pub fn AppState::commit_editor(
+/// 校验编辑器内容是否合法；不合法留在编辑器内报错并聚焦出错字段。
+fn AppState::validate_editor(
   self : AppState,
   editor : EditorState,
-  then_send~ : Bool = false,
-) -> Unit {
+) -> Bool {
   if !editor.prepare_tree_commit() {
     let message = match editor.tree_error_message() {
       Some(m) => m
       None => "invalid body value"
     }
     self.set_status(message, error=true)
-    return
+    return false
   }
   match editor.verb_error() {
     Some(message) => {
       self.set_status(message, error=true)
       editor.active = EditField::Method
-      return
+      return false
     }
     None => ()
   }
@@ -1267,9 +1379,117 @@ pub fn AppState::commit_editor(
       } else {
         EditField::SettingMaxBody
       }
-      return
+      return false
     }
     None => ()
+  }
+  true
+}
+
+///|
+/// `ctrl+s`：保存当前修改并**留在编辑态**（清除 `*` 脏标记，便于继续连续编辑）。
+pub fn AppState::save_editor_stay(
+  self : AppState,
+  editor : EditorState,
+) -> Bool {
+  if !self.validate_editor(editor) {
+    return false
+  }
+  ignore(editor.absorb_curl_in_url())
+  self.show_builtin_headers = editor.show_builtin_headers
+  if editor.path != "" {
+    self.disabled_builtins_by_path.set(
+      editor.path,
+      editor.disabled_builtins.copy(),
+    )
+  }
+  let dirty = editor.is_dirty()
+  if !dirty {
+    self.set_status_now("saved (no changes)")
+    return true
+  }
+  match self.current_request_key() {
+    Some(key) => self.bump_request_revision(key)
+    None => ()
+  }
+  let can_persist = self.backend is Some(_) &&
+    (editor.id is Some(_) || editor.is_new)
+  self.draft = Some(editor.to_draft())
+  self.refresh_details()
+  editor.original = editor.snapshot()
+  if can_persist {
+    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+    self.set_status_now("saving request...")
+  } else {
+    self.set_status_now("draft saved in memory only (not a workspace request)")
+  }
+  true
+}
+
+///|
+/// `esc` 离开编辑器根级：无未保存修改直接退出，有修改弹出确认框（默认 `[ Cancel ]`）。
+pub fn AppState::try_close_editor(
+  self : AppState,
+  target~ : UnsavedTarget = UnsavedTarget::ExitEditor,
+) -> Unit {
+  guard self.editor is Some(editor) else { return }
+  if !editor.is_dirty() {
+    self.editor = None
+    self.execute_unsaved_target(target)
+    return
+  }
+  self.confirm_unsaved = Some(UnsavedPrompt::new(target))
+}
+
+///|
+/// 处理未保存修改确认框：`0` 保存、`1` 放弃、`2` 取消留在编辑器。
+pub fn AppState::resolve_unsaved_confirm(
+  self : AppState,
+  choice : Int32,
+) -> Unit {
+  guard self.confirm_unsaved is Some(prompt) else { return }
+  self.confirm_unsaved = None
+  if choice == 0 {
+    match self.editor {
+      Some(editor) => {
+        if !self.validate_editor(editor) {
+          return
+        }
+        self.commit_editor(editor)
+      }
+      None => ()
+    }
+    self.execute_unsaved_target(prompt.target)
+  } else if choice == 1 {
+    self.editor = None
+    self.execute_unsaved_target(prompt.target)
+  }
+}
+
+///|
+fn AppState::execute_unsaved_target(
+  self : AppState,
+  target : UnsavedTarget,
+) -> Unit {
+  match target {
+    ExitEditor => self.refresh_details()
+    SwitchToRow(index) => {
+      self.view.move_to(index)
+      self.refresh_details_after_action()
+    }
+    OpenPalette => self.command_palette = Some(CommandPaletteState::new())
+  }
+}
+
+///|
+/// 退出编辑模式并提交改动；`then_send` 时提交完立刻发一次（`Ctrl+Enter`）。
+pub fn AppState::commit_editor(
+  self : AppState,
+  editor : EditorState,
+  then_send~ : Bool = false,
+) -> Unit {
+  if !self.validate_editor(editor) {
+    return
   }
   self.editor = None
   ignore(editor.absorb_curl_in_url())
@@ -1293,6 +1513,10 @@ pub fn AppState::commit_editor(
       self.request_send()
     }
     return
+  }
+  match self.current_request_key() {
+    Some(key) => self.bump_request_revision(key)
+    None => ()
   }
   let can_persist = self.backend is Some(_) &&
     (editor.id is Some(_) || editor.is_new)
@@ -1326,6 +1550,7 @@ pub fn AppState::apply_effect_outcome(
       match result.info {
         Some(info) => {
           self.env_info = info
+          self.active_env = info.active
           self.workspace_paths = {
             ..self.workspace_paths,
             env: info.active_file,
@@ -1351,6 +1576,13 @@ pub fn AppState::apply_effect_outcome(
       } else {
         self.replace_collection(collection, focus_id=outcome.focus_id)
       }
+    None => ()
+  }
+  match outcome.import_summary {
+    Some(summary) => {
+      self.show_welcome = false
+      self.import_summary = Some(ImportSummaryState::new(summary))
+    }
     None => ()
   }
   // 候选文件是 `o` / 文件选择器要的：浮层还开着就填进去
@@ -1386,14 +1618,13 @@ pub fn AppState::apply_effect_outcome(
 }
 
 ///|
-/// 换数据源（后端落盘 / 导入之后）：重建请求树与变量作用域，尽量把光标留在
-/// 原来那条请求上（按原生 id 找回，找不到就退首行），旧响应与草稿一并清掉。
+/// 换数据源（后端落盘 / 导入之后）：重建请求树与变量作用域，保留按 `request_key`
+/// 索引的响应缓存，尽量把光标留在原来那条请求上。
 pub fn AppState::replace_collection(
   self : AppState,
   collection : @collection.Collection,
   focus_id~ : String? = None,
 ) -> Unit {
-  // 换树后的光标落点：后端点名的 id 优先（新建 / 保存的那条），否则按旧选中项找
   let previous_id = match focus_id {
     Some(id) => Some(id)
     None =>
@@ -1405,9 +1636,10 @@ pub fn AppState::replace_collection(
   self.collection = collection
   self.vars = @collection.VarScope::from_collection(collection)
   self.view = ListView::from_collection(collection)
+  if !collection.request_items().is_empty() {
+    self.show_welcome = false
+  }
   self.details = None
-  self.response = ResponseState::Idle
-  self.responses.clear()
   self.draft = None
   self.disabled_builtins_by_path.clear()
   self.folds.clear()
@@ -1419,11 +1651,29 @@ pub fn AppState::replace_collection(
   self.response_cursor = 0
   self.detail_cursor = 0
   match previous_id {
-    Some(id) =>
+    Some(id) => {
+      let key = "id:" + id
+      if focus_id is Some(_) {
+        self.bump_request_revision(key)
+      }
       match self.view.index_of_id(id) {
         Some(index) => self.view.move_to(index)
         None => ()
       }
+      // 若正在编辑态保存新建请求，回填新 id 防止后续 ctrl+s 重复创建
+      match self.editor {
+        Some(ed) if ed.is_new => {
+          let new_path = self.view.cursor_path_from_visible().unwrap_or(ed.path)
+          self.editor = Some({
+            ..ed,
+            id: Some(id),
+            is_new: false,
+            path: new_path,
+          })
+        }
+        _ => ()
+      }
+    }
     None => ()
   }
   self.refresh_details()
@@ -1472,12 +1722,13 @@ fn AppState::editor_pane_fits(self : AppState) -> Bool {
 /// 不退出的话就成了「键被编辑态吃掉、屏幕上看不见在改什么」，所以这时直接提交
 /// 并退出编辑模式 —— 改过的内容不会丢。
 pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit {
-  let layout = Layout::compute(
+  let layout = calculate_layout(
     cols,
     rows,
-    request_rows_hint=Some(self.desired_request_rows()),
-    show_response=self.should_show_response(),
-    list_title=self.title,
+    self.focus,
+    self.editor is Some(_),
+    !self.should_show_response(),
+    list_title="Workspace",
   )
   match self.editor {
     Some(editor) =>
@@ -1486,17 +1737,17 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
       }
     None => ()
   }
-  // 单栏时若焦点停在右栏，挪回树，别让 ↑↓ 没有可见落点
-  if layout.pane(PaneId::Request) is None && self.focus != Focus::List {
+  // 单栏时若焦点停在右栏且当前无右栏（仅极限 tiny_mode 才没面板，单栏时保持 single_view）
+  if layout.tiny_mode && self.focus != Focus::List {
     self.focus = Focus::List
   }
   self.single_view = single_view_of_focus(self.focus)
   match layout.pane(PaneId::Request) {
-    Some(_) => {
+    Some(pane) => {
       let height = if layout.single_column {
         layout.body_height()
       } else {
-        layout.request_rows
+        pane.inner_height()
       }
       self.request_scroll.window = self.request_scroll_window(height)
       self.request_scroll.clamp()
@@ -1507,14 +1758,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
   let resp_hdr = response_header_rows(self.response, view=self.response_view)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
-      self.response_scroll.window = max(
-        if layout.single_column {
-          pane.inner_height() - resp_hdr
-        } else {
-          pane.inner_height() - resp_hdr - 1
-        },
-        1,
-      )
+      self.response_scroll.window = max(pane.inner_height() - resp_hdr, 1)
       self.response_scroll.clamp()
       self.ensure_pane_cursor_visible(PaneId::Response)
     }
@@ -1551,9 +1795,9 @@ fn AppState::refuse_small_terminal(self : AppState, what : String) -> Unit {
 }
 
 ///|
-/// `a` 新建请求：开一个空编辑器（方法 GET、url 留 `http://`，光标在 name）。
+/// `a` 新建请求：开一个空编辑器（方法 GET、url 留 `https://`，光标在 name）。
 pub fn AppState::open_new_editor(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("new request")
     return
   }
@@ -1561,6 +1805,7 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
     self.refuse_small_terminal("new request")
     return
   }
+  self.show_welcome = false
   let name_prefix = match self.view.cursor_row() {
     Some(row) if row.is_native => row.folder.join("/")
     _ => ""
@@ -1572,7 +1817,7 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
 /// `d` 删除当前选中的原生请求：按一次挂确认，再按 `y` 才真的删。
 /// 选中的不是工作区原生请求（文件夹 / 导入来的只读项）→ 只在状态行说一句。
 pub fn AppState::request_delete(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("delete")
     return
   }
@@ -1611,9 +1856,9 @@ pub fn AppState::resolve_delete_confirm(
 }
 
 ///|
-/// `i` 导入文件：打开选择器并让后端列候选文件。
+/// `o` 导入文件：打开选择器并让后端列候选文件。
 pub fn AppState::open_importer(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("import")
     return
   }
@@ -1621,6 +1866,7 @@ pub fn AppState::open_importer(self : AppState) -> Unit {
     self.refuse_small_terminal("import")
     return
   }
+  self.show_welcome = false
   self.importer = Some(ImportState::new())
   self.pending_effect = Some(Effect::ListFiles(""))
 }
@@ -1768,7 +2014,14 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     None => ()
   }
   if self.env_editor is Some(editor) {
-    editor.buf.insert_text(text)
+    editor.paste_lines(text)
+    return
+  }
+  if self.command_palette is Some(palette) {
+    let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join(" ")
+    palette.query.insert_text(flat)
+    palette.cursor = 0
+    palette.offset = 0
     return
   }
   if self.settings_editor is Some(editor) {
@@ -1850,7 +2103,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
 ///|
 /// `V` 打开环境管理器：先用缓存展示，发 `ListEnvs` 刷新；在途期间 `env_busy`。
 pub fn AppState::open_env_manager(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("env")
     return
   }
@@ -1862,7 +2115,10 @@ pub fn AppState::open_env_manager(self : AppState) -> Unit {
     self.set_status_now("env operation in progress")
     return
   }
-  self.env_manager = Some(EnvManagerState::from_info(self.env_info))
+  self.show_welcome = false
+  let manager = EnvManagerState::from_info(self.env_info)
+  manager.globals = self.collection.variables.map(fn(v) { (v.key, v.value) })
+  self.env_manager = Some(manager)
   self.env_busy = true
   self.pending_effect = Some(Effect::ListEnvs)
 }
@@ -1879,7 +2135,11 @@ pub fn AppState::open_named_env_editor(self : AppState, name : String) -> Unit {
             None => {
               self.env_manager = None
               self.env_editor = Some(
-                EnvEditorState::from_env_pairs(name, entry.values),
+                EnvEditorState::from_env_pairs(
+                  name,
+                  entry.values,
+                  secrets=entry.secrets,
+                ),
               )
             }
           }
@@ -1887,6 +2147,19 @@ pub fn AppState::open_named_env_editor(self : AppState, name : String) -> Unit {
       }
     None => ()
   }
+}
+
+///|
+/// 管理器右侧聚焦 Workspace Globals 时按 `e` 打开全局变量编辑器。
+pub fn AppState::open_globals_editor(self : AppState) -> Unit {
+  if !self.has_workspace() {
+    self.refuse_no_workspace("env")
+    return
+  }
+  self.env_manager = None
+  self.env_editor = Some(
+    EnvEditorState::from_variables(self.collection.variables),
+  )
 }
 
 ///|
@@ -1907,18 +2180,27 @@ pub fn AppState::activate_env_selected(self : AppState) -> Unit {
     self.set_status_now("env operation in progress")
     return
   }
+  if self.pending_send || self.stream_is_running() {
+    self.set_status_now(
+      "env switch queued (in-flight request keeps previous env)",
+    )
+  }
   match manager.selected_row() {
     EnvRow::NoEnv => {
       self.env_busy = true
       self.env_manager = None
       self.pending_effect = Some(Effect::ActivateEnv(None))
-      self.set_status_now("activating env...")
+      if !self.pending_send && !self.stream_is_running() {
+        self.set_status_now("activating env...")
+      }
     }
     EnvRow::Env(name) => {
       self.env_busy = true
       self.env_manager = None
       self.pending_effect = Some(Effect::ActivateEnv(Some(name)))
-      self.set_status_now("activating env...")
+      if !self.pending_send && !self.stream_is_running() {
+        self.set_status_now("activating env...")
+      }
     }
     EnvRow::MissingEnv(name) =>
       self.set_status(
@@ -1947,7 +2229,7 @@ pub fn AppState::confirm_env_delete(self : AppState, name : String) -> Unit {
 ///|
 /// `v` 打开 env 编辑器：把工作区变量铺成 `KEY=VALUE` 多行文本。
 pub fn AppState::open_env_editor(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("env")
     return
   }
@@ -1961,19 +2243,23 @@ pub fn AppState::open_env_editor(self : AppState) -> Unit {
 }
 
 ///|
-/// env 编辑器保存：解析成键值对交给后端（带打开时的 baseline）。
+/// env 编辑器保存：将结构化条目（含 `secret` 标记）交给后端。
 pub fn AppState::confirm_env(self : AppState) -> Unit {
   guard self.env_editor is Some(editor) else { return }
-  let pairs = parse_env_lines(editor.buf.text())
+  let items = editor.to_items()
   self.env_editor = None
   match editor.target {
     EnvTarget::Workspace => {
-      self.pending_effect = Some(Effect::SaveVariables(pairs, editor.baseline))
+      self.pending_effect = Some(
+        Effect::SaveVariableEntries(items, editor.baseline),
+      )
       self.set_status_now("saving env...")
     }
     EnvTarget::EnvFile(name) => {
       self.env_busy = true
-      self.pending_effect = Some(Effect::SaveEnv(name, pairs, editor.baseline))
+      self.pending_effect = Some(
+        Effect::SaveEnvEntries(name, items, editor.baseline),
+      )
       self.set_status_now("saving env...")
     }
   }
@@ -1983,7 +2269,7 @@ pub fn AppState::confirm_env(self : AppState) -> Unit {
 /// workspace 设置浮层：把当前生效的默认限制铺成五个字段（
 /// 入口在左侧 workspace 面板底部，也可按 `S`）。
 pub fn AppState::open_settings_editor(self : AppState) -> Unit {
-  if !self.has_workspace() {
+  if self.read_only || !self.has_workspace() {
     self.refuse_no_workspace("workspace settings")
     return
   }
@@ -1991,7 +2277,13 @@ pub fn AppState::open_settings_editor(self : AppState) -> Unit {
     self.refuse_small_terminal("workspace settings")
     return
   }
-  self.settings_editor = Some(SettingsEditorState::from_limits(self.limits))
+  self.show_welcome = false
+  self.settings_editor = Some(
+    SettingsEditorState::from_limits(
+      self.limits,
+      path_mode=self.workspace_paths.mode,
+    ),
+  )
 }
 
 ///|
@@ -2042,10 +2334,106 @@ pub fn AppState::confirm_settings(self : AppState) -> Unit {
       self.settings_editor = None
       // 当次会话内立刻生效（下一次发送就按新限制走）
       self.limits = draft.to_limits()
+      self.workspace_paths = { ..self.workspace_paths, mode: draft.path_mode, }
       self.pending_effect = Some(Effect::SaveSettings(draft))
       self.set_status_now("saving settings...")
     }
     Err(message) => editor.error = Some(message)
+  }
+}
+
+///|
+/// `ctrl+r` 重试/重新发送当前请求（保护：无选中请求或发送中/流式进行中不重复触发）。
+pub fn AppState::retry_request(self : AppState) -> Unit {
+  if self.pending_send || self.stream_is_running() {
+    self.set_status("request already in progress", error=true)
+    return
+  }
+  match self.details {
+    Some(details) if details.request is Some(_) => self.request_send()
+    _ => self.set_status("no request selected", error=true)
+  }
+}
+
+///|
+/// `[` / `]` 切换当前面板内部 Tab：
+/// - Request 焦点：`Params` / `Body` / `Auth` / `Headers` / (`Ws`) / `Settings`
+/// - Response 焦点：`Body` / `Headers` / `Raw` / `Timeline`
+pub fn AppState::step_active_panel_tab(self : AppState, delta : Int32) -> Unit {
+  if self.focus.canonical() == Focus::Response {
+    let tabs = response_view_tabs()
+    let current = match self.response_view {
+      Some(v) => v
+      None => ResponseView::Body
+    }
+    let mut idx : Int32 = 0
+    for i, t in tabs {
+      if t == current {
+        idx = i
+        break
+      }
+    }
+    let n = tabs.length()
+    let next = tabs[((idx + delta) % n + n) % n]
+    self.response_view = Some(next)
+    self.folds.clear()
+    self.folds_version = self.folds_version + 1
+    self.response_cursor = 0
+    self.response_hscroll = 0
+    self.response_scroll.to_top()
+    return
+  }
+  let has_ws = match self.details {
+    Some(d) =>
+      match d.request {
+        Some(r) => r.is_websocket()
+        None => false
+      }
+    None => false
+  }
+  let tabs : Array[RequestTab] = [
+    RequestTab::Params,
+    RequestTab::Body,
+    RequestTab::Auth,
+    RequestTab::Headers,
+  ]
+  if has_ws {
+    tabs.push(RequestTab::Ws)
+  }
+  tabs.push(RequestTab::Settings)
+  let current = match self.request_tab {
+    Some(t) => t
+    None => RequestTab::Body
+  }
+  let mut idx : Int32 = 0
+  for i, t in tabs {
+    if t == current {
+      idx = i
+      break
+    }
+  }
+  let n = tabs.length()
+  self.request_tab = Some(tabs[((idx + delta) % n + n) % n])
+  self.request_cursor = 0
+  self.request_scroll.to_top()
+}
+
+///|
+/// `/` 在 Response 面板触发正文搜索时更新搜索串并跳到首条命中行。
+pub fn AppState::set_response_search(self : AppState, query : String) -> Unit {
+  self.response_search_query = query
+  let q = query.trim().to_lower().to_owned()
+  if q == "" {
+    return
+  }
+  let lines = self.cached_response_lines()
+  let hdr = response_header_rows(self.response, view=self.response_view)
+  for i = hdr; i < lines.length(); i = i + 1 {
+    if lines[i].text().to_lower().contains(q) {
+      self.response_cursor = i - hdr
+      self.ensure_pane_cursor_visible(PaneId::Response)
+      return
+    }
   }
 }
 
@@ -2099,20 +2487,290 @@ pub fn AppState::set_status_now(self : AppState, text : String) -> Unit {
 }
 
 ///|
-/// `y`：把当前请求的 curl 命令写进剪贴板（`Effect::CopyText`，由 `run_app`
-/// 就地用 OSC 52 消费）。没有可复制的请求时只在状态行说一句。
-pub fn AppState::copy_current_curl(self : AppState) -> Unit {
+/// `c`：打开居中只读 cURL 预览浮层（默认脱敏，支持 `[show secrets]` 切换）。
+pub fn AppState::open_curl_preview(self : AppState) -> Unit {
+  if !self.modal_fits() {
+    self.refuse_small_terminal("curl preview")
+    return
+  }
+  match self.details {
+    Some(details) if details.request is Some(_) =>
+      self.curl_preview = Some(CurlPreviewState::new())
+    _ => self.set_status("select a request to preview curl", error=true)
+  }
+}
+
+///|
+/// 当前 cURL 预览文本（按 `show_secrets` 切换脱敏 / 明文）。
+pub fn AppState::curl_preview_text(
+  self : AppState,
+  show_secrets : Bool,
+) -> String? {
   match self.details {
     Some(details) =>
-      match details.curl_text {
-        Some(text) => {
-          self.pending_effect = Some(Effect::CopyText(text))
-          self.set_status_now("copied curl command to clipboard")
+      if show_secrets {
+        match details.curl_text {
+          Some(raw) => Some(self.expand_secret_vars_for_curl(raw))
+          None => details.masked_curl_text
+        }
+      } else {
+        match details.masked_curl_text {
+          Some(masked) => Some(masked)
+          None => details.curl_text
+        }
+      }
+    None => None
+  }
+}
+
+///|
+fn AppState::expand_secret_vars_for_curl(
+  self : AppState,
+  text : String,
+) -> String {
+  let secret_keys = self.collection.secret_variable_keys()
+  if secret_keys.is_empty() || !text.contains("{{") {
+    return text
+  }
+  let out = StringBuilder()
+  let mut rest = text[:]
+  for ;; {
+    guard rest.find("{{") is Some(start) else {
+      out.write_stringview(rest)
+      break
+    }
+    out.write_stringview(rest[:start])
+    let after = rest[start + 2:]
+    guard after.find("}}") is Some(end) else {
+      out.write_stringview(rest[start:])
+      break
+    }
+    let name = after[:end].trim().to_owned()
+    if secret_keys.contains(name) {
+      match self.vars.env.get(name) {
+        Some(v) => out.write_string(v)
+        None =>
+          match self.vars.collection.get(name) {
+            Some(v) => out.write_string(v)
+            None => {
+              out.write_string("{{")
+              out.write_stringview(after[:end])
+              out.write_string("}}")
+            }
+          }
+      }
+    } else {
+      out.write_string("{{")
+      out.write_stringview(after[:end])
+      out.write_string("}}")
+    }
+    rest = after[end + 2:]
+  }
+  out.to_string()
+}
+
+///|
+/// `ctrl+p`：打开命令面板。
+pub fn AppState::open_command_palette(self : AppState) -> Unit {
+  if !self.modal_fits() {
+    self.refuse_small_terminal("command palette")
+    return
+  }
+  self.command_palette = Some(CommandPaletteState::new())
+}
+
+///|
+/// 执行命令面板选中的条目。
+pub fn AppState::execute_palette_entry(
+  self : AppState,
+  entry : PaletteEntry,
+) -> Bool {
+  self.command_palette = None
+  match entry.action {
+    PaletteAction::ToggleHttpHttps => {
+      self.toggle_current_http_https()
+      false
+    }
+    PaletteAction::CopyCurlIncludeSecrets => {
+      self.copy_curl_include_secrets()
+      false
+    }
+    PaletteAction::SetTheme(theme) => {
+      self.theme = theme
+      self.set_status_now("theme: " + theme.label())
+      false
+    }
+    PaletteAction::RenameRequest => {
+      self.open_editor()
+      match self.editor {
+        Some(ed) => ed.active = EditField::Name
+        None => ()
+      }
+      false
+    }
+    PaletteAction::DuplicateRequest => {
+      self.duplicate_current_request()
+      false
+    }
+    PaletteAction::ActivateEnv(name) => {
+      if !self.has_workspace() {
+        self.refuse_no_workspace("env")
+        return false
+      }
+      self.env_busy = true
+      self.pending_effect = Some(Effect::ActivateEnv(name))
+      self.set_status_now("activating env...")
+      false
+    }
+    PaletteAction::JumpRow(idx) => {
+      if idx >= 0 && idx < self.view.all_rows.length() {
+        let target_row = self.view.all_rows[idx]
+        if self.editor is Some(ed) && ed.is_dirty() {
+          match self.view.index_of_path(target_row.path) {
+            Some(vis_idx) =>
+              self.confirm_unsaved = Some(
+                UnsavedPrompt::new(UnsavedTarget::SwitchToRow(vis_idx)),
+              )
+            None => ()
+          }
+          return false
+        }
+        self.editor = None
+        // 确保所在祖先目录展开
+        self.view.collapsed.clear()
+        self.view.refresh()
+        match self.view.index_of_path(target_row.path) {
+          Some(vis_idx) => {
+            self.view.move_to(vis_idx)
+            self.refresh_details_after_action()
+          }
+          None => ()
+        }
+      }
+      false
+    }
+    PaletteAction::RunAction(action) => {
+      if self.editor is Some(ed) && ed.is_dirty() {
+        match action {
+          Action::NewRequest | Action::DeleteRequest | Action::Quit => {
+            self.confirm_unsaved = Some(
+              UnsavedPrompt::new(UnsavedTarget::ExitEditor),
+            )
+            return false
+          }
+          _ => ()
+        }
+      }
+      apply_action(action, self)
+    }
+  }
+}
+
+///|
+/// 快速切换当前请求的 `http://` ↔ `https://` 协议。
+pub fn AppState::toggle_current_http_https(self : AppState) -> Unit {
+  match self.editor {
+    Some(ed) => {
+      ed.toggle_url_scheme()
+      self.set_status_now("toggled url scheme")
+      return
+    }
+    None => ()
+  }
+  self.open_editor()
+  match self.editor {
+    Some(ed) => {
+      ed.toggle_url_scheme()
+      self.commit_editor(ed)
+    }
+    None => ()
+  }
+}
+
+///|
+/// 复制当前请求的副本并进入编辑态。
+pub fn AppState::duplicate_current_request(self : AppState) -> Unit {
+  if !self.has_workspace() {
+    self.refuse_no_workspace("duplicate")
+    return
+  }
+  guard self.details is Some(details) else { return }
+  guard raw_request_of(self.collection, details.path) is Some(req) else {
+    return
+  }
+  let folder_prefix = match self.view.cursor_row() {
+    Some(row) if !row.folder.is_empty() => row.folder.join("/") + "/"
+    _ => ""
+  }
+  let ed = EditorState::from_prepared(
+    "",
+    req,
+    name=folder_prefix + details.name + " copy",
+    id=None,
+    is_new=true,
+    defaults=self.limits,
+  )
+  ed.active = EditField::Name
+  self.editor = Some(ed)
+}
+
+///|
+/// `y`：上下文复制（Workspace/Request 复制脱敏 cURL；Response 复制当前视图内容/选中行）。
+pub fn AppState::copy_current_curl(self : AppState) -> Unit {
+  if self.focus.canonical() == Focus::Response &&
+    self.editor is None &&
+    self.curl_preview is None {
+    self.copy_response_context()
+    return
+  }
+  match self.details {
+    Some(details) => {
+      let text = match details.masked_curl_text {
+        Some(masked) => Some(masked)
+        None => details.curl_text
+      }
+      match text {
+        Some(cmd) => {
+          self.pending_effect = Some(Effect::CopyText(cmd))
+          self.set_status_now(
+            "copied curl (secrets redacted · ctrl+p to include)",
+          )
         }
         None => self.set_status("no request to copy", error=true)
       }
+    }
     None => self.set_status("no request to copy", error=true)
   }
+}
+
+///|
+/// 命令面板显式复制含密钥的明文 cURL 命令。
+pub fn AppState::copy_curl_include_secrets(self : AppState) -> Unit {
+  match self.curl_preview_text(true) {
+    Some(text) => {
+      self.pending_effect = Some(Effect::CopyText(text))
+      self.set_status_now("copied curl command (secrets included)")
+    }
+    None => self.set_status("no request to copy", error=true)
+  }
+}
+
+///|
+/// Response 焦点按 `y` 复制当前响应视图内容或选中行。
+pub fn AppState::copy_response_context(self : AppState) -> Unit {
+  let lines = self.cached_response_lines()
+  let hdr = response_header_rows(self.response, view=self.response_view)
+  if lines.length() <= hdr {
+    self.set_status("nothing in response to copy", error=true)
+    return
+  }
+  let body_lines : Array[String] = []
+  for i = hdr; i < lines.length(); i = i + 1 {
+    body_lines.push(lines[i].text())
+  }
+  let text = body_lines.join("\n")
+  self.pending_effect = Some(Effect::CopyText(text))
+  self.set_status_now("copied response view to clipboard")
 }
 
 ///|
@@ -2144,8 +2802,14 @@ pub fn AppState::request_send(self : AppState) -> Unit {
             }
             return
           }
-          self.ws_outbox = WsOutbox::new()
+          let outbox = WsOutbox::new()
+          self.ws_outbox = outbox
+          match self.current_request_key() {
+            Some(key) => self.ws_outboxes.set(key, outbox)
+            None => ()
+          }
           self.response = ResponseState::Sending
+          self.response_stale = false
           self.response_version = self.response_version + 1
           self.response_preview_bytes = max_body_preview_bytes
           self.response_hscroll = 0
@@ -2165,7 +2829,15 @@ pub fn AppState::ws_send_message(self : AppState, message : String) -> Unit {
     self.set_status("ws message is empty (edit it in the editor)", error=true)
     return
   }
-  self.ws_outbox.push(message)
+  let outbox = match self.current_request_key() {
+    Some(key) =>
+      match self.ws_outboxes.get(key) {
+        Some(box) => box
+        None => self.ws_outbox
+      }
+    None => self.ws_outbox
+  }
+  outbox.push(message)
   self.set_status_now(
     "sent " + @utf8.encode(message).length().to_string() + " B",
   )
@@ -2193,12 +2865,24 @@ pub fn AppState::on_send_done(
       }
   }
   self.response = state
+  self.response_stale = false
   self.response_version = self.response_version + 1
   self.response_preview_bytes = max_body_preview_bytes
   self.response_hscroll = 0
   // 与当前选中请求绑定缓存，切走再切回来时恢复最近一次响应
-  match self.view.cursor_path_from_visible() {
-    Some(path) => self.responses.set(path, state)
+  match self.current_request_key() {
+    Some(key) => {
+      let rev = self.request_revision_for(key)
+      self.responses.set(
+        key,
+        ResponseEntry::new(
+          key,
+          state,
+          request_revision=rev,
+          environment_id=self.active_env,
+        ),
+      )
+    }
     None => ()
   }
   self.pending_send = false
@@ -2228,44 +2912,77 @@ pub fn AppState::active_stream_path(self : AppState) -> String? {
 /// 只影响当前选中的流，不动别的东西。
 pub fn AppState::stop_stream(self : AppState) -> Unit {
   guard self.stream_is_running() else { return }
-  let path = match self.stream_path {
-    Some(path) => path
-    None => ""
+  let key = match self.current_request_key() {
+    Some(k) => k
+    None =>
+      match self.stream_path {
+        Some(p) => self.resolve_request_key(p)
+        None => ""
+      }
   }
-  match self.stream_task {
-    Some(task) => task.cancel()
+  match self.stream_tasks.get(key) {
+    Some(task) => {
+      task.cancel()
+      self.stream_tasks.remove(key)
+    }
+    None =>
+      match self.stream_task {
+        Some(task) => task.cancel()
+        None => ()
+      }
+  }
+  self.ws_outboxes.remove(key)
+  if self.stream_path is Some(p) && self.resolve_request_key(p) == key {
+    self.stream_task = None
+    self.stream_path = None
+  } else if self.stream_tasks.is_empty() {
+    self.stream_task = None
+    self.stream_path = None
+  }
+  match self.responses.get(key) {
+    Some(entry) =>
+      match entry.state {
+        Streaming(outcome) =>
+          self.responses.set(
+            key,
+            {
+              ..entry,
+              state: Streaming({
+                ..outcome,
+                running: false,
+                ending: Some("stopped by user"),
+              }),
+            },
+          )
+        Ws(outcome) =>
+          self.responses.set(
+            key,
+            {
+              ..entry,
+              state: Ws({
+                ..outcome,
+                running: false,
+                ending: Some("stopped by user"),
+              }),
+            },
+          )
+        _ => ()
+      }
     None => ()
-  }
-  self.stream_task = None
-  self.stream_path = None
-  match self.responses.get(path) {
-    Some(Streaming(outcome)) =>
-      self.responses.set(
-        path,
-        Streaming({
-          ..outcome,
-          running: false,
-          ending: Some("stopped by user"),
-        }),
-      )
-    Some(Ws(outcome)) =>
-      self.responses.set(
-        path,
-        Ws({ ..outcome, running: false, ending: Some("stopped by user"), }),
-      )
-    _ => ()
   }
   self.sync_response()
   self.set_status("stream stopped")
 }
 
 ///|
-/// 流式更新落到 `responses[path]`（`Opened` / `Event` / `Completed`）。
+/// 流式更新落到 `responses[request_key]`（`Opened` / `Event` / `Completed`）。
 pub fn AppState::on_stream_update(
   self : AppState,
   path : String,
   update : StreamUpdate,
 ) -> Unit {
+  let key = self.resolve_request_key(path)
+  let rev = self.request_revision_for(key)
   match update {
     Opened(status, reason, headers, timeline) => {
       let next : ResponseState = Streaming({
@@ -2280,40 +2997,54 @@ pub fn AppState::on_stream_update(
         ending: None,
         dropped: 0,
       })
-      self.responses.set(path, next)
+      self.responses.set(
+        key,
+        ResponseEntry::new(
+          key,
+          next,
+          request_revision=rev,
+          environment_id=self.active_env,
+        ),
+      )
       self.stream_follow = true
-      self.sync_if_current(path)
+      self.sync_if_current(key)
     }
     Event(event) =>
-      match self.responses.get(path) {
-        Some(Streaming(outcome)) =>
-          if outcome.running {
-            let events = outcome.events.copy()
-            events.push(event)
-            let mut dropped = outcome.dropped
-            while events.length() > max_stream_events {
-              ignore(events.remove(0))
-              dropped = dropped + 1
+      match self.responses.get(key) {
+        Some(entry) =>
+          match entry.state {
+            Streaming(outcome) if outcome.running => {
+              let events = outcome.events.copy()
+              events.push(event)
+              let mut dropped = outcome.dropped
+              while events.length() > max_stream_events {
+                ignore(events.remove(0))
+                dropped = dropped + 1
+              }
+              let bytes = outcome.bytes + @utf8.encode(event.data).length()
+              self.responses.set(
+                key,
+                {
+                  ..entry,
+                  state: Streaming({
+                    ..outcome,
+                    events,
+                    bytes,
+                    dropped,
+                    elapsed_ms: max(outcome.elapsed_ms, event.at_ms),
+                  }),
+                },
+              )
+              self.sync_if_current(key)
+              if self.stream_follow && self.current_request_key() == Some(key) {
+                let length = self.pane_content_length(PaneId::Response)
+                self.response_cursor = max(length - 1, 0)
+                self.ensure_pane_cursor_visible(PaneId::Response)
+              }
             }
-            let bytes = outcome.bytes + @utf8.encode(event.data).length()
-            self.responses.set(
-              path,
-              Streaming({
-                ..outcome,
-                events,
-                bytes,
-                dropped,
-                elapsed_ms: max(outcome.elapsed_ms, event.at_ms),
-              }),
-            )
-            self.sync_if_current(path)
-            if self.stream_follow && self.stream_path == Some(path) {
-              let length = self.pane_content_length(PaneId::Response)
-              self.response_cursor = max(length - 1, 0)
-              self.ensure_pane_cursor_visible(PaneId::Response)
-            }
+            _ => ()
           }
-        _ => ()
+        None => ()
       }
     WsOpened(status, reason, headers, timeline) => {
       let next : ResponseState = Ws({
@@ -2328,43 +3059,65 @@ pub fn AppState::on_stream_update(
         running: true,
         ending: None,
       })
-      self.responses.set(path, next)
+      self.responses.set(
+        key,
+        ResponseEntry::new(
+          key,
+          next,
+          request_revision=rev,
+          environment_id=self.active_env,
+        ),
+      )
       self.stream_follow = true
-      self.sync_if_current(path)
+      self.sync_if_current(key)
     }
     WsFrame(frame) =>
-      match self.responses.get(path) {
-        Some(Ws(outcome)) =>
-          if outcome.running {
-            let frames = outcome.frames.copy()
-            frames.push(frame)
-            let mut dropped = outcome.dropped
-            while frames.length() > max_stream_events {
-              ignore(frames.remove(0))
-              dropped = dropped + 1
+      match self.responses.get(key) {
+        Some(entry) =>
+          match entry.state {
+            Ws(outcome) if outcome.running => {
+              let frames = outcome.frames.copy()
+              frames.push(frame)
+              let mut dropped = outcome.dropped
+              while frames.length() > max_stream_events {
+                ignore(frames.remove(0))
+                dropped = dropped + 1
+              }
+              self.responses.set(
+                key,
+                {
+                  ..entry,
+                  state: Ws({
+                    ..outcome,
+                    frames,
+                    bytes: outcome.bytes + frame.size,
+                    dropped,
+                    elapsed_ms: max(outcome.elapsed_ms, frame.at_ms),
+                  }),
+                },
+              )
+              self.sync_if_current(key)
+              if self.stream_follow && self.current_request_key() == Some(key) {
+                let length = self.pane_content_length(PaneId::Response)
+                self.response_cursor = max(length - 1, 0)
+                self.ensure_pane_cursor_visible(PaneId::Response)
+              }
             }
-            self.responses.set(
-              path,
-              Ws({
-                ..outcome,
-                frames,
-                bytes: outcome.bytes + frame.size,
-                dropped,
-                elapsed_ms: max(outcome.elapsed_ms, frame.at_ms),
-              }),
-            )
-            self.sync_if_current(path)
-            if self.stream_follow && self.stream_path == Some(path) {
-              let length = self.pane_content_length(PaneId::Response)
-              self.response_cursor = max(length - 1, 0)
-              self.ensure_pane_cursor_visible(PaneId::Response)
-            }
+            _ => ()
           }
-        _ => ()
+        None => ()
       }
     Completed(outcome) => {
-      self.responses.set(path, Received(outcome))
-      self.sync_if_current(path)
+      self.responses.set(
+        key,
+        ResponseEntry::new(
+          key,
+          Received(outcome),
+          request_revision=rev,
+          environment_id=self.active_env,
+        ),
+      )
+      self.sync_if_current(key)
     }
   }
 }
@@ -2376,47 +3129,86 @@ pub fn AppState::on_stream_end(
   path : String,
   end : StreamEnd,
 ) -> Unit {
-  self.stream_task = None
-  if self.stream_path == Some(path) {
+  let key = self.resolve_request_key(path)
+  self.stream_tasks.remove(key)
+  self.ws_outboxes.remove(key)
+  if self.stream_path is Some(p) && self.resolve_request_key(p) == key {
+    self.stream_task = None
     self.stream_path = None
   }
-  match self.responses.get(path) {
-    Some(Ws(outcome)) => {
-      let (ending, message) : (String?, String?) = match end {
-        Closed => (Some("closed"), None)
-        Stopped => (Some("stopped by user"), None)
-        Failed(text) => (Some("failed: " + text), Some(text))
+  match self.responses.get(key) {
+    Some(entry) =>
+      match entry.state {
+        Ws(outcome) => {
+          let (ending, message) : (String?, String?) = match end {
+            Closed => (Some("closed"), None)
+            Stopped => (Some("stopped by user"), None)
+            Failed(text) => (Some("failed: " + text), Some(text))
+          }
+          self.responses.set(
+            key,
+            { ..entry, state: Ws({ ..outcome, running: false, ending, }), },
+          )
+          self.sync_if_current(key)
+          match message {
+            Some(message) => self.set_status(message, error=true)
+            None => ()
+          }
+        }
+        Streaming(outcome) => {
+          let (ending, message) : (String?, String?) = match end {
+            Closed => (Some("closed"), None)
+            Stopped => (Some("stopped by user"), None)
+            Failed(text) => (Some("failed: " + text), Some(text))
+          }
+          self.responses.set(
+            key,
+            {
+              ..entry,
+              state: Streaming({ ..outcome, running: false, ending, }),
+            },
+          )
+          self.sync_if_current(key)
+          match message {
+            Some(message) => self.set_status(message, error=true)
+            None => ()
+          }
+        }
+        _ =>
+          match end {
+            Failed(text) => {
+              let rev = self.request_revision_for(key)
+              self.responses.set(
+                key,
+                ResponseEntry::new(
+                  key,
+                  Failed(text),
+                  request_revision=rev,
+                  environment_id=self.active_env,
+                ),
+              )
+              self.response_version = self.response_version + 1
+              self.sync_if_current(key)
+              self.set_status(text, error=true)
+            }
+            _ => ()
+          }
       }
-      self.responses.set(path, Ws({ ..outcome, running: false, ending, }))
-      self.sync_if_current(path)
-      match message {
-        Some(message) => self.set_status(message, error=true)
-        None => ()
-      }
-    }
-    Some(Streaming(outcome)) => {
-      let (ending, message) : (String?, String?) = match end {
-        Closed => (Some("closed"), None)
-        Stopped => (Some("stopped by user"), None)
-        Failed(text) => (Some("failed: " + text), Some(text))
-      }
-      self.responses.set(
-        path,
-        Streaming({ ..outcome, running: false, ending, }),
-      )
-      self.sync_if_current(path)
-      match message {
-        Some(message) => self.set_status(message, error=true)
-        None => ()
-      }
-    }
-    _ =>
-      // 还没等到响应头就挂了（连不上 / 头解析失败 / 超时）：响应区直接进 Failed
+    None =>
       match end {
         Failed(text) => {
-          self.responses.set(path, Failed(text))
+          let rev = self.request_revision_for(key)
+          self.responses.set(
+            key,
+            ResponseEntry::new(
+              key,
+              Failed(text),
+              request_revision=rev,
+              environment_id=self.active_env,
+            ),
+          )
           self.response_version = self.response_version + 1
-          self.sync_if_current(path)
+          self.sync_if_current(key)
           self.set_status(text, error=true)
         }
         _ => ()
@@ -2426,8 +3218,8 @@ pub fn AppState::on_stream_end(
 
 ///|
 /// 更新的是当前选中的请求才同步到响应区视图。
-fn AppState::sync_if_current(self : AppState, path : String) -> Unit {
-  if self.view.cursor_path_from_visible() == Some(path) {
+fn AppState::sync_if_current(self : AppState, key : String) -> Unit {
+  if self.current_request_key() == Some(key) {
     self.sync_response()
   }
 }
@@ -2530,23 +3322,30 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       match state.pending_request() {
         Some(request) => {
           state.pending_send = false
+          let key = state.current_request_key().unwrap_or("")
           let path = match state.view.cursor_path_from_visible() {
             Some(path) => path
             None => ""
           }
+          let outbox = match state.ws_outboxes.get(key) {
+            Some(box) => box
+            None => state.ws_outbox
+          }
+          let task = spawn_send(
+            group,
+            sender,
+            request,
+            state.limits,
+            events,
+            key,
+            outbox,
+          )
+          if key != "" {
+            state.stream_tasks.set(key, task)
+          }
           state.stream_path = Some(path)
           state.stream_follow = true
-          state.stream_task = Some(
-            spawn_send(
-              group,
-              sender,
-              request,
-              state.limits,
-              events,
-              path,
-              state.ws_outbox,
-            ),
-          )
+          state.stream_task = Some(task)
         }
         None => ()
       }
@@ -2617,8 +3416,10 @@ fn is_write_effect(effect : Effect) -> Bool {
     | ImportFile(_)
     | ImportCurl(_)
     | SaveVariables(_, _)
+    | SaveVariableEntries(_, _)
     | ActivateEnv(_)
     | SaveEnv(_, _, _)
+    | SaveEnvEntries(_, _, _)
     | DeleteEnv(_)
     | SaveSettings(_) => true
   }
@@ -2630,7 +3431,7 @@ fn env_op_of(effect : Effect) -> EnvOp? {
   match effect {
     ListEnvs => Some(EnvOp::ListOp)
     ActivateEnv(_) => Some(EnvOp::ActivateOp)
-    SaveEnv(_, _, _) => Some(EnvOp::SaveOp)
+    SaveEnv(_, _, _) | SaveEnvEntries(_, _, _) => Some(EnvOp::SaveOp)
     DeleteEnv(name) => Some(EnvOp::DeleteOp(name))
     _ => None
   }
@@ -2716,15 +3517,28 @@ async fn draw_frame(
   painter : Painter,
   state : AppState,
 ) -> Unit {
+  state.spinner_tick = (state.spinner_tick + 1) % 10
   let size = window_size(tty)
-  let layout = Layout::compute(
+  let req_title = match state.details {
+    Some(d) =>
+      if d.path == "" {
+        "Request"
+      } else {
+        "Request · /" + d.path
+      }
+    None => "Request"
+  }
+  let layout = calculate_layout(
     size.cols,
     size.rows,
+    state.focus,
+    state.editor is Some(_),
+    !state.should_show_response(),
     help_visible=state.help_visible,
-    overlay_title="keys",
-    request_rows_hint=Some(state.desired_request_rows()),
-    show_response=state.should_show_response(),
-    list_title=state.title,
+    overlay_title="Help",
+    list_title="Workspace",
+    request_title=req_title,
+    response_title="Response",
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
   state.view.page_height = max(layout.body_height() - 1, 1)
@@ -2733,7 +3547,6 @@ async fn draw_frame(
   state.view.clamp_offset()
   match layout.pane(PaneId::Request) {
     Some(pane) => {
-      // 单栏时请求区占满主体；双栏时面板本身就是 request_rows 高
       state.request_scroll.window = state.request_scroll_window(
         pane.inner_height(),
       )
@@ -2744,21 +3557,13 @@ async fn draw_frame(
   let resp_hdr = response_header_rows(state.response, view=state.response_view)
   match layout.pane(PaneId::Response) {
     Some(pane) => {
-      state.response_scroll.window = max(
-        if layout.single_column {
-          pane.inner_height() - resp_hdr
-        } else {
-          pane.inner_height() - resp_hdr - 1
-        },
-        1,
-      )
+      state.response_scroll.window = max(pane.inner_height() - resp_hdr, 1)
       state.response_scroll.clamp()
     }
     None => ()
   }
   state.detail_scroll.window = layout.request_rows
   state.detail_scroll.clamp()
-  // 标签条偏移：展开的标签换了就 reveal，否则夹紧（渲染永远拿夹紧后的值）
   state.sync_tab_hscroll()
   let resp_wrap_w = match layout.pane(PaneId::Response) {
     Some(pane) =>
@@ -2784,6 +3589,12 @@ async fn draw_frame(
   }
   let cached_resp_lines = state.cached_response_lines(wrap_width=resp_wrap_w)
   let screen = Screen::new(layout.cols, layout.rows)
+  let active_streams : Array[String] = []
+  for row in state.view.visible {
+    if state.has_active_stream_for_row(row) {
+      active_streams.push(row.path)
+    }
+  }
   let frame : Frame = {
     layout,
     view: state.view,
@@ -2791,6 +3602,9 @@ async fn draw_frame(
     workspace_paths: state.workspace_paths,
     details: state.details,
     response: state.response,
+    response_stale: state.response_stale,
+    active_env: state.active_env,
+    active_streams,
     focus: state.focus,
     request_scroll: state.request_scroll,
     response_scroll: state.response_scroll,
@@ -2807,24 +3621,36 @@ async fn draw_frame(
     response_hscroll: state.response_hscroll,
     request_tab_hscroll: state.request_tab_hscroll,
     response_tab_hscroll: state.response_tab_hscroll,
+    response_wrap: state.response_wrap,
     response_lines: Some(cached_resp_lines),
     editor: state.editor,
     filter_input: state.filter_input,
+    response_search_input: state.response_search_input,
+    response_search_query: state.response_search_query,
     status: state.status,
     status_error: state.status_error,
     confirm_delete: state.confirm_delete,
     confirm_quit: state.confirm_quit,
     confirm_quit_yes: state.confirm_quit_yes,
+    confirm_unsaved: state.confirm_unsaved,
     importer: state.importer,
     file_picker: state.file_picker,
     env_editor: state.env_editor,
     env_manager: state.env_manager,
     env_busy: state.env_busy,
     settings_editor: state.settings_editor,
+    command_palette: state.command_palette,
+    curl_preview: state.curl_preview,
+    import_summary: state.import_summary,
+    show_welcome: state.show_welcome,
+    read_only: state.read_only,
+    accessible: state.accessible,
+    theme: state.theme,
+    spinner_tick: state.spinner_tick,
   }
   draw(screen, frame)
   let cursor = cursor_cell_for(layout, frame)
-  painter.paint(tty, screen, cursor=Some(cursor))
+  painter.paint(tty, screen, cursor=Some(cursor), no_color=state.no_color)
 }
 
 ///|
@@ -3149,18 +3975,81 @@ fn handle_browse_body_click(
 /// 内容标签点击走组内单选展开，命中即消费这次点击。
 pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.filter_input ||
+    state.response_search_input ||
     state.workspace_paths.show_paths ||
     state.importer is Some(_) ||
     state.file_picker is Some(_) ||
     state.env_editor is Some(_) ||
     state.env_manager is Some(_) ||
     state.settings_editor is Some(_) ||
+    state.command_palette is Some(_) ||
+    state.confirm_unsaved is Some(_) ||
     state.confirm_delete is Some(_) ||
     state.confirm_quit {
     return false
   }
   let action = action_of_mouse(event)
   if action == MouseAction::None {
+    return false
+  }
+  // 只读浮层（Help / cURL 预览 / 导入摘要）：点击浮层外部关闭
+  if state.help_visible {
+    if action == MouseAction::Select ||
+      action == MouseAction::SetFocus ||
+      action == MouseAction::SetFocusBack {
+      state.help_visible = false
+    }
+    return false
+  }
+  if state.curl_preview is Some(preview) {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let rect = clamp_overlay_rect(layout.cols, layout.rows, 70, 15)
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if action == MouseAction::Select {
+      if col0 < rect.left ||
+        col0 > rect.right ||
+        row0 < rect.top ||
+        row0 > rect.bottom {
+        state.curl_preview = None
+      } else if row0 == rect.top + 1 && col0 >= rect.right - 16 {
+        preview.show_secrets = !preview.show_secrets
+      }
+    } else if action == MouseAction::ScrollUp {
+      preview.scroll = max(preview.scroll - 1, 0)
+    } else if action == MouseAction::ScrollDown {
+      preview.scroll = preview.scroll + 1
+    }
+    return false
+  }
+  if state.import_summary is Some(summary) {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let rect = clamp_overlay_rect(layout.cols, layout.rows, 46, 9)
+    let col0 = event.col - 1
+    let row0 = event.row - 1
+    if action == MouseAction::Select &&
+      (
+        col0 < rect.left ||
+        col0 > rect.right ||
+        row0 < rect.top ||
+        row0 > rect.bottom
+      ) {
+      state.import_summary = None
+    } else if action == MouseAction::Select && row0 == rect.bottom - 2 {
+      let mid = (rect.left + rect.right) / 2
+      if col0 < mid {
+        summary.show_details = !summary.show_details
+        summary.focus_details = true
+      } else {
+        state.import_summary = None
+      }
+    }
     return false
   }
   match state.editor {
@@ -3280,7 +4169,54 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       let target = hit_test(layout, event.row, event.col)
       let (hit_pane_id, row_in_pane) = match target {
         Some(target) => target
-        None => return false
+        None => {
+          // 点击 Request 顶边框可聚焦 Name 编辑
+          if action == MouseAction::Select {
+            match layout.pane(PaneId::Request) {
+              Some(req_pane) if event.row - 1 == req_pane.rect.top &&
+                event.col - 1 >= req_pane.rect.left &&
+                event.col - 1 <= req_pane.rect.right => {
+                editor.active = EditField::Name
+                editor.name.move_end()
+              }
+              _ => ()
+            }
+          }
+          return false
+        }
+      }
+      // 编辑态下左右三栏仍可见，允许滚轮滚动 Response 对照字段而不抢焦点
+      if hit_pane_id == PaneId::Response {
+        if action == MouseAction::ScrollUp {
+          state.response_scroll.scroll_by(-scroll_step())
+        } else if action == MouseAction::ScrollDown {
+          state.response_scroll.scroll_by(scroll_step())
+        }
+        return false
+      }
+      // 点击 Workspace 树行切换请求前若存在未保存修改 `*` 先触发 Unsaved Changes 确认
+      if hit_pane_id == PaneId::List {
+        if action == MouseAction::Select {
+          let filter_rows = if state.view.has_query() { 1 } else { 0 }
+          match state.view.index_at_screen_row(row_in_pane - filter_rows) {
+            Some(idx) =>
+              if editor.is_dirty() {
+                state.confirm_unsaved = Some(
+                  UnsavedPrompt::new(UnsavedTarget::SwitchToRow(idx)),
+                )
+              } else {
+                state.editor = None
+                state.view.move_to(idx)
+                state.refresh_details_after_action()
+              }
+            None => ()
+          }
+        } else if action == MouseAction::ScrollUp {
+          state.view.move_to(state.view.cursor - scroll_step())
+        } else if action == MouseAction::ScrollDown {
+          state.view.move_to(state.view.cursor + scroll_step())
+        }
+        return false
       }
       if hit_pane_id != PaneId::Request {
         return false
@@ -3290,17 +4226,23 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       } else if action == MouseAction::ScrollDown {
         state.request_scroll.scroll_by(scroll_step())
       } else if action == MouseAction::Select {
-        let pane = match layout.pane(PaneId::Request) {
+        let pane = match
+          layout.pane(
+            if layout.single_column {
+              PaneId::List
+            } else {
+              PaneId::Request
+            },
+          ) {
           Some(pane) => pane
           None => return false
         }
         let col_in_pane = event.col - 1 - pane.inner_left()
-        if row_in_pane == 0 {
-          // 标题行点击：就地聚焦 name 输入框（光标落到末尾）
+        if row_in_pane == -1 {
           editor.active = EditField::Name
-          editor.name.move_end()
-        } else if row_in_pane == 1 {
-          let method_end = 1 + display_width(editor.verb()) + 1
+          editor.cell_editing = true
+        } else if row_in_pane == 0 {
+          let method_end = 1 + display_width(editor.verb()) + 2
           if col_in_pane < method_end {
             editor.active = EditField::Method
             editor.toggle_method_menu()
@@ -3313,7 +4255,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             }
             editor.url.caret = url_caret_at_col(editor, col_in_pane, url_width)
           }
-        } else if row_in_pane == 2 {
+        } else if row_in_pane == 1 {
           let strip = editor_tab_strip(
             editor,
             pane.inner_width(),
@@ -3353,7 +4295,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             TabStripHit::RightArrow => state.request_tab_hscroll = strip.step(1)
             TabStripHit::None => ()
           }
-        } else if row_in_pane >= 4 {
+        } else if row_in_pane >= 2 {
           match editor.tab {
             Some(RequestTab::Settings) => {
               let idx = state.request_content_index_at(row_in_pane).unwrap_or(0)
@@ -3576,21 +4518,25 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     None => ()
   }
-  if state.help_visible {
-    if action == MouseAction::Select ||
-      action == MouseAction::SetFocus ||
-      action == MouseAction::SetFocusBack {
-      state.help_visible = false
-    }
-    return false
-  }
   let layout = match state.last_layout {
     Some(layout) => layout
     None => return false
   }
-  // 点顶部命令带：打开路径浮层（查看完整路径 / 切换显示模式）
-  if action == MouseAction::Select && event.row - 1 == layout.header_row {
-    state.open_paths_popup()
+  // 顶栏区域点击职责区分：
+  // - 点击 `[Settings]` → 打开 Workspace Settings
+  // - 点击 `env: <name>` → 打开 Environments 浮层
+  // - 点击路径区 → 打开 Workspace Settings（含 Path Display 模式切换）
+  if action == MouseAction::Select &&
+    layout.header_row >= 0 &&
+    event.row - 1 == layout.header_row {
+    let col0 = event.col - 1
+    if col0 >= layout.cols - 11 {
+      state.open_settings_editor()
+    } else if top_bar_env_hit(layout, state, col0) {
+      state.open_env_manager()
+    } else {
+      state.open_settings_editor()
+    }
     return false
   }
   // 请求顶线末尾 `[SEND]` 按钮：始终显示且可点击
@@ -3623,25 +4569,25 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   let req_hdr = request_header_rows(state.request_tab)
   let resp_hdr = response_header_rows(state.response, view=state.response_view)
   let resp_tab_row : Int32 = match state.response {
-    Idle => 1
-    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 2
+    Idle => -1
+    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 0
   }
   if action == MouseAction::Select {
     if pane_id == PaneId::Request &&
       state.details is None &&
       !state.view.has_query() &&
-      row_in_pane == 2 {
+      row_in_pane == 0 {
       let col_in_pane = request_pane_inner_col(layout, event.col)
-      if col_in_pane >= 0 && col_in_pane < 15 {
-        state.open_new_editor()
-        return false
-      }
-      if col_in_pane >= 20 && col_in_pane < 35 {
+      if col_in_pane >= 0 && col_in_pane < 10 {
         state.open_importer()
         return false
       }
+      if col_in_pane >= 11 && col_in_pane < 22 {
+        state.open_new_editor()
+        return false
+      }
     }
-    if pane_id == PaneId::Request && row_in_pane == 1 {
+    if pane_id == PaneId::Request && row_in_pane == 0 {
       state.open_editor()
       return false
     }
@@ -3670,7 +4616,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       return false
     }
     if pane_id == PaneId::Request &&
-      row_in_pane == 2 &&
+      row_in_pane == 1 &&
       state.select_request_tab_at_col(event.col) {
       return false
     }
@@ -3686,24 +4632,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       return false
     }
     if pane_id == PaneId::Response &&
+      resp_tab_row >= 0 &&
       row_in_pane == resp_tab_row &&
       state.select_response_tab_at_col(event.col) {
       return false
     }
     if pane_id == PaneId::List {
-      // workspace 面板底部固定入口：点击打开 workspace 设置（不穿透到树）
-      let footer_clicked = match layout.pane(PaneId::List) {
-        Some(list_pane) =>
-          list_pane.inner_height() >= 2 &&
-          row_in_pane == list_pane.inner_height() - 1
-        None => false
-      }
-      if footer_clicked {
-        state.focus = Focus::List
-        state.single_view = Tree
-        state.open_settings_editor()
-        return false
-      }
       let filter_rows = if state.view.has_query() { 1 } else { 0 }
       if state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows) {
         state.focus = Focus::List
@@ -3960,7 +4894,7 @@ pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
         None => ()
       }
   }
-  tab_strip(labels, width, self.request_tab_hscroll)
+  tab_strip_with_gap(labels, width, self.request_tab_hscroll, gap_width=3)
 }
 
 ///|
@@ -3970,7 +4904,7 @@ pub fn AppState::response_tab_strip(self : AppState, width : Int32) -> TabStrip 
   for entry in response_tab_labels(self.response, self.response_view) {
     labels.push(entry.1)
   }
-  tab_strip(labels, width, self.response_tab_hscroll)
+  tab_strip_with_gap(labels, width, self.response_tab_hscroll, gap_width=3)
 }
 
 ///|
@@ -4036,7 +4970,8 @@ pub fn AppState::response_tab_row_width(self : AppState) -> Int32 {
     Some(pane) => pane
     None => return 0
   }
-  pane.inner_width()
+  let w = pane.inner_width()
+  max(w - response_wrap_badge_reserve(w), 1)
 }
 
 ///|
@@ -4164,7 +5099,12 @@ fn editor_tab_strip(
     )
   }
   labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
-  tab_strip(labels, tab_row_width(pane_width, prefix), hscroll)
+  tab_strip_with_gap(
+    labels,
+    tab_row_width(pane_width, prefix),
+    hscroll,
+    gap_width=3,
+  )
 }
 
 ///|
@@ -4183,7 +5123,7 @@ fn editor_tab_hit_at_col(
 }
 
 ///|
-/// 点击请求内容标签 `[+ params]  [- body]  [+ auth]  [+ headers]`：支持再次点击折叠为 `None`，不抢焦点。
+/// 点击请求内容标签：支持再次点击折叠为 `None`，不抢焦点。
 pub fn AppState::select_request_tab_at_col(
   self : AppState,
   col : Int32,
@@ -4212,7 +5152,12 @@ pub fn AppState::select_request_tab_at_col(
   let entries = request_tab_labels(request, self.request_tab)
   let labels = entries.map(fn(t) { t.1 })
   let width = pane.inner_width()
-  let strip = tab_strip(labels, width, self.request_tab_hscroll)
+  let strip = tab_strip_with_gap(
+    labels,
+    width,
+    self.request_tab_hscroll,
+    gap_width=3,
+  )
   match strip.hit_at(col_in_pane) {
     TabStripHit::Tab(i) => {
       let tab = entries[i].0
@@ -4238,7 +5183,7 @@ pub fn AppState::select_request_tab_at_col(
 }
 
 ///|
-/// 点击响应标签行 `[- body]` / `[+ headers (n)]` / `[+ raw]`：单选展开、不抢焦点。
+/// 点击响应标签行：单选展开、不抢焦点。
 pub fn AppState::select_response_tab_at_col(
   self : AppState,
   col : Int32,
@@ -4263,7 +5208,16 @@ pub fn AppState::select_response_tab_at_col(
   let col_in_pane = col0 - pane.inner_left()
   let entries = response_tab_labels(self.response, self.response_view)
   let labels = entries.map(fn(t) { t.1 })
-  let strip = tab_strip(labels, pane.inner_width(), self.response_tab_hscroll)
+  let tab_budget = max(
+    pane.inner_width() - response_wrap_badge_reserve(pane.inner_width()),
+    1,
+  )
+  let strip = tab_strip_with_gap(
+    labels,
+    tab_budget,
+    self.response_tab_hscroll,
+    gap_width=3,
+  )
   match strip.hit_at(col_in_pane) {
     TabStripHit::Tab(i) => {
       let view = entries[i].0
@@ -4283,6 +5237,19 @@ pub fn AppState::select_response_tab_at_col(
       true
     }
     TabStripHit::None => false
+  }
+}
+
+///|
+/// 计算顶栏 `env: <name>` 点击命中区间。
+fn top_bar_env_hit(layout : Layout, state : AppState, col0 : Int32) -> Bool {
+  ignore(layout)
+  match state.workspace_paths.config {
+    None => false
+    Some(_) => {
+      let env_pos = layout.cols - 35
+      col0 >= env_pos && col0 < layout.cols - 11
+    }
   }
 }
 

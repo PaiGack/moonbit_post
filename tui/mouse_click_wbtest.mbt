@@ -30,9 +30,9 @@ async test "click request content tab switches single-select" {
   let state = click_state()
   assert_eq(state.request_tab, Some(RequestTab::Body))
   let layout = state.last_layout.unwrap()
-  // 标签行：`[+ params]` (10) + 2 + `[- body (raw)]` (14) + 2 + `[+ auth]` (8) + 2 = 38
-  let col = layout.request_inner_origin().0 + 1 + 40
-  let row = layout.request_inner_origin().1 + 2 + 1
+  // 标签行：`Params` (6) + 3 + `▸ Body (raw)` (12) + 3 + `Auth` (4) + 3 = 31
+  let col = layout.request_inner_origin().0 + 31 + 2
+  let row = layout.request_inner_origin().1 + 1 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -52,8 +52,8 @@ async test "click request content tab switches single-select" {
 async test "click response content tab switches single-select" {
   let state = click_state()
   let layout = state.last_layout.unwrap()
-  let row = layout.response_inner_origin().1 + 2 + 1
-  let col = layout.response_inner_origin().0 + 2 + 1 + 12
+  let row = layout.response_inner_origin().1 + 0 + 1
+  let col = layout.response_inner_origin().0 + 9 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -66,7 +66,7 @@ async test "click response content tab switches single-select" {
   )
   assert_eq(state.response_view, Some(ResponseView::Headers))
   assert_eq(state.focus, Focus::List)
-  // 再次点击当前展开的 headers 标签 → 三个响应标签全部折叠为 None，再点 raw 重新展开
+  // 再次点击当前展开的 Headers 标签 → 折叠为 None，再点 Raw 重新展开
   ignore(
     handle_mouse(
       mouse_event(
@@ -78,7 +78,7 @@ async test "click response content tab switches single-select" {
     ),
   )
   assert_eq(state.response_view, None)
-  let raw_col = layout.response_inner_origin().0 + 27 + 1 + 2
+  let raw_col = layout.response_inner_origin().0 + 21 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -93,7 +93,7 @@ async test "click response content tab switches single-select" {
 }
 
 ///|
-/// 响应体为空时 `[- body (empty)]` 更宽，左键点 `[+ raw]` 仍能准确命中。
+/// 响应体为空时 `▸ Body (empty)` 更宽，左键点 `Raw` 仍能准确命中。
 async test "click response raw tab works when response body is empty" {
   let state = click_state()
   state.on_send_done(
@@ -101,9 +101,8 @@ async test "click response raw tab works when response body is empty" {
     None,
   )
   let layout = state.last_layout.unwrap()
-  let row = layout.response_inner_origin().1 + 2 + 1
-  // `[- body (empty)]` (16) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) = 35
-  let col = layout.response_inner_origin().0 + 35 + 1 + 2
+  let row = layout.response_inner_origin().1 + 0 + 1
+  let col = layout.response_inner_origin().0 + 31 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -118,7 +117,7 @@ async test "click response raw tab works when response body is empty" {
 }
 
 ///|
-/// 单栏模式下左键点 `[+ raw]` 也能切到 raw 视图。
+/// 单栏模式下左键点 `Raw` 也能切到 Raw 视图。
 async test "click response raw tab works in single column layout" {
   let state = click_state()
   let layout = Layout::compute(45, 24)
@@ -127,9 +126,8 @@ async test "click response raw tab works in single column layout" {
   state.focus = Focus::Response
   state.single_view = Response
   let pane = layout.pane(PaneId::List).unwrap()
-  let row = pane.inner_top() + 2 + 1
-  // `[- body]` (8) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) = 27
-  let col = pane.inner_left() + 27 + 1 + 2
+  let row = pane.inner_top() + 0 + 1
+  let col = pane.inner_left() + 23 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -148,9 +146,9 @@ async test "click response raw tab works in single column layout" {
 async test "click response timeline tab switches to Timeline" {
   let state = click_state()
   let layout = state.last_layout.unwrap()
-  let row = layout.response_inner_origin().1 + 2 + 1
-  // `[- body]` (8) + `  ` (2) + `[+ headers (1)]` (15) + `  ` (2) + `[+ raw]` (7) + `  ` (2) = 36
-  let col = layout.response_inner_origin().0 + 36 + 1 + 2
+  let row = layout.response_inner_origin().1 + 0 + 1
+  // `▸ Body` (6) + 3 + `Headers (1)` (11) + 3 + `Raw` (3) + 3 = 29 -> Timeline
+  let col = layout.response_inner_origin().0 + 29 + 2
   ignore(
     handle_mouse(
       mouse_event(
@@ -171,7 +169,7 @@ async test "left click on the response pane moves the response cursor" {
   assert_eq(state.focus, Focus::List)
   assert_eq(state.response_cursor, 0)
   let layout = state.last_layout.unwrap()
-  let row_second = layout.response_inner_origin().1 + 4 + 1 + 1
+  let row_second = layout.response_inner_origin().1 + 1 + 1 + 1
   let col = layout.response_inner_origin().0 + 2
   ignore(
     handle_mouse(
@@ -186,7 +184,7 @@ async test "left click on the response pane moves the response cursor" {
   assert_eq(state.focus, Focus::Response)
   assert_eq(state.response_cursor, 1)
   assert_true(state.folds.is_empty())
-  let row_first = layout.response_inner_origin().1 + 4 + 1
+  let row_first = layout.response_inner_origin().1 + 1 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -351,12 +349,12 @@ async test "click method pill opens dropdown and click item selects method" {
   let editor = state.editor.unwrap()
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  // 点击第 1 行 `[POST v]`（1-based 坐标）
+  // 点击第 0 行 `[POST v]`（1-based 坐标）
   ignore(
     handle_mouse(
       mouse_event(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        req_pane.inner_top() + 1 + 1,
+        req_pane.inner_top() + 0 + 1,
         req_pane.inner_left() + 2,
       ),
       state,
@@ -387,8 +385,8 @@ async test "click auth type enters edit mode and second click opens dropdown" {
   state.request_tab = Some(RequestTab::Auth)
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  // 1st click on row 4 (`[none]`, 1-based row = inner_top + 4 + 1)
-  let row = req_pane.inner_top() + 4 + 1
+  // 1st click on content row 0 (`[none]`, 1-based row = inner_top + 2 + 1)
+  let row = req_pane.inner_top() + 2 + 1
   let col = req_pane.inner_left() + 2
   ignore(
     handle_mouse(
@@ -463,9 +461,9 @@ async test "left click on a request JSON node folds and unfolds it" {
   let layout = state.last_layout.unwrap()
   let origin_col = layout.request_inner_origin().0
   let origin_top = layout.request_inner_origin().1
-  // request_header_rows(Some(Body)) == 4，raw body 首行是 `[json]` 徽标、
+  // request_header_rows(Some(Body)) == 2，raw body 首行是 `[json]` 徽标、
   // 第 0 行内容 `- {` 在它下一行
-  let row = origin_top + 4 + 2
+  let row = origin_top + 2 + 2
   let col = origin_col + 2
   ignore(
     handle_mouse(
@@ -509,8 +507,8 @@ async test "click params tab and body mode dropdown" {
   let state = click_state()
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  // 标签行：`[+ params]  [- body]  [+ auth]  [+ headers (7)]`，点击第 1 个标签 `[+ params]`
-  let tab_row = req_pane.inner_top() + 2 + 1
+  // 标签行：`Params   ▸ Body   Auth   Headers (7)`，点击第 1 个标签 `Params`
+  let tab_row = req_pane.inner_top() + 1 + 1
   let params_col = req_pane.inner_left() + 1 + 2
   ignore(
     handle_mouse(
@@ -527,7 +525,7 @@ async test "click params tab and body mode dropdown" {
   state.request_tab = Some(RequestTab::Body)
   ignore(apply_action(Action::Edit, state))
   let editor = state.editor.unwrap()
-  let mode_row = req_pane.inner_top() + 4 + 1
+  let mode_row = req_pane.inner_top() + 2 + 1
   let mode_col = req_pane.inner_left() + 3
   ignore(
     handle_mouse(
@@ -573,7 +571,7 @@ async test "click builtin headers toggle in browse and edit modes" {
   let req_pane = layout.pane(PaneId::Request).unwrap()
   // 浏览态：内置切换行在最前面（第 4 行，1-based = inner_top + 4 + 1），
   // 其下是 `[custom]` 分组标签（第 5 行），自定义头在下方第 6 行起
-  let toggle_row = req_pane.inner_top() + 4 + 1
+  let toggle_row = req_pane.inner_top() + 2 + 1
   let toggle_col = req_pane.inner_left() + 3
   ignore(
     handle_mouse(
@@ -592,7 +590,8 @@ async test "click builtin headers toggle in browse and edit modes" {
     Layout::compute(
       80,
       24,
-      request_rows_hint=Some(state.desired_request_rows()),
+      show_response=state.response != ResponseState::Idle,
+      editing=state.editor is Some(_),
     ),
   )
   ignore(
@@ -634,7 +633,7 @@ async test "click builtin headers toggle in browse and edit modes" {
   )
   assert_false(state.show_builtin_headers)
   // 浏览态点击自定义头 `[*]` 勾选框（第 6 行，第 1 列）可禁用自定义头，再点恢复启用
-  let custom_row = req_pane.inner_top() + 6 + 1
+  let custom_row = req_pane.inner_top() + 4 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -726,7 +725,7 @@ async test "tab row arrows and horizontal wheel scroll the tab strip" {
   let layout = Layout::compute(64, 24)
   state.last_layout = Some(layout)
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  let tab_row = req_pane.inner_top() + 2 + 1
+  let tab_row = req_pane.inner_top() + 1 + 1
   let right_arrow_col = req_pane.inner_left() + req_pane.inner_width()
   assert_eq(state.request_tab_hscroll, 0)
   ignore(
@@ -774,7 +773,7 @@ async test "tab row arrows and horizontal wheel scroll the tab strip" {
 ///|
 /// 空工作区时，点击右栏占位提示里的 `[a]` / `[o]` 可直接进入新建编辑态或导入浮层；
 /// 且空工作区或未发送请求时不显示 `resp` 面板。
-async test "click placeholder [a]/[o] enters new request or importer and hides idle resp" {
+async test "click placeholder o/a enters importer or new editor and shows compact idle response" {
   let empty = @collection.Collection::new("empty", [], [], Json::object({}))
   let state = AppState::new(
     empty,
@@ -786,25 +785,12 @@ async test "click placeholder [a]/[o] enters new request or importer and hides i
     Layout::compute(80, 24, show_response=state.should_show_response()),
   )
   let layout = state.last_layout.unwrap()
-  assert_true(layout.pane(PaneId::Response) is None)
+  let resp_pane = layout.pane(PaneId::Response).unwrap()
+  assert_eq(resp_pane.rect.height(), 3)
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  let hint_row = req_pane.inner_top() + 2 + 1
-  // 单击 `[a]`（1-based）直接进入新建编辑态
-  let a_col = req_pane.inner_left() + 1
-  ignore(
-    handle_mouse(
-      mouse_event(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
-        hint_row,
-        a_col,
-      ),
-      state,
-    ),
-  )
-  assert_true(state.editor is Some(_))
-  // 关掉编辑态后，单击 `[o]`（偏移 20 列起）直接进入导入选择器
-  state.editor = None
-  let o_col = req_pane.inner_left() + 20 + 1
+  let hint_row = req_pane.inner_top() + 0 + 1
+  // 单击 `o import` 进入导入选择器
+  let o_col = req_pane.inner_left() + 1 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -816,7 +802,21 @@ async test "click placeholder [a]/[o] enters new request or importer and hides i
     ),
   )
   assert_true(state.importer is Some(_))
-  // 有选中请求但未发送（Idle）时同样不显示 resp；发完收到响应后显示 resp
+  // 关掉导入后，单击 `a new`（偏移 13 列起）直接进入新建编辑态
+  state.importer = None
+  let a_col = req_pane.inner_left() + 13 + 1
+  ignore(
+    handle_mouse(
+      mouse_event(
+        @input.MouseEventKind::Press(@input.MouseButton::Left),
+        hint_row,
+        a_col,
+      ),
+      state,
+    ),
+  )
+  assert_true(state.editor is Some(_))
+  // 有选中请求但未发送（Idle）时显示 3 行紧凑 Idle 锚点；发完收到响应后展开
   let req_state = wb_state()
   req_state.view.move_to(1)
   req_state.refresh_details_after_action()
@@ -826,7 +826,7 @@ async test "click placeholder [a]/[o] enters new request or importer and hides i
     24,
     show_response=req_state.should_show_response(),
   )
-  assert_true(req_layout.pane(PaneId::Response) is None)
+  assert_eq(req_layout.pane(PaneId::Response).unwrap().rect.height(), 3)
   let sent_state = click_state()
   assert_true(sent_state.should_show_response())
   let sent_layout = Layout::compute(
@@ -845,7 +845,7 @@ async test "double click params row enters edit mode on ParamKey or ParamValue" 
   empty_state.request_tab = Some(RequestTab::Params)
   let layout = empty_state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  let row0 = req_pane.inner_top() + 4 + 1
+  let row0 = req_pane.inner_top() + 2 + 1
   let col_key = req_pane.inner_left() + 2
   ignore(
     handle_mouse(
@@ -903,7 +903,7 @@ async test "double click params row enters edit mode on ParamKey or ParamValue" 
   state.last_layout = Some(Layout::compute(80, 24))
   state.request_tab = Some(RequestTab::Params)
   // 第 2 条参数行（index 1）的 value 列（pad_w = max(5, 0) + 2 = 7）
-  let row1 = req_pane.inner_top() + 5 + 1
+  let row1 = req_pane.inner_top() + 3 + 1
   let col_val = req_pane.inner_left() + 1 + 10
   ignore(
     handle_mouse(
@@ -969,7 +969,7 @@ async test "click body mode and double click body content enters edit mode" {
   state.request_tab = Some(RequestTab::Body)
   let layout = state.last_layout.unwrap()
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  let mode_row = req_pane.inner_top() + 4 + 1
+  let mode_row = req_pane.inner_top() + 2 + 1
   let col = req_pane.inner_left() + 3
   ignore(
     handle_mouse(
@@ -1004,14 +1004,15 @@ async test "click body mode and double click body content enters edit mode" {
     Layout::compute(
       80,
       24,
-      request_rows_hint=Some(raw_state.desired_request_rows()),
+      show_response=raw_state.response != ResponseState::Idle,
+      editing=raw_state.editor is Some(_),
     ),
   )
   let raw_req_pane = raw_state.last_layout
     .unwrap()
     .pane(PaneId::Request)
     .unwrap()
-  let leaf_row = raw_req_pane.inner_top() + 6 + 1
+  let leaf_row = raw_req_pane.inner_top() + 4 + 1
   ignore(
     handle_mouse(
       mouse_event(
@@ -1071,7 +1072,7 @@ async test "click body mode and double click body content enters edit mode" {
     .unwrap()
     .pane(PaneId::Request)
     .unwrap()
-  let form_row0 = form_req_pane.inner_top() + 5 + 1
+  let form_row0 = form_req_pane.inner_top() + 3 + 1
   let form_val_col = form_req_pane.inner_left() + 1 + 15
   ignore(
     handle_mouse(
@@ -1140,11 +1141,12 @@ async test "click auth secrets toggle in browse and edit modes" {
   let layout = Layout::compute(
     80,
     24,
-    request_rows_hint=Some(state.desired_request_rows()),
+    show_response=state.response != ResponseState::Idle,
+    editing=state.editor is Some(_),
   )
   state.last_layout = Some(layout)
   let req_pane = layout.pane(PaneId::Request).unwrap()
-  let row = req_pane.inner_top() + 4 + 1
+  let row = req_pane.inner_top() + 2 + 1
   // `[bearer]  [show secrets]`：按钮从内容列 10 开始
   let col = req_pane.inner_left() + 10 + 4 + 1
   assert_false(state.show_auth_secrets)
@@ -1203,8 +1205,8 @@ async test "click auth secrets toggle in browse and edit modes" {
 }
 
 ///|
-/// 点左侧 workspace 面板底部 `[settings]` 入口 → 打开 workspace 设置浮层。
-async test "click workspace footer settings opens workspace settings" {
+/// 点顶栏 `[Settings]` 入口 → 打开 workspace 设置浮层。
+async test "click top bar [Settings] opens workspace settings" {
   let state = AppState::new(
     wb_collection(),
     start=StartConfig::new(),
@@ -1212,19 +1214,18 @@ async test "click workspace footer settings opens workspace settings" {
   )
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
-  let pane = layout.pane(PaneId::List).unwrap()
   ignore(
     handle_mouse(
       mouse_event(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        pane.inner_bottom() + 1,
-        pane.inner_left() + 1,
+        layout.header_row + 1,
+        layout.cols - 3,
       ),
       state,
     ),
   )
   let editor = state.settings_editor.unwrap()
-  assert_eq(editor.title(), "workspace settings")
+  assert_eq(editor.title(), "Workspace Settings")
 }
 
 ///|
@@ -1232,11 +1233,11 @@ async test "click workspace footer settings opens workspace settings" {
 async test "click settings tab content row enters inline settings editor" {
   let state = click_state()
   state.request_tab = Some(RequestTab::Settings)
-  let layout = Layout::compute(80, 24, request_rows_hint=Some(10))
+  let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
   let pane = layout.pane(PaneId::Request).unwrap()
-  // 固定头部 4 行（标题 / 请求行 / 标签行 / 分隔线），内容行 3 是 verify_tls
-  let row = pane.inner_top() + 4 + 3 + 1
+  // 固定头部 2 行（请求行 / 标签行），内容行 3 是 verify_tls
+  let row = pane.inner_top() + 2 + 3 + 1
   let col = pane.inner_left() + 3
   ignore(
     handle_mouse(

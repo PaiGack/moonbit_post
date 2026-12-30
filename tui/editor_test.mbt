@@ -92,6 +92,9 @@ async test "ctrl+s saves the draft and overrides the request" {
   }
   editor.url.insert_text("{{baseUrl}}/auth/v2_login")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
+  assert_false(editor.is_dirty())
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
   let details = state.details.unwrap()
   let request = details.request.unwrap()
@@ -148,6 +151,8 @@ async test "reopening the editor restores the in-memory draft" {
   editor.url.move_end()
   editor.url.insert_text("/ctrl")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
   // 再按 `i`：应当看到刚改过的 URL，而不是 collection 原文
   ignore(apply_action(Action::Edit, state))
@@ -164,13 +169,15 @@ async test "reopening the editor restores the in-memory draft" {
 }
 
 ///|
-/// #53：`Esc` 是**保存并退出**编辑模式，不是取消。
-async test "escape commits the edit and enter then sends it" {
+/// 编辑态脏修改按 `Esc`（退回第 3 层后再按）弹未保存确认框，`s` 保存后 `Enter` 发送改过的内容。
+async test "escape prompts Unsaved Changes when dirty and s commits then sends" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.url.move_end()
   editor.url.insert_text("?v=2")
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.confirm_unsaved is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
   assert_true(state.editor is None)
   assert_true(state.details.unwrap().request.unwrap().url.has_suffix("?v=2"))
   ignore(apply_action(Action::Send, state))
@@ -263,7 +270,7 @@ async test "structured header key value editing" {
   let editor = state.editor.unwrap()
   assert_eq(editor.tab, Some(RequestTab::Headers))
   assert_eq(editor.active, EditField::Url)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
   // 内置头在最前面：Tab ↓ 先到 BuiltinHeaders，再 ↓ 到第 1 条自定义 header
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
@@ -352,38 +359,49 @@ async test "editor is painted in place in the right pane" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
-  assert_true(screen.row_string(0).contains("[edit]"))
-  assert_true(screen.row_string(2).contains("[SEND]"))
-  assert_false(text.contains("workspace"))
+  assert_true(screen.row_string(1).contains("Request · login (editing)"))
+  assert_true(screen.row_string(2).contains("[Send]"))
+  assert_true(text.contains("Workspace"))
   assert_true(text.contains("auth"))
   assert_true(text.contains("login"))
-  // 请求标题行在第 1 行，[METHOD] + URL 同行在第 2 行，标签在第 3 行
-  assert_true(screen.row_string(1).contains("── request · "))
-  assert_true(screen.row_string(1).contains("auth/login"))
+  // 内行 0 为 `[POST] + URL`，内行 1 为标签栏
   assert_true(screen.row_string(2).contains("[POST]"))
   assert_true(screen.row_string(2).contains("{{baseUrl}}/auth/login"))
-  // 标签行
-  assert_true(screen.row_string(3).contains("[- body (raw)]"))
-  assert_true(screen.row_string(3).contains("[+ headers (1+5)]"))
-  assert_true(text.contains("esc save"))
+  assert_true(screen.row_string(3).contains("▸ Body (raw)"))
+  assert_true(screen.row_string(3).contains("Headers (6)"))
+  assert_true(text.contains("ctrl+s save"))
 }
 
 ///|
-/// #74 name 可编辑：`Tab` 顺序里排在最前，`↑↓` 能走到它，改完 name 落进 draft。
-async test "request name is editable from the editor title line" {
+/// Name 位于 Request 边框标题栏，`editor_caret_line` 返回 -1，`↑↓`/`Tab` 仍可切换。
+async test "request name is editable from the editor title bar" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.name.text(), "login")
   assert_eq(edit_field_order(), [Name, Tab, Method, Url, Body])
-  // 请求行（method / url 同行）按 ↑ 回到标题行的 Name
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
   assert_eq(editor.active, EditField::Name)
   editor.active = EditField::Method
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
   assert_eq(editor.active, EditField::Name)
-  assert_eq(editor_caret_line(editor), 0)
+  assert_eq(editor_caret_line(editor), -1)
   // Name ↓ 回 Method；Method 上按 ↓ 是展开方法下拉（原有行为）
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Method)
@@ -413,67 +431,94 @@ async test "request name is editable from the editor title line" {
 }
 
 ///|
-/// 编辑态标题行聚焦 `Name` 时就地画光标，不改行数；空名显示 `(unnamed)` 占位。
-async test "title line renders the name caret in place" {
+/// Request 边框标题行聚焦 `Name` 时在顶边框画实时光标；空名占 `(unnamed)`。
+async test "title bar renders the name caret in place" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.active = EditField::Name
-  let lines = editor_lines(editor, max_width=57)
-  assert_eq(lines.length(), editor_lines(editor).length())
-  assert_true(lines[0].text().contains("── request · /auth/login"))
-  // 光标是单独一个 span（黑底白字）：在末尾时是占位的空格
-  let caret_spans = lines[0].spans.filter(fn(sp) { sp.style == style_cursor })
-  assert_eq(caret_spans.map(fn(sp) { sp.text }), [" "])
-  // 左移一格后光标压在 `n` 上
-  editor.name.move_left()
-  let moved = editor_lines(editor, max_width=57)
-  assert_eq(
-    moved[0].spans
-    .filter(fn(sp) { sp.style == style_cursor })
-    .map(fn(sp) { sp.text }),
-    ["n"],
-  )
-  editor.name.move_end()
-  // 空名：占位 `(unnamed)`，光标落在 `(`
-  clear_name(editor)
-  let blank = editor_lines(editor, max_width=57)
-  assert_true(blank[0].text().contains("(unnamed)"))
-  let blank_caret = blank[0].spans.filter(fn(sp) { sp.style == style_cursor })
-  assert_eq(blank_caret.map(fn(sp) { sp.text }), ["("])
-  // 没聚焦时退回普通标题行，没有光标 span
-  editor.active = EditField::Url
-  let plain = editor_lines(editor, max_width=57)
-  assert_eq(
-    plain[0].spans.filter(fn(sp) { sp.style == style_cursor }).length(),
-    0,
-  )
+  let layout = Layout::compute(80, 24, editing=true)
+  let screen = Screen::new(layout.cols, layout.rows)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: Focus::Request,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.request_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: editor.tab,
+    show_builtin_headers: false,
+    show_auth_secrets: false,
+    folds: state.folds,
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    response_lines: None,
+    editor: Some(editor),
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  })
+  assert_true(screen.row_string(1).contains("Request · login"))
+  assert_true(screen.row_string(1).contains("(editing)"))
 }
 
 ///|
-/// 编辑态里 method / protocol / uri 在同一行，headers 是结构化 k/v 表。
+/// 编辑态里 method / protocol / uri 在内行 0，headers 是结构化 k/v 表。
 async test "in-place editor lays out the request row and kv table" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   let lines = editor_lines(editor)
-  assert_true(lines[0].text().contains("── request · /auth/login"))
-  assert_true(lines[1].text().contains("[POST]"))
-  assert_true(lines[1].text().contains("{{baseUrl}}/auth/login"))
-  assert_true(lines[2].text().contains("[- body (raw)]"))
-  assert_true(lines[2].text().contains("[+ headers (1+5)]"))
-  assert_true(lines[4].text().contains("[raw]"))
-  assert_eq(lines[5].text(), "{ \"user\": \"a\" }")
+  assert_true(lines[0].text().contains("[POST]"))
+  assert_true(lines[0].text().contains("{{baseUrl}}/auth/login"))
+  assert_true(lines[1].text().contains("▸ Body (raw)"))
+  assert_true(lines[1].text().contains("Headers (6)"))
+  assert_true(lines[2].text().contains("[raw]"))
+  assert_eq(lines[3].text(), "{ \"user\": \"a\" }")
   editor.set_tab(RequestTab::Headers)
   editor.active = EditField::HeaderKey
   let kv = editor_lines(editor)
-  assert_true(kv[2].text().contains("[+ body (raw)]"))
-  assert_true(kv[2].text().contains("[- headers (1+5)]"))
-  // 内置在最前面（第 4 行），`[custom]` 分组标签 + 自定义行在后（第 5 行起）
-  assert_true(kv[4].text().contains("[+ builtin (6)]"))
-  assert_true(kv[5].text().contains("[custom]"))
-  assert_true(kv[6].text().contains("[*] Content-Type"))
-  assert_true(kv[6].text().contains("application/json"))
-  assert_true(kv[7].text().contains("[ ] X-Legacy"))
-  assert_eq(editor_caret_line(editor), 6)
+  assert_true(kv[1].text().contains("Body (raw)"))
+  assert_true(kv[1].text().contains("▸ Headers (6)"))
+  // 内置在最前面（第 2 行），`[custom]` 分组标签 + 自定义行在后（第 3 行起）
+  assert_true(kv[2].text().contains("▸ builtin (6)"))
+  assert_true(kv[3].text().contains("[custom]"))
+  assert_true(kv[4].text().contains("[*] Content-Type"))
+  assert_true(kv[4].text().contains("application/json"))
+  assert_true(kv[5].text().contains("[ ] X-Legacy"))
+  assert_eq(editor_caret_line(editor), 4)
 }
 
 ///|
@@ -555,6 +600,21 @@ async test "method dropdown renders and handles mouse click selection" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
   assert_true(text.contains("> POST"))
@@ -567,13 +627,13 @@ async test "url line editing shortcuts and ctrl+p scheme toggle" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.active = EditField::Url
-  // Ctrl+P 在无协议前缀时补上 https://，再按切到 http://，再按切回 https://
+  // toggle_url_scheme 在无协议前缀时补上 https://，再切 http://，再切回 https://
   editor.url.move_end()
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "https://{{baseUrl}}/auth/login")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "http://{{baseUrl}}/auth/login")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "https://{{baseUrl}}/auth/login")
   // Ctrl+W 向前删除一个路径段
   ignore(handle_text_mode(key(@input.KeyCode::Char('w'), ctrl=true), state))
@@ -615,12 +675,12 @@ async test "long url shows overflow indicators and maps click col to caret" {
   editor.active = EditField::Url
   // 光标在末尾时左侧应有 ‹
   let tail_lines = editor_lines(editor, max_width=30)
-  assert_true(tail_lines[1].text().contains("‹"))
+  assert_true(tail_lines[0].text().contains("‹"))
   // 光标移到开头时右侧应有 ›
   editor.url.move_home()
   let head_lines = editor_lines(editor, max_width=30)
-  assert_true(head_lines[1].text().contains("›"))
-  // 点击第 1 行第 11 列（`[GET] > ` 占 8 列，所以落在下标 3）
+  assert_true(head_lines[0].text().contains("›"))
+  // 点击第 0 行第 11 列（`[GET] > ` 占 8 列，所以落在下标 3）
   assert_eq(url_caret_at_col(editor, 11, 30), 3)
 }
 
@@ -674,10 +734,25 @@ async test "in-place editor keeps the fixed response divider" {
     env_manager: None,
     env_busy: false,
     settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
-  assert_true(text.contains("esc save"))
-  assert_false(text.contains("── response"))
+  assert_true(text.contains("ctrl+s save"))
+  assert_true(text.contains("Response"))
 }
 
 ///|
@@ -688,7 +763,7 @@ async test "editor up/down navigation and tab focus visibility" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_eq(editor.active, EditField::Url)
-  assert_eq(editor_caret_line(editor), 1)
+  assert_eq(editor_caret_line(editor), 0)
   // Url ↑ 回到标题行的 Name，Name ↓ 回 Method 行
   ignore(handle_text_mode(key(@input.KeyCode::Up), state))
   assert_eq(editor.active, EditField::Name)
@@ -699,7 +774,7 @@ async test "editor up/down navigation and tab focus visibility" {
   // Url ↓ moves to Tab and shows focus marker
   ignore(handle_text_mode(key(@input.KeyCode::Down), state))
   assert_eq(editor.active, EditField::Tab)
-  assert_true(editor_lines(editor)[2].text().has_prefix("> "))
+  assert_true(editor_lines(editor)[1].text().has_prefix("> "))
   // Left/Right on Tab switches in order: params -> body -> auth -> headers -> settings
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
   assert_eq(editor.tab, Some(RequestTab::Auth))
@@ -742,15 +817,15 @@ async test "long uri scrolls horizontally and tabs can collapse to none" {
     "api.example.com/v1/organizations/acme/projects/12345/deployments/latest?verbose=true",
   )
   let lines = editor_lines(editor, max_width=40)
-  assert_true(lines[1].text().contains("verbose=true"))
+  assert_true(lines[0].text().contains("verbose=true"))
   editor.toggle_tab(RequestTab::Body)
   assert_eq(editor.tab, None)
   let collapsed = editor_lines(editor, max_width=80)
-  assert_eq(collapsed.length(), 3)
-  assert_true(collapsed[2].text().contains("[+ body (none)]"))
-  assert_true(collapsed[2].text().contains("[+ headers (0+5)]"))
-  assert_true(collapsed[2].text().contains("[+ auth]"))
-  assert_true(collapsed[2].text().contains("[+ params]"))
+  assert_eq(collapsed.length(), 2)
+  assert_true(collapsed[1].text().contains("Body"))
+  assert_true(collapsed[1].text().contains("Headers (5)"))
+  assert_true(collapsed[1].text().contains("Auth"))
+  assert_true(collapsed[1].text().contains("Params"))
 }
 
 ///|
@@ -797,7 +872,9 @@ async test "editor supports configuring bearer, basic, and apikey auth" {
   let apikey_query_send = editor.to_send_request()
   assert_false(apikey_query_send.headers.contains(("X-Key", "k1")))
   assert_true(apikey_query_send.url.contains("X-Key=k1"))
-  // Esc 保存进草稿并退出编辑
+  // Ctrl+S 保存并留在编辑器，Esc 退出回浏览
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
   let draft_auth = state.details.unwrap().request.unwrap().auth
@@ -806,22 +883,22 @@ async test "editor supports configuring bearer, basic, and apikey auth" {
 }
 
 ///|
-/// 浏览态按 A 切到 auth 后再按 i，直接打开 auth 编辑区；下拉选择 auth 类型后按类型展示对应输入框与预览。
+/// 浏览态切到 Auth 标签后再按 i，直接打开 auth 编辑区；下拉选择 auth 类型后按类型展示对应输入框与预览。
 async test "auth tab preserves focus on edit, uses dropdown selector and preview" {
   let state = AppState::new(test_collection(), start=StartConfig::new())
   state.view.move_to(1)
   state.refresh_details_after_action()
-  // 浏览态按 A 切到 auth 标签
-  ignore(apply_action(action_of_key(key(@input.KeyCode::Char('A'))), state))
+  // 浏览态 `]` 切到 Auth 标签
+  state.request_tab = Some(RequestTab::Auth)
   assert_eq(state.request_tab, Some(RequestTab::Auth))
   // 按 i 直接落到 auth 编辑区且聚焦 AuthType
   ignore(apply_action(Action::Edit, state))
   let editor = state.editor.unwrap()
   assert_eq(editor.tab, Some(RequestTab::Auth))
   assert_eq(editor.active, EditField::AuthType)
-  // 无 type 标签，直接是 `[none]` 下拉触发器
+  // 无 type 标签，直接是 `[none]` 下拉触发器（第 2 行）
   let lines0 = editor_lines(editor)
-  assert_eq(lines0[4].text(), "> [none]")
+  assert_eq(lines0[2].text(), "> [none]")
   // 按 Enter 展开 auth 类型下拉框，↓ 移动到 bearer，Enter 选中并跳到 token 输入框
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(editor.auth_menu_open)
@@ -863,8 +940,8 @@ async test "params tab syncs bidirectionally with URL and sends alongside body" 
   ignore(handle_text_mode(key(@input.KeyCode::Backspace), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
   assert_eq(editor.url.text(), "{{baseUrl}}/auth/login?page=2&tag={{tag}}#top")
-  // Enter 新增一行并输入 key/value
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  // add_param 新增一行并输入 key/value
+  editor.add_param()
   assert_eq(editor.active, EditField::ParamKey)
   for ch in "limit" {
     ignore(handle_text_mode(key(@input.KeyCode::Char(ch)), state))
@@ -981,16 +1058,16 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   assert_false(editor.show_builtin_headers)
-  // 切到 headers 标签，内置头切换行在最前面（第 4 行），按 Space 展开
+  // 切到 headers 标签，内置头切换行在最前面（第 2 行），按 Space 展开
   ignore(handle_text_mode(key(@input.KeyCode::Char('h'), ctrl=true), state))
   editor.active = EditField::BuiltinHeaders
-  assert_eq(editor_caret_line(editor), 4)
+  assert_eq(editor_caret_line(editor), 2)
   ignore(handle_text_mode(key(@input.KeyCode::Char(' ')), state))
   assert_true(editor.show_builtin_headers)
   assert_false(editor.is_dirty())
   let shown_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
-  assert_true(shown_text.contains("[- headers (1+5)]"))
-  assert_true(shown_text.contains("[- builtin (6)]"))
+  assert_true(shown_text.contains("▸ Headers (6)"))
+  assert_true(shown_text.contains("▾ builtin (6)"))
   assert_true(shown_text.contains("(overridden)"))
   assert_true(shown_text.contains("User-Agent"))
   assert_false(shown_text.contains("[body content-type]"))
@@ -1003,7 +1080,7 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   assert_false(editor.headers[0].enabled)
   assert_true(editor.is_dirty())
   let after_uncheck = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
-  assert_true(after_uncheck.contains("[- headers (0+6)]"))
+  assert_true(after_uncheck.contains("▸ Headers (6)"))
   assert_false(after_uncheck.contains("(overridden)"))
   // 勾选禁用 BuiltinItem（如 User-Agent）：不可输入编辑文本，只可切换勾选，且反映在 SendRequest.disabled_builtins 中
   editor.active = EditField::BuiltinItem
@@ -1021,8 +1098,8 @@ async test "editor toggles builtin headers without marking dirty and reflects au
   let live_text = editor_lines(editor, max_width=80)
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(live_text.contains("[- headers (0+6)]"))
-  assert_true(live_text.contains("[+ auth (bearer)]"))
+  assert_true(live_text.contains("▸ Headers (6)"))
+  assert_true(live_text.contains("Auth (bearer)"))
   assert_true(live_text.contains("Bearer *******"))
   assert_false(live_text.contains("tok-edit"))
   editor.toggle_auth_secrets()
@@ -1030,8 +1107,10 @@ async test "editor toggles builtin headers without marking dirty and reflects au
     .map(fn(l) { l.text() })
     .join("\n")
   assert_true(live_text_shown.contains("Bearer tok-edit"))
-  // Esc 保存退出后，浏览态保留内置请求头展开状态与禁用内置头状态
+  // Esc 触发 UnsavedPrompt，按 s 保存并退出后，浏览态保留内置请求头展开状态与禁用内置头状态
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.confirm_unsaved is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
   assert_true(state.editor is None)
   assert_true(state.show_builtin_headers)
   let send_after = state.details.unwrap().request.unwrap().to_send_request()
@@ -1111,9 +1190,9 @@ async test "editor file and formdata file fields open interactive file picker ov
   ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   assert_true(state.file_picker is None)
   assert_eq(editor.formdata[0].value.text(), "./avatar.png")
-  // text 行按 Enter 仍新增一行
+  // text 行可通过 add_form_row 新增一行
   editor.formdata[0].kind = FormFieldKind::Text
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  editor.add_form_row()
   assert_true(state.file_picker is None)
   assert_eq(editor.formdata.length(), 2)
 }
@@ -1337,10 +1416,12 @@ async test "graphql variables 非 JSON 时发送前拦下并给状态行提示" 
   editor.switch_body_mode(BodyMode::GraphQL)
   editor.graphql_query.set_text("query { a }")
   editor.graphql_variables.set_text("{id: 7")
-  // `Esc` 保存照常（草稿可以直接存着，别在打字中途卡死）
+  // `Ctrl+S` 保存草稿并留在编辑态
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
+  assert_eq(state.draft.unwrap().body_config.graphql_variables, "{id: 7")
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
-  assert_eq(state.draft.unwrap().body_config.graphql_variables, "{id: 7")
   // 内容行能看到非法提示
   let text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
   assert_true(text.contains("graphql variables is not valid JSON"))
@@ -1353,6 +1434,7 @@ async test "graphql variables 非 JSON 时发送前拦下并给状态行提示" 
   ignore(apply_action(Action::Edit, state))
   let editor2 = state.editor.unwrap()
   editor2.graphql_variables.set_text("{\"id\": 7}")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   ignore(apply_action(Action::Send, state))
   assert_eq(state.response, ResponseState::Sending)
@@ -1370,6 +1452,7 @@ async test "graphql query / variables 参与变量插值" {
   editor.switch_body_mode(BodyMode::GraphQL)
   editor.graphql_query.set_text("query { user(id: {{nope}}) { name } }")
   editor.graphql_variables.set_text("{\"page\": \"{{page}}\"}")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   state.refresh_details_after_action()
   let details = state.details.unwrap()
@@ -1395,24 +1478,25 @@ async test "graphql 编辑态渲染 query / variables 两块并定位光标行" 
   assert_true(lines.contains("> query:"))
   assert_true(lines.contains("variables:"))
   assert_true(lines.contains("{\"id\":1}"))
-  // 行 4 = `[graphql]`，行 5 = `query:` 标签，行 6 起是 query 内容
-  assert_eq(editor_caret_line(editor), 6)
-  assert_true(editor_lines(editor)[5].text().has_prefix("> query:"))
-  // Tab 到 variables：行 9 是 `variables:` 标签，行 10 是它的第 0 行
+  // 行 2 = `[graphql]`，行 3 = `query:` 标签，行 4 起是 query 内容
+  assert_eq(editor_caret_line(editor), 4)
+  assert_true(editor_lines(editor)[3].text().has_prefix("> query:"))
+  // Tab 到 variables：行 7 是 `variables:` 标签，行 8 是它的第 0 行
   ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
   assert_eq(editor.active, EditField::GraphQLVariables)
-  assert_eq(editor_caret_line(editor), 10)
-  assert_true(editor_lines(editor)[9].text().has_prefix("> variables:"))
+  assert_eq(editor_caret_line(editor), 8)
+  assert_true(editor_lines(editor)[7].text().has_prefix("> variables:"))
 }
 
 ///|
-/// 模板校验：variables 里带 `{{var}}` 时不该被判成非法 JSON（`Esc` 保存照常）。
+/// 模板校验：variables 里带 `{{var}}` 时不该被判成非法 JSON（`Ctrl+S` 保存照常）。
 async test "graphql variables 里带 {{var}} 占位时不算非法 JSON" {
   let state = open_login_editor()
   let editor = state.editor.unwrap()
   editor.switch_body_mode(BodyMode::GraphQL)
   editor.graphql_query.set_text("query { a }")
   editor.graphql_variables.set_text("{\"id\": {{userId}}, \"page\": {{page}}}")
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
   assert_false(state.status_error)
@@ -1474,7 +1558,7 @@ async test "disabled_builtins persists through editor and browse toggle" {
   assert_false(editor.is_dirty())
   editor.toggle_builtin_by_name("Connection")
   assert_true(editor.is_dirty())
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   guard state.pending_effect is Some(Effect::SaveRequest(saved)) else {
     fail("expected SaveRequest effect after editor commit")
   }
@@ -1560,15 +1644,17 @@ async test "invalid method blocks commit and stays in editor" {
   editor.active = EditField::Url
   editor.verb_buf.set_text("BAD VERB")
   assert_true(editor.verb_error() is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.editor is Some(_))
   assert_true(state.status.unwrap().contains("invalid method"))
   assert_eq(editor.active, EditField::Method)
-  // 空串回退 GET，不报错也不拦
+  // 空串回退 GET，不报错也不拦；Esc 弹出 Unsaved Changes 选 s 保存离开
   editor.verb_buf.set_text("")
   assert_eq(editor.verb_error(), None)
   assert_eq(editor.verb(), "GET")
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.confirm_unsaved is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
   assert_true(state.editor is None)
   assert_eq(state.details.unwrap().request.unwrap().http_method, "GET")
 }

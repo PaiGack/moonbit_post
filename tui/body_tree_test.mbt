@@ -216,7 +216,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
     Layout::compute(
       80,
       24,
-      request_rows_hint=Some(editor_lines(editor).length()),
+      editing=true,
     ),
   )
   let layout = state.last_layout.unwrap()
@@ -225,7 +225,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
     handle_mouse(
       @input.MouseEvent::MouseEvent(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        pane.inner_top() + 7 + 1,
+        pane.inner_top() + 5 + 1,
         1 + pane.inner_left() + 24,
       ),
       state,
@@ -241,7 +241,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
     handle_mouse(
       @input.MouseEvent::MouseEvent(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        pane.inner_top() + 7 + 1,
+        pane.inner_top() + 5 + 1,
         1 + pane.inner_left() + 17,
       ),
       state,
@@ -299,8 +299,10 @@ async test "body tree editor edits json nodes and persists raw+json" {
   let coll_body = draft.body_config.to_collection_body().unwrap()
   assert_eq(coll_body.mode, "raw")
   assert_eq(coll_body.raw_language, Some("json"))
-  // Esc 提交退出
+  // Esc 触发 UnsavedPrompt，按 s 保存并退出编辑
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.confirm_unsaved is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
   assert_true(state.editor is None)
 }
 
@@ -381,7 +383,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
     handle_mouse(
       @input.MouseEvent::MouseEvent(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        pane.inner_top() + 4 + 2 + 1,
+        pane.inner_top() + 2 + 2 + 1,
         1 + pane.inner_left() + 24,
       ),
       state,
@@ -402,7 +404,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
     handle_mouse(
       @input.MouseEvent::MouseEvent(
         @input.MouseEventKind::Press(@input.MouseButton::Left),
-        pane.inner_top() + 4 + 2 + 1,
+        pane.inner_top() + 2 + 2 + 1,
         1 + pane.inner_left() + 17,
       ),
       state,
@@ -413,7 +415,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
   let layout = Layout::compute(
     80,
     24,
-    request_rows_hint=Some(editor_lines(editor).length()),
+    editing=true,
   )
   state.last_layout = Some(layout)
   let rect = kind_dropdown_rect(layout, editor).unwrap()

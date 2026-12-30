@@ -221,6 +221,23 @@ pub struct Collection {
 }
 
 ///|
+/// 返回所有启用且标记为 `secret` 的变量键名（环境变量优先，去重）。
+pub fn Collection::secret_variable_keys(self : Collection) -> Array[String] {
+  let keys : Array[String] = []
+  for v in self.env_variables {
+    if !v.disabled && v.type_ == Some("secret") && !keys.contains(v.key) {
+      keys.push(v.key)
+    }
+  }
+  for v in self.variables {
+    if !v.disabled && v.type_ == Some("secret") && !keys.contains(v.key) {
+      keys.push(v.key)
+    }
+  }
+  keys
+}
+
+///|
 /// 按顺序拍平出所有叶子请求（保持 collection 里的嵌套顺序）。
 pub fn Collection::request_items(self : Collection) -> Array[Item] {
   let out : Array[Item] = []

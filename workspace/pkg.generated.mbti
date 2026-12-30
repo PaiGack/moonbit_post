@@ -59,6 +59,8 @@ pub fn requests_dir(String) -> String
 
 pub async fn save_env(String, EnvFile) -> Unit raise WorkspaceError
 
+pub async fn save_env_variable_entries(String, String, Array[(String, String, Bool)], baseline? : Array[String]) -> EnvFile raise WorkspaceError
+
 pub async fn save_env_variables(String, String, Array[(String, String)], baseline? : Array[String]) -> EnvFile raise WorkspaceError
 
 pub async fn save_request(String, NativeRequest) -> Unit raise WorkspaceError

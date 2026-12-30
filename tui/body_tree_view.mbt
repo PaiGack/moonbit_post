@@ -435,7 +435,7 @@ pub fn body_tree_preview_lines(
 /// 编辑态 `BodyTree` 当前选中行在 `editor_lines` 里的行号（从 0 起）。
 pub fn editor_tree_caret_line(editor : EditorState) -> Int32 {
   match editor.body_tree {
-    None => 5
+    None => 3
     Some(tree) => {
       let rows = tree.rows()
       let mut index = 0
@@ -445,7 +445,7 @@ pub fn editor_tree_caret_line(editor : EditorState) -> Int32 {
           break
         }
       }
-      5 + index
+      3 + index
     }
   }
 }

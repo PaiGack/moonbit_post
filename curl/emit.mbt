@@ -104,10 +104,106 @@ fn append_query_pair(url : String, key : String, value : String) -> String {
 }
 
 ///|
+/// 脱敏替换：保留非 Secret `{{var}}` 原样，仅把 `secret_keys` 中的 `{{key}}`
+/// 替换为 `${key}`。
+fn redact_secret_vars(text : String, secret_keys : Array[String]) -> String {
+  if secret_keys.is_empty() || !text.contains("{{") {
+    return text
+  }
+  let out = StringBuilder()
+  let mut rest = text[:]
+  for ;; {
+    guard rest.find("{{") is Some(start) else {
+      out.write_stringview(rest)
+      break
+    }
+    out.write_stringview(rest[:start])
+    let after = rest[start + 2:]
+    guard after.find("}}") is Some(end) else {
+      out.write_stringview(rest[start:])
+      break
+    }
+    let name = after[:end].trim().to_owned()
+    if secret_keys.contains(name) {
+      out.write_string("${")
+      out.write_string(name)
+      out.write_char('}')
+    } else {
+      out.write_string("{{")
+      out.write_stringview(after[:end])
+      out.write_string("}}")
+    }
+    rest = after[end + 2:]
+  }
+  out.to_string()
+}
+
+///|
+fn is_sensitive_header_name(name : String) -> Bool {
+  match name.trim().to_lower() {
+    "authorization" | "proxy-authorization" | "cookie" | "x-api-key" => true
+    _ => false
+  }
+}
+
+///|
+fn redact_header_value(
+  key : String,
+  value : String,
+  secret_keys : Array[String],
+) -> String {
+  let var_redacted = redact_secret_vars(value, secret_keys)
+  if !is_sensitive_header_name(key) {
+    return var_redacted
+  }
+  // 如果值里仅由模板占位符组成（如 Bearer {{token}} 或 Bearer ${token}），保留占位结构；
+  // 否则对硬编码字面量凭据脱敏为 <REDACTED>
+  if var_redacted.contains("{{") || var_redacted.contains("${") {
+    return var_redacted
+  }
+  let trimmed = var_redacted.trim()
+  if trimmed == "" {
+    return ""
+  }
+  if trimmed.to_lower().has_prefix("bearer ") {
+    "Bearer <REDACTED>"
+  } else if trimmed.to_lower().has_prefix("basic ") {
+    "Basic <REDACTED>"
+  } else {
+    "<REDACTED>"
+  }
+}
+
+///|
+/// 请求 → 脱敏 curl 命令文本：
+/// - 普通非 Secret 变量（如 `{{BASE_URL}}`）保持原样，不破坏可执行性
+/// - `secret_keys` 中的 `{{var}}` 替换为 `${var}`
+/// - Auth 凭据与敏感请求头（Authorization/Proxy-Authorization/Cookie/X-API-Key）
+///   中的硬编码字面量脱敏为 `<REDACTED>`
+pub fn curl_of_redacted(
+  request : @collection.Request,
+  secret_keys~ : Array[String] = [],
+) -> String {
+  curl_of_impl(request, redact=true, secret_keys~)
+}
+
+///|
 /// 请求 → curl 命令文本（多行，续行用 `\`）。
 pub fn curl_of(request : @collection.Request) -> String {
+  curl_of_impl(request, redact=false, secret_keys=[])
+}
+
+///|
+fn curl_of_impl(
+  request : @collection.Request,
+  redact~ : Bool,
+  secret_keys~ : Array[String],
+) -> String {
   let verb = request.http_method.to_upper()
   let mut url = url_with_query(request.url)
+  if redact {
+    url = redact_secret_vars(url, secret_keys)
+  }
   let headers : Array[(String, String)] = []
   for header in request.headers {
     if header.disabled {
@@ -116,29 +212,64 @@ pub fn curl_of(request : @collection.Request) -> String {
     if is_builtin_header(header.key) {
       continue
     }
-    headers.push((header.key, header.value))
+    let val = if redact {
+      redact_header_value(header.key, header.value, secret_keys)
+    } else {
+      header.value
+    }
+    headers.push((header.key, val))
   }
   let mut basic : (String, String)? = None
   match request.auth {
     Some(auth) =>
       match auth.type_ {
-        "basic" =>
-          basic = Some(
-            (
-              auth.params.get("username").unwrap_or(""),
-              auth.params.get("password").unwrap_or(""),
-            ),
-          )
-        "bearer" =>
-          headers.push(
-            (
-              "Authorization",
-              "Bearer " + auth.params.get("token").unwrap_or(""),
-            ),
-          )
+        "basic" => {
+          let user = auth.params.get("username").unwrap_or("")
+          let raw_pass = auth.params.get("password").unwrap_or("")
+          let pass = if redact {
+            let p = redact_secret_vars(raw_pass, secret_keys)
+            if p == "" || p.contains("{{") || p.contains("${") {
+              p
+            } else {
+              "<REDACTED>"
+            }
+          } else {
+            raw_pass
+          }
+          basic = Some((user, pass))
+        }
+        "bearer" => {
+          let raw_tok = auth.params.get("token").unwrap_or("")
+          let tok = if redact {
+            let t = redact_secret_vars(raw_tok, secret_keys)
+            if t == "" || t.contains("{{") || t.contains("${") {
+              t
+            } else {
+              "<REDACTED>"
+            }
+          } else {
+            raw_tok
+          }
+          headers.push(("Authorization", "Bearer " + tok))
+        }
         "apikey" => {
-          let key = auth.params.get("key").unwrap_or("")
-          let value = auth.params.get("value").unwrap_or("")
+          let raw_key = auth.params.get("key").unwrap_or("")
+          let raw_val = auth.params.get("value").unwrap_or("")
+          let key = if redact {
+            redact_secret_vars(raw_key, secret_keys)
+          } else {
+            raw_key
+          }
+          let value = if redact {
+            let v = redact_secret_vars(raw_val, secret_keys)
+            if v == "" || v.contains("{{") || v.contains("${") {
+              v
+            } else {
+              "<REDACTED>"
+            }
+          } else {
+            raw_val
+          }
           if auth.params.get("in").unwrap_or("header") == "query" {
             url = append_query_pair(url, key, value)
           } else if key.trim() != "" {
@@ -176,15 +307,30 @@ pub fn curl_of(request : @collection.Request) -> String {
               }
             None => ()
           }
-          lines.push("-d " + shell_quote(body.raw.unwrap_or("")))
+          let raw = body.raw.unwrap_or("")
+          lines.push(
+            "-d " +
+            shell_quote(
+              if redact {
+                redact_secret_vars(raw, secret_keys)
+              } else {
+                raw
+              },
+            ),
+          )
         }
         "urlencoded" =>
           for param in body.urlencoded {
             if param.disabled {
               continue
             }
+            let val = if redact {
+              redact_secret_vars(param.value, secret_keys)
+            } else {
+              param.value
+            }
             lines.push(
-              "--data-urlencode " + shell_quote(param.key + "=" + param.value),
+              "--data-urlencode " + shell_quote(param.key + "=" + val),
             )
           }
         "formdata" =>
@@ -197,7 +343,12 @@ pub fn curl_of(request : @collection.Request) -> String {
                 "-F " + shell_quote(param.key + "=@" + param.file_src()),
               )
             } else {
-              lines.push("-F " + shell_quote(param.key + "=" + param.value))
+              let val = if redact {
+                redact_secret_vars(param.value, secret_keys)
+              } else {
+                param.value
+              }
+              lines.push("-F " + shell_quote(param.key + "=" + val))
             }
           }
         "file" => {
@@ -214,7 +365,16 @@ pub fn curl_of(request : @collection.Request) -> String {
                   "-H " + shell_quote("Content-Type: application/json"),
                 )
               }
-              lines.push("-d " + shell_quote(json))
+              lines.push(
+                "-d " +
+                shell_quote(
+                  if redact {
+                    redact_secret_vars(json, secret_keys)
+                  } else {
+                    json
+                  },
+                ),
+              )
             }
             None => ()
           }

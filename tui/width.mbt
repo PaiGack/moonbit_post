@@ -234,21 +234,24 @@ pub fn spaces(count : Int32) -> String {
 }
 
 ///|
-/// 按显示宽度截断，末尾 `...` 表示还有没画下的内容。
+/// 按显示宽度截断，默认使用 1 列省略号 `…`（`ascii=true` 时回退 3 列 `...`）。
 ///
-/// `width` 是可用列数；`<= 3` 时退化成直接截到 `width` 列（放不下省略号就只截）。
-/// 切点只落在 cluster 边界上——半个 ZWJ 序列或半个组合字符画出去，
-/// 终端会把它当成下一个 cluster 的头，后面的对齐会跟着漂。
-/// 宽字符落到边界上会留一格空格，避免半个字被画出去把后面的对齐带歪。
-pub fn truncate_to_width(text : StringView, width : Int32) -> String {
+/// 切点只落在 cluster 边界上，宽字符落到边界上会留一格空格，保证返回宽度不超过预算。
+pub fn truncate_to_width(
+  text : StringView,
+  width : Int32,
+  ascii~ : Bool = false,
+) -> String {
   if width <= 0 {
     return ""
   }
   if display_width(text) <= width {
     return text.to_owned()
   }
-  let ellipsis = "..."
-  let budget = if width > 3 { width - 3 } else { width }
+  let ellipsis = if ascii { "..." } else { "…" }
+  let ellipsis_w = if ascii { 3 } else { 1 }
+  let use_ellipsis = width > ellipsis_w
+  let budget = if use_ellipsis { width - ellipsis_w } else { width }
   let builder = StringBuilder()
   let mut used = 0
   for cluster in graphemes(text) {
@@ -259,9 +262,9 @@ pub fn truncate_to_width(text : StringView, width : Int32) -> String {
     builder.write_string(cluster.to_owned())
     used += cw
   }
-  if width > 3 {
+  if use_ellipsis {
     builder.write_string(ellipsis)
-    used += 3
+    used += ellipsis_w
   }
   // 宽字符卡在边界上时 budget 会剩 1 列，用空格补齐，保证返回宽度恰好等于 width
   if used < width {

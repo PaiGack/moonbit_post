@@ -3,75 +3,138 @@
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|
-/// L2 组件层：把「一块面板怎么画」从 `render.mbt` 里抽出来。
-///
-/// 每个组件都是 `(screen, pane, payload)` 的纯函数，自己算内容区、
-/// 自己收边、自己画标题——`render.mbt` 变成一行一个组件的拼装。
-/// 抽这一层的实际收益不是「少写代码」，而是**一块面板的几何错了只查一个地方**：
-/// 路径 A 时左栏/右栏的坐标散在 `draw_tree_pane` / `draw_detail_pane` 里各算一遍，
-/// 加边框时两边都要改一遍坐标偏移。
-///
-/// 焦点只影响「标题栏有没有反白标记」这一件事，因此组件不必知道全局焦点顺序，
-/// 只要 `focused` 一个布尔值——焦点顺序归 `focus.mbt` 管。
-///
-/// 左栏 `workspace` 用制表符直角框（`┌ ┬ │ └ ┴ ─`），右侧用横线分节；
-/// 这些符号在 `width.mbt` 里都是 1 列，边框与横线能严格按列对齐。
+/// L2 组件层：统一绘制闭合圆角框（`╭ ╮ ╰ ╯ ─ │`）、双通道焦点标题与右边框滚动条。
 pub fn paint_pane(screen : Screen, pane : Pane, focused : Bool) -> Unit {
+  paint_pane_styled(screen, pane, focused)
+}
+
+///|
+/// 绘制带焦点状态、编辑态边框色、顶边右侧摘要与右边框滚动条的圆角面板。
+pub fn paint_pane_styled(
+  screen : Screen,
+  pane : Pane,
+  focused : Bool,
+  editing~ : Bool = false,
+  title_suffix~ : String = "",
+  right_summary~ : String = "",
+  right_summary_style~ : Style = style_default,
+  scroll_offset~ : Int32 = 0,
+  scroll_total~ : Int32 = 0,
+  scroll_window~ : Int32 = 0,
+  ascii~ : Bool = false,
+) -> Unit {
   if pane.bordered {
-    paint_border(screen, pane, focused)
+    paint_border(
+      screen,
+      pane,
+      focused,
+      editing~,
+      title_suffix~,
+      right_summary~,
+      right_summary_style~,
+      scroll_offset~,
+      scroll_total~,
+      scroll_window~,
+      ascii~,
+    )
   }
 }
 
 ///|
-/// 画一圈直角框 + 左上角标题；普通面板顶边右侧带 `┬` 与右栏横线相接，
-/// 弹出浮层右侧闭合为 `┐` / `┘`，不向右延伸。
-///
-/// 标题形如 `─ workspace ───`（聚焦时前面加 `>`）。1 列 × 1 行的退化框直接跳过：
-/// 画一条线出来的框比不画更难看。
-fn paint_border(screen : Screen, pane : Pane, focused : Bool) -> Unit {
+/// 画一圈闭合圆角框（`╭ ╮ ╰ ╯`）+ 双通道标题（普通暗灰 / 焦点亮青 + `▸` 加粗 /
+/// 编辑态亮黄 + `(editing)`）+ 可选顶边右侧摘要 + 右边框滚动条 `┃`/`│`。
+fn paint_border(
+  screen : Screen,
+  pane : Pane,
+  focused : Bool,
+  editing~ : Bool = false,
+  title_suffix~ : String = "",
+  right_summary~ : String = "",
+  right_summary_style~ : Style = style_default,
+  scroll_offset~ : Int32 = 0,
+  scroll_total~ : Int32 = 0,
+  scroll_window~ : Int32 = 0,
+  ascii~ : Bool = false,
+) -> Unit {
   let rect = pane.rect
   if rect.width() < 2 || rect.height() < 2 {
     return
   }
   let (left, right) = (rect.left, rect.right)
   let (top, bottom) = (rect.top, rect.bottom)
-  // 上下两条横边
+  let border_style = if editing {
+    style_modified
+  } else if focused {
+    style_focus
+  } else {
+    style_dim
+  }
+  let tl = if ascii { "+" } else { "╭" }
+  let tr = if ascii { "+" } else { "╮" }
+  let bl = if ascii { "+" } else { "╰" }
+  let br = if ascii { "+" } else { "╯" }
+  let h = if ascii { "-" } else { "─" }
+  let v = if ascii { "|" } else { "│" }
+  let thumb = if ascii { "#" } else { "┃" }
   for col = left + 1; col < right; col = col + 1 {
-    screen.set(col, top, "─")
-    screen.set(col, bottom, "─")
+    screen.set_styled(col, top, h, border_style)
+    screen.set_styled(col, bottom, h, border_style)
   }
-  // 左右两条竖边
   for row = top + 1; row < bottom; row = row + 1 {
-    screen.set(left, row, "│")
-    screen.set(right, row, "│")
+    screen.set_styled(left, row, v, border_style)
+    screen.set_styled(right, row, v, border_style)
   }
-  screen.set(left, top, "┌")
-  screen.set(left, bottom, "└")
-  match pane.id {
-    PaneId::Popup => {
-      screen.set(right, top, "┐")
-      screen.set(right, bottom, "┘")
-    }
-    _ => {
-      screen.set(right, top, "┬")
-      screen.set(right, bottom, "┴")
+  screen.set_styled(left, top, tl, border_style)
+  screen.set_styled(left, bottom, bl, border_style)
+  screen.set_styled(right, top, tr, border_style)
+  screen.set_styled(right, bottom, br, border_style)
+  // 右边框滚动条：当内容超出窗口时在右竖边绘制 `┃` 滑块
+  let track_h = bottom - top - 1
+  if track_h >= 2 && scroll_total > scroll_window && scroll_window > 0 {
+    let thumb_h = clamp(scroll_window * track_h / scroll_total, 1, track_h)
+    let max_scroll = max(scroll_total - scroll_window, 1)
+    let max_pos = max(track_h - thumb_h, 0)
+    let thumb_start = clamp(scroll_offset * max_pos / max_scroll, 0, max_pos)
+    for i = 0; i < thumb_h; i = i + 1 {
+      screen.set_styled(right, top + 1 + thumb_start + i, thumb, border_style)
     }
   }
-  // 标题压在顶边上（从 left+2 起，给两个角留位置）
+  // 先算右侧摘要占宽，给左侧标题留出保护空间
+  let mut right_reserve : Int32 = 0
+  if right_summary != "" && rect.width() >= 16 {
+    let max_sum_w = max(rect.width() - 10, 4)
+    let sum_shown = truncate_to_width(right_summary, max_sum_w, ascii~)
+    let sum_text = " " + sum_shown + " "
+    let sum_w = display_width(sum_text)
+    let sum_start = right - 1 - sum_w
+    if sum_start > left + 4 {
+      screen.write_styled(sum_start, top, sum_text, right_summary_style)
+      right_reserve = sum_w + 1
+    }
+  }
   if pane.title.is_empty() {
     return
   }
-  let prefix = if focused { "> " } else { " " }
-  let budget = rect.width() - 7
+  let full_title = pane.title + title_suffix
+  let lead = if focused {
+    if ascii { "> " } else { "▸ " }
+  } else {
+    ""
+  }
+  let title_style = if editing {
+    style_modified
+  } else if focused {
+    style_title
+  } else {
+    style_default
+  }
+  let budget = rect.width() - 5 - display_width(lead) - right_reserve
   if budget <= 0 {
     return
   }
-  let shown = truncate_to_width(pane.title, budget)
-  let text = prefix + shown + " "
-  screen.write_text(left + 3, top, text)
-  for col = left + 3 + display_width(text); col < right; col = col + 1 {
-    screen.set(col, top, "─")
-  }
+  let shown = truncate_to_width(full_title, budget, ascii~)
+  let text = " " + lead + shown + " "
+  screen.write_styled(left + 2, top, text, title_style)
 }
 
 ///|

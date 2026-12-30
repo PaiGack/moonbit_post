@@ -35,6 +35,26 @@ pub(all) struct RequestDraft {
 }
 
 ///|
+/// 结构化导入摘要（导入完成后弹窗展示请求数、文件夹数、环境数与脚本/引用警告）。
+#derive(Eq, Debug)
+pub(all) struct ImportSummary {
+  requests : Int32
+  folders : Int32
+  environments : Int32
+  assertions : Int32
+  warnings : Array[String]
+}
+
+///|
+/// 带 Secret 标记的变量条目（用于结构化编辑与持久化 `type: "secret"`）。
+#derive(Eq, Debug)
+pub(all) struct EnvVarItem {
+  key : String
+  value : String
+  secret : Bool
+}
+
+///|
 /// 要后端做的事。
 #derive(Eq, Debug)
 pub(all) enum Effect {
@@ -52,12 +72,16 @@ pub(all) enum Effect {
   ImportCurl(String)
   /// 写工作区变量（env 编辑器）：pairs + 打开编辑器时的启用 key 基线
   SaveVariables(Array[(String, String)], Array[String])
-  /// 列环境文件与管理器快照（`V` 打开时）
+  /// 写工作区变量（结构化条目，含 `secret` 标记）
+  SaveVariableEntries(Array[EnvVarItem], Array[String])
+  /// 列环境文件与管理器快照（`v` 打开时）
   ListEnvs
   /// 切激活环境（`None` = 清空 `active_env`）
   ActivateEnv(String?)
   /// 保存某个环境文件：name, pairs, baseline
   SaveEnv(String, Array[(String, String)], Array[String])
+  /// 保存某个环境文件（结构化条目，含 `secret` 标记）
+  SaveEnvEntries(String, Array[EnvVarItem], Array[String])
   /// 删一个环境文件（删 active 环境时同时清 `active_env`）
   DeleteEnv(String)
   /// 写 `workspace.json` 的 `settings` 段（workspace 设置浮层）
@@ -101,6 +125,8 @@ pub(all) struct EffectOutcome {
   focus_id : String?
   /// 环境类 effect 的回执（含失败，`info == None`）；`None` = 非环境 effect
   envs : EnvOutcome?
+  /// 导入完成后的结构化摘要（供导入摘要浮层展示）
+  import_summary : ImportSummary?
 }
 
 ///|
@@ -109,6 +135,7 @@ pub fn EffectOutcome::done(
   message~ : String = "",
   focus_id~ : String? = None,
   envs~ : EnvOutcome? = None,
+  import_summary~ : ImportSummary? = None,
 ) -> EffectOutcome {
   {
     collection,
@@ -118,6 +145,7 @@ pub fn EffectOutcome::done(
     error: None,
     focus_id,
     envs,
+    import_summary,
   }
 }
 
@@ -131,6 +159,7 @@ pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
     error: Some(message),
     focus_id: None,
     envs: None,
+    import_summary: None,
   }
 }
 
@@ -145,6 +174,7 @@ pub fn EffectOutcome::env_failed(op : EnvOp, message : String) -> EffectOutcome 
     error: Some(message),
     focus_id: None,
     envs: Some({ op, info: None, }),
+    import_summary: None,
   }
 }
 
@@ -167,6 +197,7 @@ pub fn EffectOutcome::listing_in(
     error: None,
     focus_id: None,
     envs: None,
+    import_summary: None,
   }
 }
 

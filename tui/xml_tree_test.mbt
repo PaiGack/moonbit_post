@@ -62,11 +62,11 @@ async test "xml request body renders foldable tree" {
     max_width=80,
   )
   let texts = lines.map(fn(line) { line.text() })
-  // raw body 的只读语言徽标：内容区首行就是类型
-  assert_eq(texts[4], "[xml]")
-  assert_eq(texts[5], "- <order>")
-  assert_eq(texts[6], "    <item sku=\"A1\">book</item>")
-  assert_eq(texts[7], "  </order>")
+  // raw body 的只读语言徽标：第 0 行 URL，第 1 行 Tab，第 2 行徽标
+  assert_eq(texts[2], "[xml]")
+  assert_eq(texts[3], "- <order>")
+  assert_eq(texts[4], "    <item sku=\"A1\">book</item>")
+  assert_eq(texts[5], "  </order>")
   folds.set("req:$", ())
   let folded = request_lines_for(
     details,
@@ -74,8 +74,8 @@ async test "xml request body renders foldable tree" {
     folds~,
     max_width=80,
   )
-  assert_eq(folded[5].text(), "+ <order>...</order>")
-  assert_eq(folded.length(), 6)
+  assert_eq(folded[3].text(), "+ <order>...</order>")
+  assert_eq(folded.length(), 4)
 }
 
 ///|

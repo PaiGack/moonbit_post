@@ -31,8 +31,9 @@ async test "truncate_to_width respects column budget" {
   assert_eq(truncate_to_width("abcdef", 10), "abcdef")
   let cut = truncate_to_width("abcdefghij", 5)
   assert_true(display_width(cut) <= 5)
-  // 末尾要有省略号
-  assert_true(cut.contains("..."))
+  // 默认用 1 列宽省略号 `…`，ascii 回退用 `...`
+  assert_eq(cut, "abcd…")
+  assert_eq(truncate_to_width("abcdefghij", 5, ascii=true), "ab...")
 }
 
 ///|
@@ -48,7 +49,8 @@ async test "truncate_to_width never splits a wide char" {
 async test "truncate_to_width handles tiny budgets" {
   assert_eq(truncate_to_width("abc", 0), "")
   assert_eq(truncate_to_width("abc", 1), "a")
-  assert_eq(truncate_to_width("abc", 2), "ab")
+  assert_eq(truncate_to_width("abc", 2), "a…")
+  assert_eq(truncate_to_width("abc", 2, ascii=true), "ab")
 }
 
 ///|

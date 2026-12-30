@@ -356,6 +356,7 @@ async test "save_settings writes verify_tls and follow_redirects, keeping unknow
     max_body_bytes: 4321,
     verify_tls: false,
     follow_redirects: false,
+    path_mode: @tui.PathDisplayMode::Auto,
   }
   let outcome = save_settings(root, draft) catch {
     err => fail("save_settings failed: \{@workspace.error_text(err)}")
@@ -441,4 +442,31 @@ async test "save_draft writes request x-mpost-settings and preserves other field
   assert_eq(settings.connect_timeout_ms, None)
   assert_eq(settings.max_body_bytes, None)
   assert_eq(settings.follow_redirects, None)
+}
+
+///|
+/// §8.5 版本号与 `moon.mod` 一致；空工作区判定区分全新自动初始化与已有请求/环境。
+async test "app_version matches moon.mod and fresh empty workspace routing detects pristine dir" {
+  let raw = @async_fs.read_file("moon.mod").text() catch {
+    _ => @async_fs.read_file("/workspace/moon.mod").text()
+  }
+  assert_true(raw.contains("version = \"\{@tui.app_version}\""))
+  let root = @async_fs.tmpdir(prefix="mpostfresh")
+  defer @async.protect_from_cancel(() => {
+    @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
+      _ => ()
+    }
+  })
+  let ws = @workspace.ensure_workspace(root) catch {
+    err => fail("ensure_workspace failed: \{@workspace.error_text(err)}")
+  }
+  let col = @collection.Collection::new("", [], [], Json::object(Map([])))
+  assert_true(is_fresh_empty_workspace(root, ws, col))
+  let populated = @collection.Collection::new(
+    "named",
+    [@collection.Item::new("ping", Some(@collection.Request::new("GET", @collection.Url::make("https://a.test"))))],
+    [],
+    Json::object(Map([])),
+  )
+  assert_false(is_fresh_empty_workspace(root, ws, populated))
 }

@@ -18,7 +18,7 @@ async test "a opens a blank editor for a new request" {
   let editor = state.editor.unwrap()
   assert_true(editor.is_new)
   assert_true(editor.id is None)
-  assert_eq(editor.active, EditField::Url)
+  assert_eq(editor.active, EditField::Name)
   assert_eq(editor.verb(), "GET")
   assert_eq(editor.url.text(), "https://")
   assert_eq(editor.url_text(), "https://")
@@ -36,11 +36,14 @@ async test "ctrl+s without a backend still saves a memory draft" {
   editor.url.move_end()
   editor.url.insert_text("?x=1")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  assert_true(state.editor is None)
+  assert_true(state.editor is Some(_))
+  assert_false(editor.is_dirty())
   assert_true(state.pending_effect is None)
   assert_true(state.draft is Some(_))
   assert_true(state.details.unwrap().request.unwrap().url.contains("?x=1"))
   assert_true(state.status.unwrap().contains("memory"))
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.editor is None)
 }
 
 ///|
@@ -76,7 +79,8 @@ async test "ctrl+s on a workspace request queues SaveRequest" {
   editor.url.move_end()
   editor.url.insert_text("/v2")
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  assert_true(state.editor is None)
+  assert_true(state.editor is Some(_))
+  assert_false(editor.is_dirty())
   guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
@@ -107,8 +111,9 @@ async test "renaming a workspace request queues SaveRequest and shows it at once
   editor.name.kill_to_start()
   editor.name.insert_text("renamed one")
   assert_true(editor.is_dirty())
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  assert_true(state.editor is None)
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
+  assert_false(editor.is_dirty())
   guard state.pending_effect is Some(Effect::SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
@@ -118,13 +123,14 @@ async test "renaming a workspace request queues SaveRequest and shows it at once
   guard state.draft is Some(memory) else { fail("expected a memory draft") }
   assert_eq(memory.name, "renamed one")
   assert_eq(state.details.unwrap().name, "renamed one")
-  // 名字清空 → 回退 URI 末段，不会写出空名字
+  // 名字清空 → Ctrl+S 保存时回退 URI 末段，不会写出空名字
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   ignore(apply_action(Action::Edit, state))
   let again = state.editor.unwrap()
   again.active = EditField::Name
   again.name.move_end()
   again.name.kill_to_start()
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   guard state.pending_effect is Some(Effect::SaveRequest(second)) else {
     fail("expected SaveRequest effect")
   }
@@ -181,8 +187,8 @@ async test "d asks for confirmation before deleting" {
   ignore(apply_action(Action::DeleteRequest, state))
   assert_eq(state.confirm_delete, Some("req-1"))
   assert_true(state.pending_effect is None)
-  // 按别的键（比如 `a`）取消
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  // 按 Esc 取消，其它非 y/n/Enter 键被确认框吞掉不取消/不穿透
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.confirm_delete is None)
   assert_true(state.pending_effect is None)
   // 再来一次，`y` 确认
@@ -204,7 +210,7 @@ async test "workspace keys refuse to run without a workspace" {
       (Action::NewRequest, "new request"),
       (Action::DeleteRequest, "delete"),
       (Action::ImportFile, "import"),
-      (Action::EditEnv, "env"),
+      (Action::ManageEnvs, "env"),
     ] {
     let state = plain_state()
     ignore(apply_action(action, state))
@@ -290,25 +296,35 @@ async test "esc closes the importer without importing" {
 
 ///|
 /// `v` 打开 env 编辑器，铺成 `KEY=VALUE` 多行文本；`Ctrl+S` 挂 SaveVariables。
-async test "v opens the env editor and ctrl+s queues SaveVariables" {
+async test "env editor ctrl+s queues SaveVariableEntries" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditEnv, state))
+  state.open_env_editor()
   let editor = state.env_editor.unwrap()
   assert_eq(editor.buf.text(), "baseUrl=http://127.0.0.1:8080\ntoken=t0ken")
   // 追加一行变量
-  editor.buf.move_end()
-  editor.buf.insert_text("\npage=2")
+  editor.add_row()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('p')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
-  guard state.pending_effect is Some(Effect::SaveVariables(pairs, baseline)) else {
-    fail("expected SaveVariables effect")
+  guard state.pending_effect is Some(Effect::SaveVariableEntries(items, baseline)) else {
+    fail("expected SaveVariableEntries effect")
   }
   assert_eq(baseline, ["baseUrl", "token"])
-  assert_eq(pairs, [
-    ("baseUrl", "http://127.0.0.1:8080"),
-    ("token", "t0ken"),
-    ("page", "2"),
-  ])
+  assert_eq(
+    items.map(fn(it) { (it.key, it.value) }),
+    [
+      ("baseUrl", "http://127.0.0.1:8080"),
+      ("token", "t0ken"),
+      ("page", "2"),
+    ],
+  )
 }
 
 ///|
@@ -412,15 +428,29 @@ async test "empty workspace paints the new/import hint" {
     env_editor: state.env_editor,
     env_manager: state.env_manager,
     env_busy: state.env_busy,
-    settings_editor: None,
+    settings_editor: state.settings_editor,
+    confirm_unsaved: state.confirm_unsaved,
+    import_summary: state.import_summary,
+    command_palette: state.command_palette,
+    curl_preview: state.curl_preview,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   let text = rows_text(screen)
   // 左栏空态提示 + 右栏请求区占位模板（仅在右栏提示 `a` 新建 / `o` 导入，避免重复）
   assert_true(text.contains("(empty)"))
-  assert_true(text.contains("── request ──"))
-  assert_true(text.contains("(no request yet)"))
-  assert_true(text.contains("[a] new request"))
-  assert_true(text.contains("[o] import file"))
+  assert_true(text.contains("Request"))
+  assert_true(text.contains("o import"))
+  assert_true(text.contains("a new"))
 }
 
 ///|
@@ -438,18 +468,18 @@ async test "importer, env editor and delete confirm overlays are painted" {
   assert_true(text.contains("swagger.yaml"))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   // env 编辑器
-  ignore(apply_action(Action::EditEnv, state))
+  state.open_env_editor()
   let env_text = draw_text_of(state)
-  assert_true(env_text.contains("env / workspace variables"))
-  assert_true(env_text.contains("baseUrl="))
+  assert_true(env_text.contains("Workspace Globals"))
+  assert_true(env_text.contains("baseUrl"))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   // 删除确认
   state.view.move_to(0)
   state.refresh_details_after_action()
   ignore(apply_action(Action::DeleteRequest, state))
   let confirm_text = draw_text_of(state)
-  assert_true(confirm_text.contains("delete request"))
-  assert_true(confirm_text.contains("[cancel]"))
+  assert_true(confirm_text.contains("Delete Request"))
+  assert_true(confirm_text.contains("[ Cancel ]"))
   assert_true(confirm_text.contains("y delete"))
 }
 
@@ -457,7 +487,7 @@ async test "importer, env editor and delete confirm overlays are painted" {
 /// env 编辑器里 `Esc` 取消、不挂 `SaveVariables`。
 async test "esc cancels the env editor" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditEnv, state))
+  state.open_env_editor()
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.env_editor is None)
   assert_true(state.pending_effect is None)
@@ -475,7 +505,7 @@ async test "modal states swallow the mouse" {
   ignore(apply_action(Action::ImportFile, state))
   assert_false(handle_mouse(click, state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(apply_action(Action::EditEnv, state))
+  state.open_env_editor()
   assert_false(handle_mouse(click, state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   state.view.move_to(0)
@@ -525,7 +555,22 @@ fn draw_text_of(state : AppState) -> String {
     env_editor: state.env_editor,
     env_manager: state.env_manager,
     env_busy: state.env_busy,
-    settings_editor: None,
+    settings_editor: state.settings_editor,
+    confirm_unsaved: state.confirm_unsaved,
+    import_summary: state.import_summary,
+    command_palette: state.command_palette,
+    curl_preview: state.curl_preview,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
   })
   rows_text(screen)
 }

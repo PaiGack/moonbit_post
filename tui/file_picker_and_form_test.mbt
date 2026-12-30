@@ -111,10 +111,9 @@ async test "urlencoded and formdata keyboard editing, add/delete row and kind to
   let state = open_login_for_batch1()
   let editor = state.editor.unwrap()
 
-  // UrlEncoded：select_body_index 已创建第 0 行，Enter 再新增第 1 行，编辑 key/value，Ctrl+D 删除
+  // UrlEncoded：select_body_index 已创建第 0 行，add_form_row 新增第 1 行，编辑 key/value，Ctrl+D 删除
   editor.select_body_index(body_mode_options().search("urlencoded").unwrap())
-  editor.active = EditField::FormKey
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  editor.add_form_row()
   assert_eq(editor.urlencoded.length(), 2)
   ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
   ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
@@ -176,10 +175,11 @@ async test "editing request name in header row commits renamed request" {
   ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('n')), state))
   assert_eq(editor.name.text(), "sign")
-  // Enter 从 Name 回到 Method
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  assert_eq(editor.active, EditField::Method)
-  // Esc 保存退出
+  // Enter 进入单元格，再 Enter 退出单元格进入 Method，ctrl+s 保存，Esc 离开
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  assert_true(state.editor is Some(_))
+  assert_false(editor.is_dirty())
+  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   assert_true(state.editor is None)
   assert_eq(state.details.unwrap().name, "sign")

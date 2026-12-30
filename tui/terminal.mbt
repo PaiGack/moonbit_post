@@ -53,6 +53,7 @@ pub async fn Painter::paint(
   tty : @tty.Tty,
   screen : Screen,
   cursor~ : (Int32, Int32)? = None,
+  no_color~ : Bool = false,
 ) -> Unit {
   let target : (Int32, Int32)? = match cursor {
     Some((row, col)) =>
@@ -89,9 +90,9 @@ pub async fn Painter::paint(
   }
   let commands : Array[@tty.Command] = [@tty.Command::BeginSynchronizedUpdate]
   if full_redraw {
-    push_full_commands(commands, screen)
+    push_full_commands(commands, screen, no_color~)
   } else {
-    push_diff_commands(commands, self.previous.unwrap(), screen)
+    push_diff_commands(commands, self.previous.unwrap(), screen, no_color~)
   }
   match target {
     Some((row, col)) =>
@@ -112,11 +113,15 @@ pub async fn Painter::paint(
 /// 这里对每行都输出 `cols` 个字符后换行，保证光标落在下一行行首。
 /// 样式跟着格子走，因此逐格拼 SGR；一行拼完补一次复位，
 /// 免得最后一段的颜色渗到换行之后。
-fn push_full_commands(commands : Array[@tty.Command], screen : Screen) -> Unit {
+fn push_full_commands(
+  commands : Array[@tty.Command],
+  screen : Screen,
+  no_color~ : Bool = false,
+) -> Unit {
   commands.push(@tty.Command::EraseDisplay)
   let buffer = StringBuilder()
   for row = 0; row < screen.rows; row = row + 1 {
-    buffer.write_string(styled_row(screen, row))
+    buffer.write_string(styled_row(screen, row, no_color~))
     if row + 1 < screen.rows {
       buffer.write_string("\r\n")
     }
@@ -129,14 +134,18 @@ fn push_full_commands(commands : Array[@tty.Command], screen : Screen) -> Unit {
 ///
 /// 占位格（宽字符后半格）跳过内容但仍参与样式判定——它的样式跟着宽字符走，
 /// 不为它单独切样式。
-fn styled_row(screen : Screen, row : Int32) -> String {
+fn styled_row(
+  screen : Screen,
+  row : Int32,
+  no_color~ : Bool = false,
+) -> String {
   let builder = StringBuilder()
   let mut current = style_default
   for col = 0; col < screen.cols; col = col + 1 {
     let index = row * screen.cols + col
     let style = screen.styles[index]
     if style != current {
-      builder.write_string(style_switch(style))
+      builder.write_string(style_switch(style, no_color~))
       current = style
     }
     builder.write_string(screen.cells[index])
@@ -150,11 +159,16 @@ fn styled_row(screen : Screen, row : Int32) -> String {
 ///|
 /// 从任意样式切到 `style` 要写的字节：先复位再上色，避免两段样式叠加
 /// （`\e[92m` 之后再来 `\e[93m` 虽然也能盖住，但前景与背景各切一次就乱了）。
-fn style_switch(style : Style) -> String {
-  if style.is_default() {
+fn style_switch(style : Style, no_color~ : Bool = false) -> String {
+  let effective = if no_color {
+    style.resolved(no_color=true)
+  } else {
+    style
+  }
+  if effective.is_default() {
     return sgr_reset()
   }
-  "\{sgr_reset()}\{style.sgr()}"
+  "\{sgr_reset()}\{effective.sgr(no_color~)}"
 }
 
 ///|
@@ -166,6 +180,7 @@ fn push_diff_commands(
   commands : Array[@tty.Command],
   previous : Screen,
   screen : Screen,
+  no_color~ : Bool = false,
 ) -> Unit {
   for row = 0; row < screen.rows; row = row + 1 {
     let mut col = 0
@@ -179,7 +194,7 @@ fn push_diff_commands(
       while col < screen.cols && is_dirty(screen, previous, col, row) {
         col = col + 1
       }
-      let segment = segment_string(screen, start, col - 1, row)
+      let segment = segment_string(screen, start, col - 1, row, no_color~)
       // 终端坐标从 1 起
       commands.push(@tty.Command::CursorPosition(row + 1, start + 1))
       commands.push(@tty.Command::Print(segment))
@@ -219,6 +234,7 @@ fn segment_string(
   start : Int32,
   end : Int32,
   row : Int32,
+  no_color~ : Bool = false,
 ) -> String {
   let builder = StringBuilder()
   // 逐格切样式：以默认样式起算（上一段的复位已经把终端带回了默认）
@@ -227,7 +243,7 @@ fn segment_string(
     let index = row * screen.cols + col
     let style = screen.styles[index]
     if style != current {
-      builder.write_string(style_switch(style))
+      builder.write_string(style_switch(style, no_color~))
       current = style
     }
     builder.write_string(screen.cells[index])

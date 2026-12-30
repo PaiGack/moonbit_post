@@ -118,7 +118,7 @@ async test "header uses path display modes and env shows active name only" {
   )
   draw(screen, { ..frame, workspace_paths: paths, })
   let row = screen.row_string(0)
-  assert_true(row.contains("workspace: demo/.mpost"))
+  assert_true(row.contains("demo/.mpost"))
   assert_true(row.contains("env: dev"))
   assert_false(row.contains("/home/dev/proj/demo/.mpost"))
   assert_false(row.contains("dev.json"))
@@ -134,7 +134,7 @@ async test "header uses path display modes and env shows active name only" {
     ),
   })
   assert_true(
-    screen_home.row_string(0).contains("workspace: ~/proj/demo/.mpost"),
+    screen_home.row_string(0).contains("~/proj/demo/.mpost"),
   )
   let (screen_abs, frame_abs) = frame_fixture()
   draw(screen_abs, {
@@ -147,15 +147,18 @@ async test "header uses path display modes and env shows active name only" {
     ),
   })
   assert_true(
-    screen_abs.row_string(0).contains("workspace: /home/dev/proj/demo/.mpost"),
+    screen_abs.row_string(0).contains("/home/dev/proj/demo/.mpost"),
   )
 }
 
 ///|
-/// `P` 打开路径浮层：显示完整 workspace / env 绝对路径与模式选择，
-/// `←→` 切模式、`Esc` / `P` 关闭；键位映射 `P -> Action::ShowPaths`。
-async test "P opens paths popup, cycles modes and shows absolute paths" {
-  assert_eq(action_of_key(key(@input.KeyCode::Char('P'))), Action::ShowPaths)
+/// `s` 打开设置浮层（含 Path Display 模式与完整 workspace 路径），
+/// 切模式后会同步命令带路径显示。
+async test "s settings popup includes path display modes and workspace path" {
+  assert_eq(
+    action_of_key(key(@input.KeyCode::Char('s'))),
+    Action::EditWorkspaceSettings,
+  )
   let state = AppState::new(
     workspace_collection(),
     start=StartConfig::new(),
@@ -168,28 +171,18 @@ async test "P opens paths popup, cycles modes and shows absolute paths" {
     ),
   )
   state.last_layout = Some(Layout::compute(80, 24))
-  ignore(apply_action(Action::ShowPaths, state))
-  assert_true(state.workspace_paths.show_paths)
-  let text = draw_text_of(state)
-  assert_true(text.contains("paths"))
-  assert_true(text.contains("mode: [auto]"))
-  assert_true(text.contains("/home/dev/proj/demo/.mpost"))
-  assert_true(text.contains("/home/dev/proj/demo/.mpost/env/dev.json"))
-  // ←→ 切模式，浮层保持打开；标题/模式选择跟着变
+  ignore(apply_action(Action::EditWorkspaceSettings, state))
+  let editor = state.settings_editor.unwrap()
+  for _ in 0..<5 {
+    editor.move_field(1)
+  }
+  assert_true(editor.active_is_path_mode())
   ignore(handle_text_mode(key(@input.KeyCode::Right), state))
+  assert_eq(editor.path_mode, PathDisplayMode::Cwd)
+  let text = draw_text_of(state)
+  assert_true(text.contains("Workspace Settings"))
+  assert_true(text.contains("[cwd]"))
+  assert_true(text.contains("/home/dev/proj/demo/.mpost"))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_eq(state.workspace_paths.mode, PathDisplayMode::Cwd)
-  let cwd_text = draw_text_of(state)
-  assert_true(cwd_text.contains("[cwd]"))
-  assert_true(cwd_text.contains("paths · cwd"))
-  ignore(handle_text_mode(key(@input.KeyCode::Left), state))
-  assert_eq(state.workspace_paths.mode, PathDisplayMode::Auto)
-  // Esc 关闭
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  assert_false(state.workspace_paths.show_paths)
-  // 没有工作区路径时只在状态行说一句，不开浮层
-  let plain = workspace_state()
-  plain.last_layout = Some(Layout::compute(80, 24))
-  ignore(apply_action(Action::ShowPaths, plain))
-  assert_false(plain.workspace_paths.show_paths)
-  assert_true(plain.status.unwrap().contains("no workspace paths"))
 }

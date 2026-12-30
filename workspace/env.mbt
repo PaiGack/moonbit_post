@@ -192,3 +192,33 @@ pub async fn save_env_variables(
   save_env(root, saved)
   saved
 }
+
+///|
+/// 保存一份环境文件的变量条目（支持 `type: "secret"` 标记）。
+pub async fn save_env_variable_entries(
+  root : String,
+  name : String,
+  entries : Array[(String, String, Bool)],
+  baseline~ : Array[String] = [],
+) -> EnvFile raise WorkspaceError {
+  check_env_name(name)
+  let path = env_file_path(root, name)
+  let exists = try @fs.exists(path) catch {
+    _ => false
+  } noraise {
+    ok => ok
+  }
+  let existing = if exists {
+    load_env(root, name)
+  } else {
+    EnvFile::new(name, [])
+  }
+  let merged = @collection.merge_variable_entries(
+    existing.values,
+    entries,
+    baseline~,
+  )
+  let saved : EnvFile = { name, values: merged, extra: existing.extra, }
+  save_env(root, saved)
+  saved
+}

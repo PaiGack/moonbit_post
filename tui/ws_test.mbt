@@ -146,12 +146,69 @@ async test "ws: 渲染出消息日志（收发两个方向 + 序号 + 时刻）"
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(lines.contains("◍ ws"))
-  assert_true(lines.contains("101 Switching Protocols"))
+  assert_true(lines.contains("▸ Body"))
   assert_true(lines.contains("↓ #1  text"))
   assert_true(lines.contains("↑ #2  text"))
   assert_true(lines.contains("hello"))
   assert_true(lines.contains("+1.4s"))
+  let screen = Screen::new(80, 24)
+  let layout = Layout::compute(80, 24)
+  draw(screen, {
+    layout,
+    view: state.view,
+    title: state.title,
+    workspace_paths: state.workspace_paths,
+    details: state.details,
+    response: state.response,
+    focus: state.focus,
+    request_scroll: state.request_scroll,
+    response_scroll: state.response_scroll,
+    detail_scroll: state.detail_scroll,
+    help_visible: false,
+    response_view: state.response_view,
+    request_tab: state.request_tab,
+    show_builtin_headers: false,
+    show_auth_secrets: false,
+    folds: state.folds,
+    request_cursor: 0,
+    response_cursor: 0,
+    detail_cursor: 0,
+    response_hscroll: 0,
+    request_tab_hscroll: 0,
+    response_tab_hscroll: 0,
+    response_lines: None,
+    editor: None,
+    filter_input: false,
+    status: None,
+    status_error: false,
+    confirm_delete: None,
+    confirm_quit: false,
+    confirm_quit_yes: false,
+    importer: None,
+    file_picker: None,
+    env_editor: None,
+    env_manager: None,
+    env_busy: false,
+    settings_editor: None,
+    confirm_unsaved: None,
+    import_summary: None,
+    command_palette: None,
+    curl_preview: None,
+    response_stale: false,
+    active_env: None,
+    active_streams: [],
+    response_wrap: true,
+    response_search_input: false,
+    response_search_query: "",
+    show_welcome: false,
+    read_only: false,
+    accessible: false,
+    theme: ThemeMode::Dark,
+    spinner_tick: 0,
+  })
+  let screen_text = rows_text(screen)
+  assert_true(screen_text.contains("◍ WS · 2 msg"))
+  assert_true(screen_text.contains("(connected)"))
 }
 
 ///|
@@ -230,7 +287,7 @@ async test "ws: ws 请求多一个 ws 标签并带发送内容字节数" {
     None => fail("expected details")
   }
   let labels = request_tab_labels(request, state.request_tab).map(fn(t) { t.1 })
-  assert_true(labels.contains("[+ ws (11)]"))
+  assert_true(labels.contains("WS (11)"))
   // 非 ws 请求没有这个标签
   let plain = test_state()
   plain.view.move_to(1)
@@ -248,12 +305,10 @@ async test "ws: ws 请求多一个 ws 标签并带发送内容字节数" {
 }
 
 ///|
-/// 浏览态 `W` 展开 ws 标签，显示发送消息与预设消息。
-async test "ws: 浏览态 W 展开 ws 标签看到消息与预设" {
+/// 浏览态 `]` 可切到 `WS` 标签，显示发送消息与预设消息。
+async test "ws: 浏览态切到 ws 标签看到消息与预设" {
   let state = ws_state()
-  assert_eq(action_of_key(key(@input.KeyCode::Char('W'))), Action::RequestTabWs)
-  ignore(apply_action(Action::RequestTabWs, state))
-  assert_eq(state.request_tab, Some(RequestTab::Ws))
+  state.request_tab = Some(RequestTab::Ws)
   let text = state.request_view_lines().map(fn(l) { l.text() }).join("\n")
   assert_true(text.contains("send message"))
   assert_true(text.contains("{\"hello\":1}"))
@@ -320,6 +375,8 @@ async test "ws: 编辑态改动走草稿并套回" {
   editor.tab = Some(RequestTab::Ws)
   editor.ws_message.set_text("changed")
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  assert_true(state.confirm_unsaved is Some(_))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
   match state.draft {
     Some(draft) => {
       assert_eq(draft.ws_message, "changed")
@@ -339,16 +396,19 @@ async test "ws: 编辑态改动走草稿并套回" {
 }
 
 ///|
-/// 非 ws 请求按 `W`：不动标签，只给一句话提示。
-async test "ws: 非 ws 请求按 W 只提示" {
+/// 非 ws 请求没有 ws 标签，`step_active_panel_tab` 不会切到 Ws。
+async test "ws: 非 ws 请求无 ws 标签" {
   let state = test_state()
-  ignore(apply_action(Action::RequestTabWs, state))
-  assert_eq(state.status, Some("no ws request selected"))
+  state.view.move_to(1)
+  state.refresh_details()
+  let req = state.details.unwrap().request.unwrap()
+  let labels = request_tab_labels(req, None).map(fn(t) { t.1 })
+  assert_false(labels.any(fn(l) { l.contains("WS") }))
   assert_false(state.request_tab == Some(RequestTab::Ws))
 }
 
 ///|
-/// ws 请求的请求标签条里有 `ws` 这一格（编辑态也是）。
+/// ws 请求的请求标签条里有 `WS` 这一格（编辑态也是）。
 async test "ws: 请求标签条里有 ws 标签" {
   let state = ws_state()
   let request = match state.details {
@@ -356,20 +416,20 @@ async test "ws: 请求标签条里有 ws 标签" {
     None => fail("expected details")
   }
   let labels = request_tab_labels(request, None).map(fn(t) { t.1 }).join(" ")
-  assert_true(labels.contains("ws"))
+  assert_true(labels.contains("WS"))
   state.open_editor()
   let editor = state.editor.unwrap()
   let editor_labels = editor_lines(editor, max_width=120)
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(editor_labels.contains("[+ ws (11)]"))
+  assert_true(editor_labels.contains("WS (11)"))
 }
 
 ///|
 /// 浏览态双击 ws 标签内容进编辑态并聚焦发送输入行。
 async test "ws: 浏览态点 ws 内容直接进编辑态" {
   let state = ws_state()
-  ignore(apply_action(Action::RequestTabWs, state))
+  state.request_tab = Some(RequestTab::Ws)
   state.open_editor_on_ws()
   let editor = state.editor.unwrap()
   assert_eq(editor.tab, Some(RequestTab::Ws))

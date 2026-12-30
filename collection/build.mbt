@@ -309,6 +309,75 @@ pub fn Variable::with_disabled(self : Variable, disabled : Bool) -> Variable {
 }
 
 ///|
+/// 设置变量类型（如 `Some("secret")` / `None`），其余字段原样保留。
+pub fn Variable::with_type(self : Variable, type_ : String?) -> Variable {
+  { ..self, type_, }
+}
+
+///|
+/// 按 key 合并变量（带 Secret 类型标记）：
+/// - `entries` 每项为 `(key, value, is_secret)`
+/// - `is_secret == true` 时写入 `type_ = Some("secret")`，否则若旧值为 `"secret"` 则清除为 `None`
+pub fn merge_variable_entries(
+  existing : Array[Variable],
+  entries : Array[(String, String, Bool)],
+  baseline~ : Array[String] = [],
+) -> Array[Variable] {
+  let out : Array[Variable] = []
+  fn entry_last(
+    items : Array[(String, String, Bool)],
+    key : String,
+  ) -> (String, Bool)? {
+    let mut i = items.length() - 1
+    while i >= 0 {
+      if items[i].0 == key {
+        return Some((items[i].1, items[i].2))
+      }
+      i = i - 1
+    }
+    None
+  }
+  for variable in existing {
+    match entry_last(entries, variable.key) {
+      Some((value, is_secret)) => {
+        let next_type = if is_secret {
+          Some("secret")
+        } else if variable.type_ == Some("secret") {
+          None
+        } else {
+          variable.type_
+        }
+        let updated = variable.with_value(value).with_type(next_type)
+        if variable.disabled {
+          out.push(updated.with_disabled(false))
+        } else {
+          out.push(updated)
+        }
+      }
+      None =>
+        if !variable.disabled && baseline.contains(variable.key) {
+          ()
+        } else {
+          out.push(variable)
+        }
+    }
+  }
+  for entry in entries {
+    let key = entry.0
+    if !existing.any(fn(v) { v.key == key }) && !out.any(fn(v) { v.key == key }) {
+      match entry_last(entries, key) {
+        Some((value, is_secret)) => {
+          let v = Variable::new(key, value)
+          out.push(if is_secret { v.with_type(Some("secret")) } else { v })
+        }
+        None => ()
+      }
+    }
+  }
+  out
+}
+
+///|
 /// 按 key 合并变量：已有的保留 `type_` / `disabled` / `extra` 只换 value，
 /// 新 key 追加在末尾。
 ///

@@ -238,6 +238,17 @@ pub fn TextBuffer::length(self : TextBuffer) -> Int32 {
 }
 
 ///|
+/// 光标前的子串（用于精确计算终端输入法物理光标列）。
+pub fn TextBuffer::before_caret(self : TextBuffer) -> String {
+  let buf = StringBuilder()
+  let limit = clamp(self.caret, 0, self.chars.length())
+  for i = 0; i < limit; i = i + 1 {
+    buf.write_char(self.chars[i])
+  }
+  buf.to_string()
+}
+
+///|
 pub fn TextBuffer::is_empty(self : TextBuffer) -> Bool {
   self.chars.is_empty()
 }
@@ -510,6 +521,8 @@ pub(all) struct EditorState {
   mut body_menu_open : Bool
   /// body 模式下拉菜单当前高亮下标
   mut body_menu_index : Int32
+  /// 是否正处于第 2 层文本单元格输入态（`Esc` 先退回第 3 层结构化浏览）。
+  mut cell_editing : Bool
   /// 打开编辑器那一刻的字段快照：`Esc` 时拿它判「有没有改过」，
   /// 没改过就只关掉、不做无意义的落盘（`is_new` 的新建请求永远算改过）。
   mut original : String
@@ -645,6 +658,7 @@ pub fn EditorState::from_prepared(
     auth_menu_index: 0,
     body_menu_open: false,
     body_menu_index: 0,
+    cell_editing: false,
     original: "",
   }
   editor.init_body_tree_for_mode()
@@ -708,13 +722,14 @@ pub fn EditorState::blank(
     settings_defaults: defaults,
     original_request_settings: @collection.RequestSettings::empty(),
     ws_preset_index: 0,
-    active: EditField::Url,
+    active: EditField::Name,
     method_menu_open: false,
     method_menu_index: 0,
     auth_menu_open: false,
     auth_menu_index: 0,
     body_menu_open: false,
     body_menu_index: 0,
+    cell_editing: false,
     original: "",
   }
   editor.original = editor.snapshot()
@@ -1383,6 +1398,37 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
 }
 
 ///|
+/// 当前焦点是否是一个文本输入单元格。
+pub fn EditorState::is_text_cell(self : EditorState) -> Bool {
+  match self.active {
+    Name
+    | Url
+    | HeaderKey
+    | HeaderValue
+    | ParamKey
+    | ParamValue
+    | Body
+    | BodyFile
+    | FormKey
+    | FormValue
+    | AuthField1
+    | AuthField2
+    | GraphQLQuery
+    | GraphQLVariables
+    | WsMessage
+    | SettingTimeout
+    | SettingConnectTimeout
+    | SettingMaxBody => true
+    BodyTree =>
+      match self.body_tree {
+        Some(tree) => tree.editing is Some(_)
+        None => false
+      }
+    _ => false
+  }
+}
+
+///|
 /// 当前正在编辑的字段的缓冲。
 pub fn EditorState::active_buffer(self : EditorState) -> TextBuffer {
   self.buffer(self.active)
@@ -1534,6 +1580,7 @@ pub fn EditorState::add_header(self : EditorState) -> Unit {
   self.headers.push(HeaderRow::from_pair("", ""))
   self.header_index = self.headers.length() - 1
   self.active = EditField::HeaderKey
+  self.cell_editing = true
 }
 
 ///|
@@ -1634,6 +1681,7 @@ pub fn EditorState::add_param(self : EditorState) -> Unit {
   self.params.push(HeaderRow::from_pair("", ""))
   self.param_index = self.params.length() - 1
   self.active = EditField::ParamKey
+  self.cell_editing = true
 }
 
 ///|
@@ -1658,11 +1706,13 @@ pub fn EditorState::add_form_row(self : EditorState) -> Unit {
       self.urlencoded.push(FormRow::from_pair("", ""))
       self.form_index = self.urlencoded.length() - 1
       self.active = EditField::FormKey
+      self.cell_editing = true
     }
     FormData => {
       self.formdata.push(FormRow::from_pair("", ""))
       self.form_index = self.formdata.length() - 1
       self.active = EditField::FormKey
+      self.cell_editing = true
     }
     _ => ()
   }
@@ -1700,6 +1750,7 @@ pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
 /// 下一个字段（Tab / Alt+→）：顺序为
 /// `Tab → Name → Method → Url`，Url 之后按当前标签进入内容区。
 pub fn EditorState::next_field(self : EditorState) -> Unit {
+  self.cell_editing = false
   match self.active {
     Tab => self.active = EditField::Name
     Name => self.active = EditField::Method
@@ -1804,6 +1855,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
 ///|
 /// 上一个字段（Shift+Tab / Alt+←）。
 pub fn EditorState::prev_field(self : EditorState) -> Unit {
+  self.cell_editing = false
   match self.active {
     Tab =>
       match self.tab {
@@ -2044,6 +2096,60 @@ pub fn EditorState::request_settings(
         None
       _ => Some(self.settings_follow_redirects)
     },
+  }
+}
+
+///|
+/// 单请求设置字段是否覆盖了工作区默认值（显示 `[custom]` 标记）。
+pub fn EditorState::is_setting_overridden(
+  self : EditorState,
+  field : EditField,
+) -> Bool {
+  let req = self.request_settings()
+  match field {
+    SettingTimeout => req.timeout_ms is Some(_)
+    SettingConnectTimeout => req.connect_timeout_ms is Some(_)
+    SettingMaxBody => req.max_body_bytes is Some(_)
+    SettingVerifyTls => req.verify_tls is Some(_)
+    SettingFollowRedirects => req.follow_redirects is Some(_)
+    _ => false
+  }
+}
+
+///|
+/// 按 `ctrl+d` 将当前单请求设置覆盖重置回工作区继承默认值。
+pub fn EditorState::reset_current_setting(self : EditorState) -> Bool {
+  let defaults = self.settings_defaults
+  let orig = self.original_request_settings
+  match self.active {
+    SettingTimeout => {
+      self.settings_timeout.set_text(defaults.timeout_ms.to_string())
+      self.original_request_settings = { ..orig, timeout_ms: None, }
+      true
+    }
+    SettingConnectTimeout => {
+      self.settings_connect_timeout.set_text(
+        defaults.connect_timeout_ms.to_string(),
+      )
+      self.original_request_settings = { ..orig, connect_timeout_ms: None, }
+      true
+    }
+    SettingMaxBody => {
+      self.settings_max_body.set_text(defaults.max_body_bytes.to_string())
+      self.original_request_settings = { ..orig, max_body_bytes: None, }
+      true
+    }
+    SettingVerifyTls => {
+      self.settings_verify_tls = defaults.verify_tls
+      self.original_request_settings = { ..orig, verify_tls: None, }
+      true
+    }
+    SettingFollowRedirects => {
+      self.settings_follow_redirects = defaults.follow_redirects
+      self.original_request_settings = { ..orig, follow_redirects: None, }
+      true
+    }
+    _ => false
   }
 }
 

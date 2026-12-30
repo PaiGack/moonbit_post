@@ -54,47 +54,7 @@ pub fn tab_strip(
   width : Int32,
   hscroll : Int32,
 ) -> TabStrip {
-  let items : Array[(Int32, Int32)] = []
-  let mut cursor = 0
-  for i, label in labels {
-    if i > 0 {
-      cursor = cursor + 2
-    }
-    let w = display_width(label)
-    items.push((cursor, cursor + w))
-    cursor = cursor + w
-  }
-  let total = cursor
-  let w = max(width, 1)
-  if total <= w {
-    return {
-      items,
-      total,
-      width: w,
-      hscroll: 0,
-      max_hscroll: 0,
-      left_arrow: false,
-      right_arrow: false,
-      visible_width: w,
-    }
-  }
-  // 尾部对齐时右箭头收起，只扣左箭头 1 列
-  let max_hscroll = max(total - (w - 1), 0)
-  let hs = clamp(hscroll, 0, max_hscroll)
-  let left = hs > 0
-  let no_right = max(w - (if left { 1 } else { 0 }), 1)
-  let right = hs + no_right < total
-  let cw = max(no_right - (if right { 1 } else { 0 }), 1)
-  {
-    items,
-    total,
-    width: w,
-    hscroll: hs,
-    max_hscroll,
-    left_arrow: left,
-    right_arrow: right,
-    visible_width: cw,
-  }
+  tab_strip_with_gap(labels, width, hscroll, gap_width=3)
 }
 
 ///|
@@ -226,22 +186,25 @@ fn slice_spans(
 }
 
 ///|
-/// 标签行的水平滚动渲染：不溢出时逐字符等价于原样拼接；溢出时在两端画
-/// `‹` / `›`（`style_dim`，可点击），内容按 `hscroll` 裁切。
+/// 标签行的水平滚动渲染：激活项使用亮青加粗下划线 `style_tab_active`（`▸` 标记由标签文字携带），
+/// 非激活项使用 `style_dim`；溢出时在两端画 `‹` / `›`（`style_dim`，可点击），内容按 `hscroll` 裁切。
 pub fn tab_row_line(
   tabs : Array[(String, Bool)],
   width : Int32,
   hscroll : Int32,
+  gap~ : String = "   ",
 ) -> DetailLine {
   let labels = tabs.map(fn(t) { t.0 })
-  let strip = tab_strip(labels, width, hscroll)
+  let strip = tab_strip_with_gap(labels, width, hscroll, gap_width=display_width(gap))
   let content : Array[Span] = []
   for i, tab in tabs {
     let (label, shown) = tab
     if i > 0 {
-      content.push(Span::new("  ", style_dim))
+      content.push(Span::new(gap, style_dim))
     }
-    content.push(Span::new(label, if shown { style_active } else { style_dim }))
+    content.push(
+      Span::new(label, if shown { style_tab_active } else { style_dim }),
+    )
   }
   let spans : Array[Span] = []
   if strip.left_arrow {
@@ -260,4 +223,53 @@ pub fn tab_row_line(
     spans.push(Span::new("›", style_dim))
   }
   DetailLine::new(spans, None)
+}
+
+///|
+pub fn tab_strip_with_gap(
+  labels : Array[String],
+  width : Int32,
+  hscroll : Int32,
+  gap_width~ : Int32 = 3,
+) -> TabStrip {
+  let items : Array[(Int32, Int32)] = []
+  let mut cursor = 0
+  for i, label in labels {
+    if i > 0 {
+      cursor = cursor + gap_width
+    }
+    let w = display_width(label)
+    items.push((cursor, cursor + w))
+    cursor = cursor + w
+  }
+  let total = cursor
+  let w = max(width, 1)
+  if total <= w {
+    return {
+      items,
+      total,
+      width: w,
+      hscroll: 0,
+      max_hscroll: 0,
+      left_arrow: false,
+      right_arrow: false,
+      visible_width: w,
+    }
+  }
+  let max_hscroll = max(total - (w - 1), 0)
+  let hs = clamp(hscroll, 0, max_hscroll)
+  let left = hs > 0
+  let no_right = max(w - (if left { 1 } else { 0 }), 1)
+  let right = hs + no_right < total
+  let cw = max(no_right - (if right { 1 } else { 0 }), 1)
+  {
+    items,
+    total,
+    width: w,
+    hscroll: hs,
+    max_hscroll,
+    left_arrow: left,
+    right_arrow: right,
+    visible_width: cw,
+  }
 }

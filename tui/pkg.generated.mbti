@@ -15,6 +15,8 @@ pub fn action_of_key(@input.KeyEvent) -> Action
 
 pub fn action_of_mouse(@input.MouseEvent) -> MouseAction
 
+pub let app_version : String
+
 pub fn apply_action(Action, AppState) -> Bool
 
 pub fn apply_draft(DetailSource?, Draft?, @collection.VarScope) -> DetailSource?
@@ -45,9 +47,13 @@ pub fn body_tree_preview_lines(BodyTreeFormat, String, Map[String, Unit]) -> (Ar
 
 pub fn builtin_headers_toggle_label(Bool, Int32) -> String
 
+pub fn calculate_layout(Int32, Int32, Focus, Bool, Bool, with_border? : Bool, help_visible? : Bool, overlay_title? : String, list_title? : String, request_title? : String, response_title? : String) -> Layout
+
 pub fn char_width(Char) -> Int32
 
 pub fn clamp(Int32, Int32, Int32) -> Int32
+
+pub fn clamp_overlay_rect(Int32, Int32, Int32, Int32) -> Rect
 
 pub fn clear_pane(Screen, Pane) -> Unit
 
@@ -185,6 +191,10 @@ pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
 
 pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
+pub fn paint_pane_styled(Screen, Pane, Bool, editing? : Bool, title_suffix? : String, right_summary? : String, right_summary_style? : Style, scroll_offset? : Int32, scroll_total? : Int32, scroll_window? : Int32, ascii? : Bool) -> Unit
+
+pub fn palette_entries_for(AppState, String) -> Array[PaletteEntry]
+
 pub fn params_tab_label(Bool, Int32) -> String
 
 pub fn parse_env_lines(String) -> Array[(String, String)]
@@ -253,6 +263,10 @@ pub fn response_view_lines(SendOutcome, ResponseView, Map[String, Unit], preview
 
 pub fn response_view_tabs() -> Array[ResponseView]
 
+pub fn response_wrap_badge_reserve(Int32) -> Int32
+
+pub fn row_request_key(Row) -> String
+
 pub async fn run_app(@tty.Tty, AppState, async (SendRequest, RequestLimits, (StreamUpdate) -> Unit, WsOutbox) -> StreamEnd) -> Unit
 
 pub fn scroll_step() -> Int32
@@ -272,6 +286,8 @@ pub fn serialize_xml_tree(XmlTreeDoc) -> String
 pub let settings_field_count : Int32
 
 pub fn settings_field_is_bool(Int32) -> Bool
+
+pub fn settings_field_is_path_mode(Int32) -> Bool
 
 pub fn settings_field_name(Int32) -> String
 
@@ -305,6 +321,8 @@ pub let style_default : Style
 
 pub let style_dim : Style
 
+pub let style_focus : Style
+
 pub let style_key : Style
 
 pub let style_modified : Style
@@ -313,7 +331,11 @@ pub let style_number : Style
 
 pub let style_removed : Style
 
+pub let style_selected : Style
+
 pub let style_string : Style
+
+pub let style_tab_active : Style
 
 pub let style_title : Style
 
@@ -321,9 +343,11 @@ pub let style_warn : Style
 
 pub fn tab_label(Bool, String, Int32?) -> String
 
-pub fn tab_row_line(Array[(String, Bool)], Int32, Int32) -> DetailLine
+pub fn tab_row_line(Array[(String, Bool)], Int32, Int32, gap? : String) -> DetailLine
 
 pub fn tab_strip(Array[String], Int32, Int32) -> TabStrip
+
+pub fn tab_strip_with_gap(Array[String], Int32, Int32, gap_width? : Int32) -> TabStrip
 
 pub fn table_lines(Array[(String, String)]) -> Array[DetailLine]
 
@@ -341,7 +365,7 @@ pub fn tree_path_segments(String) -> Array[Int32]
 
 pub fn truncate_keep_tail(String, Int32) -> String
 
-pub fn truncate_to_width(StringView, Int32) -> String
+pub fn truncate_to_width(StringView, Int32, ascii? : Bool) -> String
 
 pub fn url_caret_at_col(EditorState, Int32, Int32) -> Int32
 
@@ -403,32 +427,24 @@ pub(all) enum Action {
   Send
   NextFocus
   PrevFocus
-  FocusList
-  FocusDetail
-  FocusResponse
+  PrevTab
+  NextTab
   ToggleHelp
-  ShowPaths
   Edit
   NewRequest
   DeleteRequest
   ImportFile
   ToggleWrap
   LoadMoreResponse
-  EditEnv
   ManageEnvs
-  EditSettings
   EditWorkspaceSettings
   SwitchView
+  RetryRequest
   StartFilter
-  RequestTabBody
-  RequestTabHeaders
-  RequestTabAuth
-  RequestTabParams
-  RequestTabCurl
-  RequestTabWs
-  CopyCurl
+  OpenCurlPreview
+  OpenPalette
+  CopyContext
   StopStream
-  ToggleBuiltinHeaders
   Quit
   ConfirmQuit
   None
@@ -453,7 +469,9 @@ pub(all) struct AppState {
   mut view : ListView
   mut details : DetailSource?
   mut response : ResponseState
-  mut responses : Map[String, ResponseState]
+  mut response_stale : Bool
+  mut responses : Map[String, ResponseEntry]
+  request_revisions : Map[String, Int32]
   mut focus : Focus
   request_scroll : Viewport
   response_scroll : Viewport
@@ -461,6 +479,8 @@ pub(all) struct AppState {
   mut help_visible : Bool
   mut last_layout : Layout?
   mut pending_send : Bool
+  stream_tasks : Map[String, @async.Task[Unit]]
+  ws_outboxes : Map[String, WsOutbox]
   mut stream_task : @async.Task[Unit]?
   mut stream_path : String?
   mut stream_follow : Bool
@@ -506,6 +526,19 @@ pub(all) struct AppState {
   mut env_info : EnvInfo
   mut env_busy : Bool
   mut settings_editor : SettingsEditorState?
+  mut command_palette : CommandPaletteState?
+  mut curl_preview : CurlPreviewState?
+  mut import_summary : ImportSummaryState?
+  mut confirm_unsaved : UnsavedPrompt?
+  mut response_search_input : Bool
+  mut response_search_query : String
+  mut show_welcome : Bool
+  read_only : Bool
+  accessible : Bool
+  no_color : Bool
+  mut theme : ThemeMode
+  mut active_env : String?
+  mut spinner_tick : Int32
   mut limits : RequestLimits
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
@@ -513,6 +546,7 @@ pub(all) struct AppState {
 pub fn AppState::activate_env_selected(Self) -> Unit
 pub fn AppState::active_stream_path(Self) -> String?
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
+pub fn AppState::bump_request_revision(Self, String) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::close_paths_popup(Self) -> Unit
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
@@ -521,11 +555,17 @@ pub fn AppState::confirm_env_delete(Self, String) -> Unit
 pub fn AppState::confirm_file_picker(Self) -> Unit
 pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::confirm_settings(Self) -> Unit
+pub fn AppState::copy_curl_include_secrets(Self) -> Unit
 pub fn AppState::copy_current_curl(Self) -> Unit
+pub fn AppState::copy_response_context(Self) -> Unit
+pub fn AppState::curl_preview_text(Self, Bool) -> String?
+pub fn AppState::current_request_key(Self) -> String?
 pub fn AppState::cycle_path_mode(Self, Int32) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
+pub fn AppState::duplicate_current_request(Self) -> Unit
 pub fn AppState::ensure_detail_cursor_visible(Self) -> Unit
 pub fn AppState::ensure_pane_cursor_visible(Self, PaneId) -> Unit
+pub fn AppState::execute_palette_entry(Self, PaletteEntry) -> Bool
 pub fn AppState::focus_detail_pane(Self) -> Unit
 pub fn AppState::focus_list_pane(Self) -> Unit
 pub fn AppState::focus_path(Self, String) -> Unit
@@ -533,6 +573,7 @@ pub fn AppState::focus_response_pane(Self) -> Unit
 pub fn AppState::fold_json_all(Self) -> Unit
 pub fn AppState::fold_request_all(Self) -> Unit
 pub fn AppState::handle_paste(Self, String) -> Unit
+pub fn AppState::has_active_stream_for_row(Self, Row) -> Bool
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
@@ -542,6 +583,8 @@ pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
 pub fn AppState::on_stream_update(Self, String, StreamUpdate) -> Unit
+pub fn AppState::open_command_palette(Self) -> Unit
+pub fn AppState::open_curl_preview(Self) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
 pub fn AppState::open_editor_on_header(Self, Int32, EditField) -> Unit
@@ -551,6 +594,7 @@ pub fn AppState::open_editor_on_ws(Self) -> Unit
 pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_env_manager(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
+pub fn AppState::open_globals_editor(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_named_env_editor(Self, String) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
@@ -572,37 +616,45 @@ pub fn AppState::request_cursor_is_builtin_toggle(Self) -> Bool
 pub fn AppState::request_delete(Self) -> Unit
 pub fn AppState::request_header_row_count(Self) -> Int32
 pub fn AppState::request_header_target_at_cursor(Self) -> RequestHeaderRowTarget?
+pub fn AppState::request_revision_for(Self, String) -> Int32
 pub fn AppState::request_scroll_window(Self, Int32) -> Int32
 pub fn AppState::request_send(Self) -> Unit
 pub fn AppState::request_tab_row_width(Self) -> Int32
 pub fn AppState::request_tab_strip(Self, Int32) -> TabStrip
 pub fn AppState::request_view_lines(Self) -> Array[DetailLine]
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
+pub fn AppState::resolve_unsaved_confirm(Self, Int32) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
 pub fn AppState::response_tab_row_width(Self) -> Int32
 pub fn AppState::response_tab_strip(Self, Int32) -> TabStrip
 pub fn AppState::response_wrap_width(Self) -> Int32
+pub fn AppState::retry_request(Self) -> Unit
+pub fn AppState::save_editor_stay(Self, EditorState) -> Bool
 pub fn AppState::scroll_response_horizontal(Self, Int32) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::select_pane_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::select_request_tab_at_col(Self, Int32) -> Bool
 pub fn AppState::select_response_tab_at_col(Self, Int32) -> Bool
 pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
+pub fn AppState::set_response_search(Self, String) -> Unit
 pub fn AppState::set_status(Self, String, error? : Bool) -> Unit
 pub fn AppState::set_status_now(Self, String) -> Unit
 pub fn AppState::should_show_response(Self) -> Bool
+pub fn AppState::step_active_panel_tab(Self, Int32) -> Unit
 pub fn AppState::stop_stream(Self) -> Unit
 pub fn AppState::stream_is_running(Self) -> Bool
 pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_auth_secrets(Self) -> Unit
 pub fn AppState::toggle_builtin_header_by_name(Self, String) -> Unit
 pub fn AppState::toggle_builtin_headers(Self) -> Unit
+pub fn AppState::toggle_current_http_https(Self) -> Unit
 pub fn AppState::toggle_custom_header_enabled(Self, Int32) -> Unit
 pub fn AppState::toggle_detail_fold_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::toggle_fold_at_cursor(Self) -> Unit
 pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::toggle_request_fold_at_cursor(Self) -> Bool
 pub fn AppState::toggle_response_wrap(Self) -> Unit
+pub fn AppState::try_close_editor(Self, target? : UnsavedTarget) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
 pub fn AppState::unfold_request_all(Self) -> Unit
 pub fn AppState::ws_is_connected(Self) -> Bool
@@ -759,6 +811,21 @@ pub fn BodyTreeState::toggle_fold_path(Self, String) -> Unit
 pub fn BodyTreeState::toggle_fold_selected(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
+pub(all) struct CommandPaletteState {
+  query : TextBuffer
+  mut cursor : Int32
+  mut offset : Int32
+}
+pub fn CommandPaletteState::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CurlPreviewState {
+  mut show_secrets : Bool
+  mut scroll : Int32
+}
+pub fn CurlPreviewState::new() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct DetailLine {
   spans : Array[Span]
   fold_path : String?
@@ -902,6 +969,7 @@ pub(all) struct EditorState {
   mut auth_menu_index : Int32
   mut body_menu_open : Bool
   mut body_menu_index : Int32
+  mut cell_editing : Bool
   mut original : String
 }
 pub fn EditorState::absorb_curl_in_url(Self) -> Bool
@@ -937,6 +1005,8 @@ pub fn EditorState::headers_tab_label(Self, Bool) -> String
 pub fn EditorState::init_body_tree_for_mode(Self) -> Unit
 pub fn EditorState::insert_verb_text(Self, String) -> Unit
 pub fn EditorState::is_dirty(Self) -> Bool
+pub fn EditorState::is_setting_overridden(Self, EditField) -> Bool
+pub fn EditorState::is_text_cell(Self) -> Bool
 pub fn EditorState::load_current_ws_preset(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_body_menu(Self, Int32) -> Unit
@@ -953,6 +1023,7 @@ pub fn EditorState::remove_current_header(Self) -> Unit
 pub fn EditorState::remove_current_param(Self) -> Unit
 pub fn EditorState::remove_current_ws_preset(Self) -> Unit
 pub fn EditorState::request_settings(Self) -> @collection.RequestSettings
+pub fn EditorState::reset_current_setting(Self) -> Bool
 pub fn EditorState::save_ws_preset(Self) -> Unit
 pub fn EditorState::select_auth_index(Self, Int32) -> Unit
 pub fn EditorState::select_body_index(Self, Int32) -> Unit
@@ -1011,9 +1082,11 @@ pub(all) enum Effect {
   ImportFile(String)
   ImportCurl(String)
   SaveVariables(Array[(String, String)], Array[String])
+  SaveVariableEntries(Array[EnvVarItem], Array[String])
   ListEnvs
   ActivateEnv(String?)
   SaveEnv(String, Array[(String, String)], Array[String])
+  SaveEnvEntries(String, Array[EnvVarItem], Array[String])
   DeleteEnv(String)
   SaveSettings(SettingsDraft)
   CopyText(String)
@@ -1027,8 +1100,9 @@ pub(all) struct EffectOutcome {
   error : String?
   focus_id : String?
   envs : EnvOutcome?
+  import_summary : ImportSummary?
 }
-pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?, envs? : EnvOutcome?) -> Self
+pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?, envs? : EnvOutcome?, import_summary? : ImportSummary?) -> Self
 pub fn EffectOutcome::env_failed(EnvOp, String) -> Self
 pub fn EffectOutcome::failed(String) -> Self
 pub fn EffectOutcome::listing(Array[String]) -> Self
@@ -1039,17 +1113,33 @@ pub(all) struct EnvEditorState {
   target : EnvTarget
   baseline : Array[String]
   buf : TextBuffer
+  rows : Array[EnvVarRow]
+  mut cursor : Int32
+  mut col : Int32
+  mut editing_cell : Bool
+  mut show_secrets : Bool
 }
-pub fn EnvEditorState::from_env_pairs(String, Array[(String, String)]) -> Self
+pub fn EnvEditorState::active_cell_buffer(Self) -> TextBuffer?
+pub fn EnvEditorState::add_row(Self) -> Unit
+pub fn EnvEditorState::cycle_col(Self, Int32) -> Unit
+pub fn EnvEditorState::delete_current_row(Self) -> Unit
+pub fn EnvEditorState::from_env_pairs(String, Array[(String, String)], secrets? : Array[String]) -> Self
 pub fn EnvEditorState::from_variables(Array[@collection.Variable]) -> Self
+pub fn EnvEditorState::move_row(Self, Int32) -> Unit
+pub fn EnvEditorState::paste_lines(Self, String) -> Unit
+pub fn EnvEditorState::sync_buf_from_rows(Self) -> Unit
+pub fn EnvEditorState::to_items(Self) -> Array[EnvVarItem]
+pub fn EnvEditorState::toggle_current_secret(Self) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EnvEntry {
   name : String
   values : Array[(String, String)]
+  secrets : Array[String]
   load_error : String?
 }
-pub fn EnvEntry::new(String, Array[(String, String)], load_error? : String?) -> Self
+pub fn EnvEntry::is_secret(Self, String) -> Bool
+pub fn EnvEntry::new(String, Array[(String, String)], load_error? : String?, secrets? : Array[String]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct EnvInfo {
@@ -1075,6 +1165,10 @@ pub(all) struct EnvManagerState {
   mut cursor : Int32
   mut mode : EnvManagerMode
   mut error : String?
+  mut focus_globals : Bool
+  mut globals_cursor : Int32
+  mut show_secrets : Bool
+  mut globals : Array[(String, String)]
 }
 pub fn EnvManagerState::apply_info(Self, EnvInfo) -> Unit
 pub fn EnvManagerState::begin_delete(Self, String) -> Unit
@@ -1083,8 +1177,11 @@ pub fn EnvManagerState::cancel_mode(Self) -> Unit
 pub fn EnvManagerState::env_name_error(Self, String) -> String?
 pub fn EnvManagerState::from_info(EnvInfo) -> Self
 pub fn EnvManagerState::move_by(Self, Int32) -> Unit
+pub fn EnvManagerState::preview_entry(Self) -> EnvEntry?
 pub fn EnvManagerState::rows(Self) -> Array[EnvRow]
 pub fn EnvManagerState::selected_row(Self) -> EnvRow
+pub fn EnvManagerState::toggle_focus_pane(Self) -> Unit
+pub fn EnvManagerState::toggle_secrets(Self) -> Unit
 pub fn EnvManagerState::visible_start(Self, Int32) -> Int32
 
 #derive(Eq, @debug.Debug)
@@ -1113,6 +1210,21 @@ pub(all) enum EnvTarget {
   Workspace
   EnvFile(String)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvVarItem {
+  key : String
+  value : String
+  secret : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct EnvVarRow {
+  key : TextBuffer
+  value : TextBuffer
+  mut secret : Bool
+}
+pub fn EnvVarRow::new(String, String, secret? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct FilePickerState {
@@ -1214,14 +1326,29 @@ pub(all) struct Frame {
   status : String?
   status_error : Bool
   confirm_delete : String?
+  confirm_unsaved : UnsavedPrompt?
   confirm_quit : Bool
   confirm_quit_yes : Bool
   importer : ImportState?
+  import_summary : ImportSummaryState?
   file_picker : FilePickerState?
   env_editor : EnvEditorState?
   env_manager : EnvManagerState?
   env_busy : Bool
   settings_editor : SettingsEditorState?
+  command_palette : CommandPaletteState?
+  curl_preview : CurlPreviewState?
+  response_stale : Bool
+  active_env : String?
+  active_streams : Array[String]
+  response_wrap : Bool
+  response_search_input : Bool
+  response_search_query : String
+  show_welcome : Bool
+  read_only : Bool
+  accessible : Bool
+  theme : ThemeMode
+  spinner_tick : Int32
 }
 pub fn Frame::to_repr(Self) -> @debug.Repr
 
@@ -1281,6 +1408,24 @@ pub fn ImportState::set_error(Self, String) -> Unit
 pub fn ImportState::set_files(Self, Array[String]) -> Unit
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ImportSummary {
+  requests : Int32
+  folders : Int32
+  environments : Int32
+  assertions : Int32
+  warnings : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ImportSummaryState {
+  summary : ImportSummary
+  mut focus_details : Bool
+  mut show_details : Bool
+  mut scroll : Int32
+}
+pub fn ImportSummaryState::new(ImportSummary) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum JsonKind {
   StringKind
   NumberKind
@@ -1326,9 +1471,12 @@ pub(all) struct Layout {
   help_pane : Rect
   single_column : Bool
   request_rows : Int32
+  tiny_mode : Bool
+  hide_header : Bool
+  gap : Int32
 }
 pub fn Layout::body_height(Self) -> Int32
-pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool, list_title? : String) -> Self
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool, list_title? : String, editing? : Bool, focus? : Focus, request_title? : String, response_title? : String) -> Self
 pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::equal(Self, Self) -> Bool
 pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?
@@ -1350,6 +1498,7 @@ pub(all) struct ListView {
   mut offset : Int32
   mut page_height : Int32
   mut query : String
+  ws_paths : Map[String, Unit]
 }
 pub fn ListView::append_query(Self, String) -> Unit
 pub fn ListView::backspace_query(Self) -> Unit
@@ -1402,8 +1551,28 @@ pub(all) struct Painter {
   mut painted : Bool
 }
 pub fn Painter::new() -> Self
-pub async fn Painter::paint(Self, @tty.Tty, Screen, cursor? : (Int32, Int32)?) -> Unit
+pub async fn Painter::paint(Self, @tty.Tty, Screen, cursor? : (Int32, Int32)?, no_color? : Bool) -> Unit
 pub fn Painter::to_repr(Self) -> @debug.Repr
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PaletteAction {
+  JumpRow(Int32)
+  ActivateEnv(String?)
+  RunAction(Action)
+  ToggleHttpHttps
+  CopyCurlIncludeSecrets
+  DuplicateRequest
+  RenameRequest
+  SetTheme(ThemeMode)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PaletteEntry {
+  category : String
+  label : String
+  shortcut : String
+  action : PaletteAction
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Pane {
@@ -1535,6 +1704,17 @@ pub(all) enum RequestTab {
 }
 pub fn RequestTab::label(Self) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) struct ResponseEntry {
+  request_key : String
+  request_revision : Int32
+  environment_id : String?
+  state : ResponseState
+  received_at : Int64
+}
+pub fn ResponseEntry::is_stale(Self, Int32, String?) -> Bool
+pub fn ResponseEntry::new(String, ResponseState, request_revision? : Int32, environment_id? : String?, received_at? : Int64) -> Self
+
 pub(all) struct ResponseLinesCache {
   response_version : Int32
   folds_version : Int32
@@ -1647,6 +1827,7 @@ pub(all) struct SettingsDraft {
   max_body_bytes : Int32
   verify_tls : Bool
   follow_redirects : Bool
+  path_mode : PathDisplayMode
 }
 pub fn SettingsDraft::to_limits(Self) -> RequestLimits
 
@@ -1655,11 +1836,14 @@ pub(all) struct SettingsEditorState {
   fields : Array[TextBuffer]
   mut active : Int32
   mut error : String?
+  mut path_mode : PathDisplayMode
 }
 pub fn SettingsEditorState::active_buffer(Self) -> TextBuffer
 pub fn SettingsEditorState::active_is_bool(Self) -> Bool
+pub fn SettingsEditorState::active_is_path_mode(Self) -> Bool
+pub fn SettingsEditorState::cycle_path_mode(Self, Int32) -> Unit
 pub fn SettingsEditorState::equal(Self, Self) -> Bool
-pub fn SettingsEditorState::from_limits(RequestLimits) -> Self
+pub fn SettingsEditorState::from_limits(RequestLimits, path_mode? : PathDisplayMode) -> Self
 pub fn SettingsEditorState::insert_digits(Self, String) -> Unit
 pub fn SettingsEditorState::insert_text(Self, String) -> Unit
 pub fn SettingsEditorState::move_field(Self, Int32) -> Unit
@@ -1691,6 +1875,11 @@ pub fn Span::new(String, Style) -> Self
 pub(all) struct StartConfig {
   path : String?
   focus : Focus
+  show_welcome : Bool
+  read_only : Bool
+  accessible : Bool
+  no_color : Bool
+  active_env : String?
 }
 pub fn StartConfig::equal(Self, Self) -> Bool
 pub fn StartConfig::new() -> Self
@@ -1749,12 +1938,17 @@ pub(all) struct Style {
   fg : @color.Color
   bg : @color.Color
   bold : Bool
+  dim : Bool
+  underline : Bool
+  reverse : Bool
 }
-pub fn Style::commands(Self) -> Array[@tty.Command]
+pub fn Style::commands(Self, no_color? : Bool) -> Array[@tty.Command]
 pub fn Style::equal(Self, Self) -> Bool
 pub fn Style::is_default(Self) -> Bool
+pub fn Style::make(fg? : @color.Color, bg? : @color.Color, bold? : Bool, dim? : Bool, underline? : Bool, reverse? : Bool) -> Self
 pub fn Style::not_equal(Self, Self) -> Bool
-pub fn Style::sgr(Self) -> String
+pub fn Style::resolved(Self, theme? : ThemeMode, no_color? : Bool) -> Self
+pub fn Style::sgr(Self, no_color? : Bool) -> String
 pub fn Style::to_repr(Self) -> @debug.Repr
 
 #derive(Eq, @debug.Debug)
@@ -1787,6 +1981,7 @@ pub(all) struct TextBuffer {
   mut caret : Int32
 }
 pub fn TextBuffer::backspace(Self) -> Unit
+pub fn TextBuffer::before_caret(Self) -> String
 pub fn TextBuffer::delete(Self) -> Unit
 pub fn TextBuffer::delete_word_backward(Self) -> Unit
 pub fn TextBuffer::from_string(String) -> Self
@@ -1802,6 +1997,14 @@ pub fn TextBuffer::move_left(Self) -> Unit
 pub fn TextBuffer::move_right(Self) -> Unit
 pub fn TextBuffer::set_text(Self, String) -> Unit
 pub fn TextBuffer::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ThemeMode {
+  Dark
+  Light
+  HighContrast
+}
+pub fn ThemeMode::label(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TimelineEntry {
@@ -1828,6 +2031,21 @@ pub(all) enum TreeRowTarget {
   XmlAddChildRow(String)
   XmlAddAttrRow(String)
   EmptyRootRow
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UnsavedPrompt {
+  target : UnsavedTarget
+  mut focus : Int32
+}
+pub fn UnsavedPrompt::move_focus(Self, Int32) -> Unit
+pub fn UnsavedPrompt::new(UnsavedTarget) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UnsavedTarget {
+  ExitEditor
+  SwitchToRow(Int32)
+  OpenPalette
 }
 
 #derive(Eq, @debug.Debug)

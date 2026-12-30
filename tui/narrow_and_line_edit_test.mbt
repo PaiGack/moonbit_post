@@ -2,7 +2,7 @@
 /// Batch 3: 窄屏单栏焦点流转、全折/全展、行编辑快捷键与 Env 解析边界测试。
 
 ///|
-async test "single column focus switching with 1/2/3 and esc back to list" {
+async test "single column focus switching with tab and esc back to list" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
@@ -13,15 +13,15 @@ async test "single column focus switching with 1/2/3 and esc back to list" {
   state.on_send_done(Some(test_outcome()), None)
 
   assert_eq(state.focus, Focus::List)
-  ignore(apply_action(Action::FocusDetail, state))
+  state.focus_detail_pane()
   assert_eq(state.focus, Focus::Request)
-  ignore(apply_action(Action::FocusResponse, state))
+  state.focus_response_pane()
   assert_eq(state.focus, Focus::Response)
-  ignore(apply_action(Action::FocusList, state))
+  state.focus_list_pane()
   assert_eq(state.focus, Focus::List)
 
   // 单栏下非树视图按 Esc 先回到树视图，树视图再按 Esc 弹退出确认框，再按 Esc 取消确认
-  ignore(apply_action(Action::FocusResponse, state))
+  state.focus_response_pane()
   assert_eq(state.focus, Focus::Response)
   assert_false(apply_action(Action::ConfirmQuit, state))
   assert_eq(state.focus, Focus::List)
@@ -68,7 +68,7 @@ async test "fold_request_all and fold_json_all collapse and unfold JSON bodies" 
 }
 
 ///|
-async test "editor url line shortcuts Ctrl+P, Ctrl+A, Ctrl+E, Ctrl+W, Ctrl+U, Ctrl+K" {
+async test "editor url line shortcuts command palette toggle http/https, Ctrl+A, Ctrl+E, Ctrl+W, Ctrl+U, Ctrl+K" {
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
@@ -76,13 +76,16 @@ async test "editor url line shortcuts Ctrl+P, Ctrl+A, Ctrl+E, Ctrl+W, Ctrl+U, Ct
   let editor = state.editor.unwrap()
   editor.active = EditField::Url
 
-  // 无协议前缀 → Ctrl+P 补 https://；再按切 http://；再按切回 https://
+  // 无协议前缀 → 命令面板 / toggle_url_scheme 补 https://；再切 http://；再切回 https://
   editor.url.set_text("example.com/api/v1/users")
   ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  assert_true(state.command_palette is Some(_))
+  state.command_palette = None
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "https://example.com/api/v1/users")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "http://example.com/api/v1/users")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  editor.toggle_url_scheme()
   assert_eq(editor.url.text(), "https://example.com/api/v1/users")
 
   // Ctrl+E 到行尾，Ctrl+W 删掉末尾段 users

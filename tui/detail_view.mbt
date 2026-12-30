@@ -28,16 +28,16 @@ pub fn ResponseView::next(self : ResponseView) -> ResponseView {
 ///|
 pub fn ResponseView::label(self : ResponseView) -> String {
   match self {
-    Body => "body"
-    Headers => "headers"
-    Raw => "raw"
-    Timeline => "timeline"
+    Body => "Body"
+    Headers => "Headers"
+    Raw => "Raw"
+    Timeline => "Timeline"
   }
 }
 
 ///|
-/// 请求内容标签：`params` / `body` / `auth` / `headers` / `settings` 浏览态与编辑态
-/// 共用同一组单选展开；`curl` 只在浏览态出现（编辑态表单里没有它）。
+/// 请求内容标签：`Params` / `Body` / `Auth` / `Headers` / `Settings` 浏览态与编辑态
+/// 共用同一组单选展开；`cURL` 改为独立居中预览浮层（`c`）。
 #derive(Eq, Debug)
 pub(all) enum RequestTab {
   Params
@@ -52,119 +52,119 @@ pub(all) enum RequestTab {
 ///|
 pub fn RequestTab::label(self : RequestTab) -> String {
   match self {
-    Params => "params"
-    Body => "body"
-    Auth => "auth"
-    Headers => "headers"
-    Ws => "ws"
-    Settings => "settings"
-    Curl => "curl"
+    Params => "Params"
+    Body => "Body"
+    Auth => "Auth"
+    Headers => "Headers"
+    Ws => "WS"
+    Settings => "Settings"
+    Curl => "cURL"
   }
 }
 
 ///|
-/// settings 标签文本：`[+ settings]` / `[- settings]`。
+/// Settings 标签文本：`Settings` / `▸ Settings`。
 pub fn settings_tab_label(shown : Bool) -> String {
-  let mark = if shown { "-" } else { "+" }
-  "[\{mark} settings]"
+  if shown {
+    "▸ Settings"
+  } else {
+    "Settings"
+  }
 }
 
 ///|
-/// ws 标签文本：`[+ ws]` / `[- ws]`（有发送内容时带字节数 `[- ws (13)]`）。
+/// WS 标签文本：`WS` / `▸ WS`（有发送内容时带字节数 `WS (13)`）。
 pub fn ws_tab_label(shown : Bool, message_bytes : Int32) -> String {
-  let mark = if shown { "-" } else { "+" }
-  if message_bytes > 0 {
-    "[\{mark} ws (\{message_bytes})]"
+  let base = if message_bytes > 0 { "WS (\{message_bytes})" } else { "WS" }
+  if shown {
+    "▸ " + base
   } else {
-    "[\{mark} ws]"
+    base
   }
 }
 
 ///|
-/// curl 标签文本：`[+ curl]` / `[- curl]`。
+/// cURL 标签文本：`cURL` / `▸ cURL`。
 pub fn curl_tab_label(shown : Bool) -> String {
-  let mark = if shown { "-" } else { "+" }
-  "[\{mark} curl]"
-}
-
-///|
-/// auth 标签文本：`[+ auth]` / `[- auth (bearer)]`。
-///
-/// 认证类型直接挂在标签上；标签行放不下时走水平滚动（见 `tab_strip.mbt`），
-/// 不砍标签文字。
-pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
-  let mark = if shown { "-" } else { "+" }
-  if auth.auth_type == AuthType::NoAuth {
-    "[\{mark} auth]"
+  if shown {
+    "▸ cURL"
   } else {
-    "[\{mark} auth (\{auth.auth_type.label()})]"
+    "cURL"
   }
 }
 
 ///|
-/// body 标签文本：`[+ body (none)]` / `[+ body (raw)]` / `[+ body (urlencoded)]` /
-/// `[+ body (formdata)]` / `[+ body (file)]`，空 raw 为 `[+ body (empty)]`。
-///
-/// body 模式直接挂在标签上（与编辑态的 `[raw v]` 下拉同一口径）；`raw` 的语言
-/// 仍由展开后首行的只读徽标给出。标签行放不下时走水平滚动。
+/// Auth 标签文本：`Auth` / `▸ Auth (bearer)`。
+pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
+  let base = if auth.auth_type == AuthType::NoAuth {
+    "Auth"
+  } else {
+    "Auth (\{auth.auth_type.label()})"
+  }
+  if shown {
+    "▸ " + base
+  } else {
+    base
+  }
+}
+
+///|
+/// Body 标签文本：`Body` / `Body (json)` / `Body (raw)` 等，无外括方括号。
 pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
-  let mark = if shown { "-" } else { "+" }
-  match body.mode {
-    BodyMode::None => "[\{mark} body (none)]"
+  let base = match body.mode {
+    BodyMode::None => "Body"
     BodyMode::Raw =>
       if body.raw == "" {
-        "[\{mark} body (empty)]"
+        "Body (empty)"
       } else {
-        "[\{mark} body (raw)]"
+        "Body (raw)"
       }
-    BodyMode::Json => "[\{mark} body (json)]"
-    BodyMode::Xml => "[\{mark} body (xml)]"
-    BodyMode::UrlEncoded => "[\{mark} body (urlencoded)]"
-    BodyMode::FormData => "[\{mark} body (formdata)]"
-    BodyMode::File => "[\{mark} body (file)]"
-    BodyMode::GraphQL => "[\{mark} body (graphql)]"
+    BodyMode::Json => "Body (json)"
+    BodyMode::Xml => "Body (xml)"
+    BodyMode::UrlEncoded => "Body (urlencoded)"
+    BodyMode::FormData => "Body (formdata)"
+    BodyMode::File => "Body (file)"
+    BodyMode::GraphQL => "Body (graphql)"
+  }
+  if shown {
+    "▸ " + base
+  } else {
+    base
   }
 }
 
 ///|
-/// params 标签文本：`[+ params]` / `[- params (2)]`。
+/// Params 标签文本：`Params` / `▸ Params (2)`。
 pub fn params_tab_label(shown : Bool, count : Int32) -> String {
-  tab_label(shown, "params", if count > 0 { Some(count) } else { None })
+  tab_label(shown, "Params", if count > 0 { Some(count) } else { None })
 }
 
 ///|
-/// headers 标签文本：有内置头时显示 `自定义+内置`（如 `[+ headers (1+6)]` / `[- headers (0+5)]`），
-/// 无内置头时退回 `[+ headers (n)]` / `[+ headers]`。
+/// Headers 标签文本：合并启用中的自定义与内置头计数（如 `Headers (8)`），无外括方括号。
 pub fn headers_tab_label(
   shown : Bool,
   explicit_count : Int32,
   builtin_count~ : Int32 = 0,
   has_builtin~ : Bool = false,
 ) -> String {
-  let mark = if shown { "-" } else { "+" }
-  if has_builtin || builtin_count > 0 {
-    "[\{mark} headers (\{explicit_count}+\{builtin_count})]"
+  ignore(has_builtin)
+  let total = explicit_count + builtin_count
+  let base = if total > 0 { "Headers (\{total})" } else { "Headers" }
+  if shown {
+    "▸ " + base
   } else {
-    tab_label(
-      shown,
-      "headers",
-      if explicit_count > 0 {
-        Some(explicit_count)
-      } else {
-        None
-      },
-    )
+    base
   }
 }
 
 ///|
-/// 内置请求头折叠/展开行文本：`[+ builtin (n)]` / `[- builtin (n)]`。
+/// 内置请求头折叠/展开行文本：`▸ builtin (n)` / `▾ builtin (n)`。
 pub fn builtin_headers_toggle_label(
   show_builtin : Bool,
   builtin_count : Int32,
 ) -> String {
-  let mark = if show_builtin { "-" } else { "+" }
-  "[\{mark} builtin (\{builtin_count})]"
+  let mark = if show_builtin { "▾" } else { "▸" }
+  "\{mark} builtin (\{builtin_count})"
 }
 
 ///|
@@ -220,7 +220,6 @@ pub fn request_tab_labels(
       settings_tab_label(tab == Some(RequestTab::Settings)),
     ),
   )
-  out.push((RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))))
   out
 }
 
@@ -283,13 +282,25 @@ pub fn response_view_tabs() -> Array[ResponseView] {
 ///
 /// `count` 为 `Some(n)` 时附 `(n)`（如 `headers (5)`）；`body` 空时显示 `body (empty)`。
 pub fn tab_label(shown : Bool, name : String, count : Int32?) -> String {
-  let mark = if shown { "-" } else { "+" }
+  let prefix = if shown { "▸ " } else { "" }
   let suffix = match count {
     Some(n) if n > 0 => " (\{n})"
     Some(_) => " (empty)"
     None => ""
   }
-  "[\{mark} \{name}\{suffix}]"
+  "\{prefix}\{name}\{suffix}"
+}
+
+///|
+/// Response 面板右上角 `wrap:on` / `w:on` 预留列宽。
+pub fn response_wrap_badge_reserve(width : Int32) -> Int32 {
+  if width >= 52 {
+    9
+  } else if width >= 36 {
+    6
+  } else {
+    0
+  }
 }
 
 ///|
@@ -325,28 +336,25 @@ pub(all) struct ResponseRenderOptions {
 /// 请求区固定头部行数：有展开标签时 4 行（请求行 + URI 行 + 标签行 + 横线），
 /// 全部折叠时 3 行（请求行 + URI 行 + 标签行）。
 pub fn request_header_rows(tab : RequestTab?) -> Int32 {
-  if tab is None {
-    3
-  } else {
-    4
-  }
+  ignore(tab)
+  2
 }
 
 ///|
-/// 响应区固定头部行数：`Idle` 时状态并入第 0 行（展开 3 行 / 折叠 2 行）；
-/// 其余状态展开 4 行 / 折叠 3 行。
+/// 响应区固定头部行数：`Idle` 为单行状态（1 行）；
+/// 其余状态第 0 行为标签条（展开 1 行 / 折叠 0 行）。
 pub fn response_header_rows(
   response : ResponseState,
   view~ : ResponseView? = Some(ResponseView::Body),
 ) -> Int32 {
-  let base = match response {
-    Idle => 3
-    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 4
-  }
-  if view is None {
-    base - 1
-  } else {
-    base
+  match response {
+    Idle => 1
+    Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) =>
+      if view is None {
+        0
+      } else {
+        1
+      }
   }
 }
 
@@ -539,31 +547,28 @@ pub fn request_placeholder_lines(
   filtered~ : Bool = false,
   max_width~ : Int32 = 57,
 ) -> Array[DetailLine] {
-  let lines : Array[DetailLine] = [request_title_line("", max_width~)]
+  ignore(max_width)
   if filtered {
-    lines.push(DetailLine::plain("(no match)", style_dim))
-    lines.push(
+    [
+      DetailLine::plain("(no match)", style_dim),
       DetailLine::new(
         [Span::new("esc", style_key), Span::new(" clear filter", style_default)],
         None,
       ),
-    )
+    ]
   } else {
-    lines.push(DetailLine::plain("(no request yet)", style_dim))
-    lines.push(
+    [
       DetailLine::new(
         [
-          Span::new("[a]", style_key),
-          Span::new(" new request", style_default),
-          Span::new("  ·  ", style_dim),
-          Span::new("[o]", style_key),
-          Span::new(" import file", style_default),
+          Span::new("o", style_key),
+          Span::new(" import  ·  ", style_dim),
+          Span::new("a", style_key),
+          Span::new(" new", style_dim),
         ],
         None,
       ),
-    )
+    ]
   }
-  lines
 }
 
 ///|
@@ -625,16 +630,7 @@ pub fn request_lines_for(
   let lines : Array[DetailLine] = []
   match details.request {
     Some(request) => {
-      let banner_style = if details.undefined_vars.is_empty() {
-        style_title
-      } else {
-        style_warn
-      }
-      // 第 0 行：请求标题行（`── request · /<path> ──`）
-      lines.push(
-        request_title_line(details.path, max_width~, style=banner_style),
-      )
-      // 第 1 行：[METHOD] URL 同行（右侧留 send_reserve 列给 `[SEND]`）
+      // 第 0 行：[METHOD] URL 同行（右侧留 send_reserve 列给 `[Send]`）
       lines.push(
         request_line(
           request.http_method,
@@ -647,16 +643,15 @@ pub fn request_lines_for(
           max_width=Some(max(max_width - send_reserve, 1)),
         ),
       )
-      // 第 2 行：`[+ params]  [- body]  [+ auth]  [+ headers (自定义+内置)]` 标签行（支持同时折叠）
+      // 第 1 行：标签行（无括号，当前激活带 `▸ `）
       let body_cfg = request_body_config(request)
       let tabs = request_tab_labels(request, tab).map(fn(t) {
         (t.1, tab == Some(t.0))
       })
       lines.push(tab_row_line(tabs, max_width, tab_hscroll))
-      // 第 3 行起：仅在有标签展开时画横线与内容
+      // 第 2 行起：当前标签内容
       match tab {
         Some(RequestTab::Headers) => {
-          lines.push(separator_line(1))
           let (hdr_lines, _, _) = build_request_header_rows(
             request,
             show_builtin,
@@ -667,7 +662,6 @@ pub fn request_lines_for(
           }
         }
         Some(RequestTab::Body) => {
-          lines.push(separator_line(1))
           match body_cfg.mode {
             BodyMode::None =>
               lines.push(DetailLine::plain("- body (none)", style_dim))
@@ -808,7 +802,6 @@ pub fn request_lines_for(
           }
         }
         Some(RequestTab::Auth) => {
-          lines.push(separator_line(1))
           let auth = request.auth
           let type_spans : Array[Span] = [
             Span::new("[", style_title),
@@ -849,7 +842,6 @@ pub fn request_lines_for(
           }
         }
         Some(RequestTab::Params) => {
-          lines.push(separator_line(1))
           if request.query_params.is_empty() {
             lines.push(DetailLine::plain("(none)", style_dim))
           } else {
@@ -859,7 +851,6 @@ pub fn request_lines_for(
           }
         }
         Some(RequestTab::Ws) => {
-          lines.push(separator_line(1))
           lines.push(
             DetailLine::new(
               [
@@ -898,7 +889,6 @@ pub fn request_lines_for(
           }
         }
         Some(RequestTab::Settings) => {
-          lines.push(separator_line(1))
           let settings = request.request_settings
           let defaults = RequestLimits::default()
           let rows : Array[(String, String, Bool)] = [
@@ -947,13 +937,14 @@ pub fn request_lines_for(
               ),
             ]
             if !overridden {
-              spans.push(Span::new("  (default)", style_dim))
+              spans.push(Span::new("  (inherited)", style_dim))
+            } else {
+              spans.push(Span::new("  [custom]", style_title))
             }
             lines.push(DetailLine::new(spans, None))
           }
         }
         Some(RequestTab::Curl) => {
-          lines.push(separator_line(1))
           let curl_text = if show_secrets {
             details.curl_text
           } else {
@@ -1047,104 +1038,23 @@ pub fn response_lines_for(
   tab_width~ : Int32 = 0,
   tab_hscroll~ : Int32 = 0,
 ) -> Array[DetailLine] {
-  let lines : Array[DetailLine] = []
-  let prefix = ""
-  let status_style = response_style(response)
+  ignore(leading_space)
   match response {
     Idle => {
       let text = match details {
         Some(details) =>
           if details.request is Some(_) {
-            "● idle"
+            "Idle"
           } else {
-            "● idle  (no selection)"
+            "Idle  (no selection)"
           }
-        None => "● idle  (no selection)"
+        None => "Idle  (no selection)"
       }
-      lines.push(
-        DetailLine::new(
-          [
-            Span::new("── response  ", style_title),
-            Span::new(text + " ", style_dim),
-          ],
-          None,
-        ),
-      )
+      return [DetailLine::plain(text, style_dim)]
     }
-    Sending => {
-      lines.push(response_divider_line(leading_space))
-      lines.push(DetailLine::plain(prefix + "◌ sending...", style_modified))
-    }
-    Failed(message) => {
-      lines.push(response_divider_line(leading_space))
-      lines.push(
-        DetailLine::plain(prefix + "✗ failed: \{message}", style_removed),
-      )
-    }
-    Received(outcome) => {
-      lines.push(response_divider_line(leading_space))
-      let status = "\{outcome.status} \{outcome.reason}"
-      let metrics = pad_to_width("\{outcome.elapsed_ms}ms", 8) +
-        "  " +
-        human_size(outcome.size())
-      lines.push(
-        DetailLine::new(
-          [
-            Span::new(prefix + "● ", status_style),
-            Span::new(pad_to_width(status, 14) + "  ", status_style),
-            Span::new(metrics, style_dim),
-          ],
-          None,
-        ),
-      )
-    }
-    Ws(outcome) => {
-      lines.push(response_divider_line(leading_space))
-      let live = if outcome.running { "◍ ws" } else { "● ws" }
-      let status = "\{outcome.status} \{outcome.reason}"
-      let metrics = "\{outcome.frames.length()} msg  " +
-        human_size(outcome.bytes) +
-        "  " +
-        pad_to_width("\{outcome.elapsed_ms}ms", 8)
-      let tail = match outcome.ending {
-        Some(text) => "  " + text
-        None => ""
-      }
-      lines.push(
-        DetailLine::new(
-          [
-            Span::new(prefix + live + " ", status_style),
-            Span::new(pad_to_width(status, 14) + "  ", status_style),
-            Span::new(metrics + tail, style_dim),
-          ],
-          None,
-        ),
-      )
-    }
-    Streaming(outcome) => {
-      lines.push(response_divider_line(leading_space))
-      let live = if outcome.running { "◍ streaming" } else { "● stream" }
-      let status = "\{outcome.status} \{outcome.reason}"
-      let metrics = "\{outcome.events.length()} ev  " +
-        human_size(outcome.bytes) +
-        "  " +
-        pad_to_width("\{outcome.elapsed_ms}ms", 8)
-      let tail = match outcome.ending {
-        Some(text) => "  " + text
-        None => ""
-      }
-      lines.push(
-        DetailLine::new(
-          [
-            Span::new(prefix + live + " ", status_style),
-            Span::new(pad_to_width(status, 14) + "  ", status_style),
-            Span::new(metrics + tail, style_dim),
-          ],
-          None,
-        ),
-      )
-    }
+    _ => ()
   }
+  let lines : Array[DetailLine] = []
   let tabs = response_tab_labels(response, opts.view).map(fn(t) {
     (t.1, opts.view == Some(t.0))
   })
@@ -1152,25 +1062,56 @@ pub fn response_lines_for(
   lines.push(tab_row_line(tabs, width, tab_hscroll))
   match opts.view {
     Some(view) => {
-      lines.push(separator_line(1))
-      let body_lines = match response {
+      let body_lines : Array[DetailLine] = match response {
+        Sending => [DetailLine::plain("Waiting for response...", style_dim)]
+        Failed(message) =>
+          match view {
+            ResponseView::Timeline => [
+              DetailLine::plain("Request failed before receiving response", style_removed),
+              DetailLine::plain("  reason: \{message}", style_default),
+            ]
+            ResponseView::Raw => [
+              DetailLine::plain("✗ Failed: \{message}", style_removed),
+            ]
+            ResponseView::Headers => [
+              DetailLine::plain("(no response headers received)", style_dim),
+            ]
+            ResponseView::Body => [
+              DetailLine::plain("✗ Failed: \{message}", style_removed),
+              DetailLine::empty(),
+              DetailLine::new(
+                [
+                  Span::new("  [ctrl+r]", style_key),
+                  Span::new(" retry   ", style_default),
+                  Span::new("[i]", style_key),
+                  Span::new(" edit request", style_default),
+                ],
+                None,
+              ),
+              DetailLine::new(
+                [
+                  Span::new("  [v]", style_key),
+                  Span::new(" check env   ", style_default),
+                  Span::new("[r]", style_key),
+                  Span::new(" switch view (Timeline / Raw)", style_default),
+                ],
+                None,
+              ),
+            ]
+          }
         Received(outcome) =>
           response_view_lines(outcome, view, opts.folds, preview_bytes~)
         Streaming(outcome) => stream_view_lines(outcome, view, preview_bytes~)
         Ws(outcome) => ws_view_lines(outcome, view, preview_bytes~)
-        _ => []
+        Idle => []
       }
       for line in body_lines {
-        let with_prefix = DetailLine::new(
-          [Span::new(prefix, style_default), ..line.spans],
-          line.fold_path,
-        )
         if wrap_width > 0 {
-          for wrapped in wrap_detail_line(with_prefix, wrap_width) {
+          for wrapped in wrap_detail_line(line, wrap_width) {
             lines.push(wrapped)
           }
         } else {
-          lines.push(with_prefix)
+          lines.push(line)
         }
       }
     }

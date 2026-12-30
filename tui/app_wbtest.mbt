@@ -155,7 +155,7 @@ async test "modal keys refuse when the terminal is too small" {
     action in [
       Action::NewRequest,
       Action::ImportFile,
-      Action::EditEnv,
+      Action::ManageEnvs,
       Action::Edit,
       Action::DeleteRequest,
     ] {
@@ -242,8 +242,8 @@ async test "resize that hides the right pane commits and leaves the editor" {
 }
 
 ///|
-/// 请求标签全部折叠时，请求区与 `── response ──` 之间仍有 1 行固定空行（浏览态与编辑态一致）。
-async test "collapsed request keeps a blank gap before response pane" {
+/// 80×24 三栏独立圆角卡片高度：浏览态 9/13、编辑态 15/7、Idle 19/3。
+async test "right column cards use fixed 9/13, 15/7, and 19/3 heights" {
   let state = AppState::new(
     wb_collection(),
     start=StartConfig::new(),
@@ -251,20 +251,15 @@ async test "collapsed request keeps a blank gap before response pane" {
   )
   state.view.move_to(1)
   state.refresh_details_after_action()
-  state.request_tab = None
-  assert_eq(state.desired_request_rows(), 3)
-  let layout = Layout::compute(
-    80,
-    24,
-    request_rows_hint=Some(state.desired_request_rows()),
-  )
-  assert_eq(layout.request_pane.bottom, 3)
-  assert_eq(layout.response_pane.top, 5)
-  // 编辑态折叠同理
-  ignore(apply_action(Action::Edit, state))
-  let editor = state.editor.unwrap()
-  editor.tab = None
-  assert_eq(state.desired_request_rows(), 3)
+  let idle_layout = Layout::compute(80, 24, show_response=false, editing=false)
+  assert_eq(idle_layout.request_pane.height(), 19)
+  assert_eq(idle_layout.response_pane.height(), 3)
+  let browse_layout = Layout::compute(80, 24, show_response=true, editing=false)
+  assert_eq(browse_layout.request_pane.height(), 9)
+  assert_eq(browse_layout.response_pane.height(), 13)
+  let edit_layout = Layout::compute(80, 24, show_response=true, editing=true)
+  assert_eq(edit_layout.request_pane.height(), 15)
+  assert_eq(edit_layout.response_pane.height(), 7)
 }
 
 ///|
@@ -301,7 +296,7 @@ async test "large response supports load more (m), wrap toggle (w), and hscroll"
   state.refresh_details()
   state.on_send_done(Some(outcome), None)
   state.last_layout = Some(Layout::compute(80, 24))
-  ignore(apply_action(Action::FocusResponse, state))
+  state.focus_response_pane()
   // 默认开启折行，150KB（前 64KB 预览）折成很多行，光标可向下移动
   assert_true(state.response_wrap)
   let wrapped_len = state.pane_content_length(PaneId::Response)
@@ -333,4 +328,184 @@ test "is_write_effect classifies env effects" {
   assert_true(is_write_effect(Effect::SaveEnv("dev", [], [])))
   assert_true(is_write_effect(Effect::DeleteEnv("dev")))
   assert_true(is_write_effect(Effect::SaveVariables([], [])))
+}
+
+///|
+/// §8.5 ResponseEntry 缓存：按持久 `request_key` 绑定并识别 env/revision 变化后的 `(stale)`。
+async test "response cache survives request rename and flags stale on env or revision change" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.test/users"),
+  )
+  let c1 = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("users", Some(req)).with_id("id-users-1")],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(c1, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details()
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      envs=Some({
+        op: EnvOp::ListOp,
+        info: Some(EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])),
+      }),
+    ),
+  )
+  let outcome : SendOutcome = {
+    status: 200,
+    reason: "OK",
+    headers: [],
+    body: @utf8.encode("{\"ok\":true}"),
+    body_total: Some(11),
+    truncated: false,
+    elapsed_ms: 12,
+    timeline: [],
+  }
+  state.on_send_done(Some(outcome), None)
+  let key = "id:id-users-1"
+  assert_false(
+    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+  )
+  // 重命名/移目录后 id 不变，缓存仍恢复
+  let c2 = @collection.Collection::new(
+    "demo",
+    [
+      @collection.Item::new_folder(
+        "v2",
+        [@collection.Item::new("list users", Some(req)).with_id("id-users-1")],
+      ),
+    ],
+    [],
+    Json::object(Map([])),
+  )
+  state.apply_effect_outcome(
+    EffectOutcome::done(collection=Some(c2)),
+  )
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_true(state.response is ResponseState::Received(_))
+  assert_false(
+    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+  )
+  // 切换 env 或递增请求修订号后，缓存保留并标 `(stale)`
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      envs=Some({
+        op: EnvOp::ActivateOp,
+        info: Some(EnvInfo::new(Some("prod"), [EnvEntry::new("prod", [])])),
+      }),
+    ),
+  )
+  assert_true(
+    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+  )
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      envs=Some({
+        op: EnvOp::ActivateOp,
+        info: Some(EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])),
+      }),
+    ),
+  )
+  assert_false(
+    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+  )
+  state.bump_request_revision(key)
+  assert_true(
+    state.responses.get(key).unwrap().is_stale(state.request_revision_for(key), state.active_env),
+  )
+}
+
+///|
+/// §8.5 多流并发索引：`responses` 与 `on_stream_update` 同时追踪两条运行中的 SSE/WS 流。
+async test "concurrent stream tasks update separate request keys independently" {
+  let req1 = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://api.test/s1"),
+  )
+  let req2 = @collection.Request::new(
+    "GET",
+    @collection.Url::make("wss://api.test/s2"),
+  )
+  let collection = @collection.Collection::new(
+    "demo",
+    [
+      @collection.Item::new("s1", Some(req1)).with_id("k1"),
+      @collection.Item::new("s2", Some(req2)).with_id("k2"),
+    ],
+    [],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.on_stream_update("s1", StreamUpdate::Opened(200, "OK", [], []))
+  state.on_stream_update(
+    "s2",
+    StreamUpdate::WsOpened(101, "Switching Protocols", [], []),
+  )
+  state.on_stream_update(
+    "s1",
+    StreamUpdate::Event(StreamEvent::{
+      event: "msg",
+      data: "hi",
+      id: None,
+      retry: None,
+      at_ms: 10,
+    }),
+  )
+  assert_true(state.has_active_stream_for_row(state.view.visible[0]))
+  assert_true(state.has_active_stream_for_row(state.view.visible[1]))
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  assert_true(state.response is ResponseState::Streaming(_))
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_true(state.response is ResponseState::Ws(_))
+}
+
+///|
+/// §8.5 `y` 复制默认脱敏 cURL、`c` 预览明文/脱敏切换，`ImportSummary` 弹窗展示导入明细。
+async test "curl preview, redacted copy, secret masking, and import summary work" {
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make("https://{{host}}/me"),
+  ).with_headers([@collection.Header::make("Authorization", "Bearer top-secret")])
+  let c = @collection.Collection::new(
+    "demo",
+    [@collection.Item::new("me", Some(req)).with_id("me1")],
+    [
+      @collection.Variable::new("host", "api.example.com"),
+      @collection.Variable::new("apiKey", "s3cr3t").with_type(Some("secret")),
+    ],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(c, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details()
+  // `y` 复制时默认脱敏凭证字面量
+  state.copy_current_curl()
+  guard state.pending_effect is Some(Effect::CopyText(copied)) else {
+    fail("expected CopyText")
+  }
+  assert_true(copied.contains("<REDACTED>"))
+  assert_false(copied.contains("top-secret"))
+  // `ImportDone` 驱动 `ImportSummary` 浮层状态
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      import_summary=Some(ImportSummary::{
+        requests: 3,
+        folders: 1,
+        environments: 2,
+        assertions: 4,
+        warnings: ["skipped prerequest script"],
+      }),
+    ),
+  )
+  guard state.import_summary is Some(summary_state) else {
+    fail("expected import_summary")
+  }
+  assert_eq(summary_state.summary.requests, 3)
+  assert_eq(summary_state.summary.warnings, ["skipped prerequest script"])
 }

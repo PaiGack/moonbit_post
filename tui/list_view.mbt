@@ -52,6 +52,8 @@ pub(all) struct ListView {
   mut page_height : Int32
   /// 过滤串（`/` 输入的文本）；空串表示不过滤
   mut query : String
+  /// 由 URL 派生为 WebSocket 的请求路径集合（列表树渲染青色 `WS` 徽标）
+  ws_paths : Map[String, Unit]
 }
 
 ///|
@@ -60,7 +62,8 @@ pub fn ListView::from_collection(
   collection : @collection.Collection,
 ) -> ListView {
   let rows : Array[Row] = []
-  walk_items(collection.items, "", 1, [], rows)
+  let ws_paths : Map[String, Unit] = Map([])
+  walk_items(collection.items, "", 1, [], rows, ws_paths)
   let view = {
     all_rows: rows,
     collapsed: {},
@@ -69,6 +72,7 @@ pub fn ListView::from_collection(
     offset: 0,
     page_height: 0,
     query: "",
+    ws_paths,
   }
   view.refresh()
   view
@@ -82,12 +86,16 @@ fn walk_items(
   depth : Int32,
   folder : Array[String],
   rows : Array[Row],
+  ws_paths : Map[String, Unit],
 ) -> Unit {
   for item in items {
     let path = unique_path(rows, join_path(parent, item.name))
     let is_native = item.extra.contains(@collection.native_item_marker)
     match item.request {
-      Some(request) =>
+      Some(request) => {
+        if is_websocket_url(request.url.to_string()) {
+          ws_paths[path] = ()
+        }
         rows.push({
           path,
           name: item.name,
@@ -98,6 +106,7 @@ fn walk_items(
           folder: folder.copy(),
           is_native,
         })
+      }
       None => {
         let child_folder = folder.copy()
         child_folder.push(item.name)
@@ -111,7 +120,7 @@ fn walk_items(
           folder: child_folder,
           is_native,
         })
-        walk_items(item.items, path, depth + 1, child_folder, rows)
+        walk_items(item.items, path, depth + 1, child_folder, rows, ws_paths)
       }
     }
   }

@@ -14,15 +14,15 @@ fn pane_fixture() -> Pane {
 }
 
 ///|
-/// 左栏用制表符直角框 `┌ ┬ │ └ ┴ ─` 画边框 + 左上角标题。
+/// 独立面板用圆角框 `╭ ╮ │ ╰ ╯ ─` 画边框 + 左上角标题。
 async test "paint_pane draws a box around the pane" {
   let screen = Screen::new(80, 24)
   let pane = pane_fixture()
   paint_pane(screen, pane, false)
-  assert_eq(screen.get(0, 1), "┌")
-  assert_eq(screen.get(21, 1), "┬")
-  assert_eq(screen.get(0, 10), "└")
-  assert_eq(screen.get(21, 10), "┴")
+  assert_eq(screen.get(0, 1), "╭")
+  assert_eq(screen.get(21, 1), "╮")
+  assert_eq(screen.get(0, 10), "╰")
+  assert_eq(screen.get(21, 10), "╯")
   assert_eq(screen.get(0, 5), "│")
   assert_eq(screen.get(21, 5), "│")
   assert_eq(screen.get(18, 1), "─")
@@ -31,7 +31,7 @@ async test "paint_pane draws a box around the pane" {
 }
 
 ///|
-/// 弹出浮层的右边框闭合为 `┐` / `┘`，不向右延伸出横线。
+/// 弹出浮层的右边框闭合为 `╮` / `╯`，不向右延伸出横线。
 async test "paint_pane closes popup right border corners" {
   let screen = Screen::new(40, 10)
   let pane : Pane = {
@@ -40,19 +40,19 @@ async test "paint_pane closes popup right border corners" {
     rect: { left: 5, top: 1, right: 24, bottom: 6, },
   }
   paint_pane(screen, pane, true)
-  assert_eq(screen.get(5, 1), "┌")
-  assert_eq(screen.get(24, 1), "┐")
-  assert_eq(screen.get(5, 6), "└")
-  assert_eq(screen.get(24, 6), "┘")
+  assert_eq(screen.get(5, 1), "╭")
+  assert_eq(screen.get(24, 1), "╮")
+  assert_eq(screen.get(5, 6), "╰")
+  assert_eq(screen.get(24, 6), "╯")
   assert_eq(screen.get(24, 3), "│")
 }
 
 ///|
-/// 聚焦面板的标题前加 `>` 标记。
+/// 聚焦面板的标题前加 `▸ ` 标记。
 async test "paint_pane marks the focused pane in its title" {
   let screen = Screen::new(80, 24)
   paint_pane(screen, pane_fixture(), true)
-  assert_true(screen.row_string(1).contains("─> workspace ─"))
+  assert_true(screen.row_string(1).contains(" ▸ workspace "))
 }
 
 ///|
@@ -63,7 +63,7 @@ async test "clear_pane keeps the border intact" {
   paint_pane(screen, pane, false)
   screen.write_text(1, 2, "hello")
   clear_pane(screen, pane)
-  assert_eq(screen.get(0, 1), "┌")
+  assert_eq(screen.get(0, 1), "╭")
   assert_eq(screen.get(1, 2), " ")
   assert_eq(screen.row_string(2).trim(), "│" + spaces(20) + "│")
 }

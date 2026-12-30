@@ -108,7 +108,7 @@ async test "env manager rows include missing env and move clamps to last row" {
   state.env_busy = false
   let text = draw_text_of(state)
   assert_true(text.contains("[missing]"))
-  assert_true(text.contains("[active]"))
+  assert_true(text.contains("(active)"))
 }
 
 ///|
@@ -188,16 +188,26 @@ async test "env manager e edits env file with baseline; corrupt row reports erro
   assert_eq(editor.baseline, ["baseUrl", "token"])
   assert_true(editor.buf.text().contains("baseUrl=http://dev"))
   // 追加一行并保存
-  editor.buf.move_end()
-  editor.buf.insert_text("\npage=2")
+  editor.add_row()
+  ignore(handle_text_mode(key(@input.KeyCode::Char('p')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
+  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
   assert_true(state.env_busy)
-  guard state.pending_effect is Some(Effect::SaveEnv(name, pairs, baseline)) else {
-    fail("expected SaveEnv effect")
+  guard state.pending_effect is Some(Effect::SaveEnvEntries(name, items, baseline)) else {
+    fail("expected SaveEnvEntries effect")
   }
   assert_eq(name, "dev")
-  assert_eq(pairs, [("baseUrl", "http://dev"), ("token", "t"), ("page", "2")])
+  assert_eq(
+    items.map(fn(it) { (it.key, it.value) }),
+    [("baseUrl", "http://dev"), ("token", "t"), ("page", "2")],
+  )
   assert_eq(baseline, ["baseUrl", "token"])
   // 打开有 load_error 的行：e 报错留在管理器
   let state2 = workspace_state()
@@ -404,15 +414,18 @@ async test "env editor format and parse roundtrip preserves values" {
 /// `v` 工作区变量编辑器的 baseline 只含展示出来的启用 key，保存发 SaveVariables(pairs, baseline)。
 async test "v workspace variables carry baseline" {
   let state = workspace_state()
-  ignore(apply_action(Action::EditEnv, state))
+  state.open_env_editor()
   let editor = state.env_editor.unwrap()
   assert_eq(editor.target, EnvTarget::Workspace)
   assert_eq(editor.baseline, ["baseUrl", "token"])
   ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect is Some(Effect::SaveVariables(pairs, baseline)) else {
-    fail("expected SaveVariables effect")
+  guard state.pending_effect is Some(Effect::SaveVariableEntries(items, baseline)) else {
+    fail("expected SaveVariableEntries effect")
   }
-  assert_eq(pairs, [("baseUrl", "http://127.0.0.1:8080"), ("token", "t0ken")])
+  assert_eq(
+    items.map(fn(it) { (it.key, it.value) }),
+    [("baseUrl", "http://127.0.0.1:8080"), ("token", "t0ken")],
+  )
   assert_eq(baseline, ["baseUrl", "token"])
 }
 
@@ -422,29 +435,29 @@ async test "env manager and editor overlays are painted" {
   let state = workspace_state()
   open_manager_with(state, sample_env_info())
   let text = draw_text_of(state)
-  assert_true(text.contains("env"))
+  assert_true(text.contains("Environments"))
   assert_true(text.contains("(none)"))
   assert_true(text.contains("dev"))
   assert_true(text.contains("prod"))
-  assert_true(text.contains("[active]"))
+  assert_true(text.contains("(active)"))
   assert_true(text.contains("enter activate"))
   // 新建名字输入
   ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
   let new_text = draw_text_of(state)
-  assert_true(new_text.contains("name: "))
+  assert_true(new_text.contains("New env name: "))
   assert_true(new_text.contains("enter create"))
   // 删除确认
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
   let del_text = draw_text_of(state)
-  assert_true(del_text.contains("delete env dev?"))
+  assert_true(del_text.contains("Delete env \"dev\"?"))
   assert_true(del_text.contains("y delete"))
   // 环境编辑器标题
   ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
   ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
   let ed_text = draw_text_of(state)
-  assert_true(ed_text.contains("env / dev"))
-  assert_true(ed_text.contains("baseUrl=http://dev"))
+  assert_true(ed_text.contains("Variables · dev"))
+  assert_true(ed_text.contains("baseUrl"))
   // 坏文件行 [error]
   let state2 = workspace_state()
   open_manager_with(

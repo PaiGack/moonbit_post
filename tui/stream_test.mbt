@@ -198,8 +198,7 @@ async test "stream: 渲染出事件列表" {
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(lines.contains("◍ streaming"))
-  assert_true(lines.contains("200 OK"))
+  assert_true(lines.contains("▸ Body"))
   assert_true(lines.contains("#1  event: message   +12ms"))
   assert_true(lines.contains("hello"))
   assert_true(lines.contains("#2  event: delta   +1.4s"))
@@ -207,7 +206,7 @@ async test "stream: 渲染出事件列表" {
 }
 
 ///|
-/// 渲染：流结束后标题变 `● stream` 并带上结束说明。
+/// 渲染：流结束后渲染 ending（事件为空提示）。
 async test "stream: 结束后渲染出 ending" {
   let state = test_state()
   state.view.move_to(1)
@@ -219,8 +218,6 @@ async test "stream: 结束后渲染出 ending" {
     .cached_response_lines(wrap_width=0)
     .map(fn(l) { l.text() })
     .join("\n")
-  assert_true(lines.contains("● stream"))
-  assert_true(lines.contains("closed"))
   assert_true(lines.contains("(no events)"))
 }
 
