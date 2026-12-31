@@ -555,8 +555,12 @@ pub async fn import_source(
   let mut created_snap : String? = None
   let created_requests : Array[String] = []
   let previous_requests : Array[(String, String)] = []
-  errdefer rollback_import(
-    root, created_snap, created_requests, previous_requests,
+  errdefer ignore(
+    @core_async.protect_from_cancel(() => {
+      rollback_import(root, created_snap, created_requests, previous_requests)
+    }) catch {
+      _ => ()
+    },
   )
   save_snapshot(root, snap)
   if !snap_existed {

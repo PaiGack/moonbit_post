@@ -363,21 +363,23 @@ fn parse_transfer_encoding(headers : Array[Header]) -> TeMode raise HttpError {
         raise BadResponse("empty transfer-encoding")
       }
       let last = tokens.length() - 1
-      let mut saw_chunked = false
+      let mut chunked_count = 0
+      let mut chunked_idx = -1
       for i, tok in tokens {
         if tok == "chunked" {
-          if saw_chunked {
-            raise BadResponse("invalid transfer-encoding: duplicate chunked")
-          }
-          if i != last {
-            raise BadResponse(
-              "invalid transfer-encoding: chunked must be the final encoding",
-            )
-          }
-          saw_chunked = true
+          chunked_count = chunked_count + 1
+          chunked_idx = i
         }
       }
-      if saw_chunked {
+      if chunked_count > 1 {
+        raise BadResponse("invalid transfer-encoding: duplicate chunked")
+      }
+      if chunked_count == 1 && chunked_idx != last {
+        raise BadResponse(
+          "invalid transfer-encoding: chunked must be the final encoding",
+        )
+      }
+      if chunked_count == 1 {
         TeChunked
       } else {
         TeOther

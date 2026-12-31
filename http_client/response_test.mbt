@@ -413,7 +413,9 @@ test "response: Transfer-Encoding 非 chunked token 不误判为 Chunked" {
   )
   let r = @http_client.parse_response_bytes(raw)
   assert_eq(r.text(), "hi")
-  assert_true(r.timeline.is_empty())
+  assert_true(
+    r.timeline.iter().any(fn(e) { e.text.contains("ignoring content-length") }),
+  )
 }
 
 ///|

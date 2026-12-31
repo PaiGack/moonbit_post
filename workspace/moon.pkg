@@ -2,6 +2,7 @@ import {
   "PaiGack/post/collection",
   "PaiGack/post/cookie",
   "PaiGack/post/history",
+  "moonbitlang/core/async" @core_async,
   "moonbitlang/async/fs",
   "moonbitlang/async/os_error",
   "moonbitlang/core/encoding/utf8",
