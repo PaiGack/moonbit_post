@@ -52,8 +52,8 @@
   模糊测试、单元/白盒/PTY 端到端测试与 CI（check/build/fmt/test/release）。
 - **请求历史记录**：每条工作区请求按 `request_id` 持久化发送历史（`.mpost/history/<id>.json`），
   记录普通响应、HTTP 错误、请求失败与 SSE/WebSocket 摘要；TUI 提供 `Ctrl+H` 历史浮层、
-  顶栏 `[History]` 入口与 Response 标签行 `History ▾` 下拉（在 Response 面板内只读查看选中
-  条目），按时间倒序回看、滚动详情与复制；单条 64 KB / 单请求 50 条且 1 MB / 全局 500 文件且 32 MB 限额，
+  顶栏 `[History]` 入口与 Response 标签行 `History ▾` 按钮（共用同一历史浮层），
+  按时间倒序回看、滚动详情与复制；单条 64 KB / 单请求 50 条且 1 MB / 全局 500 文件且 32 MB 限额，
   删除请求同步清理历史并支持 `mpost recover --cleanup-history` 孤儿维护入口。
 - **文档体系**：README、架构设计、TUI、键位、导入、请求体、认证、环境、WebSocket、
   安全、路线图。

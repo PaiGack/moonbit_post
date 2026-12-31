@@ -53,9 +53,30 @@ pub fn HistoryViewState::scroll_detail(
 }
 
 ///|
+
+///|
+/// 当前可查看历史的请求键：优先取列表当前行，列表未选中行时回退到已加载的
+/// `details`（与 `row_request_key` 同口径）。
+fn AppState::history_request_key(self : AppState) -> String? {
+  match self.current_request_key() {
+    Some(key) => Some(key)
+    None =>
+      match self.details {
+        Some(details) if details.request is Some(_) =>
+          Some(
+            match details.id {
+              Some(id) => "id:" + id
+              None => "path:" + details.path
+            },
+          )
+        _ => None
+      }
+  }
+}
+
+///|
 pub fn AppState::open_history(self : AppState) -> Unit {
-  self.close_response_history_menu()
-  let key = match self.current_request_key() {
+  let key = match self.history_request_key() {
     Some(key) => key
     None => {
       self.set_status("no request selected for history", error=true)
@@ -66,19 +87,32 @@ pub fn AppState::open_history(self : AppState) -> Unit {
     Some(details) => details.id
     None => None
   }
-  let view = HistoryViewState::new(key, request_id)
-  let need_load = !self.history_loaded.contains(key)
+  self.open_history_for(key, request_id)
+}
+
+///|
+/// 打开指定请求的历史浮层（Response 面板下拉选中条目时复用同一入口）。
+/// `cursor` 是条目下标（0 = 最新）。
+pub fn AppState::open_history_for(
+  self : AppState,
+  request_key : String,
+  request_id : String?,
+  cursor~ : Int32 = 0,
+) -> Unit {
+  let view = HistoryViewState::new(request_key, request_id)
+  view.cursor = max(cursor, 0)
+  let need_load = !self.history_loaded.contains(request_key)
   if need_load {
     match (self.backend, request_id, self.read_only) {
       (Some(_), Some(id), false) =>
-        if !self.history_load_inflight.contains(key) {
-          self.history_load_inflight.set(key, ())
+        if !self.history_load_inflight.contains(request_key) {
+          self.history_load_inflight.set(request_key, ())
           view.loading = true
           self.pending_effect = Some(LoadHistory(id))
         } else {
           view.loading = true
         }
-      _ => self.history_loaded.set(key, ())
+      _ => self.history_loaded.set(request_key, ())
     }
   }
   self.history_view = Some(view)
@@ -915,187 +949,45 @@ fn AppState::apply_history_outcome(
 }
 
 ///|
-/// Response 面板正在只读查看的历史条目。
-#derive(Eq, Debug)
-pub(all) struct ResponseHistorySelection {
-  request_key : String
-  entry : @history.HistoryEntry
-}
-
-///|
-/// Response 面板历史下拉与只读查看所需的帧快照。
+/// Response 面板历史入口的帧快照（`Some` 表示当前请求可打开历史浮层）。
 #derive(Eq, Debug)
 pub(all) struct ResponseHistoryFrame {
-  menu_open : Bool
-  cursor : Int32
-  entries : Array[@history.HistoryEntry]
-  selected : @history.HistoryEntry?
   loading : Bool
 }
 
 ///|
-/// Response 面板历史按钮文本（`History ▾` / `History ▴`）。
-pub fn response_history_button_label(open : Bool, ascii : Bool) -> String {
+/// Response 面板历史按钮文本（`History ▾`）。
+pub fn response_history_button_label(ascii : Bool) -> String {
   if ascii {
-    if open {
-      "History ^"
-    } else {
-      "History v"
-    }
-  } else if open {
-    "History ▴"
+    "History v"
   } else {
     "History ▾"
   }
 }
 
 ///|
-/// Response 标签行为历史下拉按钮预留的列宽（面板太窄时不显示）。
+/// Response 标签行为历史按钮预留的列宽（面板太窄时不显示）。
 pub fn response_history_button_reserve(width : Int32) -> Int32 {
   if width >= 30 {
-    display_width("History▾")
+    display_width("History ▾")
   } else {
     0
   }
 }
 
 ///|
-pub fn AppState::current_response_history_entries(
-  self : AppState,
-) -> Array[@history.HistoryEntry] {
-  match self.current_request_key() {
-    Some(key) =>
-      match self.history_cache.get(key) {
-        Some(entries) => entries
-        None => []
-      }
-    None => []
-  }
-}
-
-///|
-pub fn AppState::current_response_history_entry(
-  self : AppState,
-) -> @history.HistoryEntry? {
-  match (self.current_request_key(), self.response_history_selected) {
-    (Some(key), Some(selection)) if selection.request_key == key =>
-      Some(selection.entry)
-    _ => None
-  }
-}
-
-///|
 pub fn AppState::response_history_button_visible(self : AppState) -> Bool {
-  self.current_request_key() is Some(_)
+  self.history_request_key() is Some(_)
 }
 
 ///|
 pub fn AppState::response_history_frame(
   self : AppState,
 ) -> ResponseHistoryFrame? {
-  match self.current_request_key() {
-    Some(key) => {
-      let entries = match self.history_cache.get(key) {
-        Some(items) => items
-        None => []
-      }
-      Some({
-        menu_open: self.response_history_menu,
-        cursor: self.response_history_cursor,
-        entries,
-        selected: self.current_response_history_entry(),
-        loading: self.history_load_inflight.contains(key),
-      })
-    }
+  match self.history_request_key() {
+    Some(key) => Some({ loading: self.history_load_inflight.contains(key), })
     None => None
   }
-}
-
-///|
-pub fn AppState::open_response_history_menu(self : AppState) -> Unit {
-  if self.response_history_menu {
-    self.close_response_history_menu()
-    return
-  }
-  let key = match self.current_request_key() {
-    Some(key) => key
-    None => {
-      self.set_status("no request selected for history", error=true)
-      return
-    }
-  }
-  self.response_history_menu = true
-  self.response_history_cursor = 0
-  if self.response_view is None {
-    self.response_view = Some(Body)
-  }
-  if !self.history_loaded.contains(key) {
-    let request_id = match self.details {
-      Some(details) => details.id
-      None => None
-    }
-    match (self.backend, request_id, self.read_only) {
-      (Some(_), Some(id), false) =>
-        if !self.history_load_inflight.contains(key) {
-          self.history_load_inflight.set(key, ())
-          self.pending_effect = Some(LoadHistory(id))
-        }
-      _ => self.history_loaded.set(key, ())
-    }
-  }
-}
-
-///|
-pub fn AppState::close_response_history_menu(self : AppState) -> Unit {
-  self.response_history_menu = false
-  self.response_history_cursor = 0
-}
-
-///|
-pub fn AppState::clear_response_history_selection(self : AppState) -> Unit {
-  self.response_history_selected = None
-  self.response_history_menu = false
-  self.response_history_cursor = 0
-}
-
-///|
-pub fn AppState::move_response_history_cursor(
-  self : AppState,
-  delta : Int32,
-) -> Unit {
-  let entries = self.current_response_history_entries()
-  let max_cursor = entries.length()
-  self.response_history_cursor = clamp(
-    self.response_history_cursor + delta,
-    0,
-    max_cursor,
-  )
-}
-
-///|
-pub fn AppState::select_response_history_menu_row(self : AppState) -> Unit {
-  let key = match self.current_request_key() {
-    Some(key) => key
-    None => {
-      self.close_response_history_menu()
-      return
-    }
-  }
-  let entries = self.current_response_history_entries()
-  let cursor = clamp(self.response_history_cursor, 0, entries.length())
-  if cursor == 0 {
-    self.response_history_selected = None
-  } else {
-    self.response_history_selected = Some({
-      request_key: key,
-      entry: entries[cursor - 1],
-    })
-  }
-  self.close_response_history_menu()
-  self.response_cursor = 0
-  self.response_scroll.to_top()
-  self.folds.clear()
-  self.folds_version = self.folds_version + 1
 }
 
 ///|
@@ -1125,169 +1017,6 @@ pub fn response_history_button_rect(
     return None
   }
   Some({ left, top: row, right: left + hist_w - 1, bottom: row, })
-}
-
-///|
-/// Response 历史下拉浮层的屏幕矩形（0-based，带边框）。
-pub fn response_history_menu_rect(
-  layout : Layout,
-  entries_count : Int32,
-) -> Rect? {
-  let pane = match
-    layout.pane(if layout.single_column { PaneId::List } else { Response }) {
-    Some(pane) => pane
-    None => return None
-  }
-  let inner_w = pane.inner_width()
-  let menu_w = min(inner_w, max(layout.cols - 2, 20))
-  if menu_w < 12 {
-    return None
-  }
-  let desired_inner_left = pane.inner_left()
-  let left = max(desired_inner_left - 1, 0)
-  let right = min(left + menu_w + 1, layout.cols - 1)
-  let top = pane.inner_top() + 1
-  let max_bottom = max(layout.rows - 2, top + 2)
-  let needed_rows = 2 + 1 + entries_count
-  let height = min(needed_rows, max_bottom - top + 1)
-  if height < 3 || right - left < 4 {
-    return None
-  }
-  Some({ left, top, right, bottom: min(top + height - 1, layout.rows - 1), })
-}
-
-///|
-fn response_history_menu_window(
-  cursor : Int32,
-  total : Int32,
-  visible : Int32,
-) -> Int32 {
-  if total <= visible || visible <= 0 {
-    0
-  } else {
-    clamp(cursor - visible + 1, 0, total - visible)
-  }
-}
-
-///|
-/// 把历史条目转成 Response 面板内容行（第 0 行占位给标签行）。
-pub fn history_response_lines(
-  entry : @history.HistoryEntry,
-) -> Array[DetailLine] {
-  let lines : Array[DetailLine] = [DetailLine::plain("", style_default)]
-  let detail = @history.history_detail_lines(
-    entry,
-    format_request_datetime(entry.timestamp_ms),
-  )
-  for i, text in detail {
-    lines.push(
-      DetailLine::plain(text, if i == 0 { style_title } else { style_default }),
-    )
-  }
-  lines
-}
-
-///|
-/// 绘制 Response 面板的历史下拉浮层。
-fn draw_response_history_menu(
-  screen : Screen,
-  layout : Layout,
-  frame : Frame,
-  history : ResponseHistoryFrame,
-) -> Unit {
-  let rect = match
-    response_history_menu_rect(layout, history.entries.length()) {
-    Some(rect) => rect
-    None => return
-  }
-  let pane : Pane = {
-    id: Popup,
-    rect,
-    bordered: true,
-    title: "History",
-    focusable: false,
-  }
-  clear_pane(screen, pane)
-  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
-  let x = pane.inner_left()
-  let y = pane.inner_top()
-  let w = pane.inner_width()
-  let rows = pane.inner_height()
-  let entries = history.entries
-  let cursor = clamp(history.cursor, 0, entries.length())
-  if entries.is_empty() {
-    let row0 = if cursor == 0 { "> Live response" } else { "  Live response" }
-    screen.write_styled(
-      x,
-      y,
-      truncate_to_width(row0, w, ascii=frame.accessible),
-      if cursor == 0 {
-        style_title
-      } else {
-        style_default
-      },
-    )
-    if rows > 1 {
-      let message = if history.loading {
-        "(loading history...)"
-      } else {
-        "(no history for this request)"
-      }
-      screen.write_styled(
-        x,
-        y + 1,
-        truncate_to_width("  " + message, w, ascii=frame.accessible),
-        style_dim,
-      )
-    }
-    return
-  }
-  let total = 1 + entries.length()
-  let start = response_history_menu_window(cursor, total, rows)
-  for row = 0; row < rows; row = row + 1 {
-    let idx = start + row
-    if idx >= total {
-      break
-    }
-    let selected = idx == cursor
-    if idx == 0 {
-      let is_live = history.selected is None
-      let mark = if selected { "> " } else if is_live { "* " } else { "  " }
-      screen.write_styled(
-        x,
-        y + row,
-        truncate_to_width(mark + "Live response", w, ascii=frame.accessible),
-        if selected {
-          style_title
-        } else if is_live {
-          style_active
-        } else {
-          style_default
-        },
-      )
-    } else {
-      let entry = entries[idx - 1]
-      let is_current = match history.selected {
-        Some(current) => current == entry
-        None => false
-      }
-      let mark = if selected { "> " } else if is_current { "* " } else { "  " }
-      let summary = @history.history_summary_line(
-        entry,
-        format_request_clock(entry.timestamp_ms),
-      )
-      screen.write_styled(
-        x,
-        y + row,
-        truncate_to_width(mark + summary, w, ascii=frame.accessible),
-        if selected {
-          style_title
-        } else {
-          style_default
-        },
-      )
-    }
-  }
 }
 
 ///|

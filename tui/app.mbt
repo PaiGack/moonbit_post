@@ -178,12 +178,6 @@ pub(all) struct AppState {
   history_write_inflight : Map[String, Unit]
   /// 历史浮层状态
   mut history_view : HistoryViewState?
-  /// Response 面板历史下拉是否展开
-  mut response_history_menu : Bool
-  /// Response 面板历史下拉当前高亮条目下标（0 = Live response）
-  mut response_history_cursor : Int32
-  /// Response 面板正在只读查看的历史条目
-  mut response_history_selected : ResponseHistorySelection?
   /// 发送元数据：send_id -> 元数据
   send_meta : Map[String, SendMetadata]
   /// 请求键 -> 当前活跃 send_id
@@ -358,9 +352,6 @@ pub fn AppState::new(
     history_write_queues: Map([]),
     history_write_inflight: Map([]),
     history_view: None,
-    response_history_menu: false,
-    response_history_cursor: 0,
-    response_history_selected: None,
     send_meta: Map([]),
     send_id_by_key: Map([]),
     pending_send_id: None,
@@ -620,10 +611,6 @@ pub fn AppState::cached_response_lines(
   self : AppState,
   wrap_width? : Int32,
 ) -> Array[DetailLine] {
-  match self.current_response_history_entry() {
-    Some(entry) => return history_response_lines(entry)
-    None => ()
-  }
   let effective_width = match wrap_width {
     Some(w) => if self.response_wrap { max(w, 0) } else { 0 }
     None => self.response_wrap_width()
@@ -2969,7 +2956,6 @@ pub fn AppState::request_send(self : AppState) -> Unit {
             }
             return
           }
-          self.clear_response_history_selection()
           let outbox = WsOutbox::new()
           self.ws_outbox = outbox
           self.response = Sending
@@ -3753,7 +3739,6 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
   }
   if changed {
     // 换了请求：响应从缓存恢复（没有则 Idle），折叠路径与光标不再有意义
-    self.clear_response_history_selection()
     self.folds.clear()
     self.show_builtin_headers = false
     self.show_auth_secrets = false
@@ -4336,56 +4321,6 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 < pane.rect.top ||
         row0 > pane.rect.bottom {
         state.close_history()
-      }
-    }
-    return false
-  }
-  // Response 历史下拉：滚轮移动、点击条目选择/点击外部关闭
-  if state.response_history_menu {
-    let layout = match state.last_layout {
-      Some(l) => l
-      None => return false
-    }
-    let entries_count = state.current_response_history_entries().length()
-    let rect = match response_history_menu_rect(layout, entries_count) {
-      Some(r) => r
-      None => return false
-    }
-    if action == ScrollUp {
-      state.move_response_history_cursor(-1)
-      return false
-    }
-    if action == ScrollDown {
-      state.move_response_history_cursor(1)
-      return false
-    }
-    if action == Select || action == SetFocus || action == SetFocusBack {
-      let col0 = event.col - 1
-      let row0 = event.row - 1
-      if col0 < rect.left ||
-        col0 > rect.right ||
-        row0 < rect.top ||
-        row0 > rect.bottom {
-        state.close_response_history_menu()
-      } else {
-        let inner_left = rect.left + 1
-        let inner_top = rect.top + 1
-        let inner_rows = max(rect.height() - 2, 0)
-        let total = 1 + entries_count
-        let cursor = state.response_history_cursor
-        let start = if entries_count == 0 {
-          0
-        } else {
-          response_history_menu_window(cursor, total, inner_rows)
-        }
-        let row_index = row0 - inner_top
-        if col0 >= inner_left && row_index >= 0 && row_index < inner_rows {
-          let idx = start + row_index
-          if idx >= 0 && idx < total {
-            state.response_history_cursor = idx
-            state.select_response_history_menu_row()
-          }
-        }
       }
     }
     return false
@@ -5675,7 +5610,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     if pane_id == Response &&
       row_in_pane == 0 &&
       state.response_history_button_hit(layout, event.col) {
-      state.open_response_history_menu()
+      state.open_history()
       return false
     }
     if pane_id == Response && resp_tab_row >= 0 && row_in_pane == resp_tab_row {
@@ -6356,7 +6291,6 @@ pub fn AppState::select_response_tab_at_col(
   )
   match strip.hit_at(col_in_pane) {
     Tab(i) => {
-      self.clear_response_history_selection()
       let view = entries[i].0
       let shown = self.response_view == Some(view)
       self.response_view = if shown { None } else { Some(view) }

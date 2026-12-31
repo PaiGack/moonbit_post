@@ -128,7 +128,7 @@
 | 命令面板（`Ctrl+P`） | 直接键入模糊搜索；`↑↓` 选择；`Enter` 执行；`Esc` 关闭；支持 `Ctrl+N/P/J/K` 选择与行编辑快捷键 |
 | cURL 预览（`c`） | `m` 显隐密钥；`y` 复制当前所见版本；`↑↓`/`jk`/`PgUp`/`PgDn` 滚动；`Esc`/`q`/`c` 关闭 |
 | 请求历史（`Ctrl+H` / 顶栏 `[History]` / 命令面板） | `↑↓`/`jk` 选条目；`PgUp`/`PgDn` 滚动详情；`Tab` 窄屏切换列表/详情；`Enter` 聚焦详情；`y` 复制当前条目详情文本；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
-| Response 历史下拉（标签行 `History ▾` / 命令面板 `Response History`） | `↑↓`/`jk` 在 `Live response` 与历史条目间移动；`Enter` 选择并在 Response 面板只读查看该条历史；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
+| Response 历史入口（标签行 `History ▾` / 命令面板 `Response History`） | 直接打开当前请求的历史浮层（与 `Ctrl+H` / 顶栏 `[History]` 相同，按键同「请求历史」行） |
 | 删除确认 | `y` 确认；`Enter`/`Esc`/`n` 取消；其余键被拦截 |
 | 文件夹输入提示（命令面板 New/Rename/Move Folder） | 直接键入单行文本（显示在状态行）；`Backspace`/`Delete`/`←→`/`Home`/`End` 行编辑；`Enter` 提交；`Esc` 取消；`Ctrl+U`/`Ctrl+A`/`Ctrl+E` 行编辑 |
 | 未保存确认 | `s` 保存；`d` 放弃；`←→`/`Tab` 移焦点；`Enter` 激活；`Esc`/`n` 取消 |
@@ -149,7 +149,7 @@
 | 左键点 Request 内行 0 末尾 `[Send]` | 发送当前请求（编辑态先保存再发送） |
 | 左键点 Request / Response 标签或 `‹` / `›` 滚动箭头 | 组内单选切换标签或滚动标签栏，不抢走当前文本焦点；点 `cURL` 标签打开预览浮层 |
 | 左键点 Response 右上 `wrap:on/off` | 切换响应区软折行 |
-| 左键点 Response 标签行 `History ▾` | 打开/关闭当前请求的 Response 历史下拉；点下拉外关闭，点条目选中查看 |
+| 左键点 Response 标签行 `History ▾` | 打开当前请求的历史浮层（与 `Ctrl+H` / 顶栏 `[History]` 同入口） |
 | 左键点 Request Headers / Params / Settings 内容行 | 聚焦对应字段（未编辑时直接进入就地编辑态并落到对应行）；编辑态点 Headers / Params 的 `+ Add` 行直接新增一行 |
 | 左键点 Response 内容行 | 落光标并聚焦 Response |
 | 历史浮层（`Ctrl+H`） | 滚轮移动条目；点击浮层外部关闭；模态拦截底层鼠标 |

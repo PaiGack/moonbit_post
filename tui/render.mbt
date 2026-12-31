@@ -97,7 +97,7 @@ pub(all) struct Frame {
   /// 当前请求的历史浮层（`Ctrl+H`）及条目
   history_view : HistoryViewState?
   history_entries : Array[@history.HistoryEntry]
-  /// Response 面板历史下拉与只读查看状态
+  /// Response 面板历史入口是否可用（`Some` 时显示 `History ▾`）
   response_history : ResponseHistoryFrame?
   /// 响应区响应是否已过期（env / 请求配置变化）
   response_stale : Bool
@@ -154,11 +154,6 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     draw_list_pane(screen, layout, frame)
     draw_request_pane(screen, layout, frame)
     draw_response_pane(screen, layout, frame)
-  }
-  match frame.response_history {
-    Some(history) if history.menu_open =>
-      draw_response_history_menu(screen, layout, frame, history)
-    _ => ()
   }
   draw_status_bar(screen, layout, frame)
   if frame.show_welcome {
@@ -927,38 +922,6 @@ fn spinner_glyph(tick : Int32, ascii : Bool) -> String {
 
 ///|
 fn response_border_summary(frame : Frame) -> (String, Style) {
-  match frame.response_history {
-    Some(history) =>
-      match history.selected {
-        Some(entry) => {
-          let outcome = entry.outcome()
-          let icon = if outcome == @history.HistoryResult::Ok {
-            "✓ "
-          } else if outcome == @history.HistoryResult::Fail {
-            "✗ "
-          } else {
-            "! "
-          }
-          let status = match entry.status {
-            Some(code) =>
-              match entry.reason {
-                Some(reason) if reason != "" => " · \{code} \{reason}"
-                _ => " · \{code}"
-              }
-            None => " · no response"
-          }
-          let text = "\{icon}History · \{outcome.badge()}\{status} · \{entry.elapsed_ms}ms"
-          let style = if outcome == @history.HistoryResult::Ok {
-            style_added
-          } else {
-            style_removed
-          }
-          return (text, style)
-        }
-        None => ()
-      }
-    None => ()
-  }
   let stale = if frame.response_stale { " (stale)" } else { "" }
   let env_tag = match frame.active_env {
     Some(e) if e != "" => " · " + e
@@ -1153,18 +1116,8 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         reserve_wrap=tab_row_index >= 0,
       ) {
       Some(rect) => {
-        let (open, active) = match frame.response_history {
-          Some(history) => (history.menu_open, history.selected is Some(_))
-          None => (false, false)
-        }
-        let label = response_history_button_label(open, frame.accessible)
-        let style = if open {
-          style_active
-        } else if active {
-          style_title
-        } else {
-          style_key
-        }
+        let label = response_history_button_label(frame.accessible)
+        let style = style_key
         screen.write_styled(
           rect.left,
           rect.top,
@@ -1180,14 +1133,10 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 ///|
 /// 响应区标签行：按当前面板宽与滚动偏移现算（走缓存会把箭头和偏移冻住）。
 fn response_tab_row(frame : Frame, width : Int32) -> DetailLine {
-  let history_active = match frame.response_history {
-    Some(history) => history.selected is Some(_)
-    None => false
-  }
   let tabs = response_tab_labels(frame.response, frame.response_view).map(fn(
     t,
   ) {
-    (t.1, !history_active && frame.response_view == Some(t.0))
+    (t.1, frame.response_view == Some(t.0))
   })
   tab_row_line(tabs, width, frame.response_tab_hscroll)
 }
@@ -1379,8 +1328,6 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
     [("s", "save"), ("d", "discard"), ("←→/tab", "pick"), ("esc", "cancel")]
   } else if frame.confirm_delete is Some(_) {
     [("y", "delete"), ("enter/n/esc", "cancel")]
-  } else if frame.response_history is Some(history) && history.menu_open {
-    [("↑↓", "pick"), ("enter", "view"), ("esc", "close")]
   } else if frame.command_palette is Some(_) {
     [("type", "search"), ("↑↓", "pick"), ("enter", "run"), ("esc", "close")]
   } else if frame.curl_preview is Some(_) {
@@ -1612,22 +1559,10 @@ fn Frame::pane_content_len(self : Frame, pane : PaneId) -> Int32 {
       max(total - header_rows, 0)
     }
     Response => {
-      let total = match self.response_history {
-        Some(history) =>
-          match history.selected {
-            Some(entry) => history_response_lines(entry).length()
-            None =>
-              response_lines_for(self.details, self.response, {
-                view: self.response_view,
-                folds: self.folds,
-              }).length()
-          }
-        None =>
-          response_lines_for(self.details, self.response, {
-            view: self.response_view,
-            folds: self.folds,
-          }).length()
-      }
+      let total = response_lines_for(self.details, self.response, {
+        view: self.response_view,
+        folds: self.folds,
+      }).length()
       let header_rows = response_header_rows(
         self.response,
         view=self.response_view,

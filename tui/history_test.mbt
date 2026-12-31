@@ -355,7 +355,7 @@ fn history_mouse(row : Int32, col : Int32) -> @input.MouseEvent {
 }
 
 ///|
-async test "history: Response pane dropdown lists history and switches to read-only detail" {
+async test "history: Response pane History button opens the shared history overlay" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
   let path = history_begin_send(state)
   state.on_stream_update(path, Completed(test_outcome()))
@@ -364,30 +364,25 @@ async test "history: Response pane dropdown lists history and switches to read-o
   state.pending_effect = None
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
-  // 标签行上的 History 按钮存在且可点击打开下拉
+  // 标签行上的 History 按钮完整显示（不截断省略号），点击直接打开历史浮层
+  let text = draw_text_of(state)
+  assert_true(text.contains("History ▾"))
+  assert_false(text.contains("History…"))
   let button = response_history_button_rect(layout, true).unwrap()
-  assert_true(draw_text_of(state).contains("History"))
+  assert_eq(button.width(), display_width("History ▾"))
   ignore(handle_mouse(history_mouse(button.top + 1, button.left + 1), state))
-  assert_true(state.response_history_menu)
-  let menu_text = draw_text_of(state)
-  assert_true(menu_text.contains("Live response"))
-  assert_true(menu_text.contains("second failed"))
-  // 下拉模态：↑↓ 选条目，Enter 选中后只看该条历史详情
-  ignore(handle_text_mode(key(Down), state))
-  assert_eq(state.response_history_cursor, 1)
-  ignore(handle_text_mode(key(Enter), state))
-  assert_false(state.response_history_menu)
-  let selected = state.current_response_history_entry().unwrap()
-  assert_eq(selected.error, Some("second failed"))
+  let view = state.history_view.unwrap()
+  assert_eq(view.cursor, 0)
+  assert_eq(state.history_entries_for_view().length(), 2)
+  assert_eq(state.history_entries_for_view()[0].error, Some("second failed"))
   let detail_text = draw_text_of(state)
-  assert_true(detail_text.contains("History"))
+  assert_true(detail_text.contains("Request History"))
   assert_true(detail_text.contains("second failed"))
-  // 再次打开下拉并选 Live response 返回当前响应视图
-  state.open_response_history_menu()
-  assert_eq(state.response_history_cursor, 0)
-  ignore(handle_text_mode(key(Enter), state))
-  assert_true(state.current_response_history_entry() is None)
-  assert_false(state.response_history_menu)
+  // Esc 关闭浮层；命令面板入口打开同一个浮层
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.history_view is None)
+  ignore(apply_action(OpenResponseHistory, state))
+  assert_true(state.history_view is Some(_))
 }
 
 ///|
@@ -427,19 +422,27 @@ async test "history: overlay shows request time instead of relative age" {
 }
 
 ///|
-async test "history: Response pane shows request history while response is idle" {
+async test "history: Response pane history while idle opens the floating overlay" {
   let state = workspace_state()
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
   assert_true(state.response is Idle)
   assert_true(state.response_history_button_visible())
-  assert_true(draw_text_of(state).contains("History"))
+  let idle_text = draw_text_of(state)
+  assert_true(idle_text.contains("Idle"))
+  assert_true(idle_text.contains("History ▾"))
+  assert_false(idle_text.contains("History…"))
   let button = response_history_button_rect(layout, true, reserve_wrap=false).unwrap()
   ignore(handle_mouse(history_mouse(button.top + 1, button.left + 1), state))
-  assert_true(state.response_history_menu)
+  // 点击后立即弹出与 `Ctrl+H` 相同的历史浮层，而不是贴在底部的 3 行 Response 面板
+  let view = state.history_view.unwrap()
+  assert_eq(view.cursor, 0)
   guard state.pending_effect is Some(LoadHistory("req-1")) else {
     fail("expected LoadHistory effect when opening idle response history")
   }
+  let loading_text = draw_text_of(state)
+  assert_true(loading_text.contains("Request History"))
+  assert_true(loading_text.contains("loading history"))
   let loaded = {
     ..@history.HistoryEntry::new(50L, "one", "GET", "http://127.0.0.1:1/one", 9),
     status: Some(500),
@@ -456,20 +459,21 @@ async test "history: Response pane shows request history while response is idle"
       }),
     ),
   )
-  let menu_text = draw_text_of(state)
-  assert_true(menu_text.contains("Live response"))
-  assert_true(menu_text.contains("500"))
-  ignore(handle_text_mode(key(Down), state))
-  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.response is Idle)
-  let selected = state.current_response_history_entry().unwrap()
-  assert_eq(selected.status, Some(500))
+  assert_eq(state.history_entries_for_view()[0].status, Some(500))
   let detail_text = draw_text_of(state)
-  assert_true(detail_text.contains("History"))
+  assert_true(detail_text.contains("Request History"))
   assert_true(detail_text.contains("Internal Server Error"))
-  // 再次打开并选 Live response 回到 Idle 视图
-  state.open_response_history_menu()
-  ignore(handle_text_mode(key(Enter), state))
-  assert_true(state.current_response_history_entry() is None)
+  // 关闭浮层后 Response 面板仍是 Idle 视图；顶栏 `[History]` 同入口可用
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.history_view is None)
   assert_true(draw_text_of(state).contains("Idle"))
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let history_start = layout.cols - (history_w + 1 + settings_w)
+  ignore(
+    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
+  )
+  assert_true(state.history_view is Some(_))
+  assert_true(draw_text_of(state).contains("Internal Server Error"))
 }
