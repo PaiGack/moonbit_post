@@ -12,6 +12,8 @@ pub(all) struct HistoryViewState {
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
+  /// 没有可查看历史的请求时的提示（普通请求没有历史时仍用默认文案）
+  empty_message : String?
 }
 
 ///|
@@ -27,6 +29,41 @@ pub fn HistoryViewState::new(
     detail_focus: false,
     loading: false,
     warning: None,
+    empty_message: None,
+  }
+}
+
+///|
+/// 没有选中请求时的历史浮层占位：仍弹出浮层，只是提示去选请求。
+pub fn HistoryViewState::without_request() -> HistoryViewState {
+  {
+    request_key: "",
+    request_id: None,
+    cursor: 0,
+    detail_scroll: 0,
+    detail_focus: false,
+    loading: false,
+    warning: None,
+    empty_message: Some("Select a request in Workspace to view its history."),
+  }
+}
+
+///|
+/// 全部请求历史在 `history_cache` 中的保留键。
+let all_history_key : String = "*"
+
+///|
+/// 顶栏 `[History]`：全部请求的历史浮层状态。
+pub fn HistoryViewState::all_requests() -> HistoryViewState {
+  {
+    request_key: all_history_key,
+    request_id: None,
+    cursor: 0,
+    detail_scroll: 0,
+    detail_focus: false,
+    loading: false,
+    warning: None,
+    empty_message: Some("(no history yet)"),
   }
 }
 
@@ -79,7 +116,8 @@ pub fn AppState::open_history(self : AppState) -> Unit {
   let key = match self.history_request_key() {
     Some(key) => key
     None => {
-      self.set_status("no request selected for history", error=true)
+      // 没有选中请求时也弹出同一个历史浮层，避免只在状态行报错
+      self.history_view = Some(HistoryViewState::without_request())
       return
     }
   }
@@ -113,6 +151,36 @@ pub fn AppState::open_history_for(
           view.loading = true
         }
       _ => self.history_loaded.set(request_key, ())
+    }
+  }
+  self.history_view = Some(view)
+}
+
+///|
+/// 顶栏 `[History]`：打开工作区全部请求的历史浮层。
+pub fn AppState::open_all_history(self : AppState) -> Unit {
+  let view = HistoryViewState::all_requests()
+  let existing = match self.history_cache.get(all_history_key) {
+    Some(entries) => entries
+    None => []
+  }
+  let merged = merge_all_history_entries(
+    existing,
+    collect_history_cache_entries(self),
+  )
+  self.history_cache.set(all_history_key, merged)
+  let need_load = !self.history_loaded.contains(all_history_key)
+  if need_load {
+    match (self.backend, self.read_only) {
+      (Some(_), false) =>
+        if !self.history_load_inflight.contains(all_history_key) {
+          self.history_load_inflight.set(all_history_key, ())
+          view.loading = true
+          self.pending_effect = Some(LoadAllHistory)
+        } else {
+          view.loading = true
+        }
+      _ => self.history_loaded.set(all_history_key, ())
     }
   }
   self.history_view = Some(view)
@@ -526,6 +594,14 @@ fn AppState::record_history_entry(
     @history.insert_history_entry_desc(cache, clean),
   )
   self.history_cache.set(meta.request_key, next)
+  match self.history_cache.get(all_history_key) {
+    Some(all) =>
+      self.history_cache.set(
+        all_history_key,
+        @history.insert_history_entry_desc(all, clean),
+      )
+    None => ()
+  }
   if self.backend is Some(_) && !self.read_only {
     match meta.request_id {
       Some(id) => self.enqueue_history_write(id, clean)
@@ -804,7 +880,10 @@ fn draw_history_overlay(
     let message = if view.loading {
       "(loading history...)"
     } else {
-      "(no history for this request)"
+      match view.empty_message {
+        Some(message) => message
+        None => "(no history for this request)"
+      }
     }
     screen.write_styled(
       x,
@@ -913,8 +992,11 @@ fn AppState::apply_history_outcome(
   result : HistoryOutcome,
 ) -> Unit {
   match result.op {
-    LoadOp => {
-      let key = "id:" + result.request_id
+    LoadOp | LoadAllOp => {
+      let key = match result.op {
+        LoadAllOp => all_history_key
+        _ => "id:" + result.request_id
+      }
       self.history_load_inflight.remove(key)
       match self.history_view {
         Some(view) if view.request_key == key => view.loading = false
@@ -925,7 +1007,10 @@ fn AppState::apply_history_outcome(
           Some(entries) => entries
           None => []
         }
-        let merged = merge_history_cache(cached, result.entries)
+        let merged = match result.op {
+          LoadAllOp => merge_all_history_entries(cached, result.entries)
+          _ => merge_history_cache(cached, result.entries)
+        }
         self.history_cache.set(key, merged)
         self.history_loaded.set(key, ())
         match result.warning {
@@ -1095,4 +1180,54 @@ fn format_request_clock(timestamp_ms : Int64) -> String {
 /// 历史详情里的请求时间（本地 `YYYY-MM-DD HH:MM:SS`）。
 fn format_request_datetime(timestamp_ms : Int64) -> String {
   format_datetime_in_zone(timestamp_ms, local_time_zone())
+}
+
+///|
+/// 历史条目的去重标识（用于合并全部请求历史）。
+fn history_entry_identity(entry : @history.HistoryEntry) -> String {
+  let status = match entry.status {
+    Some(code) => code.to_string()
+    None => "-"
+  }
+  let error = match entry.error {
+    Some(text) => text
+    None => ""
+  }
+  "\{entry.timestamp_ms}|\{entry.request_name}|\{entry.http_method}|\{entry.url}|\{status}|\{entry.elapsed_ms}|\{error}"
+}
+
+///|
+/// 合并两份历史条目（去重）并按时间倒序；不裁剪总数。
+fn merge_all_history_entries(
+  a : Array[@history.HistoryEntry],
+  b : Array[@history.HistoryEntry],
+) -> Array[@history.HistoryEntry] {
+  let map : Map[String, @history.HistoryEntry] = Map([])
+  for entry in a {
+    map.set(history_entry_identity(entry), entry)
+  }
+  for entry in b {
+    map.set(history_entry_identity(entry), entry)
+  }
+  let out : Array[@history.HistoryEntry] = []
+  for _, entry in map {
+    out.push(entry)
+  }
+  @history.sort_history_entries_desc(out)
+}
+
+///|
+/// 收集当前会话里各请求已缓存的历史条目（不含全部历史键）。
+fn collect_history_cache_entries(
+  self : AppState,
+) -> Array[@history.HistoryEntry] {
+  let out : Array[@history.HistoryEntry] = []
+  for key, entries in self.history_cache {
+    if key != all_history_key {
+      for entry in entries {
+        out.push(entry)
+      }
+    }
+  }
+  out
 }

@@ -401,6 +401,92 @@ async test "history: top bar History button opens the request history overlay" {
 }
 
 ///|
+async test "history: top bar History opens all-request overlay without request selection" {
+  let state = test_state()
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  assert_true(state.current_request_key() is None)
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let history_start = layout.cols - (history_w + 1 + settings_w)
+  ignore(
+    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
+  )
+  assert_true(state.history_view is Some(_))
+  assert_false(state.status_error)
+  let text = draw_text_of(state)
+  assert_true(text.contains("Request History"))
+  assert_true(text.contains("(no history yet)"))
+}
+
+///|
+async test "history: top bar History shows entries from all requests" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path1 = history_begin_send(state)
+  state.on_stream_update(path1, Completed(test_outcome()))
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let path2 = history_begin_send(state)
+  state.on_stream_end(path2, Failed("second failed"))
+  state.pending_effect = None
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let history_start = layout.cols - (history_w + 1 + settings_w)
+  ignore(
+    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
+  )
+  assert_true(state.history_view is Some(_))
+  assert_eq(state.history_entries_for_view().length(), 2)
+  let text = draw_text_of(state)
+  assert_true(text.contains("second failed"))
+  assert_true(text.contains("token"))
+}
+
+///|
+async test "history: top bar History loads all workspace history" {
+  let state = workspace_state()
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let history_start = layout.cols - (history_w + 1 + settings_w)
+  ignore(
+    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
+  )
+  guard state.pending_effect is Some(LoadAllHistory) else {
+    fail("expected LoadAllHistory effect from top bar History")
+  }
+  state.pending_effect = None
+  let first = {
+    ..@history.HistoryEntry::new(10L, "one", "GET", "http://127.0.0.1:1/one", 5),
+    status: Some(200),
+    reason: Some("OK"),
+  }
+  let second = {
+    ..@history.HistoryEntry::new(20L, "two", "GET", "http://127.0.0.1:1/two", 9),
+    status: Some(500),
+    reason: Some("Internal Server Error"),
+  }
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      history=Some({
+        op: LoadAllOp,
+        request_id: "",
+        ok: true,
+        entries: [first, second],
+        warning: None,
+      }),
+    ),
+  )
+  assert_eq(state.history_entries_for_view().length(), 2)
+  let text = draw_text_of(state)
+  assert_true(text.contains("Request History"))
+  assert_true(text.contains("Internal Server Error"))
+}
+
+///|
 async test "history: overlay shows request time instead of relative age" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
   let path = history_begin_send(state)

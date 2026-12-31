@@ -54,8 +54,9 @@
 
 - **Top Bar**：`mpost v<version>`、当前 `.mpost` 路径（`auto`/`cwd`/`home`/`abs` 显示
   模式）、激活环境名（未激活显示 `(none)`）；右侧固定 `[History] [Settings]`。窄于 80 列优先
-  省略版本号；只读入口弱化右侧按钮。点击 `[History]` 打开当前请求的历史浮层（与 `Ctrl+H`
-  同入口），点击 `[Settings]` 或路径区打开 Workspace Settings，点击 `env` 区打开环境管理器。
+  省略版本号；只读入口弱化右侧按钮。点击 `[History]` 打开全部请求的历史浮层（汇总所有
+  已存请求历史），点击 `[Settings]` 或路径区打开 Workspace Settings，点击 `env` 区打开
+  环境管理器。
 - **Workspace**：唯一根是工作区，树里没有工作区根节点；请求与文件夹按工作区权威树的
   显式节点顺序显示，文件夹有稳定 id、支持空文件夹，多个来源的同名文件夹保持独立节点。
   行右侧显示方法徽标（自定义方法列自动加宽至最多 8 列并截断）与派生的 `WS` 徽标；活动流
@@ -108,9 +109,9 @@
   `r` 直接重试。`/` 在 Workspace 过滤树，在 Response 搜索正文。
 - `y`：Workspace/Request 焦点复制脱敏 cURL；Response 焦点复制当前响应视图正文。
   `c`：打开居中 cURL 预览浮层（默认脱敏，`m` 切换显隐，`y` 所见即所得复制）。
-- `Ctrl+H`：浏览态打开当前请求的历史浮层（编辑态该键仍跳 Headers 标签）；顶栏
-  `[History]` 与命令面板 `Request History` 同样可打开。Response 面板标签行还提供
-  `History ▾` 按钮，点击直接打开同一个历史浮层（见 5.6）。
+- `Ctrl+H`：浏览态打开当前请求的历史浮层（编辑态该键仍跳 Headers 标签）；命令面板
+  `Request History` 与 Response 面板标签行的 `History ▾` 按钮同样打开当前请求的历史
+  浮层。顶栏 `[History]` 打开全部请求的历史浮层（两者复用同一浮层组件，见 5.6）。
 - Request / Response 内容行左侧固定预留 2 列光标槽：选中时只在槽内画 `> `，正文始终从槽后
   同一列开始，移动光标或切换焦点不会左移/右移 JSON 缩进与表格列。
 
@@ -254,8 +255,12 @@
 
 ### 5.6 请求历史浮层（`Ctrl+H` / 顶栏 `[History]`）
 
-- 居中浮层只展示打开时选中的请求，条目按时间倒序（最新在顶部）；没有历史时显示
-  `(no history for this request)`，不生成空文件；有 warning 时在浮层顶部提示。
+- 居中浮层条目按时间倒序（最新在顶部）。顶栏 `[History]` 汇总工作区所有请求的历史
+  文件（`.mpost/history/<id>.json`）合并展示（无历史时显示 `(no history yet)`，无需选中
+  请求）；`Ctrl+H`、命令面板 `Request History`/`Response History` 与 Response 面板
+  `History ▾` 只展示打开时选中的当前请求（没有历史时显示 `(no history for this request)`，
+  没有选中请求时打开浮层并提示 `Select a request in Workspace to view its history.`，不在
+  状态行报错）；不生成空文件，有 warning 时在浮层顶部提示。
 - 左侧列表（宽屏）显示请求时间（本地时间 `HH:MM:SS`）、结果徽标 `OK`/`FAIL`/`ERR`、
   状态码、耗时与 `error` 或正文首行摘要；右侧详情（窄屏按 `Tab`/`Enter` 切换列表/详情）
   展示请求行（方法 + URL）、环境、请求时间（本地日期时间 `YYYY-MM-DD HH:MM:SS`）、结果、
@@ -266,17 +271,18 @@
   条目详情文本（沿用剪贴板/OSC 52 回落），`Esc`/`q`/`Ctrl+H` 关闭；模态拦截鼠标与按键不穿透。
 - 历史详情是**已存结果查看**：历史浮层不回填到 Response 面板、不重新发送（`Ctrl+H`、顶栏
   `[History]`、命令面板 `Request History`/`Response History` 与 Response 面板 `History ▾`
-  都打开同一浮层），不改写当前响应缓存；重试/重发仍走 `Ctrl+R`/`Enter`。
+  都打开同一浮层组件），不改写当前响应缓存；重试/重发仍走 `Ctrl+R`/`Enter`。
 - 采集与加载：每次发送分配唯一发送序号并在结束时只消费一次；普通响应在 `Completed` 记录，
   请求失败在 `StreamEnd::Failed` 记录，SSE/WebSocket 在流结束（含 `x` 用户停止补记）记录摘要
   （首尾入站内容、入站事件/帧数、握手状态与结束说明）；迟到事件不会覆盖新发送或重复记录。
-  TUI 保留按请求键索引的内存缓存，工作区请求首次打开历史时按需发 `LoadHistory`，发送完成
+  TUI 保留按请求键索引的内存缓存，工作区请求首次打开历史时按需发 `LoadHistory`，顶栏全部
+  历史首次打开时发 `LoadAllHistory` 扫描合并全部历史文件，发送完成
   后按裸 `request_id` 串行排队发 `RecordHistory`，退出时等待在途并排空队列；一次性入口
   只保留内存历史，不落盘。
 - Response 面板首行右侧始终提供 `History ▾` 按钮（完整显示、不截断；面板足够宽时显示；
-  响应尚为 `Idle` 时也可点击）：点击直接打开与 `Ctrl+H` / 顶栏 `[History]` 相同的居中历史
-  浮层（不改写 Response 面板的当前响应，`Idle` 时也不展开 3 行锚点卡片）；浮层按键与历史
-  浮层一致，`Esc`/`q`/`Ctrl+H` 关闭，打开期间模态拦截按键与鼠标；命令面板
+  响应尚为 `Idle` 时也可点击）：点击打开当前请求的居中历史浮层（不改写 Response 面板的
+  当前响应，`Idle` 时也不展开 3 行锚点卡片）；浮层按键与历史浮层一致，`Esc`/`q`/`Ctrl+H`
+  关闭，打开期间模态拦截按键与鼠标；命令面板
   `Response History` 同样打开该浮层。
 
 ## 6. 响应区与流式生命周期

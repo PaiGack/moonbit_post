@@ -136,6 +136,26 @@ pub async fn load_history(
 }
 
 ///|
+/// 加载工作区全部请求的历史（扫描 `history/` 下的合法历史文件），合并为按时间倒序。
+/// 坏文件/超限逐文件跳过并记 warning，不抛异常。
+pub async fn load_all_history(
+  root : String,
+) -> (Array[@history.HistoryEntry], Array[String]) noraise {
+  let entries : Array[@history.HistoryEntry] = []
+  let warnings : Array[String] = []
+  for meta in scan_history_files(root) {
+    let (items, ws) = load_history(root, meta.request_id)
+    for item in items {
+      entries.push(item)
+    }
+    for w in ws {
+      warnings.push(w)
+    }
+  }
+  (@history.sort_history_entries_desc(entries), warnings)
+}
+
+///|
 /// 追加一条历史记录：读现有文件（容错）→ 脱敏/裁剪/稳定倒序 → 原子写回。
 /// 写入不使用 `.mpost/backups/` 备份轮转；目标不是普通文件时拒绝覆盖。
 pub async fn append_history_entry(

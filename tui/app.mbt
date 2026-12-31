@@ -3638,8 +3638,12 @@ fn spawn_send(
 ///|
 fn is_write_effect(effect : Effect) -> Bool {
   match effect {
-    ListFiles(_) | ListBodyFiles(_) | CopyText(_) | ListEnvs | LoadHistory(_) =>
-      false
+    ListFiles(_)
+    | ListBodyFiles(_)
+    | CopyText(_)
+    | ListEnvs
+    | LoadHistory(_)
+    | LoadAllHistory => false
     RecordHistory(_, _) => true
     SaveRequest(_)
     | DeleteRequest(_)
@@ -5051,7 +5055,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         event.row - 1 == layout.header_row {
         let col0 = event.col - 1
         if top_bar_history_hit(layout, col0) {
-          state.open_history()
+          state.open_all_history()
         } else if col0 >= layout.cols - display_width("[Settings]") {
           state.open_settings_editor()
         } else if top_bar_env_hit(layout, state, col0) {
@@ -5488,7 +5492,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     event.row - 1 == layout.header_row {
     let col0 = event.col - 1
     if top_bar_history_hit(layout, col0) {
-      state.open_history()
+      state.open_all_history()
     } else if col0 >= layout.cols - display_width("[Settings]") {
       state.open_settings_editor()
     } else if top_bar_env_hit(layout, state, col0) {
@@ -6457,6 +6461,7 @@ pub extend WindowSize with @debug.Debug::{to_repr}
 fn history_op_of(effect : Effect) -> (HistoryOp, String)? {
   match effect {
     LoadHistory(request_id) => Some((LoadOp, request_id))
+    LoadAllHistory => Some((LoadAllOp, ""))
     RecordHistory(request_id, _) => Some((RecordOp, request_id))
     _ => None
   }

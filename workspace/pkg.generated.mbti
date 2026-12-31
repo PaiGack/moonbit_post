@@ -61,6 +61,8 @@ pub async fn list_env_names(String) -> Array[String] noraise
 
 pub async fn list_request_ids(String) -> Array[String] raise WorkspaceError
 
+pub async fn load_all_history(String) -> (Array[@history.HistoryEntry], Array[String]) noraise
+
 pub async fn load_backup_workspace(String) -> Workspace raise WorkspaceError
 
 pub async fn load_cookie_jar(String) -> (@cookie.CookieJar, Array[String])

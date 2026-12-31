@@ -157,3 +157,34 @@ async test "history backend: DeleteRequest also removes its history file" {
   assert_true(deleted.error is None)
   assert_true((@async_fs.kind(path) catch { _ => Unknown }) is Unknown)
 }
+
+///|
+async test "history backend: LoadAllHistory merges entries from all requests desc" {
+  let root = hist_backend_root("mposthistall")
+  defer @async.protect_from_cancel(() => hist_backend_cleanup(root))
+  hist_backend_add_request(root, "req-all1")
+  hist_backend_add_request(root, "req-all2")
+  ignore(
+    hist_backend_run(
+      root,
+      RecordHistory("req-all1", hist_backend_entry(10L, "first")),
+    ),
+  )
+  ignore(
+    hist_backend_run(
+      root,
+      RecordHistory("req-all2", hist_backend_entry(20L, "second")),
+    ),
+  )
+  let loaded = hist_backend_run(root, LoadAllHistory)
+  assert_true(loaded.error is None)
+  guard loaded.history is Some(result) else {
+    fail("expected all history outcome")
+  }
+  assert_eq(result.op, LoadAllOp)
+  assert_eq(result.request_id, "")
+  assert_true(result.ok)
+  assert_eq(result.entries.length(), 2)
+  assert_eq(result.entries[0].timestamp_ms, 20L)
+  assert_eq(result.entries[1].timestamp_ms, 10L)
+}

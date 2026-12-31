@@ -191,7 +191,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   工作区时只读应用；一次性文件 TUI 入口不挂工作区）。非法 CLI/环境变量值报错退 2；
   `x-mpost-settings` 非法值按缺省处理，`workspace.json.settings` 非法值直接报 `InvalidJson`。
 - 写路径：`tui` 只产生 `Effect`（保存/删除请求、新建/重命名/移动/删除文件夹、导入、
-  环境、设置、列文件、复制、`LoadHistory` / `RecordHistory`），由 `cmd/mpost` 的 `Backend`
+  环境、设置、列文件、复制、`LoadHistory` / `LoadAllHistory` / `RecordHistory`），由 `cmd/mpost` 的 `Backend`
   落盘并带回新的 `Collection` 或历史回执；失败折成状态行消息，不 panic、不改退出码。
   写盘动作在退出时受 `protect_from_cancel` 保护；覆盖前备份只读普通文件且 ≤64 MB
   （历史文件是例外：高频追加直接走原子写 `backup=false`，不产生备份轮转）。
@@ -231,7 +231,8 @@ app                                                             L4 主循环与�
 - 一条请求的响应、SSE 流、WS 连接按请求稳定键管理（工作区节点 id / 请求 id，非工作区
   退回显示路径），切换请求不丢已有响应；活动流可在后台继续并通过 `x` 明确停止。
 - 请求历史同样按请求键缓存；发送元数据按唯一发送序号隔离，结束事件只消费一次，迟到事件
-  不会覆盖新一次发送或重复记录；`Ctrl+H` 历史浮层只展示已存结果，不回填/重发。
+  不会覆盖新一次发送或重复记录；`Ctrl+H` 当前请求历史浮层与顶栏 `[History]` 全部历史
+  浮层只展示已存结果，不回填/重发。
 
 页面、布局、交互与终端协议细节见 [tui.md](tui.md)；完整键位与鼠标表见 [keymap.md](keymap.md)。
 

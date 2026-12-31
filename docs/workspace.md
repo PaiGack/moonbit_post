@@ -442,6 +442,7 @@ collection_of_workspace(root, ws)
 | `ListFiles` / `ListBodyFiles` | 文件选择器候选（导入候选最多 50 条，含已有源路径） | 候选列表/目录 |
 | `CopyText` | 由 `run_app` 就地消费（剪贴板 / OSC 52），不落后端 | — |
 | `LoadHistory(id)` | `load_history` 读取单个 `history/<id>.json`（缺失空、坏文件空 + warning，不扫其它文件） | `HistoryOutcome { op: LoadOp, ok, entries, warning }` |
+| `LoadAllHistory` | `load_all_history` 扫描 `history/` 下全部合法历史文件并合并为按时间倒序（坏文件逐文件 warning） | `HistoryOutcome { op: LoadAllOp, request_id: "", ok, entries, warning }` |
 | `RecordHistory(id, entry)` | `append_history_entry`：读现有文件（容错）→ 追加/脱敏/裁剪/稳定倒序 → 原子写 `backup=false` → 全局预算/孤儿清理；写前拒绝非普通文件 | `HistoryOutcome { op: RecordOp, ok }`；失败走 `history_failed` |
 
 写盘动作在退出时受 `protect_from_cancel` 保护，避免保存后马上退出被取消。

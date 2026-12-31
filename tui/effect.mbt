@@ -98,6 +98,8 @@ pub(all) enum Effect {
   CopyText(String)
   /// 读取某请求的历史文件（request_id 为裸 `req-...`）
   LoadHistory(String)
+  /// 读取工作区全部请求的历史并合并倒序（顶栏 `[History]`）
+  LoadAllHistory
   /// 追加一条历史记录（request_id 为裸 `req-...`）
   RecordHistory(String, @history.HistoryEntry)
 }
@@ -126,6 +128,7 @@ pub(all) struct EnvOutcome {
 pub(all) enum HistoryOp {
   RecordOp
   LoadOp
+  LoadAllOp
 }
 
 ///|

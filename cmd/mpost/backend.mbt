@@ -98,6 +98,7 @@ async fn handle_effect(
     // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
     CopyText(_) => @tui.EffectOutcome::done()
     LoadHistory(request_id) => load_history(root, request_id)
+    LoadAllHistory => load_all_history(root)
     RecordHistory(request_id, entry) =>
       record_history(root, request_id, entry) catch {
         err =>
@@ -775,6 +776,20 @@ async fn load_history(root : String, request_id : String) -> @tui.EffectOutcome 
   }
   @tui.EffectOutcome::done(
     history=Some({ op: LoadOp, request_id, ok: true, entries, warning, }),
+  )
+}
+
+///|
+/// `LoadAllHistory`：读取工作区全部请求的历史并合并为按时间倒序。
+async fn load_all_history(root : String) -> @tui.EffectOutcome {
+  let (entries, warnings) = @workspace.load_all_history(root)
+  let warning = if warnings.is_empty() {
+    None
+  } else {
+    Some(warnings.join("; "))
+  }
+  @tui.EffectOutcome::done(
+    history=Some({ op: LoadAllOp, request_id: "", ok: true, entries, warning, }),
   )
 }
 

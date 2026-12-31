@@ -648,6 +648,7 @@ pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
 pub fn AppState::on_stream_update(Self, String, StreamUpdate) -> Unit
+pub fn AppState::open_all_history(Self) -> Unit
 pub fn AppState::open_command_palette(Self) -> Unit
 pub fn AppState::open_cookie_manager(Self) -> Unit
 pub fn AppState::open_create_folder_prompt(Self) -> Unit
@@ -1236,6 +1237,7 @@ pub(all) enum Effect {
   SaveSettings(SettingsDraft)
   CopyText(String)
   LoadHistory(String)
+  LoadAllHistory
   RecordHistory(String, @history.HistoryEntry)
 }
 
@@ -1558,6 +1560,7 @@ pub fn HeaderSource::label(Self) -> String
 pub(all) enum HistoryOp {
   RecordOp
   LoadOp
+  LoadAllOp
 }
 
 #derive(Eq, @debug.Debug)
@@ -1578,10 +1581,13 @@ pub(all) struct HistoryViewState {
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
+  empty_message : String?
 }
+pub fn HistoryViewState::all_requests() -> Self
 pub fn HistoryViewState::move_selection(Self, Int32, Int32) -> Unit
 pub fn HistoryViewState::new(String, String?) -> Self
 pub fn HistoryViewState::scroll_detail(Self, Int32) -> Unit
+pub fn HistoryViewState::without_request() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportState {
