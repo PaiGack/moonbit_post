@@ -13,6 +13,7 @@
 /// json_path $.token exists
 /// json_path $.user.id == 42
 /// json_path $.items contains foo
+/// json_path $.raw_size > 0
 /// response_time < 500
 /// ```
 ///
@@ -60,6 +61,7 @@ pub(all) enum AssertOp {
   Contains
   Exists
   LessThan
+  GreaterThan
 }
 
 ///|
@@ -677,6 +679,10 @@ fn condition(text : String) -> (AssertOp, String?)? {
     let value = rest[1:].trim().to_owned()
     return Some((LessThan, Some(value)))
   }
+  if rest.has_prefix(">") {
+    let value = rest[1:].trim().to_owned()
+    return Some((GreaterThan, Some(value)))
+  }
   None
 }
 
@@ -699,6 +705,17 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
             )
           }
         }
+        GreaterThan =>
+          if greater_than(facts.status.to_string(), self.value.unwrap_or("")) {
+            Pass
+          } else {
+            Fail(
+              "status: expected > " +
+              self.value.unwrap_or("") +
+              ", got " +
+              facts.status.to_string(),
+            )
+          }
         Contains | Exists | LessThan => Fail("unsupported op for status")
       }
     ResponseTime =>
@@ -764,6 +781,19 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
                   actual,
                 )
               }
+            GreaterThan =>
+              if greater_than(actual, self.value.unwrap_or("")) {
+                Pass
+              } else {
+                Fail(
+                  "header " +
+                  name +
+                  ": expected > " +
+                  self.value.unwrap_or("") +
+                  ", got " +
+                  actual,
+                )
+              }
           }
       }
     BodyText =>
@@ -795,6 +825,17 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
             )
           }
         LessThan => Fail("unsupported op for body")
+        GreaterThan =>
+          if greater_than(facts.body_text, self.value.unwrap_or("")) {
+            Pass
+          } else {
+            Fail(
+              "body: expected > " +
+              self.value.unwrap_or("") +
+              ", got " +
+              body_preview(facts.body_text),
+            )
+          }
       }
     JsonPath(path) =>
       match facts.json {
@@ -839,6 +880,19 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
                       "json_path " +
                       path +
                       ": expected < " +
+                      self.value.unwrap_or("") +
+                      ", got " +
+                      json_text(actual),
+                    )
+                  }
+                GreaterThan =>
+                  if greater_than(json_text(actual), self.value.unwrap_or("")) {
+                    Pass
+                  } else {
+                    Fail(
+                      "json_path " +
+                      path +
+                      ": expected > " +
                       self.value.unwrap_or("") +
                       ", got " +
                       json_text(actual),
@@ -912,6 +966,13 @@ fn less_than(actual : String, limit : String) -> Bool {
   let a = @string.parse_double(actual.trim()) catch { _ => return false }
   let b = @string.parse_double(limit.trim()) catch { _ => return false }
   a < b
+}
+
+///|
+fn greater_than(actual : String, limit : String) -> Bool {
+  let a = @string.parse_double(actual.trim()) catch { _ => return false }
+  let b = @string.parse_double(limit.trim()) catch { _ => return false }
+  a > b
 }
 
 ///|

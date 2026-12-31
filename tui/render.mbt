@@ -311,7 +311,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   )
   clear_pane(screen, pane)
   if filter_rows > 0 {
-    let filter_line = "/ \{view.query}   \{view.visible.length()} matches"
+    let filter_line = "/ \{view.query}   \{view.matched_request_count()} matches"
     screen.write_styled(
       origin_col,
       origin_row,

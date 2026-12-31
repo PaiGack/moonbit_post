@@ -1648,3 +1648,14 @@ async test "request browse selection keeps content column fixed" {
   assert_eq(screen.get(origin_col, legacy_row), " ")
   assert_eq(screen.get(origin_col + 2, legacy_row), "[")
 }
+
+///|
+/// 过滤行显示的匹配数只统计请求，不统计祖先文件夹。
+async test "filter line counts requests rather than ancestor folders" {
+  let (screen, frame) = frame_fixture()
+  frame.view.set_query("login")
+  draw(screen, frame)
+  let text = rows_text(screen)
+  assert_true(text.contains("/ login   1 matches"))
+  assert_false(text.contains("2 matches"))
+}

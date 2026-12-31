@@ -194,3 +194,15 @@ test "script: body 声明式与 pm.response.text/body/headers.get" {
     assert_eq(a.evaluate(facts), Pass)
   }
 }
+
+///|
+test "script: > 比较支持 json_path" {
+  let facts = facts_of("{\"raw_size\":3}")
+  let parsed = @collection.parse_script([
+    "json_path $.raw_size > 0", "json_path $.raw_size > 5",
+  ])
+  assert_eq(parsed.warnings, [])
+  assert_eq(parsed.assertions.length(), 2)
+  assert_eq(parsed.assertions[0].evaluate(facts), Pass)
+  assert_true(parsed.assertions[1].evaluate(facts) is Fail(_))
+}

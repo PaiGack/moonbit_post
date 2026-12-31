@@ -1641,6 +1641,7 @@ pub fn ListView::index_at_screen_row(Self, Int32) -> Int32?
 pub fn ListView::index_of_id(Self, String) -> Int32?
 pub fn ListView::index_of_node(Self, String) -> Int32?
 pub fn ListView::index_of_path(Self, String) -> Int32?
+pub fn ListView::matched_request_count(Self) -> Int32
 pub fn ListView::move_down(Self) -> Unit
 pub fn ListView::move_to(Self, Int32) -> Unit
 pub fn ListView::move_to_end(Self) -> Unit

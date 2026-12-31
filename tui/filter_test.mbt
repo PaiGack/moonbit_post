@@ -109,3 +109,24 @@ async test "q in filter mode edits the query instead of quitting" {
   // 过滤输入态下 Ctrl+C 仍退出
   assert_eq(handle_text_mode(key(Char('c'), ctrl=true), state), Some(true))
 }
+
+///|
+/// 过滤计数只算请求行，不把祖先文件夹算进去。
+async test "match count excludes ancestor folders" {
+  let state = test_state()
+  assert_eq(state.view.matched_request_count(), 3)
+  ignore(apply_action(StartFilter, state))
+  assert_eq(state.view.matched_request_count(), 3)
+  state.view.set_query("login")
+  assert_eq(state.view.visible.map(fn(row) { row.name }), ["auth", "login"])
+  assert_eq(state.view.matched_request_count(), 1)
+  state.view.set_query("use")
+  assert_eq(state.view.visible.map(fn(row) { row.name }), [
+    "users", "list users",
+  ])
+  assert_eq(state.view.matched_request_count(), 1)
+  state.view.set_query("POST")
+  assert_eq(state.view.matched_request_count(), 1)
+  state.view.set_query("zzz-nothing")
+  assert_eq(state.view.matched_request_count(), 0)
+}

@@ -616,6 +616,23 @@ pub fn ListView::has_query(self : ListView) -> Bool {
 }
 
 ///|
+/// 过滤命中的请求数：只统计请求行，文件夹行（含为保留层级而显示的祖先
+/// 文件夹）不计；`query` 为空时统计全部请求。
+pub fn ListView::matched_request_count(self : ListView) -> Int32 {
+  let query : String = self.query.trim().to_lower().to_owned()
+  let mut count = 0
+  for row in self.all_rows {
+    if row.is_folder {
+      continue
+    }
+    if query == "" || row_matches(row, query) {
+      count += 1
+    }
+  }
+  count
+}
+
+///|
 pub extend Row with Eq::{equal, not_equal}
 
 ///|

@@ -67,6 +67,7 @@ pub(all) enum AssertOp {
   Contains
   Exists
   LessThan
+  GreaterThan
 }
 
 #derive(Eq, @debug.Debug)
