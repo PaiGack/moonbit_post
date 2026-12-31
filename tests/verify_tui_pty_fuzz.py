@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fuzz testing for mpost's full-screen TUI over a real PTY.
 
-Drives the compiled native `mpost.exe` together with `examples/demo_server.py`
+Drives the compiled native `mpost.exe` together with `scripts/demo_server.py`
 using seeded, reproducible sequences of:
 
   * ordinary and control keys (navigation, editing, modals, send, stop-stream)
@@ -38,7 +38,7 @@ import time
 
 REPO = "/workspace"
 DEFAULT_BINARY = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
-DEFAULT_SERVER = f"{REPO}/examples/demo_server.py"
+DEFAULT_SERVER = f"{REPO}/scripts/demo_server.py"
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?=>]*[A-Za-z]|\x1b\][^\x07]*\x07")
 

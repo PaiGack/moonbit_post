@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fuzz testing + scenario-by-scenario Python PTY verification for mpost + examples/demo_server.py.
+"""Fuzz testing + scenario-by-scenario Python PTY verification for mpost + scripts/demo_server.py.
 
 Usage:
     python3 scripts/fuzz_tui_pty.py [--seed SEED] [--iters N] [--scenario 1|2|3|4|all] [--verbose]
@@ -25,7 +25,7 @@ import time
 
 REPO = "/workspace"
 MPOST = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
-DEMO_SERVER = f"{REPO}/examples/demo_server.py"
+DEMO_SERVER = f"{REPO}/scripts/demo_server.py"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 PANIC_PATTERNS = ("panic", "PANIC", "SIGSEGV", "SIGABRT", "unreachable", "fatal error", "Abort trap")
 

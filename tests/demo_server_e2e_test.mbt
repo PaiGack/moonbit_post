@@ -1,5 +1,5 @@
 ///|
-/// `examples/demo_server.py` 与 `mpost run` 端到端验收：
+/// `scripts/demo_server.py` 与 `mpost run` 端到端验收：
 /// 覆盖全部 HTTP 方法、全部 body 数据类型、重定向（含过多重定向报错）、压缩与分块响应。
 
 ///|
@@ -57,7 +57,7 @@ async fn with_demo_server(cwd : String, f : async (Int32) -> Unit) -> Unit {
     let proc = @process.spawn(
       group,
       "python3",
-      ["-u", "examples/demo_server.py", "0"],
+      ["-u", "scripts/demo_server.py", "0"],
       stdout=writer,
       cwd~,
       cancel_handler=@process.hard_cancel(),

@@ -4,7 +4,7 @@
   ],
   "info": {
     "name": "demo_server full coverage",
-    "description": "覆盖全部 HTTP 方法、全部数据类型提交与特殊/边界路由，配合 examples/demo_server.py 使用。",
+    "description": "覆盖全部 HTTP 方法、全部数据类型提交与特殊/边界路由，配合 scripts/demo_server.py 使用。",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
