@@ -124,7 +124,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   显式 `Cookie` 请求头整链优先；`cookies_stored` 回传写入条数。WS 握手不参与。
 - `http_client/stream.mbt` + `sse.mbt`：`Content-Type: text/event-stream` 自动走增量流，
   BOM/CRLF/多行 data/注释/空行派发；空闲超时；单行 256KB、单事件 4MB 上限。
-- `http_client/ws.mbt`：薄封装 `moonbitlang/async` 的 WebSocket，按 URL scheme 判定；
+- `http_client/websocket.mbt`：薄封装 `moonbitlang/async` 的 WebSocket，按 URL scheme 判定；
   握手复用请求头，握手与每次 `recv()` 空闲超时走 `timeout_ms`；错误分类与 SSE 对齐。
 - 所有失败统一为 `HttpError` 变体（`Connect` / `Tls` / `Timeout` / `ConnectTimeout` /
   `BadResponse` / `BadChunked` / `Decompress` / `Variable` / `UnsupportedBody` /

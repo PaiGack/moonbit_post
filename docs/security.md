@@ -146,7 +146,7 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
 | auth 与 env Secret 遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 env 管理器/编辑器默认以 `*` 遮蔽标记为 Secret（env 中 `type: "secret"`）及凭证字段；`m` 在 env 管理器与 cURL 预览浮层切换显隐，结构化 env 编辑器中 `Space` 切换变量 `secret` 标记 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/env_editor.mbt` / `tui/overlay.mbt` |
 | cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用脱敏逻辑：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}`，Auth 与 `Authorization` / `Proxy-Authorization` / `Cookie` / `X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 或点 cURL 标签打开预览，`m` / `[show secrets]` 切换明文，`y` / `[copy]` 按所见内容复制，或命令面板显式执行含密钥复制；复制先走系统剪贴板命令，不可用回落 OSC 52 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` / `tui/clipboard.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超限报 `BadResponse` | `http_client/sse.mbt` |
-| WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
+| WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/websocket.mbt` |
 | URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |
 | 请求头 / 方法名 | 方法名 1..=32 tchar；请求 / 响应 header 名按 RFC 7230 tchar；header 值拒绝除 HTAB 外的控制字符 | `collection/method.mbt` / `http_client/client.mbt` / `http_client/response.mbt` |
 | multipart 头注入 | formdata 的 name / filename 去掉 CR/LF / 引号 / 控制符 | `http_client/request.mbt` |

@@ -72,9 +72,9 @@ async fn connect(
     connect_timeout_ms,
     () => {
       async fn attempt() -> Result[Transport, HttpError] {
-        Ok(connect_once(url, verify_tls)) catch {
-          e => Err(e)
-        }
+        let result = Ok(connect_once(url, verify_tls)) catch { e => Err(e) }
+        rethrow_if_cancelled()
+        result
       }
       attempt()
     },
@@ -539,6 +539,7 @@ pub async fn send(
           timeline,
           stored_total,
         )
+        rethrow_if_cancelled()
         if opts.follow_redirects && is_redirect_status(resp.status) {
           match resp.header("Location") {
             Some(loc) => {

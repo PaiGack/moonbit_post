@@ -85,6 +85,6 @@ TUI `BodyMode` 与 Postman Collection v2.1 存储形态对应如下：
   `options`）与未知字段原样保留。
 
 主要文件：`collection/types.mbt`、`collection/parse.mbt`、`collection/emit.mbt`、
-`collection/graphql.mbt`、`collection/ws.mbt`、`http_client/request.mbt`、
+`collection/graphql.mbt`、`collection/websocket.mbt`、`http_client/request.mbt`、
 `tui/model.mbt`、`tui/body_tree.mbt`、`tui/body_tree_editor.mbt`、`tui/editor.mbt`、
 `tui/editor_view.mbt`、`tui/detail_view.mbt`、`curl/emit.mbt`。

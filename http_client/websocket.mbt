@@ -97,7 +97,7 @@ pub async fn ws_connect(
     opts.timeout_ms,
     () => {
       async fn attempt() -> Result[@websocket.Conn, HttpError] {
-        Ok(
+        let result = Ok(
           ws_handshake(
             origin,
             path,
@@ -109,6 +109,8 @@ pub async fn ws_connect(
         ) catch {
           e => Err(e)
         }
+        rethrow_if_cancelled()
+        result
       }
       attempt()
     },
@@ -142,9 +144,13 @@ async fn ws_handshake(
     connect_timeout_ms,
     () => {
       async fn attempt() -> Result[@http.ClientConnection, HttpError] {
-        Ok(ClientConnection(origin, headers~, trust~)) catch {
+        let result : Result[@http.ClientConnection, HttpError] = Ok(
+          ClientConnection(origin, headers~, trust~),
+        ) catch {
           e => Err(ws_connect_error(url, e))
         }
+        rethrow_if_cancelled()
+        result
       }
       attempt()
     },
@@ -241,9 +247,11 @@ pub async fn WsConn::recv(self : WsConn) -> WsMessage raise HttpError {
     self.opts.timeout_ms,
     () => {
       async fn once() -> Result[WsMessage, HttpError] {
-        Ok(ws_recv_once(self.conn, self.opts.max_body_bytes)) catch {
+        let result = Ok(ws_recv_once(self.conn, self.opts.max_body_bytes)) catch {
           e => Err(e)
         }
+        rethrow_if_cancelled()
+        result
       }
       once()
     },
@@ -346,9 +354,11 @@ pub async fn WsConn::send_text(
     self.opts.timeout_ms,
     () => {
       async fn once() -> Result[Unit, HttpError] {
-        Ok(self.conn.send_text(text[:])) catch {
+        let result = Ok(self.conn.send_text(text[:])) catch {
           e => Err(ws_io_error(e))
         }
+        rethrow_if_cancelled()
+        result
       }
       once()
     },
@@ -372,9 +382,11 @@ pub async fn WsConn::send_binary(
     self.opts.timeout_ms,
     () => {
       async fn once() -> Result[Unit, HttpError] {
-        Ok(self.conn.send_binary(data[:])) catch {
+        let result = Ok(self.conn.send_binary(data[:])) catch {
           e => Err(ws_io_error(e))
         }
+        rethrow_if_cancelled()
+        result
       }
       once()
     },

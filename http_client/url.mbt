@@ -4,7 +4,7 @@
 /// - `path` 存已编码形式（`/` 保留为分隔符），其它非 unreserved 字节百分号编码
 /// - `query` 存解码后的键值对，拼回请求目标时再编码
 /// - 不写 scheme 时按 `http` 处理（Postman 里常见 `example.com/get`）
-/// - `ws` / `wss` 也算合法 scheme（WebSocket，见 `ws.mbt`）
+/// - `ws` / `wss` 也算合法 scheme（WebSocket，见 `websocket.mbt`）
 
 ///|
 

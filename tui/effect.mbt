@@ -26,7 +26,7 @@ pub(all) struct RequestDraft {
   body : String?
   body_config : BodyConfig
   auth : AuthConfig
-  /// WebSocket 发送输入行的内容（随请求文件落盘，见 `collection/ws.mbt`）
+  /// WebSocket 发送输入行的内容（随请求文件落盘，见 `collection/websocket.mbt`）
   ws_message : String
   /// WebSocket 预设消息
   ws_presets : Array[String]

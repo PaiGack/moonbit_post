@@ -113,6 +113,10 @@ pub async fn open_stream(
           current_req, jar, explicit_cookie, now,
         )
         let (conn, head, body_start) = open_once(hop_req, opts, timeline)
+        if @async.is_being_cancelled() {
+          conn.transport.close()
+          rethrow_if_cancelled()
+        }
         stored_total = stored_total +
           absorb_set_cookie(head, hop_req.url, jar, timeline, now)
         let location = if is_redirect_status(head.status) &&
@@ -197,6 +201,7 @@ pub async fn open_stream(
           timeline,
           stored_total,
         )
+        rethrow_if_cancelled()
         return Full(resp)
       }
       abort("unreachable")
@@ -288,11 +293,7 @@ async fn SseStream::pump_more(self : SseStream) -> Bool raise HttpError {
     () => {
       async fn once() -> Result[Int32, HttpError] {
         let result = Ok(self.conn.pump(4096)) catch { e => Err(e) }
-        // 取消与对端关闭撞在同一轮调度时，底层读可能先以 EOF 返回 0；
-        // 任务已被取消就补一次取消检查，让外层仍按超时返回 None。
-        if @async.is_being_cancelled() {
-          @async.pause()
-        }
+        rethrow_if_cancelled()
         result
       }
       once()

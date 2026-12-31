@@ -13,7 +13,7 @@
 curl 导入结构不变。
 
 - `http_client/url.mbt` 解析四种 scheme，`ws` 默认端口 80、`wss` 443，`wss` 走 TLS；
-- `http_client/ws.mbt` 薄封装 `moonbitlang/async` 的 websocket（RFC 6455 的分片、掩码、
+- `http_client/websocket.mbt` 薄封装 `moonbitlang/async` 的 websocket（RFC 6455 的分片、掩码、
   ping/pong、close 握手由库实现）；
 - 握手复用请求 `headers`：协议保留头（`Host`/`Connection`/`Upgrade`/`Sec-WebSocket-*`/
   `Content-Length`/`Transfer-Encoding`/`Accept-Encoding`）由库设置，用户填写的同名头被
@@ -43,7 +43,7 @@ curl 导入结构不变。
 }
 ```
 
-- 读写走 `collection/ws.mbt`：`ws_message` / `ws_presets` / `with_ws_message` /
+- 读写走 `collection/websocket.mbt`：`ws_message` / `ws_presets` / `with_ws_message` /
   `with_ws_presets`；两样都空时摘掉 `x-mpost-ws`，其它未知字段保留；
 - `{{var}}` 与其它字段走同一插值路径；发送前按变量作用域展开，未定义变量照常报错；
 - 保存时由 `cmd/mpost/backend.mbt` 写回请求文件的 `x-mpost-ws`。
