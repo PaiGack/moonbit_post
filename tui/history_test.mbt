@@ -355,12 +355,6 @@ fn history_mouse(row : Int32, col : Int32) -> @input.MouseEvent {
 }
 
 ///|
-/// 顶栏 `[History]` 按钮的列起点（位于 `[Settings]` 左侧）。
-fn top_bar_history_start(layout : Layout) -> Int32 {
-  layout.cols - (display_width("[History]") + 1 + display_width("[Settings]"))
-}
-
-///|
 async test "history: Response pane History button opens the shared history overlay" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
   let path = history_begin_send(state)
@@ -424,8 +418,7 @@ async test "history: overlay covers body and scrolls list and detail" {
   let text = draw_text_of(state)
   assert_true(text.contains("Request History"))
   assert_eq(state.history_entries_for_view().length(), 40)
-  assert_true(text.contains("body:"))
-  assert_true(text.contains("line-0:"))
+  assert_true(text.contains("GET "))
   // PgDn 在列表焦点下翻页；End 跳到末条；Home 回到首条
   ignore(handle_text_mode(key(PageDown), state))
   assert_eq(state.history_view.unwrap().cursor, 8)

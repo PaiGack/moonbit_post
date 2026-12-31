@@ -353,6 +353,59 @@ async test "failed response retries on r and ctrl+r" {
 }
 
 ///|
+/// 浏览态全局 `Ctrl` 快捷键不被 `handle_text_mode` 吞掉，能落到 `action_of_key`：
+/// `Ctrl+P` 命令面板、`Ctrl+H` 历史浮层、`Ctrl+R` 重试、`Ctrl+Space` 全折/全展；
+/// 编辑态则仍由 `handle_text_mode` 接管（`Ctrl+H` 切 Headers 标签而非开历史）。
+async test "browse mode ctrl shortcuts reach action_of_key" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_true(state.editor is None)
+
+  // Ctrl+P：命令面板
+  let palette_ev = key(Char('p'), ctrl=true)
+  assert_eq(handle_text_mode(palette_ev, state), None)
+  assert_eq(action_of_key(palette_ev), OpenPalette)
+  ignore(apply_action(action_of_key(palette_ev), state))
+  assert_true(state.command_palette is Some(_))
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.command_palette is None)
+
+  // Ctrl+H：历史浮层
+  let history_ev = key(Char('h'), ctrl=true)
+  assert_eq(handle_text_mode(history_ev, state), None)
+  assert_eq(action_of_key(history_ev), OpenHistory)
+  ignore(apply_action(action_of_key(history_ev), state))
+  assert_true(state.history_view is Some(_))
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.history_view is None)
+
+  // Ctrl+R：重试当前请求
+  let retry_ev = key(Char('r'), ctrl=true)
+  assert_eq(handle_text_mode(retry_ev, state), None)
+  assert_eq(action_of_key(retry_ev), RetryRequest)
+  ignore(apply_action(action_of_key(retry_ev), state))
+  assert_true(state.pending_request() is Some(_))
+  state.pending_send = false
+
+  // Ctrl+Space：全折叠 / 全展开
+  let fold_ev = key(Char(' '), ctrl=true)
+  assert_eq(handle_text_mode(fold_ev, state), None)
+  assert_eq(action_of_key(fold_ev), ToggleCollapseAll)
+  ignore(apply_action(action_of_key(fold_ev), state))
+  assert_true(state.view.collapsed.contains("auth"))
+  ignore(apply_action(action_of_key(fold_ev), state))
+  assert_false(state.view.collapsed.contains("auth"))
+
+  // 编辑态对比：Ctrl+H 被文本态吃掉并切 Headers 标签，不开历史浮层
+  ignore(apply_action(Edit, state))
+  assert_true(state.editor is Some(_))
+  assert_eq(handle_text_mode(history_ev, state), Some(false))
+  assert_eq(state.editor.unwrap().tab, Some(Headers))
+  assert_true(state.history_view is None)
+}
+
+///|
 /// `Ctrl+W` 收起 Workspace 并把焦点从 List 移到 Request；再次按下展开且焦点不变；
 /// `Tab` 回到 List 时也会自动展开。
 async test "ctrl+w toggles workspace collapse and tab re-expands" {
