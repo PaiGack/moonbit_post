@@ -28,6 +28,8 @@ pub struct RunOptions {
   verify_tls : Bool
   /// 是否自动跟随 3xx 重定向
   follow_redirects : Bool
+  /// 可选共享 Cookie Jar（默认 None；批量跑时跨请求共享）
+  cookie_jar : @cookie.CookieJar?
 }
 
 ///|
@@ -40,6 +42,7 @@ pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
     max_head_bytes: 64 * 1024,
     verify_tls: true,
     follow_redirects: true,
+    cookie_jar: None,
   }
 }
 
@@ -78,6 +81,15 @@ pub fn RunOptions::with_follow_redirects(
   follow : Bool,
 ) -> RunOptions {
   { ..self, follow_redirects: follow, }
+}
+
+///|
+/// 挂上跨请求共享的 Cookie Jar。
+pub fn RunOptions::with_cookie_jar(
+  self : RunOptions,
+  jar : @cookie.CookieJar,
+) -> RunOptions {
+  { ..self, cookie_jar: Some(jar), }
 }
 
 ///|
@@ -201,6 +213,7 @@ pub async fn run_collection(
     .with_max_head_bytes(opts.max_head_bytes)
     .with_verify_tls(opts.verify_tls)
     .with_follow_redirects(opts.follow_redirects)
+    .with_cookie_jar(opts.cookie_jar)
   let cases : Array[CaseResult] = []
   let warnings : Array[(String, String)] = []
   let entries : Array[(String, @collection.Item)] = []

@@ -27,6 +27,9 @@ fn usage() -> Unit {
     "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
+    "                 [--cookie-jar file] [--cookie name=value|file]... [--no-cookies] [--workspace-cookies]",
+  )
+  eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
 }
@@ -165,7 +168,7 @@ async fn main {
         }
       }
       let label = if path == "-" { "<stdin>" } else { path }
-      let collection = import_text(text[:]) catch {
+      let collection = import_text_async(text[:]) catch {
         err => {
           eprintln("cannot parse " + label + ": " + import_error_text(err))
           exit_process(exit_config_error)
@@ -270,6 +273,13 @@ async fn launch_tui(
       return exit_config_error
     }
   }
+  // 工作区会话共享同一个 Cookie Jar：启动加载 `.mpost/cookies.json`，
+  // TUI 管理器与发送器操作同一实例，退出时在 protect_from_cancel 内写回。
+  let (cookie_jar, cookie_warnings) = match workspace_root {
+    Some(root) => @workspace.load_cookie_jar(root)
+    None => (@cookie.CookieJar::new(), [])
+  }
+  ignore(cookie_jar.prune_expired(@async.now()))
   // 浮层里改的字段也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
   let state = @tui.AppState::new(
     collection,
@@ -283,6 +293,7 @@ async fn launch_tui(
     },
     backend~,
     workspace_paths~,
+    cookie_jar=Some(cookie_jar),
     limits={
       timeout_ms: limits.timeout_ms,
       connect_timeout_ms: limits.connect_timeout_ms,
@@ -293,6 +304,10 @@ async fn launch_tui(
   )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
+  match cookie_warnings {
+    [first, ..] => state.set_status("cookies: " + first, error=true)
+    [] => ()
+  }
   let sender : @tui.Sender = async fn(request, current, on_update, outbox) {
     send_request(
       request,
@@ -303,6 +318,7 @@ async fn launch_tui(
         verify_tls: current.verify_tls,
         follow_redirects: current.follow_redirects,
       },
+      cookie_jar~,
       on_update,
       outbox,
     )
@@ -318,6 +334,28 @@ async fn launch_tui(
     }
   }
   tty.close()
+  // 退出（含异常路径）把共享 jar 写回工作区；一次性入口 workspace_root=None 不落盘。
+  match workspace_root {
+    Some(root) => {
+      let saved : Result[Unit, String] = try {
+        ignore(
+          @async.protect_from_cancel(() => {
+            @workspace.save_cookie_jar(root, cookie_jar)
+          }),
+        )
+        Ok(())
+      } catch {
+        err => Err(err.to_string())
+      } noraise {
+        value => value
+      }
+      match saved {
+        Ok(_) => ()
+        Err(message) => eprintln("cannot save cookies: " + message)
+      }
+    }
+    None => ()
+  }
   code
 }
 
@@ -330,6 +368,7 @@ async fn launch_tui(
 async fn send_request(
   request : @tui.SendRequest,
   limits~ : RequestLimits,
+  cookie_jar~ : @cookie.CookieJar,
   on_update : (@tui.StreamUpdate) -> Unit,
   outbox : @tui.WsOutbox,
 ) -> @tui.StreamEnd {
@@ -359,6 +398,7 @@ async fn send_request(
     .with_max_body_bytes(limits.max_body_bytes)
     .with_verify_tls(limits.verify_tls)
     .with_follow_redirects(limits.follow_redirects)
+    .with_cookie_jar(Some(cookie_jar))
   // `ws://` / `wss://` 走 WebSocket 通道（握手成功后收发消息）
   let is_ws = {
     let lower = request.url.trim().to_lower()
@@ -379,7 +419,11 @@ async fn send_request(
   }
   match open {
     Full(response) => {
+      let stored = response.cookies_stored
       on_update(Completed(outcome_of_response(response)))
+      if stored > 0 {
+        on_update(CookiesStored(stored))
+      }
       Closed
     }
     Sse(stream) => {
@@ -390,6 +434,10 @@ async fn send_request(
       }
       let timeline = timeline_of(stream.timeline())
       on_update(Opened(stream.status(), stream.reason(), headers, timeline))
+      let stored = stream.cookies_stored()
+      if stored > 0 {
+        on_update(CookiesStored(stored))
+      }
       let started = @async.now()
       for ;; {
         let next : Result[@http_client.SseEvent?, @http_client.HttpError] = Ok(

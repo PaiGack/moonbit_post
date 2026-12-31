@@ -240,7 +240,7 @@ async fn import_into_workspace(
     Ok(t) => t
     Err(msg) => return @tui.EffectOutcome::failed(msg)
   }
-  let collection = import_text(text[:]) catch {
+  let collection = import_text_async(text[:]) catch {
     err =>
       return @tui.EffectOutcome::failed(
         "cannot parse " + full + ": " + import_error_text(err),
@@ -263,8 +263,8 @@ async fn import_curl_text(
   root : String,
   text : String,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  let collection = @curl.import_curl(text[:]) catch {
-    err => return @tui.EffectOutcome::failed(@curl.error_text(err))
+  let collection = import_text_async(text[:]) catch {
+    err => return @tui.EffectOutcome::failed(import_error_text(err))
   }
   let items = collection.request_items()
   let mut last_id = ""

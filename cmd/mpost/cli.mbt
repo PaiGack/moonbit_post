@@ -28,6 +28,10 @@ priv struct RunFlags {
   max_body_bytes : Int32?
   verify_tls : Bool?
   follow_redirects : Bool?
+  cookie_jar : String?
+  cookie_args : Array[String]
+  no_cookies : Bool
+  workspace_cookies : Bool
 }
 
 ///|
@@ -41,6 +45,10 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
   let mut max_body_bytes : Int32? = None
   let mut verify_tls : Bool? = None
   let mut follow_redirects : Bool? = None
+  let mut cookie_jar : String? = None
+  let cookie_args : Array[String] = []
+  let mut no_cookies = false
+  let mut workspace_cookies = false
   let mut i = 0
   while i < args.length() {
     let flag = args[i]
@@ -77,6 +85,22 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
           follow_redirects = Some(true)
         } else if flag == "--no-redirect" || flag == "--no-follow-redirects" {
           follow_redirects = Some(false)
+        } else if flag == "--cookie-jar" {
+          if i + 1 >= args.length() || args[i + 1].trim() == "" {
+            return None
+          }
+          cookie_jar = Some(args[i + 1])
+          i = i + 1
+        } else if flag == "--cookie" {
+          if i + 1 >= args.length() || args[i + 1].trim() == "" {
+            return None
+          }
+          cookie_args.push(args[i + 1])
+          i = i + 1
+        } else if flag == "--no-cookies" {
+          no_cookies = true
+        } else if flag == "--workspace-cookies" {
+          workspace_cookies = true
         } else if (flag.has_prefix("-") && flag != "-") || path is Some(_) {
           return None
         } else {
@@ -93,6 +117,10 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
     max_body_bytes,
     verify_tls,
     follow_redirects,
+    cookie_jar,
+    cookie_args,
+    no_cookies,
+    workspace_cookies,
   })
 }
 
@@ -100,6 +128,9 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
 fn run_usage() -> Unit {
   eprintln(
     "usage: mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
+  )
+  eprintln(
+    "                 [--cookie-jar file] [--cookie name=value|file]... [--no-cookies] [--workspace-cookies]",
   )
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
@@ -140,7 +171,9 @@ async fn collection_of_document(
       Err(msg) => return Err(msg)
     }
   }
-  let collection : @collection.Collection = try import_text(text[:]) catch {
+  let collection : @collection.Collection = try
+    import_text_async(text[:])
+  catch {
     err => return Err("cannot parse " + label + ": " + import_error_text(err))
   } noraise {
     c => c
@@ -179,6 +212,21 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
       return exit_config_error
     }
   }
+  if flags.no_cookies &&
+    (
+      flags.cookie_jar is Some(_) ||
+      !flags.cookie_args.is_empty() ||
+      flags.workspace_cookies
+    ) {
+    eprintln(
+      "--no-cookies cannot be combined with --cookie-jar / --cookie / --workspace-cookies",
+    )
+    return exit_config_error
+  }
+  if flags.workspace_cookies && flags.cookie_jar is Some(_) {
+    eprintln("--workspace-cookies cannot be combined with --cookie-jar")
+    return exit_config_error
+  }
   let collection = match flags.path {
     Some(path) => collection_of_document(path)
     None => collection_of_current_workspace()
@@ -188,6 +236,62 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
     Err(message) => {
       eprintln(message)
       return exit_config_error
+    }
+  }
+  let now = @async.now()
+  let mut jar = @cookie.CookieJar::new()
+  let cookie_warnings : Array[String] = []
+  let mut save_cookie_file : String? = None
+  let mut save_workspace_root : String? = None
+  if !flags.no_cookies {
+    if flags.workspace_cookies {
+      match existing_workspace_root() {
+        Ok(root) => {
+          let (loaded, warnings) = @workspace.load_cookie_jar(root)
+          jar = loaded
+          for warning in warnings {
+            cookie_warnings.push(warning)
+          }
+          save_workspace_root = Some(root)
+        }
+        Err(message) => {
+          eprintln(message)
+          return exit_config_error
+        }
+      }
+    } else {
+      match flags.cookie_jar {
+        Some(path) =>
+          match load_cookie_jar_file(path, now) {
+            Ok((loaded, warnings)) => {
+              jar = loaded
+              for warning in warnings {
+                cookie_warnings.push(warning)
+              }
+              save_cookie_file = Some(path)
+            }
+            Err(message) => {
+              eprintln(message)
+              return exit_config_error
+            }
+          }
+        None => ()
+      }
+    }
+    for arg in flags.cookie_args {
+      match apply_cookie_arg(jar, arg, now) {
+        Ok(warnings) =>
+          for warning in warnings {
+            cookie_warnings.push(warning)
+          }
+        Err(message) => {
+          eprintln(message)
+          return exit_config_error
+        }
+      }
+    }
+    for warning in cookie_warnings {
+      eprintln("cookies: " + warning)
     }
   }
   let mut options = @runner.RunOptions::new(
@@ -223,15 +327,52 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   options = options.with_max_body_bytes(limits.max_body_bytes)
   options = options.with_verify_tls(limits.verify_tls)
   options = options.with_follow_redirects(limits.follow_redirects)
+  if !flags.no_cookies {
+    options = options.with_cookie_jar(jar)
+  }
   let report = @runner.run_collection(collection, options~)
   if flags.json {
     println(report.to_json().stringify(indent=2))
   } else {
     println(report.to_text().trim_end())
   }
-  if report.passed() {
-    exit_ok
-  } else {
-    exit_run_failed
+  let mut save_error : String? = None
+  if !flags.no_cookies {
+    match save_cookie_file {
+      Some(path) =>
+        match save_cookie_jar_file(path, jar) {
+          Ok(_) => ()
+          Err(message) => save_error = Some(message)
+        }
+      None => ()
+    }
+    match save_workspace_root {
+      Some(root) => {
+        let saved : Result[Unit, String] = try {
+          ignore(
+            @async.protect_from_cancel(() => {
+              @workspace.save_cookie_jar(root, jar)
+            }),
+          )
+          Ok(())
+        } catch {
+          err => Err(err.to_string())
+        } noraise {
+          value => value
+        }
+        match saved {
+          Ok(_) => ()
+          Err(message) => save_error = Some(message)
+        }
+      }
+      None => ()
+    }
+  }
+  match save_error {
+    Some(message) => {
+      eprintln(message)
+      exit_config_error
+    }
+    None => if report.passed() { exit_ok } else { exit_run_failed }
   }
 }

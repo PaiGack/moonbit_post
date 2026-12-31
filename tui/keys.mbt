@@ -52,6 +52,8 @@ pub(all) enum Action {
   LoadMoreResponse
   /// 打开环境与全局变量管理器（`v`）
   ManageEnvs
+  /// 打开 Cookie 管理器（`b`）
+  ManageCookies
   /// 打开 workspace 设置浮层（`s`）
   EditWorkspaceSettings
   /// 切换响应视图 Body / Headers / Raw / Timeline（`r`）
@@ -121,6 +123,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     Char('i') => Edit
     Char('o') => ImportFile
     Char('v') => ManageEnvs
+    Char('b') => ManageCookies
     Char('s') => EditWorkspaceSettings
     Char('r') => SwitchView
     Char('w') => ToggleWrap
@@ -196,6 +199,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     ManageEnvs => {
       state.open_env_manager()
+      return false
+    }
+    ManageCookies => {
+      state.open_cookie_manager()
       return false
     }
     EditWorkspaceSettings => {
@@ -673,6 +680,102 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       Right | Char('l') | Down | Char('j') | Enter | Char(' ') | Tab =>
         state.cycle_path_mode(1)
       _ => ()
+    }
+    return Some(false)
+  }
+  // Cookie 管理器（`b`）：浏览 / 编辑 / 确认，模态接管全部按键
+  if state.cookie_manager is Some(manager) {
+    match manager.mode {
+      Edit(editor) => {
+        if event.modifiers.ctrl() {
+          match event.code {
+            Char('s') => manager.save_edit(state.cookie_jar, @async.now())
+            _ => ()
+          }
+          return Some(false)
+        }
+        match event.code {
+          Escape => manager.cancel_mode()
+          Tab => editor.move_field(if event.modifiers.shift() { -1 } else { 1 })
+          Up => editor.move_field(-1)
+          Down => editor.move_field(1)
+          Enter => if editor.active_is_bool() { editor.toggle_active() }
+          Backspace =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().backspace()
+              editor.error = None
+            }
+          Delete =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().delete()
+              editor.error = None
+            }
+          Left =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().move_left()
+            }
+          Right =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().move_right()
+            }
+          Home =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().move_home()
+            }
+          End =>
+            if !editor.active_is_bool() {
+              editor.active_buffer().move_end()
+            }
+          Char(ch) =>
+            if editor.active_is_bool() {
+              match ch {
+                ' ' | 't' | 'T' | 'y' | 'Y' | '1' =>
+                  editor.set_active_bool(true)
+                'f' | 'F' | 'n' | 'N' | '0' => editor.set_active_bool(false)
+                _ => ()
+              }
+            } else {
+              let n = ch.to_int()
+              if n >= 32 && n != 127 {
+                if editor.active == 4 {
+                  if ch >= '0' && ch <= '9' {
+                    editor.active_buffer().insert(ch)
+                    editor.error = None
+                  }
+                } else {
+                  editor.active_buffer().insert(ch)
+                  editor.error = None
+                }
+              }
+            }
+          _ => ()
+        }
+        manager.mode = Edit(editor)
+      }
+      ConfirmDelete(_, _, _) =>
+        if event.code == Char('y') && !event.modifiers.ctrl() {
+          manager.confirm_delete(state.cookie_jar)
+        } else {
+          manager.cancel_mode()
+        }
+      ConfirmClear =>
+        if event.code == Char('y') && !event.modifiers.ctrl() {
+          manager.confirm_clear(state.cookie_jar)
+        } else {
+          manager.cancel_mode()
+        }
+      Browse =>
+        match event.code {
+          Escape => state.cookie_manager = None
+          Up | Char('k') => manager.move_by(-1)
+          Down | Char('j') => manager.move_by(1)
+          Char('a') => manager.begin_new()
+          Char('e') | Enter => manager.begin_edit()
+          Char('d') => manager.begin_delete()
+          Char('X') => manager.begin_clear()
+          Char('m') => manager.toggle_values()
+          _ => ()
+        }
     }
     return Some(false)
   }

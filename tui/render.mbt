@@ -88,6 +88,8 @@ pub(all) struct Frame {
   env_busy : Bool
   /// workspace 设置浮层（请求限制与 TLS / 重定向选项）
   settings_editor : SettingsEditorState?
+  /// Cookie 管理器浮层（`b`）
+  cookie_manager : CookieManagerState?
   /// 命令面板（`ctrl+p`）
   command_palette : CommandPaletteState?
   /// 只读 cURL 预览浮层（`c`）
@@ -177,6 +179,10 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   }
   match frame.settings_editor {
     Some(editor) => draw_settings_editor(screen, layout, frame, editor)
+    None => ()
+  }
+  match frame.cookie_manager {
+    Some(manager) => draw_cookie_manager(screen, layout, frame, manager)
     None => ()
   }
   match frame.curl_preview {
@@ -1241,6 +1247,28 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
     [("y", "copy"), ("m", "secrets"), ("↑↓", "scroll"), ("esc/q", "close")]
   } else if frame.import_summary is Some(_) {
     [("tab", "switch"), ("enter", "confirm"), ("esc/q", "close")]
+  } else if frame.cookie_manager is Some(manager) {
+    match manager.mode {
+      Edit(_) =>
+        [
+          ("type", "edit"),
+          ("tab/↑↓", "field"),
+          ("ctrl+s", "save"),
+          ("esc", "cancel"),
+        ]
+      ConfirmDelete(_, _, _) | ConfirmClear =>
+        [("y", "confirm"), ("esc", "cancel")]
+      Browse =>
+        [
+          ("↑↓", "pick"),
+          ("a", "new"),
+          ("e", "edit"),
+          ("d", "del"),
+          ("X", "clear"),
+          ("m", "mask"),
+          ("esc", "close"),
+        ]
+    }
   } else if frame.env_manager is Some(manager) {
     match manager.mode {
       NewName(_) => [("enter", "create"), ("esc", "cancel")]

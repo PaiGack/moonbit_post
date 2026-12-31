@@ -250,6 +250,8 @@ pub(all) enum StreamUpdate {
   WsFrame(WsFrame)
   /// 不是 SSE / WS：整条响应读完了（走原来的 `Received` 路径）
   Completed(SendOutcome)
+  /// 本次响应链写入了 N 条 Cookie（状态行提示用）
+  CookiesStored(Int32)
 }
 
 ///|

@@ -12,7 +12,7 @@
 | 菜单项 | 模型 `auth.type` | TUI 编辑 | 发送 | curl 导入 / 导出 | OpenAPI 导入 | 结论 |
 |---|---|---|---|---|---|---|
 | No Auth | `noauth` / `""` / 无 `auth` | ✅ | ✅ 不加认证头 | 不输出认证参数 | `security: []` 或认不出的方案 | ✅ 支持 |
-| API Key | `apikey` | ✅ `key` / `value` / `in`（header、query） | ✅ header 或追加 query 参数 | ✅ 双向 | ✅ `apiKey`（header / query） | ✅ 支持 |
+| API Key | `apikey` | ✅ `key` / `value` / `in`（header、query） | ✅ header 或追加 query 参数 | ✅ 双向 | ✅ `apiKey`（header / query；cookie 折算为 `Cookie` 头） | ✅ 支持 |
 | Basic Auth | `basic` | ✅ `username` / `password` | ✅ `Authorization: Basic <base64>` | ✅ 双向（`-u`） | ✅ `basic` / `http+basic` | ✅ 支持 |
 | Bearer Token | `bearer` | ✅ `token` | ✅ `Authorization: Bearer <token>` | ✅ 双向（导出发 `-H`；导入保留为普通头） | ✅ `bearer` / `http+bearer` / `oauth2` / `openIdConnect` | ✅ 支持 |
 | JWT Bearer | 如 `jwt` | ❌ 显示为 none | ❌ 报不支持 | ❌ 仅保留 | — | ⚠️ 仅原样保留 |
@@ -81,7 +81,8 @@
     `-H` 保留为普通请求头，不会自动提升成 `apikey` 认证配置。
   - OpenAPI：`apiKey` 在 header 导入为 `apikey` + `key = name` + `value = {{apiKey}}`；
     在 query 导入为 `apikey` + `in=query`，同时在 URL query 里放占位参数
-    `name={{apiKey}}`。
+    `name={{apiKey}}`；在 cookie 导入为一条 `Cookie` 请求头 `name={{apiKey}}`（不生成
+    apikey auth 配置，多条 `in: cookie` 参数合并到同一头）。
   - 安全提示：放在 query 的 key 更容易进入访问日志 / 浏览器历史；能用 header 时优先
     header，并始终使用 HTTPS。
 

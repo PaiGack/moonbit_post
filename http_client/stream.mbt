@@ -36,6 +36,7 @@ pub struct SseStream {
   priv opts : RequestOptions
   priv timeline : Array[TimelineEntry]
   priv started : Int64
+  priv cookies_stored : Int32
 }
 
 ///|
@@ -82,6 +83,12 @@ pub fn SseStream::close(self : SseStream) -> Unit {
 }
 
 ///|
+/// 建连/重定向链上写入 Cookie Jar 的条数。
+pub fn SseStream::cookies_stored(self : SseStream) -> Int32 {
+  self.cookies_stored
+}
+
+///|
 /// 打开发起一次流式请求。响应头里 `Content-Type: text/event-stream` 走流式，
 /// 否则读干 body 返回 `Full`（调用方把它当普通响应处理）。
 pub async fn open_stream(
@@ -94,11 +101,20 @@ pub async fn open_stream(
   }
   let started = @async.now()
   let timeline = options_timeline(opts)
+  let explicit_cookie = req.has_header("Cookie")
+  let jar = opts.cookie_jar
   let result = @async.with_timeout_opt(opts.timeout_ms, () => {
     async fn inner() -> StreamOpen raise HttpError {
       let mut current_req = req
+      let mut stored_total = 0
       for hop = 0; ; hop = hop + 1 {
-        let (conn, head, body_start) = open_once(current_req, opts, timeline)
+        let now = @async.now()
+        let hop_req = prepare_hop_request(
+          current_req, jar, explicit_cookie, now,
+        )
+        let (conn, head, body_start) = open_once(hop_req, opts, timeline)
+        stored_total = stored_total +
+          absorb_set_cookie(head, hop_req.url, jar, timeline, now)
         let location = if is_redirect_status(head.status) &&
           opts.follow_redirects {
           header_merged(head.headers, "Location")
@@ -166,6 +182,7 @@ pub async fn open_stream(
             opts,
             timeline,
             started,
+            cookies_stored: stored_total,
           }
           return Sse(stream)
         }
@@ -174,10 +191,11 @@ pub async fn open_stream(
           conn,
           head,
           body_start,
-          current_req.verb,
+          hop_req.verb,
           started,
           opts,
           timeline,
+          stored_total,
         )
         return Full(resp)
       }

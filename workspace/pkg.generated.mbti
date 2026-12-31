@@ -3,6 +3,7 @@ package "PaiGack/post/workspace"
 
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "moonbitlang/core/json",
 }
 
@@ -10,6 +11,8 @@ import {
 pub fn check_env_name(String) -> Unit raise WorkspaceError
 
 pub fn check_id(String) -> Unit raise WorkspaceError
+
+pub fn cookies_path(String) -> String
 
 pub async fn ensure_workspace(String, name? : String) -> Workspace raise WorkspaceError
 
@@ -35,6 +38,8 @@ pub async fn list_env_names(String) -> Array[String] noraise
 
 pub async fn list_request_ids(String) -> Array[String] raise WorkspaceError
 
+pub async fn load_cookie_jar(String) -> (@cookie.CookieJar, Array[String])
+
 pub async fn load_env(String, String) -> EnvFile raise WorkspaceError
 
 pub async fn load_env_opt(String, String) -> EnvFile? noraise
@@ -56,6 +61,8 @@ pub async fn remove_request(String, String) -> Unit raise WorkspaceError
 pub fn request_path(String, String) -> String raise WorkspaceError
 
 pub fn requests_dir(String) -> String
+
+pub async fn save_cookie_jar(String, @cookie.CookieJar) -> Unit raise WorkspaceError
 
 pub async fn save_env(String, EnvFile) -> Unit raise WorkspaceError
 

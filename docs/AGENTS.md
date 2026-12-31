@@ -14,7 +14,7 @@
   - 路线图：[roadmap.md](roadmap.md)
   - 安全与边界：[security.md](security.md)
   - 其余功能各一份：`import.md`、`body.md`、`auth.md`、`env.md`、`websocket.md`、
-    待实现方案 `cookies.md`、`templates.md`。
+    待实现方案 `templates.md`。
 - 新增文档前先检查 [README.md](README.md) 与已有文档：能并入已有主题就并入，确实需要
   新主题时再建文件，并在 [README.md](README.md) 索引补一行。
 - 重命名或删除文档时，同步更新 [README.md](README.md)、其他文档的相对链接、代码与测试
@@ -37,8 +37,8 @@
 2. **待实现，已有方案**（必须引用对应方案文档）
 3. **待实现，无方案**
 
-- 「待实现，已有方案」条目必须链接到独立方案文档（例如 [cookies.md](cookies.md)、
-  [templates.md](templates.md)）；方案文档顶部标明状态并回链 [roadmap.md](roadmap.md)。
+- 「待实现，已有方案」条目必须链接到独立方案文档（例如 [templates.md](templates.md)）；
+  方案文档顶部标明状态并回链 [roadmap.md](roadmap.md)。
 - 方案文档只描述未实现方向的设计与实施步骤，不冒充已实现文档。
 - 功能实现完成后：把条目移入「已经实现」，删除对应方案文档（或把当前口径合并进实现
   文档），并同步更新 [README.md](README.md) 与所有引用。

@@ -13,6 +13,10 @@
 | 响应体上限 `max_body_bytes` | 4 MB | 超出截断并标 `truncated`；gzip/deflate 解压后也按它截断 | 同上 |
 | 响应头上限 `max_head_bytes` | 64 KB | 超了报 `BadResponse` | 同上 |
 | 重定向跳数 `max_redirects` | 10 | 超了报 `BadResponse("too many redirects")` | 同上 |
+| 单条 Cookie `max_cookie_bytes` | 4 KB | name+value+domain+path+元数据余量超限拒绝写入 | `cookie/jar.mbt` |
+| 单域 Cookie 条数 | 50 | 超限淘汰该域最旧 `created_at` 条目 | 同上 |
+| Cookie Jar 总条数 | 3000 | 超限淘汰全局最旧条目 | 同上 |
+| 单条 `Cookie` 请求头 | 8 KB | 按长 path 优先顺序跳过放不下的条目，不截断单个 value | 同上 |
 | chunked size 行 | 1024 字节 | 超了报 `BadChunked` | `http_client` |
 | chunked trailer 段 | 8 KB | 超了报 `BadChunked` | `http_client` |
 | 请求体本地文件 | 8 MB | 读文件前先查大小（含 formdata 多文件累计），超了报 `Io` | `http_client/request.mbt` |
@@ -76,6 +80,9 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 | 慢 drip 响应 | 命中整包超时 | `Timeout(ms)` |
 | 重定向到非 http(s) scheme | 拒绝跟随 | `UnsupportedScheme(...)` |
 | 跨源重定向 | 剥掉 `Authorization` / `Cookie` / `Proxy-Authorization` / `Host` / `Content-Length` / `Transfer-Encoding` | — |
+| 恶意 `Set-Cookie` / 超量 Cookie | 逐条解析（不合并逗号）；非法名字/值/控制字符/`;`/非法 Domain 忽略并记 timeline warning；超限淘汰最旧条目 | timeline warning |
+| `Domain` 越界 | 标签边界后缀（IP host 只接受完全相等）、拒绝裸 TLD、前导点归一；不引入 PSL | — |
+| 显式 `Cookie` 头 + jar | 显式头优先，整条重定向链不自动注入（响应仍更新 jar）；跨源剥离后也不回退 jar | — |
 | 301/302/303 降级为 GET | 仅 307/308 或 GET/HEAD 保留方法与 body | — |
 | 方法名注入（空格 / `\r\n` / 控制字符） | 发送前按 tchar 校验，非法不产出字节流 | `InvalidMethod(...)` |
 | multipart 头注入 | formdata 的 name / filename 去掉 CR/LF / 引号 / 控制符 | — |
@@ -103,6 +110,10 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
     inline 编辑的 `SaveRequest` 写回 `request.x-mpost-settings`。
   - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
   - 写盘动作在退出时受 `protect_from_cancel` 保护，保存后马上退出不会把写盘掐断。
+- `.mpost/cookies.json`：独立 `version=1`，明文落盘（同 curl/Postman）；工作区 jar 保留
+  session cookie（`expires_at: null`，用于跨重启复用登录态）；未知版本/损坏 JSON/单条畸形
+  只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时删除文件；`.mpost/` 已在
+  `.gitignore`。退出写盘受 `protect_from_cancel` 保护。
 
 ## 五、其他已加固的边界
 
@@ -120,6 +131,7 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 | 变量插值 | `{{var}}` 循环引用检测、展开深度 ≤32、展开结果 ≤4MB | `collection/variable.mbt` |
 | 导入文件 / 请求体文件 | 导入文件 ≤32MB；`file` / `formdata` 本地文件读前查 8MB 上限 | `cmd/mpost/import.mbt` / `http_client/request.mbt` |
 | 流式队列 / 大响应预览 | SSE 事件与 WS 帧各只保留最近 2000 条；TUI 响应预览初始 64KB，按 `m` 每次 +64KB | `tui/model.mbt` / `tui/detail_view.mbt` |
+| Cookie 管理器 / Timeline | 管理器值默认 `****` 遮蔽（`m` 显隐）；Timeline 按实际发出请求头显示（含自动注入 Cookie），不自动脱敏；cURL 预览/复制仍默认脱敏 | `tui/cookie_view.mbt` / `http_client/cookie.mbt` |
 
 ## 六、不在范围
 
@@ -127,5 +139,6 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 - WebSocket（`ws://` / `wss://`）已支持：RFC 6455 由 `moonbitlang/async` 的 websocket
   实现，握手头里的协议保留头由库自己设（用户填的同名头被过滤掉）；`wss` 走同一条 TLS
   校验，`verify_tls=false` 才关校验；不做代理 / 压缩扩展 / 自动重连。
-- 当前没有自动 Cookie Jar；手工 `Cookie` 请求头照常发送（方案见 [cookies.md](cookies.md)）。
+- Cookie Jar 为 RFC 6265 子集：不实现 SameSite 发送时机、HttpOnly 脚本隔离、Public Suffix
+  List 完整校验；WebSocket 握手不自动收发 Cookie；手工 `Cookie` 请求头照常发送且整链优先。
 - `Content-Encoding: br` 这类未知编码原样返回（不解压，也不报错）。

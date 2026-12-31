@@ -1,0 +1,86 @@
+// Generated file, DON'T EDIT IT
+package "PaiGack/post/cookie"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn cookie_jar_from_json(@json.Json) -> (CookieJar, Array[String])
+
+pub fn cookie_jar_to_json(CookieJar) -> @json.Json
+
+pub fn cookies_from_netscape(String, Int64) -> (Array[Cookie], Array[String])
+
+pub let cookies_json_version : Int32
+
+pub fn cookies_to_netscape(Array[Cookie]) -> String
+
+pub let max_cookie_bytes : Int32
+
+pub let max_cookie_header_bytes : Int32
+
+pub let max_cookies_per_domain : Int32
+
+pub let max_cookies_total : Int32
+
+pub fn parse_expires_ms(String) -> Int64?
+
+pub fn parse_set_cookie(String, CookieUrl, Int64) -> Cookie?
+
+pub fn valid_cookie_domain(String) -> Bool
+
+pub fn valid_cookie_name(String) -> Bool
+
+pub fn valid_cookie_value(String) -> Bool
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Cookie {
+  name : String
+  value : String
+  domain : String
+  path : String
+  expires_at : Int64?
+  secure : Bool
+  http_only : Bool
+  same_site : String?
+  host_only : Bool
+  created_at : Int64
+}
+pub fn Cookie::new(String, String, String, String, expires_at? : Int64?, secure? : Bool, http_only? : Bool, same_site? : String?, host_only? : Bool, created_at? : Int64) -> Self
+
+#derive(@debug.Debug)
+pub struct CookieJar {
+  mut entries : Array[Cookie]
+  mut extra_header : String?
+}
+pub fn CookieJar::clear(Self) -> Unit
+pub fn CookieJar::cookies(Self) -> Array[Cookie]
+pub fn CookieJar::cookies_for(Self, CookieUrl, Int64) -> Array[Cookie]
+pub fn CookieJar::from_cookies(Array[Cookie]) -> Self
+pub fn CookieJar::get_extra_header(Self) -> String?
+pub fn CookieJar::header_value(Self, CookieUrl, Int64) -> String?
+pub fn CookieJar::is_empty(Self) -> Bool
+pub fn CookieJar::length(Self) -> Int32
+pub fn CookieJar::new() -> Self
+pub fn CookieJar::prune_expired(Self, Int64) -> Int32
+pub fn CookieJar::remove(Self, String, String, String) -> Bool
+pub fn CookieJar::set_extra_header(Self, String?) -> Unit
+pub fn CookieJar::store(Self, Cookie, Int64) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CookieUrl {
+  scheme : String
+  host : String
+  path : String
+}
+pub fn CookieUrl::is_secure(Self) -> Bool
+pub fn CookieUrl::new(String, String, String) -> Self
+
+// Type aliases
+
+// Traits

@@ -12,6 +12,8 @@ pub fn import_error_text(ImportError) -> String
 
 pub fn import_text(StringView) -> @collection.Collection raise ImportError
 
+pub async fn import_text_async(StringView) -> @collection.Collection raise ImportError
+
 pub fn limits_from_env() -> Result[LimitsLayer, String]
 
 pub fn limits_from_workspace(@workspace.WorkspaceSettings) -> LimitsLayer

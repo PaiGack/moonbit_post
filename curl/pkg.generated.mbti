@@ -14,6 +14,8 @@ pub fn error_text(CurlError) -> String
 
 pub fn import_curl(StringView) -> @collection.Collection raise CurlError
 
+pub fn import_curl_with_cookie_files(StringView, Map[String, String]) -> @collection.Collection raise CurlError
+
 pub fn looks_like_curl(StringView) -> Bool
 
 pub fn shell_quote(String) -> String

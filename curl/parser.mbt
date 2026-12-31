@@ -315,6 +315,7 @@ priv struct CmdSpec {
   mut use_get : Bool
   mut head : Bool
   mut content_type : String?
+  cookie_file_paths : Array[String]
 }
 
 ///|
@@ -328,6 +329,7 @@ fn CmdSpec::new() -> CmdSpec {
     use_get: false,
     head: false,
     content_type: None,
+    cookie_file_paths: [],
   }
 }
 
@@ -374,7 +376,10 @@ fn parse_form_field(raw : String) -> (@collection.Param, Bool) raise CurlError {
 
 ///|
 /// 从词列表解析出一条请求（调用方保证 `words[0] == "curl"`）。
-fn parse_command(words : Array[String]) -> @collection.Item raise CurlError {
+fn parse_command(
+  words : Array[String],
+  cookie_files : Map[String, String],
+) -> @collection.Item raise CurlError {
   let spec = CmdSpec::new()
   let mut i = 1
   while i < words.length() {
@@ -423,7 +428,12 @@ fn parse_command(words : Array[String]) -> @collection.Item raise CurlError {
           }
           None => ()
         }
-      "-b" | "--cookie" => append_cookie(spec, value)
+      "-b" | "--cookie" =>
+        if value.contains("=") {
+          append_cookie(spec, value)
+        } else {
+          spec.cookie_file_paths.push(value)
+        }
       "-A" | "--user-agent" => spec.headers.push(("User-Agent", value))
       "-e" | "--referer" => spec.headers.push(("Referer", value))
       "-u" | "--user" =>
@@ -462,6 +472,40 @@ fn parse_command(words : Array[String]) -> @collection.Item raise CurlError {
     None => raise MissingUrl
   }
   let url = build_url(url_text)
+  // `-b <文件>`：从预加载的 Netscape cookies.txt 展开为按目标 URL 匹配的 Cookie 头。
+  for cookie_file in spec.cookie_file_paths {
+    let content = match cookie_files.get(cookie_file) {
+      Some(text) => text
+      None => raise Syntax("cannot read cookie file: " + cookie_file)
+    }
+    let (cookies, _warnings) = @cookie.cookies_from_netscape(content, 0L)
+    let jar = @cookie.CookieJar::new()
+    for cookie in cookies {
+      ignore(jar.store(cookie, 0L))
+    }
+    let scheme = match url.protocol {
+      Some(p) => p.to_lower()
+      None => "http"
+    }
+    let host = url.host.to_lower()
+    let path_text = if url.path.is_empty() {
+      "/"
+    } else {
+      "/" + url.path.join("/")
+    }
+    let cookie_url = @cookie.CookieUrl::new(scheme, host, path_text)
+    match jar.header_value(cookie_url, 0L) {
+      Some(header) => append_cookie(spec, header)
+      None =>
+        if host.contains("{{") && !cookies.is_empty() {
+          let all : Array[String] = []
+          for cookie in cookies {
+            all.push(cookie.name + "=" + cookie.value)
+          }
+          append_cookie(spec, all.join("; "))
+        }
+    }
+  }
   // `-G`：把 body 材料变成 query
   let query : Array[@collection.Param] = []
   for q in url.query {
@@ -721,13 +765,23 @@ fn split_flag(word : String) -> (String, String?) {
 ///|
 /// 文本 → collection：一个文件里多条 `curl` 命令 → 多条请求。
 pub fn import_curl(text : StringView) -> @collection.Collection raise CurlError {
+  import_curl_with_cookie_files(text, Map([]))
+}
+
+///|
+/// 与 `import_curl` 相同，但允许调用方预读 `-b <文件>` 的 Netscape cookies.txt
+/// 内容（key 为命令里写的路径，value 为文件文本）。缺文件时按 CurlError 报错。
+pub fn import_curl_with_cookie_files(
+  text : StringView,
+  cookie_files : Map[String, String],
+) -> @collection.Collection raise CurlError {
   let commands = split_commands(text)
   if commands.is_empty() {
     raise Empty("no curl command found in the text")
   }
   let items : Array[@collection.Item] = []
   for words in commands {
-    items.push(parse_command(words))
+    items.push(parse_command(words, cookie_files))
   }
   @collection.Collection::new("curl import", items, [], Json::object(Map([])))
 }

@@ -6,6 +6,7 @@
 /// <ws>/.mpost/requests/<id>.json  单条原生请求
 /// <ws>/.mpost/imports/<hash>.json 导入源原文快照
 /// <ws>/.mpost/env/*.json          环境变量文件（只留目录约定）
+/// <ws>/.mpost/cookies.json        工作区 Cookie Jar（首次有 Cookie 时创建）
 /// ```
 ///
 /// 这里的 `<ws>` 指「含 `.mpost/` 的那一层目录」，`find_root` 返回的就是它。
@@ -41,6 +42,12 @@ pub fn imports_dir(root : String) -> String {
 ///|
 pub fn env_dir(root : String) -> String {
   join_path(mpost_dir(root), "env")
+}
+
+///|
+/// 工作区 Cookie Jar 文件路径（不预建空文件）。
+pub fn cookies_path(root : String) -> String {
+  join_path(mpost_dir(root), "cookies.json")
 }
 
 ///|

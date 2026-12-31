@@ -3,6 +3,7 @@ package "PaiGack/post/http_client"
 
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "moonbitlang/core/async/websocket",
   "moonbitlang/core/buffer",
   "moonbitlang/core/debug",
@@ -144,6 +145,7 @@ pub struct HttpResponse {
   encoded_size : Int32
   truncated : Bool
   timeline : Array[TimelineEntry]
+  cookies_stored : Int32
 }
 pub fn HttpResponse::content_type(Self) -> String
 pub fn HttpResponse::header(Self, String) -> String?
@@ -186,9 +188,11 @@ pub struct RequestOptions {
   verify_tls : Bool
   follow_redirects : Bool
   max_redirects : Int32
+  cookie_jar : @cookie.CookieJar?
 }
 pub fn RequestOptions::default() -> Self
 pub fn RequestOptions::with_connect_timeout(Self, Int32) -> Self
+pub fn RequestOptions::with_cookie_jar(Self, @cookie.CookieJar?) -> Self
 pub fn RequestOptions::with_follow_redirects(Self, Bool) -> Self
 pub fn RequestOptions::with_max_body_bytes(Self, Int32) -> Self
 pub fn RequestOptions::with_max_head_bytes(Self, Int32) -> Self
@@ -223,6 +227,7 @@ pub struct SseStream {
   // private fields
 }
 pub fn SseStream::close(Self) -> Unit
+pub fn SseStream::cookies_stored(Self) -> Int32
 pub fn SseStream::elapsed_ms(Self) -> Int64
 pub fn SseStream::header(Self, String) -> String?
 pub fn SseStream::headers(Self) -> Array[Header]

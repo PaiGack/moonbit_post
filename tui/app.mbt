@@ -134,6 +134,10 @@ pub(all) struct AppState {
   mut pending_effect : Effect?
   /// 工作区后端（写盘 / 导入 / 列文件）；`None` 时只改内存、不落盘
   backend : Backend?
+  /// Cookie Jar（与发送器共享的纯内存实例；持久化由 cmd/mpost 负责）
+  cookie_jar : @cookie.CookieJar
+  /// Cookie 管理器浮层（`b`）
+  mut cookie_manager : CookieManagerState?
   /// 状态行的临时消息（保存成功 / 失败原因）
   mut status : String?
   /// 临时消息是不是错误（状态行标红）
@@ -232,7 +236,12 @@ pub fn AppState::new(
   backend~ : Backend? = None,
   limits~ : RequestLimits = RequestLimits::default(),
   workspace_paths~ : WorkspacePaths = WorkspacePaths::empty(),
+  cookie_jar~ : @cookie.CookieJar? = None,
 ) -> AppState {
+  let cookie_jar = match cookie_jar {
+    Some(jar) => jar
+    None => @cookie.CookieJar::new()
+  }
   let vars = @collection.VarScope::from_collection(collection)
   let view = ListView::from_collection(collection)
   let active_env = match start.active_env {
@@ -295,6 +304,8 @@ pub fn AppState::new(
     filter_input: false,
     pending_effect: None,
     backend,
+    cookie_jar,
+    cookie_manager: None,
     status: None,
     status_error: false,
     confirm_delete: None,
@@ -2034,6 +2045,20 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     self.workspace_paths.show_paths {
     return
   }
+  // Cookie 管理器模态：编辑表单接受粘贴，其余模式吞掉
+  match self.cookie_manager {
+    Some(manager) => {
+      match manager.mode {
+        Edit(editor) => {
+          editor.insert_text(text)
+          manager.mode = Edit(editor)
+        }
+        _ => ()
+      }
+      return
+    }
+    None => ()
+  }
   // 环境管理器模态：只有 NewName 输入框接受粘贴（去掉换行），其余模式吞掉，
   // 不能落到后面的“粘贴 curl 开导入选择器”分支。
   match self.env_manager {
@@ -2147,6 +2172,19 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     }
     self.set_status_now("curl command pasted: Enter to import")
   }
+}
+
+///|
+/// `b` 打开 Cookie 管理器：先清理过期条目，再从共享内存 jar 取快照。
+/// 不依赖工作区 / 后端，一次性只读入口也能查看与编辑内存 jar。
+pub fn AppState::open_cookie_manager(self : AppState) -> Unit {
+  if !self.modal_fits() {
+    self.refuse_small_terminal("cookies")
+    return
+  }
+  self.show_welcome = false
+  ignore(self.cookie_jar.prune_expired(@async.now()))
+  self.cookie_manager = Some(CookieManagerState::new(self.cookie_jar.cookies()))
 }
 
 ///|
@@ -3185,6 +3223,10 @@ pub fn AppState::on_stream_update(
       )
       self.sync_if_current(key)
     }
+    CookiesStored(count) =>
+      if count > 0 {
+        self.set_status("stored \{count} cookie(s)")
+      }
   }
 }
 
@@ -3699,6 +3741,7 @@ async fn draw_frame(
     env_manager: state.env_manager,
     env_busy: state.env_busy,
     settings_editor: state.settings_editor,
+    cookie_manager: state.cookie_manager,
     command_palette: state.command_palette,
     curl_preview: state.curl_preview,
     import_summary: state.import_summary,

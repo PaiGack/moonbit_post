@@ -20,6 +20,11 @@
   YAML，事件流式 YAML → Json，`$ref` 环/深度保护，按 tag 分组，schema 示例生成，认证折算）；
   curl 命令导入/导出（文件、stdin、TUI 粘贴、多条命令、常见 flag、往返保留变量）；导入
   摘要浮层与 warning；删除/导入/重建的导入源对账。
+- **Cookie Jar**：`cookie/` 纯逻辑（Set-Cookie 解析、domain/path/secure/过期/限额、JSON 与
+  Netscape 转换）；`http_client` 每跳注入/吸收并逐跳重算，显式 `Cookie` 头整链优先；
+  工作区 `.mpost/cookies.json` 持久化；TUI Cookie 管理器（`b`）；`mpost run` 默认内存 jar 与
+  `--cookie-jar` / `--cookie` / `--no-cookies` / `--workspace-cookies`；OpenAPI `in: cookie`
+  与 `apiKey in: cookie`；curl `-b <文件>` Netscape cookies.txt。
 - **HTTP/1.1 传输层**：自研 URL 解析与编码、请求组装、TCP + TLS、超时/取消、重定向规则、
   chunked、gzip/deflate、响应头上限/正文上限与截断；header/multipart 注入防护；
   精确的 `HttpError` 分类。
@@ -46,7 +51,6 @@
 
 | 方向 | 方案文档 | 简介 |
 |---|---|---|
-| **Cookie Jar** | [cookies.md](cookies.md) | 自动解析并回传 `Set-Cookie`，重定向每跳重算，工作区持久化 `.mpost/cookies.json`，TUI 管理器，runner/CLI 与 curl/OpenAPI 入口；分阶段 P1–P5 |
 | **内置服务模板与服务识别** | [templates.md](templates.md) | `templates/` 包内置 Elasticsearch / Milvus / StarRocks 模板，CLI/TUI 一键导入；响应指纹与请求特征识别服务并提示套用模板（不自动改写请求） |
 
 ## 待实现，无方案

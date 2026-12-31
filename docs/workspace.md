@@ -7,10 +7,10 @@
 
 ## 1. 定位与边界
 
-工作区是本地唯一持久化入口：`<ws>/.mpost/` 目录保存请求、导入源缓存、环境变量与
-设置，`workspace` 包负责这些文件的布局与读写，不识别文档格式。
+工作区是本地唯一持久化入口：`<ws>/.mpost/` 目录保存请求、导入源缓存、环境变量、
+设置与 Cookie Jar，`workspace` 包负责这些文件的布局与读写，不识别文档格式。
 
-- `workspace` 只依赖 `collection`；JSON / YAML / OpenAPI / curl 的解析由入口层
+- `workspace` 只依赖 `collection` + `cookie`；JSON / YAML / OpenAPI / curl 的解析由入口层
   （`cmd/mpost`）注入 `ImportParser`。
 - `tui` 不直接做磁盘 IO：编辑动作编码成 `Effect`，由 `cmd/mpost` 的 `Backend` 落盘并把
   新的 `Collection` 带回界面。
@@ -27,6 +27,7 @@
 <ws>/.mpost/requests/<id>.json   一条请求一个文件
 <ws>/.mpost/imports/<hash>.json  导入源原文快照 + 规范化 collection
 <ws>/.mpost/env/<name>.json      环境文件
+<ws>/.mpost/cookies.json         Cookie Jar（首次有 Cookie 时创建，独立 version=1）
 ```
 
 路径拼接统一走 `@path.Path::join`（`workspace/layout.mbt`），不手拼分隔符。
@@ -49,9 +50,10 @@
 | `.mpost/requests/<id>.json` | `save_request` / `load_request` / `list_request_ids` / `remove_request` | 文件名即权威 id；`request_path` 先 `check_id` |
 | `.mpost/imports/<hash>.json` | `save_snapshot` / `load_snapshot` | `hash` 同样过 `check_id`；坏快照当没有 |
 | `.mpost/env/<name>.json` | `load_env` / `load_env_opt` / `save_env` / `list_env_names` / `remove_env` | 文件名即权威环境名；非法名一律拒绝 |
+| `.mpost/cookies.json` | `load_cookie_jar` / `save_cookie_jar` / `cookies_path` | 独立 version=1；损坏/坏条目容错；空 jar 删除文件；不预建 |
 
-`ensure_layout` 幂等创建 `.mpost/`、`requests/`、`imports/`、`env/` 四个目录。
-`ensure_workspace` 有 `workspace.json` 就直接读，否则创建空 `Workspace` 并写盘。
+`ensure_layout` 幂等创建 `.mpost/`、`requests/`、`imports/`、`env/` 四个目录，不预建
+`cookies.json`。`ensure_workspace` 有 `workspace.json` 就直接读，否则创建空 `Workspace` 并写盘。
 
 ## 3. 数据模型
 
@@ -170,6 +172,19 @@ JSON 往返时 `request_id` / `items` 为空则省略；解析容错：节点不
 `verify_tls` / `follow_redirects`（只认布尔值，其它类型按缺省）。未知字段进 `extra`。
 限制优先级：**单请求 `x-mpost-settings` > CLI flag > 环境变量 > workspace `settings` >
 默认值**；非法 CLI/环境变量报错退 `2`，磁盘上的非法值按缺省。
+
+### 3.7 Cookie Jar（`cookies.json`）
+
+- 独立 `version: 1`，不参与 `workspace.json` 的 `version_current`；内容为
+  `cookies: Cookie[]`（name / value / domain / path / expires_at / secure / http_only /
+  same_site / host_only / created_at），毫秒时间戳，`expires_at: null` 为 session。
+- 工作区 jar 有意保留 session cookie（重启后继续作为 session cookie 发送，用于复用登录态）；
+  明文落盘（同 curl/Postman），`.mpost/` 已在 `.gitignore`。
+- 缺失文件 = 空 jar 无 warning；JSON 损坏/未知版本/单条畸形 = 丢弃并返回 warning，不阻止
+  工作区启动；空 jar 保存时删除 `cookies.json`。
+- TUI 会话启动时 `cmd/mpost` 加载到共享内存 `CookieJar`（TUI 管理器与发送器同一实例），
+  退出时在 `protect_from_cancel` 内写回；一次性 `mpost <file>` 只用内存 jar，不落盘。
+  `mpost run` 默认内存 jar，`--cookie-jar` / `--cookie` / `--workspace-cookies` 显式持久化。
 
 ## 4. 标识、校验与命名
 
@@ -488,6 +503,32 @@ panic、不改退出码）：
   或损坏只报错不写盘。
 - 损坏恢复：`workspace.json` 坏时进入只读恢复入口（加载备份 / 从 `requests/*.json` 与
   `imports/*.json` 抢救重建 / 确认后重置），单条坏请求保持跳过 + warning 且不删除。
+
+### 12.3 推进顺序与前置条件
+
+12.1 与 12.2 可独立交付，按风险与依赖分两步推进：
+
+1. **先落 12.2 中不改身份模型的部分**：临时文件 + rename 原子写、备份轮转、深度/节点数/
+   体积上限、线性查重改 `Map`/`Set`、结构化 `TooDeep` / `LimitExceeded`、`source` 路径
+   边界。此阶段保持 `workspace.json` 的 `version = 1` 与现有合并语义不变，测试策略与限额
+   也在此阶段定型。
+2. **再落 12.1 的身份模型**：先定文件夹节点 id 与 `collection.Item` 的桥接（文件夹 id 不
+   复用请求 id 的 Postman 语义，区分节点类型）以及文件夹类 `Effect`；再为各导入器补稳定
+   `source_key`（Postman item id、OpenAPI `operationId` 或 method+path、curl 序号，含
+   去重与字符集校验）；然后实现 v2 schema、v1 → v2 内存迁移、显式树操作与 TUI 按节点/
+   请求 id 定位；最后接恢复入口。
+
+开工前需要把以下语义定死：
+
+- **重导合并**：用户本地编辑的保留/覆盖规则、用户删除项的 tombstone、源内移动或消失项的
+  orphan / 转本地规则与界面出口，避免重导丢编辑或复活已删项。
+- **恢复边界**：若要求从 `requests/*.json` + `imports/*.json` 重建层级与源绑定，v2 需在
+  请求文件中冗余节点 id、`source_key` 与原层级，否则恢复入口只提供降级（平铺）恢复。
+- **只读入口**：`mpost run` 与只读打开不写盘；v1 → v2 迁移在只读路径只做内存物化，首次
+  写回前备份；v1 宽容解码产生的默认值不得静默写进 v2。
+- **外部源**：存量工作区里指向工作区外的 `source` 路径（TUI 导入记录的是绝对路径）需标为
+  外部源，不再自动对账，或给出迁移提示。
+- **多文件写盘**：workspace 与请求、快照、环境文件之间的写入/删除顺序与崩溃后启动对账。
 
 ## 13. 相关文档
 

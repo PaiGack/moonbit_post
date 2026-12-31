@@ -40,6 +40,8 @@ pub struct RequestOptions {
   follow_redirects : Bool
   /// 最多跟随多少跳重定向
   max_redirects : Int32
+  /// 可选的共享 Cookie Jar（None = 不自动收发 Cookie）
+  cookie_jar : @cookie.CookieJar?
 }
 
 ///|
@@ -52,6 +54,7 @@ pub fn RequestOptions::default() -> RequestOptions {
     verify_tls: true,
     follow_redirects: true,
     max_redirects: 10,
+    cookie_jar: None,
   }
 }
 
@@ -109,6 +112,15 @@ pub fn RequestOptions::with_max_redirects(
   max : Int32,
 ) -> RequestOptions {
   { ..self, max_redirects: max, }
+}
+
+///|
+/// 挂上共享 Cookie Jar（`None` 关闭自动收发）。
+pub fn RequestOptions::with_cookie_jar(
+  self : RequestOptions,
+  jar : @cookie.CookieJar?,
+) -> RequestOptions {
+  { ..self, cookie_jar: jar, }
 }
 
 ///|

@@ -175,6 +175,12 @@ pub fn palette_entries_for(
     },
     {
       category: "Workspace",
+      label: "Cookies",
+      shortcut: "b",
+      action: RunAction(ManageCookies),
+    },
+    {
+      category: "Workspace",
       label: "Workspace Settings",
       shortcut: "s",
       action: RunAction(EditWorkspaceSettings),

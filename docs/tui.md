@@ -210,10 +210,24 @@
   切换；`Ctrl+S` 保存（写 `workspace.json.settings`），`Esc` 取消。非法值留在浮层内
   给一行红字，不关闭也不写盘。
 
-### 5.4 命令面板、cURL 预览与其他浮层
+### 5.4 Cookie 管理器（`b`）
+
+- 居中浮层列出与发送器共享的内存 Cookie Jar 条目，按 domain 排序分组（每行显示
+  domain / path / `name=value` / 过期 / Secure / HttpOnly）；值默认 `****` 遮蔽，
+  `m` 切换明文；`HttpOnly` 仅作标记展示，客户端允许查看与编辑。
+- `↑↓`/`jk` 选择，`a` 新增，`e`/`Enter` 编辑，`d` 删除（`y` 确认），`X` 清空全部
+  （`y` 确认），`Esc` 关闭；关闭/取消不丢已保存到 jar 的修改。
+- 编辑表单字段：Name / Value / Domain / Path / Expires（epoch 毫秒，空=session）/ Secure /
+  HttpOnly / SameSite；`↑↓`/`Tab` 换字段，布尔用 `Space`/`Enter`/`t/f`，`Ctrl+S` 校验并
+  保存，`Esc` 取消；非法值留在浮层底部红字，不写 jar。
+- 管理器直接读写共享内存 `CookieJar`（纯逻辑、非磁盘 IO），`mpost <file>` 只读入口也能用；
+  工作区会话启动加载 `.mpost/cookies.json`、退出时写回；响应带 `Set-Cookie` 时状态行提示
+  `stored N cookie(s)`。
+
+### 5.5 命令面板、cURL 预览与其他浮层
 
 - **Command Palette（`Ctrl+P`）**：模糊筛选中英文字符串（子序列）——请求动作、cURL 预览/
-  复制（含显式含密钥复制）、导入、环境管理、设置、响应视图、折行/停流、主题
+  复制（含显式含密钥复制）、导入、Cookie 管理器、环境管理、设置、响应视图、折行/停流、主题
   （Dark/Light/High-Contrast）、无障碍光标、帮助/退出，以及按名称跳转环境与请求。
 - **cURL 预览（`c` / 点 cURL 标签）**：居中只读浮层，默认脱敏（Secret 变量 → `${VAR}`，
   认证/`Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量 →
@@ -292,7 +306,7 @@
 - `tui/layout.mbt` / `render.mbt` / `overlay.mbt` / `detail_view.mbt` / `editor_view.mbt` /
   `body_tree_view.mbt` / `tab_strip.mbt` / `components.mbt`：布局与渲染。
 - `tui/editor.mbt` / `body_tree.mbt` / `body_tree_editor.mbt` / `settings_editor.mbt` /
-  `env_editor.mbt` / `env_manager.mbt` / `palette.mbt` / `importer.mbt` / `file_picker.mbt`：
-  纯状态模型与编辑器。
+  `env_editor.mbt` / `env_manager.mbt` / `cookie_manager.mbt` / `cookie_view.mbt` /
+  `palette.mbt` / `importer.mbt` / `file_picker.mbt`：纯状态模型与编辑器。
 - `tui/screen.mbt` / `style.mbt` / `width.mbt` / `terminal.mbt` / `alt_screen.mbt` /
   `clipboard.mbt`：终端画布、样式、显示宽度与输出。

@@ -55,6 +55,7 @@
 | `d` | 删除请求 → 居中确认框 `44×6`，默认高亮 `[ Cancel ]`，仅 `y` 确认删除；其他键取消 |
 | `o` | 打开文件/目录选择器（导入 Postman v2.1 / OpenAPI / cURL 命令；支持目录导航与粘贴 curl；导入后展示 `Import Completed` 摘要浮层） |
 | `v` | 打开分栏环境与变量管理器（左侧环境列表 + 右侧实时预览环境变量、Workspace Globals 与动态变量；`e` 进入结构化 `Key / Value / [secret]` 编辑器，无 active env 按 `e` 编辑 Globals） |
+| `b` | 打开 Cookie 管理器（查看/新增/编辑/删除/清空内存 Cookie Jar；`b` 在面板浏览态也可用） |
 | `s` | 打开 `Workspace Settings` 居中浮层（总超时 / 连接超时 / 响应体上限 / `verify_tls` / `follow_redirects` / `Path Display` 模式 + 完整路径）；单请求设置按 `i` 编辑 Request 的 `Settings` 标签 |
 | `c` | 打开居中 `cURL` 预览浮层（等同点击 req 标签行的 `cURL` 标签；默认对 Secret 与敏感头字面量脱敏，按 `m` 或点 `[show secrets]` 切换明文/脱敏，按 `y` 或点 `[copy]` 复制当前所见版本） |
 | `y` | Response 焦点复制当前响应视图内容；其余焦点复制当前请求的**脱敏 cURL**（Secret 变量转为 `${VAR}`，敏感头字面量转为 `<REDACTED>`，保留普通 `{{var}}`） |
@@ -118,6 +119,7 @@
 | 导入完成摘要 | `Tab` / `←→` / `h l` 切换按钮；`Enter` 激活 `[View Details]`/`[Close]`；`↑↓` 滚动明细；`Esc`/`q` 关闭 |
 | 环境管理器（`v`） | `↑↓`/`jk` 选择；`Enter`/`Space` 激活；`e` 编辑选中环境或 Globals；`a` 新建（底部输入名，`Enter` 创建、`Esc` 取消）；`d` 删除确认（`y` 确认）；`Tab` 切环境列表/Globals；`m` 显隐密钥；`Esc` 关闭 |
 | 结构化变量编辑器 | `↑↓`/`jk` 选行；`Tab`/`←→`/`h l` 切列（Key/Value/Secret/删除）；`Enter` 编辑单元格或切换/新增；`Space` 切换 Secret；`a` 加行；`Ctrl+D` 删行；`Ctrl+S` 保存；`Esc` 取消（单元格内先退出编辑） |
+| Cookie 管理器（`b`） | `↑↓`/`jk` 选择；`a` 新增；`e`/`Enter` 编辑；`d` 删除（`y` 确认）；`X` 清空全部（`y` 确认）；`m` 显隐 Cookie 值；编辑表单 `↑↓`/`Tab` 换字段、`Space`/`Enter`/`tf` 切换布尔、`Ctrl+S` 保存、`Esc` 取消；`Esc` 关闭 |
 | Workspace Settings（`s`） | `↑↓`/`jk`/`Tab` 选字段；`←→`/`Space`/`Enter` 切换布尔或路径模式；数值字段直接输入数字；`Ctrl+S` 保存；`Esc` 取消 |
 | 命令面板（`Ctrl+P`） | 直接键入模糊搜索；`↑↓` 选择；`Enter` 执行；`Esc` 关闭；支持 `Ctrl+N/P/J/K` 选择与行编辑快捷键 |
 | cURL 预览（`c`） | `m` 显隐密钥；`y` 复制当前所见版本；`↑↓`/`jk`/`PgUp`/`PgDn` 滚动；`Esc`/`q`/`c` 关闭 |

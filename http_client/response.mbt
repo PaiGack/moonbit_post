@@ -54,6 +54,8 @@ pub struct HttpResponse {
   truncated : Bool
   /// 请求/响应过程时间线（含设置、请求头、响应头、接收字节、重定向）
   timeline : Array[TimelineEntry]
+  /// 本次响应链写入 Cookie Jar 的条目数（未启用 jar 时为 0）
+  cookies_stored : Int32
 }
 
 ///|
@@ -743,6 +745,7 @@ pub fn parse_response_bytes(
     encoded_size: encoded.length(),
     truncated,
     timeline,
+    cookies_stored: 0,
   }
 }
 

@@ -19,6 +19,7 @@ import {
   "moonbitlang/core/compress/flate",
   "moonbitlang/core/compress/zlib",
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "moonbit-community/XMLParser" @xml,
 }
 
@@ -29,6 +30,7 @@ import {
   "moonbitlang/core/async/http",
   "moonbitlang/core/async/websocket",
   "moonbitlang/core/async/fs",
+  "PaiGack/post/cookie",
   "moonbitlang/core/compress/gzip",
   "moonbitlang/core/buffer",
   "moonbitlang/core/encoding/utf8",

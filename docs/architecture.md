@@ -17,8 +17,8 @@ HTTP/1.1 请求并查看响应/SSE/WebSocket；`mpost run` 用于批量执行与
 - HTTP/1.1 明文与 TLS；不做 HTTP/2、gRPC、HTTP 代理、证书固定或客户端证书。
 - GraphQL 只做请求体（`query` + `variables`），不做订阅、introspection 或语法校验。
 - 本地 `.mpost/` 工作区是唯一持久化入口；不提供多用户/云同步。
-- 当前没有 Cookie Jar（手工 `Cookie` 头可用，自动 Cookie 管理是待实现方案，见
-  [cookies.md](cookies.md)）。
+- Cookie Jar 实现 RFC 6265 子集：不做 SameSite 发送时机、HttpOnly 脚本隔离、Public Suffix
+  List 完整校验；WebSocket 握手不自动收发 Cookie。
 
 ## 2. 依赖与约束
 
@@ -43,6 +43,7 @@ TUI 底座沿用自有项目 `PaiGack/moonbit_dive` 的 `tui` 包（Apache-2.0�
 ```
 collection/    公共对象模型：Collection / Item / Request / Url / Body / Auth /
                Variable / 断言脚本子集 / 方法名校验 / GraphQL 头尾 / 请求设置
+cookie/        Cookie / CookieUrl / Set-Cookie 解析 / CookieJar / JSON 与 Netscape 转换
 curl/          curl 命令文本 ↔ Collection（词法、参数映射、导出）
 openapi/       OpenAPI / Swagger 文档（JSON/YAML）→ Collection
 http_client/   HTTP/1.1 客户端、SSE 增量流、WebSocket 连接、URL/头/响应解析
@@ -55,13 +56,14 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 
 依赖方向：
 
-- `collection` 只依赖 core；是所有入口共同的产物模型。
-- `openapi`、`curl` 只依赖 `collection`，是并列的导入适配器。
-- `http_client` 依赖 `collection`（请求/设置类型）与 core 的 socket/TLS/websocket/gzip。
-- `runner` 依赖 `collection` + `http_client`。
-- `workspace` 依赖 `collection`，不识别文档格式；解析由调用方注入。
-- `tui` 依赖 `collection`、`curl`（cURL 预览文本）与终端/XML 解析库，**不依赖**
-  `http_client`、`runner`、`workspace` 或 `cmd/mpost`。
+- `collection`、`cookie` 只依赖 core；`cookie` 不碰 IO，是所有 Cookie 逻辑的唯一实现。
+- `openapi` 只依赖 `collection`；`curl` 依赖 `collection` + `cookie`（`-b <文件>` 的
+  Netscape 解析），两者是并列的导入适配器。
+- `http_client` 依赖 `collection`（请求/设置类型）、`cookie` 与 core 的 socket/TLS/websocket/gzip。
+- `runner` 依赖 `collection` + `http_client` + `cookie`。
+- `workspace` 依赖 `collection` + `cookie`，不识别文档格式；解析由调用方注入。
+- `tui` 依赖 `collection`、`curl`、`cookie`（共享 Cookie Jar 与管理器）与终端/XML 解析库，
+  **不依赖** `http_client`、`runner`、`workspace` 或 `cmd/mpost`。
 - `cmd/mpost` 组合以上包：TUI 通过回调注入 `Sender`（发请求）与 `Backend`（工作区
   读写），因此 TUI 的全部状态转移与渲染可脱离真实网络/磁盘单测。
 
@@ -115,6 +117,10 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 - `http_client/client.mbt`：TCP + TLS 连接，整包超时与连接超时分离，重定向跟随（最多
   10 跳，跨源剥离敏感头，301/302/303 降级规则），gzip/deflate 解压，响应头上限 64KB、
   正文上限默认 4MB 并标记截断，chunked/trailer 上限。
+- Cookie Jar：`cookie/` 纯逻辑解析 `Set-Cookie`、按 domain/path/secure/过期匹配并限额；
+  `http_client` 在 `send` / `open_stream` 的每一跳**复制请求**并按当前 URL 注入 `Cookie`，
+  `open_once` 返回响应头即逐条吸收 `Set-Cookie`（重定向每跳重算、不残留旧 path Cookie），
+  显式 `Cookie` 请求头整链优先；`cookies_stored` 回传写入条数。WS 握手不参与。
 - `http_client/stream.mbt` + `sse.mbt`：`Content-Type: text/event-stream` 自动走增量流，
   BOM/CRLF/多行 data/注释/空行派发；空闲超时；单行 256KB、单事件 4MB 上限。
 - `http_client/ws.mbt`：薄封装 `moonbitlang/async` 的 WebSocket，按 URL scheme 判定；
@@ -147,6 +153,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
                                  assertions / source / 未知字段 extra
 <ws>/.mpost/imports/<hash>.json  导入源原文快照 + 规范化 collection
 <ws>/.mpost/env/<name>.json      环境文件：{ name, values: [Variable] }
+<ws>/.mpost/cookies.json         Cookie Jar：version=1 + cookies[]（首次有 Cookie 时创建）
 ```
 
 - 定位：`$MPOST_WORKSPACE` 优先；否则从当前目录逐级向上找 `.mpost/`（同 git 语义，
@@ -162,6 +169,11 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 - 写路径：`tui` 只产生 `Effect`（保存请求/删除/导入/环境/设置/列文件/复制），由
   `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；失败折成状态行消息，不 panic、
   不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护。
+- Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（独立 `version=1`，保存
+  session cookie，损坏容错）；`cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
+  内存 `CookieJar`（TUI 不碰 IO），退出时在 `protect_from_cancel` 内写回；`mpost <file>`
+  只用内存 jar。`mpost run` 默认本次运行独立内存 jar，`--cookie-jar` / `--cookie` /
+  `--workspace-cookies` 显式加载/写入文件。
 - 环境文件与工作区变量共享 baseline 合并语义：编辑器删除行才删除，磁盘新增/未展示
   变量保留，`type` / `disabled` / `extra` 等元数据保留。
 
@@ -176,7 +188,7 @@ screen / style / width / width_tables / terminal / alt_screen   L0 画布、样�
 layout / viewport / components / tab_strip                      L1 布局与视口
 list_view / detail_view / editor_view / body_tree_view /
 overlay / render                                                L2 视图与浮层渲染
-keys / mouse / focus / palette / env_* / settings_editor /
+keys / mouse / focus / palette / env_* / settings_editor / cookie_manager /
 importer / file_picker / editor / body_tree_*                   L3 事件 → 动作 → 纯状态
 app                                                             L4 主循环与异步调度
 ```

@@ -24,7 +24,6 @@
 | [websocket.md](websocket.md) | WebSocket 支持：判定、握手、发送输入行/预设、消息日志 |
 | [workspace.md](workspace.md) | 工作区（Workspace）设计：目录布局、数据模型、导入与对账、树重建、TUI/后端交互 |
 | [security.md](security.md) | 安全与边界：默认值/上限、配置优先级、恶意服务端应对、磁盘边界 |
-| [cookies.md](cookies.md) | Cookie Jar 方案（待实现，路线图引用） |
 | [templates.md](templates.md) | 内置服务模板与服务识别方案（待实现，路线图引用） |
 | [项目申报书.md](项目申报书.md) | 项目申报材料 |
 | [验收要求.md](验收要求.md) | 验收要求与自检参照 |

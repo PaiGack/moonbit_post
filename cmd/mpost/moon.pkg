@@ -1,5 +1,6 @@
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "PaiGack/post/curl",
   "PaiGack/post/http_client",
   "PaiGack/post/openapi",
@@ -12,6 +13,7 @@ import {
   "moonbitlang/async/stdio",
   "moonbitlang/core/env",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
   "moonbitlang/core/path",
   "moonbitlang/core/string",
 }

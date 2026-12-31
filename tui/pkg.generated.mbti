@@ -3,6 +3,7 @@ package "PaiGack/post/tui"
 
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "moonbit-community/tty",
   "moonbit-community/tty/color",
   "moonbit-community/tty/input",
@@ -56,6 +57,12 @@ pub fn clamp(Int32, Int32, Int32) -> Int32
 pub fn clamp_overlay_rect(Int32, Int32, Int32, Int32) -> Rect
 
 pub fn clear_pane(Screen, Pane) -> Unit
+
+pub let cookie_field_count : Int32
+
+pub fn cookie_field_is_bool(Int32) -> Bool
+
+pub fn cookie_field_name(Int32) -> String
 
 pub fn curl_tab_label(Bool) -> String
 
@@ -459,6 +466,7 @@ pub(all) enum Action {
   ToggleWrap
   LoadMoreResponse
   ManageEnvs
+  ManageCookies
   EditWorkspaceSettings
   SwitchView
   RetryRequest
@@ -537,6 +545,8 @@ pub(all) struct AppState {
   mut filter_input : Bool
   mut pending_effect : Effect?
   backend : (async (Effect) -> EffectOutcome)?
+  cookie_jar : @cookie.CookieJar
+  mut cookie_manager : CookieManagerState?
   mut status : String?
   mut status_error : Bool
   mut confirm_delete : String?
@@ -600,13 +610,14 @@ pub fn AppState::has_active_stream_for_row(Self, Row) -> Bool
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
-pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_paths? : WorkspacePaths) -> Self
+pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_paths? : WorkspacePaths, cookie_jar? : @cookie.CookieJar?) -> Self
 pub fn AppState::new_env_editor(Self, String) -> Unit
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
 pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
 pub fn AppState::on_stream_update(Self, String, StreamUpdate) -> Unit
 pub fn AppState::open_command_palette(Self) -> Unit
+pub fn AppState::open_cookie_manager(Self) -> Unit
 pub fn AppState::open_curl_preview(Self) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
@@ -847,6 +858,56 @@ pub(all) struct CommandPaletteState {
   mut offset : Int32
 }
 pub fn CommandPaletteState::new() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CookieEditorState {
+  fields : Array[TextBuffer]
+  mut active : Int32
+  mut error : String?
+  original_key : (String, String, String)?
+  host_only : Bool
+  created_at : Int64
+}
+pub fn CookieEditorState::active_buffer(Self) -> TextBuffer
+pub fn CookieEditorState::active_is_bool(Self) -> Bool
+pub fn CookieEditorState::blank(String) -> Self
+pub fn CookieEditorState::build_cookie(Self, Int64) -> Result[@cookie.Cookie, String]
+pub fn CookieEditorState::from_cookie(@cookie.Cookie) -> Self
+pub fn CookieEditorState::insert_text(Self, String) -> Unit
+pub fn CookieEditorState::move_field(Self, Int32) -> Unit
+pub fn CookieEditorState::set_active_bool(Self, Bool) -> Unit
+pub fn CookieEditorState::toggle_active(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CookieManagerMode {
+  Browse
+  Edit(CookieEditorState)
+  ConfirmDelete(String, String, String)
+  ConfirmClear
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CookieManagerState {
+  mut cookies : Array[@cookie.Cookie]
+  mut cursor : Int32
+  mut mode : CookieManagerMode
+  mut error : String?
+  mut show_values : Bool
+}
+pub fn CookieManagerState::begin_clear(Self) -> Unit
+pub fn CookieManagerState::begin_delete(Self) -> Unit
+pub fn CookieManagerState::begin_edit(Self) -> Unit
+pub fn CookieManagerState::begin_new(Self) -> Unit
+pub fn CookieManagerState::cancel_mode(Self) -> Unit
+pub fn CookieManagerState::confirm_clear(Self, @cookie.CookieJar) -> Unit
+pub fn CookieManagerState::confirm_delete(Self, @cookie.CookieJar) -> Unit
+pub fn CookieManagerState::move_by(Self, Int32) -> Unit
+pub fn CookieManagerState::new(Array[@cookie.Cookie]) -> Self
+pub fn CookieManagerState::refresh(Self, @cookie.CookieJar) -> Unit
+pub fn CookieManagerState::save_edit(Self, @cookie.CookieJar, Int64) -> Unit
+pub fn CookieManagerState::selected(Self) -> @cookie.Cookie?
+pub fn CookieManagerState::toggle_values(Self) -> Unit
+pub fn CookieManagerState::visible_start(Self, Int32) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CurlPreviewState {
@@ -1369,6 +1430,7 @@ pub(all) struct Frame {
   env_manager : EnvManagerState?
   env_busy : Bool
   settings_editor : SettingsEditorState?
+  cookie_manager : CookieManagerState?
   command_palette : CommandPaletteState?
   curl_preview : CurlPreviewState?
   response_stale : Bool
@@ -1966,6 +2028,7 @@ pub(all) enum StreamUpdate {
   WsOpened(Int32, String, Array[(String, String)], Array[TimelineEntry])
   WsFrame(WsFrame)
   Completed(SendOutcome)
+  CookiesStored(Int32)
 }
 pub fn StreamUpdate::equal(Self, Self) -> Bool
 pub fn StreamUpdate::not_equal(Self, Self) -> Bool

@@ -75,14 +75,16 @@
   类型占位，同时写入 collection 变量。
 - **分组/命名**：`tags[0]` → 文件夹，按出现顺序，无 tag 归 `default`；请求名按
   `summary` → `operationId` → `METHOD /path`。
-- **参数**：query / header 按 `in` 落 `url.query` / `headers`；非必填项标
+- **参数**：query / header 按 `in` 落 `url.query` / `headers`，`in: cookie` 按占位值合并成
+  一条 `Cookie` 请求头（任一必填则启用，否则 `disabled=true`）；非必填项标
   `disabled=true`；`Authorization`、`Content-Type`、`Accept` 等系统头不重复添加。
 - **请求体**：JSON 媒体类型落 `raw + raw_language: json`，内容按 schema 生成示例
   （`example` → `examples` → `default` → `enum[0]` → 类型占位；`allOf` 合并、
   `oneOf`/`anyOf` 取第一支、数组给一个元素、环检测与深度上限 8）；`urlencoded` /
   `formdata` 分别落对应 Body 数组；`text/*` 原样文本。
 - **认证**：`bearer` / `oauth2` / `openIdConnect` → bearer；`basic` / `http+basic` →
-  basic；`apiKey` header → apikey，query → apikey + URL 占位参数。全局 `security` 打底，
+  basic；`apiKey` header → apikey，query → apikey + URL 占位参数，cookie → `Cookie`
+  请求头 `name={{apiKey}}`（不误当 header）；全局 `security` 打底，
   operation 级覆盖，`security: []` 表示不带认证；认不出的方案当没有认证。密钥写成
   未定义变量（`{{token}}` / `{{apiKey}}` / `{{username}}` / `{{password}}`）。
 - **`$ref`**：支持 `#/components/...`、`#/definitions/...`、path item 级 `$ref`；指针
@@ -101,7 +103,8 @@
 | 位置参数 / `--url` | URL；缺 scheme 补 `http://`（`{{var}}` 开头不补）；query 拆进 `url.query`，`raw` 不带 query |
 | `-X` / `--request` | 方法（统一大写）；未指定时 `-I/--head` → HEAD，有 body → POST，否则 GET |
 | `-H` / `--header` | 请求头（按首个 `:` 拆分） |
-| `-b` / `--cookie` | 合并/追加为 `Cookie` 请求头 |
+| `-b` / `--cookie` | `name=value` 合并/追加为 `Cookie` 请求头；`<文件>` 读 Netscape cookies.txt 按目标 URL 匹配展开为 `Cookie` 头（缺文件报错） |
+| `-c` / `--cookie-jar` | 导入无单请求等价物，消费参数后明确忽略（持久化用 `mpost run --cookie-jar`） |
 | `-u` / `--user` | basic auth（值无 `:` 时密码为空） |
 | `-d` / `--data*` / `--json` | raw body；同一命令多次 `-d` 用 `&` 拼接；按 `Content-Type`/内容推断 `raw_language` |
 | `--data-urlencode` | urlencoded body |

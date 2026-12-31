@@ -394,6 +394,8 @@ fn operation_item(
   }
   let query : Array[@collection.Param] = []
   let headers : Array[@collection.Header] = []
+  let cookie_pairs : Array[(String, String)] = []
+  let mut cookie_required = false
   for param in params {
     match param.location {
       "query" =>
@@ -414,6 +416,13 @@ fn operation_item(
             ),
           )
         }
+      "cookie" =>
+        if param.name != "" {
+          cookie_pairs.push((param.name, param.value))
+          if param.required {
+            cookie_required = true
+          }
+        }
       _ => ()
     }
   }
@@ -422,9 +431,37 @@ fn operation_item(
     Some(v) if v is Array(_) => Some(v)
     _ => global_security
   }
-  let (auth, auth_query) = auth_of(ctx, security)
+  let (auth, auth_query, auth_cookies) = auth_of(ctx, security)
   for q in auth_query {
     query.push(q)
+  }
+  for pair in auth_cookies {
+    cookie_pairs.push(pair)
+    cookie_required = true
+  }
+  if !cookie_pairs.is_empty() {
+    let parts : Array[String] = []
+    for pair in cookie_pairs {
+      parts.push(pair.0 + "=" + pair.1)
+    }
+    let value = parts.join("; ")
+    let mut merged = false
+    for i, h in headers {
+      if h.key.to_lower() == "cookie" {
+        headers[i] = @collection.Header::make(
+          h.key,
+          h.value + "; " + value,
+          disabled=h.disabled && !cookie_required,
+        )
+        merged = true
+        break
+      }
+    }
+    if !merged {
+      headers.push(
+        @collection.Header::make("Cookie", value, disabled=!cookie_required),
+      )
+    }
   }
   match accept_of(ctx, op) {
     Some(media) =>
@@ -792,23 +829,23 @@ fn pad_status(status : String) -> String {
 fn auth_of(
   ctx : Ctx,
   security : Json?,
-) -> (@collection.Auth?, Array[@collection.Param]) {
+) -> (@collection.Auth?, Array[@collection.Param], Array[(String, String)]) {
   match security {
     Some(Array(requirements)) =>
       match requirements {
-        [] => (None, [])
+        [] => (None, [], [])
         [Object(requirement), ..] => {
           for scheme_name, _ in requirement {
             match scheme_of(ctx, scheme_name) {
-              Some((auth, query)) => return (Some(auth), query)
+              Some((auth, query, cookies)) => return (auth, query, cookies)
               None => ()
             }
           }
-          (None, [])
+          (None, [], [])
         }
-        _ => (None, [])
+        _ => (None, [], [])
       }
-    _ => (None, [])
+    _ => (None, [], [])
   }
 }
 
@@ -831,7 +868,7 @@ fn security_schemes(ctx : Ctx) -> Map[String, Json] {
 fn scheme_of(
   ctx : Ctx,
   name : String,
-) -> (@collection.Auth, Array[@collection.Param])? {
+) -> (@collection.Auth?, Array[@collection.Param], Array[(String, String)])? {
   match security_schemes(ctx).get(name) {
     None => None
     Some(def) => {
@@ -845,32 +882,36 @@ fn scheme_of(
         (type_ == "http" && scheme == "bearer")
       if type_ == "apiKey" {
         let key = text_or(m.get("name"), "X-API-Key")
-        if text_or(m.get("in"), "header") == "query" {
+        let location = text_or(m.get("in"), "header")
+        if location == "query" {
           // `apply_auth` 不支持 query 位置，改成往 query 里塞一个占位参数
           let auth = @collection.Auth::make("apikey", Map([("in", "query")]))
           let query : Array[@collection.Param] = [
             @collection.Param::make(key, "{{apiKey}}"),
           ]
-          Some((auth, query))
+          Some((Some(auth), query, []))
+        } else if location == "cookie" {
+          // cookie 位置用一条 Cookie 请求头承载占位值，不误当 header
+          Some((None, [], [(key, "{{apiKey}}")]))
         } else {
           let params : Map[String, String] = Map([])
           params.set("key", key)
           params.set("value", "{{apiKey}}")
           params.set("in", "header")
           let query : Array[@collection.Param] = []
-          Some((@collection.Auth::make("apikey", params), query))
+          Some((Some(@collection.Auth::make("apikey", params)), query, []))
         }
       } else if is_basic {
         let params : Map[String, String] = Map([])
         params.set("username", "{{username}}")
         params.set("password", "{{password}}")
         let query : Array[@collection.Param] = []
-        Some((@collection.Auth::make("basic", params), query))
+        Some((Some(@collection.Auth::make("basic", params)), query, []))
       } else if is_bearer {
         let params : Map[String, String] = Map([])
         params.set("token", "{{token}}")
         let query : Array[@collection.Param] = []
-        Some((@collection.Auth::make("bearer", params), query))
+        Some((Some(@collection.Auth::make("bearer", params)), query, []))
       } else {
         // 认不出的方案（mutualTLS、自定义）：当没有认证，不猜
         None

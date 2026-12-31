@@ -33,17 +33,81 @@ pub fn import_error_text(err : ImportError) -> String {
 }
 
 ///|
-/// 文本 → collection。先认 `curl` 命令文本，再认 JSON / YAML 文档；
-/// 都认不出时抛 `Unsupported`，错误信息里列清支持的格式。
-pub fn import_text(
+
+///|
+/// 从 curl 命令文本里扫出 `-b/--cookie <文件>` 引用的 cookie 文件路径
+///（不含 `=` 的参数视为文件名）。
+fn collect_curl_cookie_files(
+  words : Array[String],
+  out : Array[String],
+) -> Unit {
+  let mut i = 1
+  while i < words.length() {
+    let word = words[i]
+    let mut file : String? = None
+    if (word == "-b" || word == "--cookie") && i + 1 < words.length() {
+      let value = words[i + 1]
+      if !value.contains("=") {
+        file = Some(value)
+      }
+      i = i + 2
+      match file {
+        Some(path) => if !out.contains(path) { out.push(path) }
+        None => ()
+      }
+      continue
+    } else if word.has_prefix("--cookie=") && word.length() > 9 {
+      let value = word[9:].to_owned()
+      if !value.contains("=") {
+        file = Some(value)
+      }
+    } else if word.has_prefix("-b") &&
+      word.length() > 2 &&
+      !word.has_prefix("--") {
+      let mut value = word[2:].to_owned()
+      if value.has_prefix("=") {
+        value = value[1:].to_owned()
+      }
+      if !value.contains("=") {
+        file = Some(value)
+      }
+    }
+    match file {
+      Some(path) => if !out.contains(path) { out.push(path) }
+      None => ()
+    }
+    i = i + 1
+  }
+}
+
+///|
+/// 预读 curl 命令引用的 Netscape cookies.txt（`-b <文件>`）；读不到返回一句话错误。
+async fn load_curl_cookie_files(
+  text : StringView,
+) -> Result[Map[String, String], String] noraise {
+  let commands = @curl.split_commands(text) catch {
+    err => return Err(@curl.error_text(err))
+  }
+  let paths : Array[String] = []
+  for words in commands {
+    collect_curl_cookie_files(words, paths)
+  }
+  let files : Map[String, String] = Map([])
+  for path in paths {
+    let content = match read_import_file(path) {
+      Ok(text) => text
+      Err(message) => return Err(message)
+    }
+    files.set(path, content)
+  }
+  Ok(files)
+}
+
+///|
+/// 非 curl 文档（JSON / YAML）：OpenAPI / Swagger 或 Postman Collection。
+fn parse_non_curl_document(
   text : StringView,
 ) -> @collection.Collection raise ImportError {
-  // curl 命令是 shell 文本，不是合法 JSON：必须在 JSON / YAML 之前认掉
-  if @curl.looks_like_curl(text) {
-    return @curl.import_curl(text) catch {
-      err => raise Unreadable(@curl.error_text(err))
-    }
-  }
   let json = @openapi.parse_document(text) catch {
     err => raise document_error(err)
   }
@@ -68,6 +132,37 @@ pub fn import_text(
           }
       }
   }
+}
+
+///|
+/// 同步文本 → collection（不读取 curl `-b <文件>` 引用的外部文件；
+/// 工作区启动对账的同步回调路径用）。
+pub fn import_text(
+  text : StringView,
+) -> @collection.Collection raise ImportError {
+  if @curl.looks_like_curl(text) {
+    return @curl.import_curl_with_cookie_files(text, Map([])) catch {
+      err => raise Unreadable(@curl.error_text(err))
+    }
+  }
+  parse_non_curl_document(text)
+}
+
+///|
+/// 异步文本 → collection：curl 的 `-b <文件>` 会先读入 Netscape cookies.txt。
+pub async fn import_text_async(
+  text : StringView,
+) -> @collection.Collection raise ImportError {
+  if @curl.looks_like_curl(text) {
+    let cookie_files = match load_curl_cookie_files(text) {
+      Ok(files) => files
+      Err(message) => raise Unreadable(message)
+    }
+    return @curl.import_curl_with_cookie_files(text, cookie_files) catch {
+      err => raise Unreadable(@curl.error_text(err))
+    }
+  }
+  parse_non_curl_document(text)
 }
 
 ///|

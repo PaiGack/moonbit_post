@@ -3,6 +3,7 @@ package "PaiGack/post/runner"
 
 import {
   "PaiGack/post/collection",
+  "PaiGack/post/cookie",
   "PaiGack/post/http_client",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
@@ -59,9 +60,11 @@ pub struct RunOptions {
   max_head_bytes : Int32
   verify_tls : Bool
   follow_redirects : Bool
+  cookie_jar : @cookie.CookieJar?
 }
 pub fn RunOptions::new(@collection.VarScope) -> Self
 pub fn RunOptions::with_connect_timeout(Self, Int32) -> Self
+pub fn RunOptions::with_cookie_jar(Self, @cookie.CookieJar) -> Self
 pub fn RunOptions::with_follow_redirects(Self, Bool) -> Self
 pub fn RunOptions::with_max_body_bytes(Self, Int32) -> Self
 pub fn RunOptions::with_timeout(Self, Int32) -> Self

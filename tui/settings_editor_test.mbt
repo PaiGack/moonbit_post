@@ -237,6 +237,7 @@ async test "workspace settings overlay draws five labelled rows and the hint lin
     env_manager: None,
     env_busy: false,
     settings_editor: state.settings_editor,
+    cookie_manager: state.cookie_manager,
     confirm_unsaved: None,
     import_summary: None,
     command_palette: None,
