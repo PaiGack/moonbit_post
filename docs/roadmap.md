@@ -8,7 +8,7 @@
 - **数据模型与集合**：Postman Collection v2.1 解析/写回（未知字段原样保留）、`{{var}}`
   插值（优先级、循环检测、深度/预算上限、未定义变量报错）、内置动态变量
   `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`、声明式断言脚本子集（含常见
-  `pm.*` 写法）。
+  `pm.*` 写法，语法见 [assertions.md](assertions.md)）。
 - **工作区 `.mpost/`**：向上查找、`$MPOST_WORKSPACE` 覆盖、一请求一文件、请求/环境/
   文件夹 id 安全校验；显式节点树（稳定 `dir-` 文件夹 id、请求节点引用请求 id），文件夹
   新建/重命名/移动（环检测）/删除，TUI 折叠/详情/草稿/新建继承按节点 id 定位；导入源
@@ -58,13 +58,18 @@
 | 方向 | 方案文档 | 简介 |
 |---|---|---|
 | **内置服务模板与服务识别** | [templates.md](templates.md) | `templates/` 包内置 Elasticsearch / Milvus / StarRocks 模板，CLI/TUI 一键导入；响应指纹与请求特征识别服务并提示套用模板（不自动改写请求） |
+| **请求历史记录（History）** | [history.md](history.md) | 每条工作区请求按 `request_id` 持久化发送历史（`.mpost/history/<id>.json`），TUI 历史浮层回看历次成功、HTTP 错误与请求失败原因；单条/单请求/全局三级限额防膨胀 |
 
 ## 待实现，无方案
 
-- 请求/响应历史记录与回放（TUI 历史列表、工作区持久化）。
 - 更多导入来源：Insomnia、HAR 等（沿用「适配器只依赖 collection」的路子）。
 - 断言与脚本能力扩展（在声明式子集之外，保持不内嵌完整 JS 沙箱的边界）。
 - 更多认证方式：JWT Bearer、OAuth 1.0、OAuth 2.0 授权流、AWS SigV4、NTLM、父级认证继承
   （当前仅原样保留字段，不支持发送；见 [auth.md](auth.md)）。
+- **gRPC 与 HTTP/2**：当前只有 HTTP/1.1 传输层；需补 HTTP/2（帧、HPACK、多路复用、流控、
+  TLS ALPN）以及 gRPC（protobuf 编解码、`.proto` 与服务器反射导入、Unary 及 Server /
+  Client / Bidirectional Streaming、metadata/trailer、状态码映射）与 gRPC-Web。
+- **其它传输与协议能力**：HTTP/3（QUIC）、HTTP 代理（HTTP/SOCKS）、客户端证书 / mTLS、
+  证书固定；GraphQL 订阅（当前 GraphQL 只支持请求体，不支持订阅与 introspection）。
 - CLI 环境覆盖（如 `mpost run --env <name>` 或临时变量覆盖）。
 - 国际化（i18n）与启动 ASCII 动画。

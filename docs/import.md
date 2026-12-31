@@ -150,7 +150,7 @@
 ## 5. Postman Collection v2.1
 
 - 解析到 `collection.Collection`（嵌套文件夹、request/url/header/body/auth/variable、
-  `event[listen=test].script.exec` 的断言子集）；
+  `event[listen=test].script.exec` 的断言子集，语法见 [assertions.md](assertions.md)）；
 - 每层结构带 `extra` 保存未知字段，写回时不丢数据；`Collection` 保留原始 `raw` 文档；
 - `request` 支持 `none/raw/json/xml/urlencoded/formdata/file/graphql` 等 Body 形态与
   `none/bearer/basic/apikey` 认证；不支持的 auth/body 仍原样保留字段，发送时显式报错

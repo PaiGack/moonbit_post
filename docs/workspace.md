@@ -143,7 +143,8 @@
 ```
 
 - `request` 是 `collection.Request` 的 JSON 形态；缺失或非法则整条请求文件解析失败。
-- `assertions` 是 `collection.parse_script` 认的原始脚本行（为空不输出）。
+- `assertions` 是 `collection.parse_script` 认的原始脚本行（为空不输出）；语法见
+  [assertions.md](assertions.md)。
 - `source` / `source_key` 只归导入请求所有；原生新建为 `None`。`source_key` 是来源项的
   稳定键，用于重导时找回同一请求节点。
 - 请求层级由 `workspace.json.tree` 决定，请求文件不保存 `folder`。

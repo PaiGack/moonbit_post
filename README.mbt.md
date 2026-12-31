@@ -44,9 +44,18 @@ mpost run runner/fixtures/runner_collection.json --show-body
 
 TUI 常用操作：`Enter` 发送、`i` 编辑、`/` 搜索、`?` 帮助、`q` 退出；完整键位见 [docs/keymap.md](docs/keymap.md)，界面说明见 [docs/tui.md](docs/tui.md)。仓库内置演示服务与集合说明见 [runner/fixtures/README.md](runner/fixtures/README.md)。
 
+## 让 AI 助手安装
+
+把下面这段话直接复制给 AI 助手：
+
+> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://raw.githubusercontent.com/PaiGack/moonbit_post/main/skills/mpost-install/SKILL.md 。安装完成后运行 `mpost --version` 验证。之后需要发 HTTP 请求、批量运行接口集合或操作 `.mpost` 工作区时，直接使用 `mpost`（批量执行用 `mpost run`，详细用法见 https://raw.githubusercontent.com/PaiGack/moonbit_post/main/skills/mpost-use/SKILL.md）。
+
+如果 AI 无法访问网页，也可以把 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md) 的内容直接发给它；完整用法见 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
+
 ## 文档
 
 - [架构设计](docs/architecture.md)
+- [断言与测试脚本](docs/assertions.md)
 - [TUI 设计](docs/tui.md) · [键位与鼠标](docs/keymap.md)
 - [路线图](docs/roadmap.md)
 - 完整索引见 [docs/README.md](docs/README.md)

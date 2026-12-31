@@ -18,6 +18,7 @@
 | [keymap.md](keymap.md) | 键盘与鼠标操作全表 |
 | [roadmap.md](roadmap.md) | 路线图：已经实现 / 待实现，已有方案 / 待实现，无方案 |
 | [import.md](import.md) | 导入与导出：Postman Collection v2.1、OpenAPI/Swagger、YAML、curl |
+| [assertions.md](assertions.md) | 断言与测试脚本：声明式断言、`pm.*` 写法、支持矩阵、能力边界与报告口径 |
 | [body.md](body.md) | 请求体：8 种 Body 模式、JSON/XML 树编辑、GraphQL |
 | [auth.md](auth.md) | 认证支持矩阵与各认证模式说明 |
 | [env.md](env.md) | 环境文件、工作区变量与 TUI 环境管理器 |
@@ -25,5 +26,6 @@
 | [workspace.md](workspace.md) | 工作区（Workspace）设计：目录布局、显式节点树、导入与 source_key 对账、限额、原子写与恢复、TUI/后端交互 |
 | [security.md](security.md) | 安全与边界：默认值/上限、配置优先级、恶意服务端应对、磁盘边界 |
 | [templates.md](templates.md) | 内置服务模板与服务识别方案（待实现，路线图引用） |
+| [history.md](history.md) | 请求历史记录方案：按请求持久化发送记录、TUI 历史浮层、限额与清理（待实现，路线图引用） |
 | [项目申报书.md](项目申报书.md) | 项目申报材料 |
 | [验收要求.md](验收要求.md) | 验收要求与自检参照 |

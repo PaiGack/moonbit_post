@@ -14,8 +14,10 @@ HTTP/1.1 请求并查看响应/SSE/WebSocket；`mpost run` 用于批量执行与
   写法的等价转换）。
 - 不调用 `curl` 子进程；只支持把请求导出为 `curl` 文本，以及从 `curl` 文本导入。
 - 不引入 `moonfetch` / `moonpostman` / `rabbita_tui` / `mizchi/tui`。
-- HTTP/1.1 明文与 TLS；不做 HTTP/2、gRPC、HTTP 代理、证书固定或客户端证书。
-- GraphQL 只做请求体（`query` + `variables`），不做订阅、introspection 或语法校验。
+- HTTP/1.1 明文与 TLS；当前不支持 HTTP/2、gRPC、HTTP 代理、证书固定或客户端证书（后续
+  方向见 [roadmap.md](roadmap.md)）。
+- GraphQL 只做请求体（`query` + `variables`），当前不做订阅、introspection 或语法校验
+  （后续方向见 [roadmap.md](roadmap.md)）。
 - 本地 `.mpost/` 工作区是唯一持久化入口；不提供多用户/云同步。
 - Cookie Jar 实现 RFC 6265 子集：不做 SameSite 发送时机、HttpOnly 脚本隔离、Public Suffix
   List 完整校验；WebSocket 握手不自动收发 Cookie。
@@ -134,9 +136,9 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 
 ### 4.4 Runner 与断言
 
-- `collection/script.mbt` 解析 Postman `event[listen=test].script.exec` 的声明式子集：
-  `status`、`header`、`json_path`、`body`、`response_time` 的比较/存在/包含，以及常见
-  `pm.*` 写法（含跨行 `pm.test`、`pm.response.text()` / `pm.response.code`）；
+- `collection/script.mbt` 解析 Postman `event[listen=test].script.exec` 与工作区请求
+  `assertions` 的声明式子集（`status`、`header`、`json_path`、`body`、`response_time` 及
+  常见 `pm.*` 写法）；完整语法、支持矩阵与能力边界见 [assertions.md](assertions.md)。
   认不出的断言行作为失败断言并记 warning，不再静默跳过导致假 PASS。
 - `runner` 按 collection 顺序执行，单条失败不中断后续请求；生成 `RunReport`，输出文本或
   JSON 报告（含 warnings）；`--show-body` 捕获响应体并写入文本 / JSON（文本保留换行并

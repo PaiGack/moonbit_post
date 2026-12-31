@@ -13,8 +13,8 @@
   - 键位与鼠标：[keymap.md](keymap.md)
   - 路线图：[roadmap.md](roadmap.md)
   - 安全与边界：[security.md](security.md)
-  - 其余功能各一份：`import.md`、`body.md`、`auth.md`、`env.md`、`websocket.md`、
-    待实现方案 `templates.md`。
+  - 其余功能各一份：`import.md`、`assertions.md`、`body.md`、`auth.md`、`env.md`、
+    `websocket.md`、待实现方案 `templates.md`、`history.md`。
 - 新增文档前先检查 [README.md](README.md) 与已有文档：能并入已有主题就并入，确实需要
   新主题时再建文件，并在 [README.md](README.md) 索引补一行。
 - 重命名或删除文档时，同步更新 [README.md](README.md)、其他文档的相对链接、代码与测试
