@@ -38,35 +38,6 @@ jobs:
           Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
           "$env:USERPROFILE\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
-      - name: moon version
-        run: |
-          moon version --all
-
-      - name: moon update
-        run: |
-          moon update
-
-      - name: moon check
-        run: moon check --deny-warn
-
-      - name: moon build
-        run: moon build --target all
-
-      - name: format diff
-        run: |
-          moon fmt
-          git diff --exit-code
-
-      - name: moon test
-        run: |
-          moon test --target all
-
-      - name: moon test --release
-        run: |
-          moon test --target all --release
-
-      - name: Python tests
-        working-directory: tests
-        env:
-          PYTHONUTF8: "1"
-        run: python -m unittest discover -v
+      - name: Run CI
+        shell: bash
+        run: ./scripts/ci.sh all

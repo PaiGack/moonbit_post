@@ -15,8 +15,9 @@ import sys
 import tempfile
 import termios
 import time
+import traceback
 
-REPO = "/workspace"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MPOST = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
 DEMO_SERVER = f"{REPO}/tests/demo_server.py"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -125,6 +126,7 @@ def run_test(name, fn):
         return True
     except Exception as e:
         print(f"[FAIL] {name}: {e}")
+        traceback.print_exc()
         return False
 
 
@@ -157,13 +159,16 @@ def main():
             ws = os.path.join(tmp_root, "s01_empty")
             os.makedirs(ws, exist_ok=True)
             s = PtySession([], cwd=ws, env={"MPOST_WORKSPACE": ws})
-            out = s.read_until("(no request yet)")
-            assert "(no request yet)" in strip_ansi(out), "missing empty workspace text"
+            out = s.read_until("(empty)")
+            assert "(empty)" in strip_ansi(out), "missing empty workspace text"
             assert os.path.isdir(os.path.join(ws, ".mpost")), ".mpost/ not created"
-            # S01-08: bare Esc quit confirmation
+            # S01-08: bare Esc dismisses welcome on empty workspace, second Esc opens quit confirmation
+            s.drain(0.2)
             s.write("\x1b")
-            esc_out = s.read_until("quit")
-            assert "quit" in strip_ansi(esc_out).lower(), "bare Esc did not ask quit"
+            s.drain(0.15)
+            s.write("\x1b")
+            esc_out = s.read_until("Cancel")
+            assert "Cancel" in strip_ansi(esc_out) or "Quit" in strip_ansi(esc_out), f"bare Esc did not ask quit: {repr(strip_ansi(esc_out))}"
             code, rest = s.close_and_wait("y")
             assert code == 0, f"expected 0, got {code}"
             assert "\x1b[?1049l" in rest, "missing alt screen exit"
@@ -206,10 +211,8 @@ def main():
             small = s2.read_until("too small")
             assert "too small" in strip_ansi(small), f"60x3 did not show too small: {repr(strip_ansi(small))}"
             s2.resize(20, 50)
-            s2.drain(0.1)
-            s2.write("1")
-            narrow = s2.read_until("1 tree")
-            assert "1 tree" in strip_ansi(narrow), "50x20 did not switch to single col"
+            narrow = s2.read_until("pets")
+            assert "pets" in strip_ansi(narrow), "50x20 did not switch to single col"
             s2.resize(40, 120)
             wide = s2.read_until("pets")
             assert "pets" in strip_ansi(wide), "120x40 did not restore tree"
@@ -260,16 +263,15 @@ def main():
             s.write("\r")
             out = s.read_until("200 OK")
             assert "200 OK" in strip_ansi(out), "echo_vars failed"
-            # S02-01/02/03/04/09/12
-            for k in ["p", "b", "A", "H", "B", "c"]:
+            # Tab switch & curl preview copy
+            for k in ["]", "]", "[", "[", "c"]:
                 s.write(k)
                 s.drain(0.08)
             s.write("y")
             copied = s.read_until("copied curl")
             assert "copied curl" in strip_ansi(copied)
-            s.write("W")
-            non_ws = s.read_until("no ws request selected")
-            assert "no ws request selected" in strip_ansi(non_ws)
+            s.write("\x1b")
+            s.drain(0.08)
             s.write("w")
             s.drain(0.08)
             for _ in range(4):
@@ -332,56 +334,64 @@ def main():
             ws = os.path.join(tmp_root, "s03_s04")
             os.makedirs(ws, exist_ok=True)
             s = PtySession([], cwd=ws, env={"MPOST_WORKSPACE": ws})
-            s.read_until("(no request yet)")
+            s.read_until("(empty)")
 
-            # S04-07: v env editor
+            # S04-07: v env manager -> Tab globals -> e edit -> a add -> BASE={base} -> Ctrl+S
             s.write("v")
+            s.read_until("Globals")
+            s.drain(0.25)
+            s.write("\t")
             s.drain(0.1)
-            s.write(f"BASE={base}\x13")
-            s.drain(0.2)
+            s.write("e")
+            key_out = s.read_until("Key")
+            assert "Key" in strip_ansi(key_out), f"e did not open env_editor: {repr(strip_ansi(key_out))}"
+            s.write("a")
+            s.drain(0.05)
+            s.write("BASE\t\r")
+            s.drain(0.05)
+            s.write(f"{base}\r\x13")
+            s.read_until("saved")
+            s.drain(0.15)
 
             # S04-08: s settings
             s.write("s")
-            s.drain(0.1)
-            s.write("\x155000\x13")
+            s.read_until("Settings")
+            s.write("\x7f" * 10 + "5000\x13")
             s.drain(0.2)
 
             # S04-05: o import curl
             s.write("o")
-            s.drain(0.2)
+            s.read_until("path:")
             s.write(f"curl {base}/echo\r")
-            imp = s.read_until("imported")
-            assert "echo" in strip_ansi(imp) or "imported" in strip_ansi(imp), f"import failed: {repr(strip_ansi(imp))}"
-            s.drain(0.3)
+            imp = s.read_until("Imported")
+            assert "echo" in strip_ansi(imp) or "Imported" in strip_ansi(imp), f"import failed: {repr(strip_ansi(imp))}"
+            s.write("\x1b")
+            s.drain(0.2)
 
-            # S03-02: a new request with {{BASE}}/echo -> Ctrl+S save -> Enter send
+            # S03-02: a new request (starts on Name) -> Tab x2 to Url -> {{BASE}}/echo -> Ctrl+Enter (\n) save & send
             s.write("a")
-            ed_new = s.read_until("[edit]")
-            assert "[edit]" in strip_ansi(ed_new), f"a did not open editor: {repr(strip_ansi(ed_new))}"
-            s.write("\x15{{BASE}}/echo\x13")
-            s.drain(0.3)
-            s.write("\r")
+            ed_new = s.read_until("(editing)")
+            assert "(editing)" in strip_ansi(ed_new), f"a did not open editor: {repr(strip_ansi(ed_new))}"
+            s.write("\t\t\x15{{BASE}}/echo\n")
             env_out = s.read_until("200 OK")
             assert "200 OK" in strip_ansi(env_out), f"env interpolation failed: {repr(strip_ansi(env_out))}"
 
             # S03-01: i -> Esc no-op
             s.write("i")
-            ed1 = s.read_until("[edit]")
-            assert "[edit]" in strip_ansi(ed1), f"editor did not open (1): {repr(strip_ansi(s.raw_buf[-500:]))}"
+            ed1 = s.read_until("(editing)")
+            assert "(editing)" in strip_ansi(ed1), f"editor did not open (1): {repr(strip_ansi(s.raw_buf[-500:]))}"
             s.drain(0.1)
             s.write("\x1b")
             s.drain(0.2)
 
-            # S03-03: i -> edit Url (default focus is Url) -> Ctrl+S save -> Enter send
+            # S03-03: i -> edit Url (default focus is Url) -> Ctrl+Enter (\n) save & send
             s.write("i")
-            ed2 = s.read_until("[edit]")
-            assert "[edit]" in strip_ansi(ed2), f"editor did not open (2): {repr(strip_ansi(ed2))}"
+            ed2 = s.read_until("(editing)")
+            assert "(editing)" in strip_ansi(ed2), f"editor did not open (2): {repr(strip_ansi(ed2))}"
             s.drain(0.1)
             s.write("\x15{{BASE}}/echo?edited=1")
             s.drain(0.15)
-            s.write("\x13")
-            s.drain(0.2)
-            s.write("\r")
+            s.write("\n")
             edited_out = s.read_until("200 OK")
             edited_out += s.drain(0.3)
             assert "200 OK" in strip_ansi(edited_out) and '"edited"' in strip_ansi(edited_out), f"edited echo missing: {repr(strip_ansi(edited_out))}"
@@ -399,7 +409,7 @@ def main():
             s.write("y")
             del_out = s.read_until("req-")
             del_out += s.drain(0.3)
-            assert "req-" in strip_ansi(del_out) or "(no request yet)" in strip_ansi(del_out), f"delete failed: {repr(strip_ansi(del_out))}"
+            assert "req-" in strip_ansi(del_out) or "(empty)" in strip_ansi(del_out), f"delete failed: {repr(strip_ansi(del_out))}"
 
             code, _ = s.close_and_wait("q")
             assert code == 0

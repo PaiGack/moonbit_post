@@ -35,7 +35,7 @@ import tempfile
 import termios
 import time
 
-REPO = "/workspace"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BINARY = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
 DEFAULT_SERVER = f"{REPO}/tests/demo_server.py"
 

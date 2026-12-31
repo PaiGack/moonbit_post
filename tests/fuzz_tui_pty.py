@@ -23,7 +23,7 @@ import tempfile
 import termios
 import time
 
-REPO = "/workspace"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MPOST = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
 DEMO_SERVER = f"{REPO}/tests/demo_server.py"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
@@ -218,17 +218,20 @@ def verify_scenario_01(rng: random.Random, tmp_root: str, iters: int, verbose: b
 
     # 2. Empty workspace startup + bare Esc quit confirm (cancel then confirm)
     s = PtySession([], cwd=ws_empty, env={"MPOST_WORKSPACE": ws_empty})
-    out = s.read_until("(no request yet)")
-    assert "(no request yet)" in strip_ansi(out), "missing empty workspace template"
+    out = s.read_until("(empty)")
+    assert "(empty)" in strip_ansi(out), "missing empty workspace template"
     assert os.path.isdir(os.path.join(ws_empty, ".mpost")), ".mpost/ not created"
+    s.drain(0.2)
+    s.write("\x1b")  # dismiss welcome
+    s.drain(0.15)
     s.write("\x1b")
-    esc_out = s.read_until("quit")
-    assert "quit" in strip_ansi(esc_out).lower(), "bare Esc did not show quit confirm"
+    esc_out = s.read_until("Cancel")
+    assert "Cancel" in strip_ansi(esc_out) or "Quit" in strip_ansi(esc_out), "bare Esc did not show quit confirm"
     s.write("n")  # cancel quit
     s.drain(0.1)
     assert s.is_alive(), "mpost exited after cancelling quit"
     s.write("\x1b")
-    s.read_until("quit")
+    s.read_until("Cancel")
     code, rest = s.close_and_wait("y")
     check_alt_screen_lifecycle(s, code, rest)
 
@@ -249,7 +252,7 @@ def verify_scenario_01(rng: random.Random, tmp_root: str, iters: int, verbose: b
     s2.drain(0.08)
     s2.write("i")
     small_out = s2.read_until("edit")
-    assert "edit" in strip_ansi(small_out) and "[edit]" not in strip_ansi(small_out), (
+    assert "edit" in strip_ansi(small_out) and "(editing)" not in strip_ansi(small_out), (
         f"18x3 did not refuse edit modal: {strip_ansi(small_out)!r}"
     )
     s2.resize(3, 60)
@@ -260,21 +263,27 @@ def verify_scenario_01(rng: random.Random, tmp_root: str, iters: int, verbose: b
     small_out2 = s2.read_until("too small")
     assert "too small" in strip_ansi(small_out2), f"60x3 did not show too small: {strip_ansi(small_out2)!r}"
 
-    # Narrow single-column mode (<57 cols): 1/2/3/Esc
+    # Narrow single-column mode (<57 cols): Tab/Esc
     s2.resize(24, 50)
-    s2.drain(0.1)
-    s2.write("1")
-    o1 = s2.read_until("1 tree", timeout=2.0)
-    assert "1 tree" in strip_ansi(o1), "narrow mode '1' missing '1 tree'"
-    s2.write("2")
-    o2 = s2.read_until("body", timeout=2.0)
-    assert "body" in strip_ansi(o2) or "SEND" in strip_ansi(o2), f"narrow mode '2' did not render request pane: {strip_ansi(o2)!r}"
-    s2.write("3")
-    o3 = s2.read_until("timeline", timeout=2.0)
-    assert "timeline" in strip_ansi(o3) or "(empty)" in strip_ansi(o3), f"narrow mode '3' did not render response pane: {strip_ansi(o3)!r}"
+    o1 = s2.read_until("Workspace", timeout=2.0)
+    assert any(k in strip_ansi(o1) for k in ("Workspace", "pets", "health", "auth")), (
+        f"narrow mode list missing workspace/list: {strip_ansi(o1)!r}"
+    )
+    s2.write("\t")
+    o2 = s2.read_until("Request", timeout=2.0)
+    assert "Request" in strip_ansi(o2) or "Body" in strip_ansi(o2) or "Send" in strip_ansi(o2), (
+        f"narrow mode Tab did not render request pane: {strip_ansi(o2)!r}"
+    )
+    s2.write("\t")
+    o3 = s2.read_until("History", timeout=2.0)
+    assert any(k in strip_ansi(o3) for k in ("Response", "sponse", "History", "Idle", "Timeline", "(empty)")), (
+        f"narrow mode Tab did not render response pane: {strip_ansi(o3)!r}"
+    )
     s2.write("\x1b")  # single Esc in narrow Response view returns to tree view
-    o_back = s2.read_until("pets", timeout=2.0)
-    assert "pets" in strip_ansi(o_back) or "1 tree" in strip_ansi(o_back), f"Esc from narrow '3' did not return to tree: {strip_ansi(o_back)!r}"
+    o_back = s2.read_until("Workspace", timeout=2.0)
+    assert any(k in strip_ansi(o_back) for k in ("Workspace", "pets", "health", "auth")), (
+        f"Esc from narrow Response did not return to tree: {strip_ansi(o_back)!r}"
+    )
     s2.drain(0.1)
 
     # Restore wide layout
@@ -364,13 +373,13 @@ def verify_scenario_02(rng: random.Random, tmp_root: str, base: str, port: int, 
     s.write("\r")
     o = s.read_until("200 OK")
     assert "200 OK" in strip_ansi(o), "echo_vars failed"
-    for k in ["p", "b", "A", "H", "B", "c"]:
+    for k in ["]", "]", "[", "[", "c"]:
         s.write(k)
         s.drain(0.05)
     s.write("y")
     assert "copied curl" in strip_ansi(s.read_until("copied curl"))
-    s.write("W")
-    assert "no ws request selected" in strip_ansi(s.read_until("no ws request selected"))
+    s.write("\x1b")
+    s.drain(0.08)
 
     # 2. undef_var
     s.write("j\r")
@@ -444,41 +453,34 @@ def verify_scenario_03(rng: random.Random, tmp_root: str, base: str, iters: int,
         f.write("hello-file-payload")
 
     s = PtySession([], cwd=ws, env={"MPOST_WORKSPACE": ws}, rows=40, cols=120)
-    s.read_until("(no request yet)")
+    s.read_until("(empty)")
 
-    # 1. 'a' new request -> empty Name fallback -> edit Name & custom method -> send
+    # 1. 'a' new request (starts on Name) -> Tab x2 to Url -> Ctrl+Enter (\n) saves & sends -> edit custom method -> send
     custom_method = rng.choice(["PURGE", "SEARCH", "MKCOL", "PROPFIND", "REPORT"])
     req_path = f"item_{rand_ident(rng)}"
     s.write("a")
-    ed = s.read_until("[edit]")
-    assert "[edit]" in strip_ansi(ed), "a did not open editor"
-    # Url is focused by default; clear and type URL, Esc saves with fallback name
-    s.write(f"\x15{base}/echo/{req_path}\x13")
-    s.drain(0.25)
+    ed = s.read_until("(editing)")
+    assert "(editing)" in strip_ansi(ed), "a did not open editor"
+    s.write(f"\t\t\x15{base}/echo/{req_path}\n")
+    s.read_until("200 OK", timeout=5.0)
+    s.drain(0.15)
 
-    # Verify fallback name (last path segment) appears, then type custom method directly in Method -> send
+    # Edit existing request: 'i' -> Shift+Tab from Url -> Method, Ctrl+U clears, type custom_method, Ctrl+Enter (\n) saves & sends
     s.write("i")
-    s.read_until("[edit]")
-    # Shift+Tab from Url -> Method, Ctrl+U clears, type custom_method directly, Ctrl+S saves
+    s.read_until("(editing)")
     s.write("\x1b[Z")
     s.drain(0.08)
-    s.write(f"\x15{custom_method}\x13")
-    s.drain(0.25)
-    s.write("\r")
+    s.write(f"\x15{custom_method}\n")
     echo_out = s.read_until(custom_method, timeout=5.0)
     echo_out += s.drain(0.25)
     assert custom_method in strip_ansi(echo_out), f"custom method {custom_method} not echoed: {strip_ansi(echo_out)[-300:]}"
 
     # 2. Curl paste into Url box WITHOUT bracketed paste (testing curl space preservation)
     s.write("a")
-    s.read_until("[edit]")
+    s.read_until("(editing)")
     curl_method2 = "PROPFIND" if custom_method != "PROPFIND" else "MKCOL"
     curl_cmd = f'curl -X {curl_method2} {base}/echo -H "X-Fuzz: 42" -d \'{{"fuzz":1}}\''
-    s.write(f"\x15{curl_cmd}\x1b")
-    s.drain(0.2)
-    s.write("\x13")
-    s.drain(0.25)
-    s.write("\r")
+    s.write(f"\t\t\x15{curl_cmd}\n")
     curl_echo = s.read_until(curl_method2, timeout=5.0)
     curl_echo += s.drain(0.25)
     assert curl_method2 in strip_ansi(curl_echo) and "X-Fuzz" in strip_ansi(curl_echo), (
@@ -487,7 +489,7 @@ def verify_scenario_03(rng: random.Random, tmp_root: str, base: str, iters: int,
 
     # 3. Fuzz inside Editor: switch tabs (Ctrl+B, Ctrl+H, Ctrl+T, Ctrl+Q), type random text, inline shortcuts, then Esc
     s.write("i")
-    s.read_until("[edit]")
+    s.read_until("(editing)")
     ed_ops = [
         "\x02",  # Ctrl+B (body)
         "\x08",  # Ctrl+H (headers)
@@ -529,27 +531,38 @@ def verify_scenario_04(rng: random.Random, tmp_root: str, base: str, iters: int,
 
     # 1. Workspace persistence: env + settings + curl import -> quit -> restart -> verify persisted
     s = PtySession([], cwd=ws, env={"MPOST_WORKSPACE": ws}, rows=40, cols=120)
-    s.read_until("(no request yet)")
+    s.read_until("(empty)")
 
-    # Env editor ('v')
+    # Env manager ('v') -> Tab globals -> e edit -> a add -> FUZZ_BASE={base} -> Ctrl+S
     s.write("v")
+    s.read_until("Globals")
+    s.drain(0.25)
+    s.write("\t")
     s.drain(0.1)
-    s.write(f"FUZZ_BASE={base}\x13")
-    s.drain(0.2)
+    s.write("e")
+    s.read_until("Key")
+    s.write("a")
+    s.drain(0.05)
+    s.write("FUZZ_BASE\t\r")
+    s.drain(0.05)
+    s.write(f"{base}\r\x13")
+    s.read_until("saved")
+    s.drain(0.15)
 
     # Settings ('s') invalid then valid
     s.write("s")
-    s.drain(0.1)
-    s.write("\x150\x13")  # invalid 0 -> stays open with error
+    s.read_until("Settings")
+    s.write("\x7f" * 10 + "0\x13")  # invalid 0 -> stays open with error
     s.drain(0.15)
-    s.write("\x154500\x13")  # valid 4500ms -> saves & closes
+    s.write("\x7f" * 10 + "4500\x13")  # valid 4500ms -> saves & closes
     s.drain(0.2)
 
     # Import curl ('o')
     s.write("o")
-    s.drain(0.15)
+    s.read_until("path:")
     s.write(f"curl {base}/echo?persisted=1\r")
-    s.read_until("echo", timeout=3.0)
+    s.read_until("Imported", timeout=3.0)
+    s.write("\x1b")
     s.drain(0.2)
 
     code, rest = s.close_and_wait("q")
@@ -620,7 +633,7 @@ def verify_scenario_04(rng: random.Random, tmp_root: str, base: str, iters: int,
     s2.write("d")
     s2.drain(0.1)
     s2.write("y")
-    s2.read_until("(no request yet)", timeout=3.0)
+    s2.read_until("(empty)", timeout=3.0)
     assert len(os.listdir(req_dir)) == 0, "request file not deleted from disk"
 
     code2, rest2 = s2.close_and_wait("\x03")

@@ -63,6 +63,7 @@
 | `ctrl+r` | 任何焦点下重试/重发当前请求（发送中 / 流式进行中不重复发送） |
 | `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、新建/重命名/移动文件夹与请求、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换、Request History 与请求/环境跳转） |
 | `ctrl+h` | 浏览态打开当前请求的历史浮层（按时间倒序回看历次成功/HTTP 错误/失败/流摘要；编辑态仍为直达 Headers 标签） |
+| `ctrl+w` | 浏览态折叠 / 展开 Workspace 左栏（同一快捷键切换；编辑态仍为文本格前删一词） |
 | `w` | 当前焦点面板的软折行开关：Response 焦点折响应区、其余焦点折请求区；也可直接点击面板右上角的 `wrap:on` / `wrap:off` 徽标切换 |
 | `m` | 响应正文超过 64KB 预览窗口时再加载 +64KB；cURL 预览中切换密钥显隐，环境管理器中同 |
 | `x` | 停止当前选中的后台 SSE 流 / 断开当前选中的 WS 连接（多请求并发运行时按当前请求独立操作） |
@@ -127,7 +128,7 @@
 | Workspace Settings（`s`） | `↑↓`/`jk`/`Tab` 选字段；`←→`/`Space`/`Enter` 切换布尔或路径模式；数值字段直接输入数字；`Ctrl+S` 保存；`Esc` 取消 |
 | 命令面板（`Ctrl+P`） | 直接键入模糊搜索；`↑↓` 选择；`Enter` 执行；`Esc` 关闭；支持 `Ctrl+N/P/J/K` 选择与行编辑快捷键 |
 | cURL 预览（`c`） | `m` 显隐密钥；`y` 复制当前所见版本；`↑↓`/`jk`/`PgUp`/`PgDn` 滚动；`Esc`/`q`/`c` 关闭 |
-| 请求历史（`Ctrl+H` / 命令面板 `Request History` / `Response History` / Response 标签行 `History ▾`） | 打开当前请求的历史浮层；`↑↓`/`jk` 选条目；`PgUp`/`PgDn` 滚动详情；`Tab` 窄屏切换列表/详情；`Enter` 聚焦详情；`y` 复制当前条目详情文本；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
+| 请求历史（`Ctrl+H` / 命令面板 `Request History` / `Response History` / Response 标签行 `History ▾`） | 打开覆盖主体区域的历史浮层；`↑↓`/`jk` 选条目；`PgUp`/`PgDn`/`Home`/`End` 按焦点滚动列表或详情；`Tab` 切换列表/详情；`←→`/`hl` 详情焦点下横向滚动长行；`Enter` 聚焦详情；`y` 复制当前条目完整详情文本；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
 | 全部请求历史（顶栏 `[History]`） | 打开汇总全部请求历史的同一浮层（无需选中请求），按键同「请求历史」行 |
 | 删除确认 | `y` 确认；`Enter`/`Esc`/`n` 取消；其余键被拦截 |
 | 文件夹输入提示（命令面板 New/Rename/Move Folder） | 直接键入单行文本（显示在状态行）；`Backspace`/`Delete`/`←→`/`Home`/`End` 行编辑；`Enter` 提交；`Esc` 取消；`Ctrl+U`/`Ctrl+A`/`Ctrl+E` 行编辑 |
@@ -140,6 +141,8 @@
 
 | 操作 | 动作 |
 |---|---|
+| 左键点 Workspace 顶边框 `[-]` 或标题 | 折叠 Workspace 左栏，左侧保留竖直 `workspace` 条带 |
+| 左键点竖直 `workspace` 条带 | 展开 Workspace 左栏 |
 | 左键点 Top Bar 右侧 `[Settings]` | 打开 `Workspace Settings` 浮层（任意浏览/焦点下可用） |
 | 左键点 Top Bar `[History]` | 打开全部请求的历史浮层（汇总所有请求历史，无需选中请求） |
 | 左键点 Top Bar 路径区 | 打开 `Workspace Settings` 浮层（含 Path Display 模式切换） |
@@ -152,7 +155,7 @@
 | 左键点 Response 标签行 `History ▾` | 打开当前请求的历史浮层（与 `Ctrl+H` 共用浮层组件） |
 | 左键点 Request Headers / Params / Settings 内容行 | 聚焦对应字段（未编辑时直接进入就地编辑态并落到对应行）；编辑态点 Headers / Params 的 `+ Add` 行直接新增一行 |
 | 左键点 Response 内容行 | 落光标并聚焦 Response |
-| 历史浮层（`Ctrl+H`） | 滚轮移动条目；点击浮层外部关闭；模态拦截底层鼠标 |
+| 历史浮层（`Ctrl+H`） | 滚轮按焦点滚动列表或详情；点击列表/详情切换焦点；点击浮层外部关闭；模态拦截底层鼠标 |
 | 滚轮 | 仅滚动鼠标所在的卡片面板（编辑态可滚轮对照 Response，不打断编辑焦点） |
 | `Ctrl` + 左键 / `Ctrl` + 右键 | 正向 / 反向切换焦点卡片 |
 | 浮层 / 确认框外部单击 | 只读浮层（Help / cURL 预览 / 导入摘要）关闭最上层浮层；确认框与输入型模态不穿透，需明确选择/取消 |

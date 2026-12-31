@@ -21,39 +21,14 @@
 # CNB 按 Dockerfile 内容哈希把镜像缓存进本仓库制品库，CI 与开发环境共用同一份
 # 缓存镜像：不再另造 CI 专用 Dockerfile，也不引用任何第三方镜像。
 #
-# CI 相关的命令集中放在 scripts/ci/；单行的 moon 命令直接写在这里。
+# CI 相关的命令统一收口在 scripts/ci.sh，与 .github/workflows/stable_check.yml 保持一致。
 .moonbit-ci: &moonbit-ci
   <<: *env
   name: moonbit-ci
   stages:
-    - name: moon version
+    - name: ci
       script:
-        - moon version --all
-
-    - name: moon update
-      script:
-        - moon update
-
-    - name: moon check
-      script:
-        - moon check --deny-warn
-
-    - name: moon build
-      script:
-        - moon build --target all
-
-    - name: format diff
-      script:
-        - moon fmt
-        - git diff --exit-code
-
-    - name: moon test
-      script:
-        - moon test --target all
-
-    - name: moon test --release
-      script:
-        - moon test --target all --release
+        - ./scripts/ci.sh all
 
 
 # 顶层 key 必须是分支名 glob：`**` 覆盖所有分支，事件要挂在分支下面。

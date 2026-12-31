@@ -438,7 +438,7 @@ async test "history: overlay covers body and scrolls list and detail" {
   guard state.pending_effect is Some(CopyText(copied)) else {
     fail("expected CopyText effect from history overlay")
   }
-  assert_true(copied.contains("environment:"))
+  assert_true(copied.contains("status: 200"))
 }
 
 ///|

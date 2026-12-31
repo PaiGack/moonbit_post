@@ -857,8 +857,8 @@ fn AppState::take_next_history_write_effect(self : AppState) -> Effect? {
 }
 
 ///|
-/// 历史浮层几何：尽量覆盖 Workspace + Request + Response 主体区域，
-/// 四周各留 2 列 / 1 行能看到底层界面，提示「下面还有内容」。
+/// 历史浮层几何：覆盖 Workspace + Request + Response 主体区域（80×24 下内部为
+/// 74×18），四周仍能看到底层界面，提示「下面还有内容」。
 pub fn history_popup_pane(layout : Layout) -> Pane? {
   if !popup_fits(layout) {
     return None
