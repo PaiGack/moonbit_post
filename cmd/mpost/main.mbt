@@ -32,6 +32,7 @@ fn usage() -> Unit {
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
+  eprintln("       mpost recover --from-backup | --salvage | --reset")
 }
 
 ///|
@@ -77,6 +78,11 @@ async fn main {
   match args {
     [_, "run", .. rest] => {
       let code = run_batch(rest[:])
+      exit_process(code)
+      return
+    }
+    [_, "recover", .. rest] => {
+      let code = run_recover(rest[:])
       exit_process(code)
       return
     }

@@ -9,10 +9,15 @@
   插值（优先级、循环检测、深度/预算上限、未定义变量报错）、内置动态变量
   `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`、声明式断言脚本子集（含常见
   `pm.*` 写法）。
-- **工作区 `.mpost/`**：向上查找、`$MPOST_WORKSPACE` 覆盖、一请求一文件、请求/环境 id
-  安全校验；导入源原文快照与 sha256 对账（源缺失/解析失败走旧快照兜底）；空工作区自动
-  创建；`mpost <file>` / `mpost -` 只读入口；工作区变量与环境文件（`v` 环境管理器、
-  结构化 `Key/Value/[secret]` 编辑器、baseline 合并保存、active env 即时生效）。
+- **工作区 `.mpost/`（v2）**：向上查找、`$MPOST_WORKSPACE` 覆盖、一请求一文件、请求/环境/
+  文件夹 id 安全校验；显式节点树（稳定 `dir-` 文件夹 id、请求节点引用请求 id），文件夹
+  新建/重命名/移动（环检测）/删除，TUI 折叠/详情/草稿/新建继承按节点 id 定位；导入源
+  原文快照、`source_key` 绑定与 sha256 对账（重导保留 id 与用户位置，消失项转本地，
+  tombstone 防复活，外部源跳过自动对账）；v1 → v2 内存迁移与首次写盘备份；严格字段
+  校验与限额、临时文件 + rename 原子写、备份轮转、外部修改冲突检测与 `mpost recover`
+  恢复入口；空工作区自动创建；`mpost <file>` / `mpost -` 只读入口；工作区变量与环境文件
+  （`v` 环境管理器、结构化 `Key/Value/[secret]` 编辑器、baseline 合并保存、active env
+  即时生效）。
 - **请求与工作区配置**：单请求 `x-mpost-settings`（就地 Settings 标签编辑）与 workspace
   `settings` 浮层；优先级 `单请求 > CLI > 环境变量 > workspace > 默认`；
   `Path Display` 模式（auto/cwd/home/abs）。

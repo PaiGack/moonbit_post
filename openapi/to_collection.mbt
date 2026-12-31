@@ -371,6 +371,10 @@ fn operation_item(
     [String(t), ..] => t
     _ => "default"
   }
+  let op_id = match text_of(op.get("operationId")) {
+    Some(id) if id.trim() != "" => id
+    _ => verb.to_upper() + " " + path
+  }
   let name = match
     (text_of(op.get("summary")), text_of(op.get("operationId"))) {
     (Some(s), _) if s != "" => s
@@ -494,7 +498,7 @@ fn operation_item(
   if description != "" {
     request = request.with_description(description)
   }
-  Some((tag, @collection.Item::new(name, Some(request))))
+  Some((tag, @collection.Item::new(name, Some(request)).with_id(op_id)))
 }
 
 ///|
@@ -553,41 +557,67 @@ fn body_of(ctx : Ctx, op : Map[String, Json]) -> (@collection.Body?, String?) {
 
 ///|
 /// Swagger 2.0：`in: body` 的参数 + `consumes`；`in: formData` 的参数拼表单。
+///
+/// `consumes` 先看 operation，再回落文档根；`in: body` 参数上的 `x-example`
+///（或 `example`）优先于 schema 生成的示例。
 fn body_of_swagger2(
   ctx : Ctx,
   op : Map[String, Json],
 ) -> (@collection.Body?, String?) {
-  let consumes = match array_of(op.get("consumes")) {
-    [String(media), ..] => media
-    _ => ""
-  }
+  let consumes = consumes_of(ctx, op)
   let form_fields : Array[@collection.Param] = []
   let mut body_schema : Json? = None
+  let mut body_example : Json? = None
   for raw in array_of(op.get("parameters")) {
     let resolved = resolve_ref(ctx.root, raw, 0)
     guard resolved is Object(m) else { continue }
     match text_or(m.get("in"), "") {
-      "formData" =>
-        form_fields.push(
-          @collection.Param::make(
-            text_or(m.get("name"), ""),
-            param_example(ctx.root, m).unwrap_or(""),
-            disabled=!bool_or(m.get("required"), false),
-          ),
-        )
-      "body" =>
+      "formData" => {
+        let name = text_or(m.get("name"), "")
+        let required = bool_or(m.get("required"), false)
+        if text_or(m.get("type"), "") == "file" {
+          form_fields.push(
+            @collection.Param::make_file(name, "", disabled=!required),
+          )
+        } else {
+          let value = match param_example(ctx.root, m) {
+            Some(v) => v
+            None => placeholder_for(ctx.root, None, m)
+          }
+          form_fields.push(
+            @collection.Param::make(name, value, disabled=!required),
+          )
+        }
+      }
+      "body" => {
         match m.get("schema") {
           Some(s) => body_schema = Some(s)
           None => body_schema = Some(Json::object(Map([])))
         }
+        match m.get("x-example") {
+          Some(Null) | None =>
+            match m.get("example") {
+              Some(Null) | None => ()
+              Some(v) => body_example = Some(v)
+            }
+          Some(v) => body_example = Some(v)
+        }
+      }
       _ => ()
     }
   }
   if form_fields.length() > 0 {
-    let is_multipart = consumes == "multipart/form-data"
+    let mut chosen = ""
+    for media in consumes {
+      if chosen == "" && is_form_media(media) {
+        chosen = media
+      }
+    }
+    let is_multipart = chosen != "" &&
+      media_base(chosen) == "multipart/form-data"
     let mode = if is_multipart { "formdata" } else { "urlencoded" }
-    let ct = if consumes != "" {
-      consumes
+    let ct = if chosen != "" {
+      chosen
     } else if is_multipart {
       "multipart/form-data"
     } else {
@@ -598,12 +628,39 @@ fn body_of_swagger2(
   match body_schema {
     None => (None, None)
     Some(schema) => {
-      let example = example_of(ctx.root, resolve_ref(ctx.root, schema, 0))
-      let media = if consumes != "" { consumes } else { "application/json" }
-      let (body, ct) = raw_body_of(media, example)
+      let example = match body_example {
+        Some(v) => v
+        None => example_of(ctx.root, resolve_ref(ctx.root, schema, 0))
+      }
+      let media = match consumes {
+        [first, ..] => first
+        [] => "application/json"
+      }
+      let (body, ct) = raw_body_of(
+        media,
+        example,
+        xml_root=xml_root_name(ctx.root, Some(schema)),
+      )
       (Some(body), Some(ct))
     }
   }
+}
+
+///|
+/// Swagger 2.0 的 `consumes` 列表：operation 级优先，缺省回落文档根。
+fn consumes_of(ctx : Ctx, op : Map[String, Json]) -> Array[String] {
+  for source in [op.get("consumes"), field_of(Some(ctx.root), "consumes")] {
+    let out : Array[String] = []
+    for item in array_of(source) {
+      if item is String(s) && s != "" {
+        out.push(s)
+      }
+    }
+    if out.length() > 0 {
+      return out
+    }
+  }
+  []
 }
 
 ///|
@@ -631,55 +688,78 @@ fn body_of_openapi3(
           ),
         ),
       )
-      let is_form = media_type == "application/x-www-form-urlencoded" ||
-        media_type == "multipart/form-data"
-      if is_form {
-        let schema = resolve_ref(
-          ctx.root,
-          media.get("schema").unwrap_or(Json::null()),
-          0,
-        )
-        let fields : Array[@collection.Param] = []
-        for key, prop in members_of(field_of(Some(schema), "properties")) {
-          fields.push(
-            @collection.Param::make(
-              key,
-              scalar_text(example_of(ctx.root, prop)),
-            ),
-          )
-        }
-        let mode = if media_type == "multipart/form-data" {
+      if is_form_media(media_type) {
+        let mode = if media_base(media_type) == "multipart/form-data" {
           "formdata"
         } else {
           "urlencoded"
         }
+        let fields = form_fields_of(ctx.root, media, mode)
         return (Some(form_body(mode, fields)), Some(media_type))
       }
       let example = media_example(ctx, media)
-      let (body, ct) = raw_body_of(media_type, example)
+      let (body, ct) = raw_body_of(
+        media_type,
+        example,
+        xml_root=xml_root_name(ctx.root, media.get("schema")),
+      )
       (Some(body), Some(ct))
     }
   }
 }
 
 ///|
-/// 媒体类型上的示例：`example` → `examples`（取第一个的 `value`）→ 按 `schema` 生成。
+/// 媒体类型上的示例：`example` → `examples`（取第一个有效项）→ 按 `schema` 生成。
+/// `externalValue` 不抓取外部文件，该条跳过，继续看后面的或回落到 schema。
 fn media_example(ctx : Ctx, media : Map[String, Json]) -> Json {
+  match media_explicit_example(ctx.root, media) {
+    Some(v) => v
+    None =>
+      match media.get("schema") {
+        Some(schema) => example_of(ctx.root, schema)
+        None => Json::null()
+      }
+  }
+}
+
+///|
+/// 媒体类型上写明的示例（不看 schema）。`example` 为 null 视作未写。
+fn media_explicit_example(root : Json, media : Map[String, Json]) -> Json? {
   match media.get("example") {
     Some(Null) | None => ()
-    Some(v) => return v
+    Some(v) => return Some(v)
   }
   match media.get("examples") {
     Some(Object(entries)) =>
-      match first_example_value(ctx.root, entries) {
-        Some(v) => return v
+      match first_example_value(root, entries) {
+        Some(v) => return Some(v)
         None => ()
+      }
+    Some(Array(items)) =>
+      for item in items {
+        match example_entry_value(root, item) {
+          Some(v) => return Some(v)
+          None => ()
+        }
       }
     _ => ()
   }
-  match media.get("schema") {
-    Some(schema) => example_of(ctx.root, schema)
-    None => Json::null()
+  None
+}
+
+///|
+/// 一条 `examples` 项 → 示例值。Example Object 取 `value`；带 `externalValue`
+/// 但不解析（没有 `value` 时返回 `None` 让调用方跳过）；不是 Example Object 时按值用。
+fn example_entry_value(root : Json, entry : Json) -> Json? {
+  let resolved = resolve_ref(root, entry, 0)
+  match resolved {
+    Object(m) =>
+      match m.get("value") {
+        Some(v) => Some(v)
+        None => if m.contains("externalValue") { None } else { Some(resolved) }
+      }
+    Null => None
+    other => Some(other)
   }
 }
 
@@ -698,33 +778,117 @@ fn form_body(
 }
 
 ///|
+/// 表单字段：schema.properties 打底，媒体类型上写明的示例值覆盖同名字段；
+/// 示例里多出来的字段也补上。`required` 之外的字段标 `disabled`（与 Swagger 2 的
+/// formData 口径一致）；multipart 里 `format: binary` 的字段落成文件字段。
+fn form_fields_of(
+  root : Json,
+  media : Map[String, Json],
+  mode : String,
+) -> Array[@collection.Param] {
+  let schema = resolve_ref(root, media.get("schema").unwrap_or(Json::null()), 0)
+  let props = members_of(field_of(Some(schema), "properties"))
+  let required = array_of(field_of(Some(schema), "required"))
+  let example_obj = match media_explicit_example(root, media) {
+    Some(Object(m)) => Some(m)
+    _ => None
+  }
+  let fields : Array[@collection.Param] = []
+  let seen : Array[String] = []
+  for key, prop in props {
+    seen.push(key)
+    let disabled = !required_name(required, key)
+    let value = match example_obj {
+      Some(m) =>
+        match m.get(key) {
+          Some(v) => scalar_text(v)
+          None => scalar_text(example_of(root, prop))
+        }
+      None => scalar_text(example_of(root, prop))
+    }
+    if mode == "formdata" && is_binary_schema(root, prop) {
+      fields.push(@collection.Param::make_file(key, "", disabled~))
+    } else {
+      fields.push(@collection.Param::make(key, value, disabled~))
+    }
+  }
+  match example_obj {
+    Some(m) =>
+      for key, v in m {
+        if !seen.contains(key) {
+          fields.push(@collection.Param::make(key, scalar_text(v)))
+        }
+      }
+    None => ()
+  }
+  fields
+}
+
+///|
+fn required_name(required : Array[Json], name : String) -> Bool {
+  for item in required {
+    if item is String(s) && s == name {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn is_binary_schema(root : Json, prop : Json) -> Bool {
+  match resolve_ref(root, prop, 0) {
+    Object(m) =>
+      text_or(m.get("format"), "") == "binary" && type_name_of(m) == "string"
+    _ => false
+  }
+}
+
+///|
 fn first_example_value(root : Json, entries : Map[String, Json]) -> Json? {
   for _key, entry in entries {
-    let resolved = resolve_ref(root, entry, 0)
-    match field_of(Some(resolved), "value") {
+    match example_entry_value(root, entry) {
       Some(v) => return Some(v)
-      None => return Some(resolved)
+      None => ()
     }
   }
   None
 }
 
 ///|
+/// 媒体类型的基类型：去掉 `; charset=...` 参数并转小写。
+fn media_base(media_type : String) -> String {
+  let mut end = media_type.length()
+  let mut i = 0
+  while i < media_type.length() {
+    if media_type[i] == ';' {
+      end = i
+      break
+    }
+    i = i + 1
+  }
+  media_type[:end].trim().to_lower().to_owned()
+}
+
+///|
+fn is_form_media(media : String) -> Bool {
+  let base = media_base(media)
+  base == "application/x-www-form-urlencoded" || base == "multipart/form-data"
+}
+
+///|
 fn pick_media(content : Map[String, Json]) -> String? {
   for media, _ in content {
-    if media == "application/json" {
+    if media_base(media) == "application/json" {
       return Some(media)
     }
   }
   for media, _ in content {
-    if media.has_suffix("+json") {
+    if media_base(media).has_suffix("+json") {
       return Some(media)
     }
   }
   for media, _ in content {
-    let is_form = media == "application/x-www-form-urlencoded" ||
-      media == "multipart/form-data"
-    if is_form {
+    if is_form_media(media) {
       return Some(media)
     }
   }
@@ -737,31 +901,146 @@ fn pick_media(content : Map[String, Json]) -> String? {
 ///|
 /// 媒体类型 + 示例 → `(Body, Content-Type 头值)`。
 ///
-/// JSON 家族给缩进好的 JSON 文本；`text/*` 这类给原样文本（示例是字符串就直接用）。
-/// 示例为 `Null`（文档没写 example 也没写 schema）时给一个空 body，只保留 `Content-Type`。
+/// JSON 家族给缩进好的 JSON 文本（字符串形式的 JSON 示例会解包）；`text/*` 这类给
+/// 原样文本；XML 只有 schema 时把示例结构序列化成简单 XML。示例为 `Null`（文档
+/// 没写 example 也没写 schema）时给一个空 body，只保留 `Content-Type`。
 fn raw_body_of(
   media_type : String,
   example : Json,
+  xml_root~ : String = "root",
 ) -> (@collection.Body, String) {
-  let lower = media_type.to_lower()
+  let lower = media_base(media_type)
   let language = if lower.contains("json") {
     "json"
   } else if lower.contains("xml") {
     "xml"
   } else if lower.contains("html") {
     "html"
-  } else if lower.contains("yaml") {
+  } else if lower.contains("yaml") || lower.contains("yml") {
     "yaml"
   } else {
     "text"
   }
   let raw = match (language, example) {
     (_, Null) => ""
-    ("json", v) => v.stringify(indent=2)
+    ("json", v) => json_body_text(v)
     (_, String(s)) => s
+    ("xml", v) => xml_body_text(xml_root, v)
     (_, v) => v.stringify()
   }
   (@collection.Body::make("raw", raw~, raw_language=language), media_type)
+}
+
+///|
+/// JSON 请求体文本：示例写成「JSON 字符串」时（YAML 里很常见），若内容是对象/数组
+/// 就按 JSON 解析后输出，避免变成带引号的字符串。
+fn json_body_text(example : Json) -> String {
+  match example {
+    String(s) => {
+      let trimmed = s.trim()
+      if trimmed.has_prefix("{") || trimmed.has_prefix("[") {
+        let parsed : Json? = try @json.parse(trimmed) catch {
+          _ => None
+        } noraise {
+          v => Some(v)
+        }
+        match parsed {
+          Some(v) => return v.stringify(indent=2)
+          None => ()
+        }
+      }
+      example.stringify(indent=2)
+    }
+    v => v.stringify(indent=2)
+  }
+}
+
+///|
+/// 从 schema 的 `xml.name` 取根元素名；没写就用 `root`。
+fn xml_root_name(root : Json, schema : Json?) -> String {
+  match schema {
+    Some(s) => {
+      let resolved = resolve_ref(root, s, 0)
+      match field_of(Some(resolved), "xml") {
+        Some(xml) => {
+          let name = text_or(field_of(Some(xml), "name"), "")
+          if name != "" {
+            name
+          } else {
+            "root"
+          }
+        }
+        None => "root"
+      }
+    }
+    None => "root"
+  }
+}
+
+///|
+/// schema 生成的示例（Json 结构）→ 简单 XML 文本。`xml` 里的 wrapped / attribute
+/// 等元数据不展开，只保留元素名；有字符串示例时走原样文本，不走这里。
+fn xml_body_text(root : String, value : Json) -> String {
+  let lines : Array[String] = []
+  xml_lines(root, value, 0, lines)
+  lines.join("\n")
+}
+
+///|
+fn xml_lines(
+  name : String,
+  value : Json,
+  depth : Int32,
+  out : Array[String],
+) -> Unit {
+  let pad = "  ".repeat(depth)
+  match value {
+    Object(m) =>
+      if m.is_empty() {
+        out.push(pad + "<" + name + "/>")
+      } else {
+        out.push(pad + "<" + name + ">")
+        for key, child in m {
+          xml_lines(key, child, depth + 1, out)
+        }
+        out.push(pad + "</" + name + ">")
+      }
+    Array(items) =>
+      if items.is_empty() {
+        out.push(pad + "<" + name + "/>")
+      } else {
+        out.push(pad + "<" + name + ">")
+        for item in items {
+          xml_lines("item", item, depth + 1, out)
+        }
+        out.push(pad + "</" + name + ">")
+      }
+    Null => out.push(pad + "<" + name + "/>")
+    String(s) =>
+      out.push(pad + "<" + name + ">" + xml_escape(s) + "</" + name + ">")
+    Number(d, ..) =>
+      out.push(pad + "<" + name + ">" + double_text(d) + "</" + name + ">")
+    True => out.push(pad + "<" + name + ">true</" + name + ">")
+    False => out.push(pad + "<" + name + ">false</" + name + ">")
+  }
+}
+
+///|
+fn xml_escape(text : String) -> String {
+  let buf = StringBuilder()
+  let mut i = 0
+  while i < text.length() {
+    match text.at(i).to_char() {
+      Some('&') => buf.write_string("&amp;")
+      Some('<') => buf.write_string("&lt;")
+      Some('>') => buf.write_string("&gt;")
+      Some('"') => buf.write_string("&quot;")
+      Some(c) => buf.write_char(c)
+      None => ()
+    }
+    i = i + 1
+  }
+  buf.to_string()
 }
 
 ///|

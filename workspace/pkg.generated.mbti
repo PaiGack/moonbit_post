@@ -8,9 +8,15 @@ import {
 }
 
 // Values
+pub let backup_keep : Int32
+
+pub fn backups_dir(String) -> String
+
 pub fn check_env_name(String) -> Unit raise WorkspaceError
 
 pub fn check_id(String) -> Unit raise WorkspaceError
+
+pub fn collect_subtree_ids(WorkspaceNode, Array[String]) -> Unit
 
 pub fn cookies_path(String) -> String
 
@@ -30,13 +36,25 @@ pub async fn import_source(String, String, String, @collection.Collection) -> Wo
 
 pub fn imports_dir(String) -> String
 
+pub fn is_dir_id(String) -> Bool
+
+pub fn is_external_source(String, String) -> Bool
+
 pub fn is_valid_env_name(String) -> Bool
 
 pub fn is_valid_id(String) -> Bool
 
+pub async fn latest_workspace_backup(String) -> String? noraise
+
+pub fn legacy_request_folder(@json.Json) -> Array[String]?
+
+pub async fn list_backups(String) -> Array[String] noraise
+
 pub async fn list_env_names(String) -> Array[String] noraise
 
 pub async fn list_request_ids(String) -> Array[String] raise WorkspaceError
+
+pub async fn load_backup_workspace(String) -> Workspace raise WorkspaceError
 
 pub async fn load_cookie_jar(String) -> (@cookie.CookieJar, Array[String])
 
@@ -50,9 +68,35 @@ pub async fn load_snapshot(String, String) -> ImportSnapshot raise WorkspaceErro
 
 pub async fn load_workspace(String) -> Workspace raise WorkspaceError
 
+pub let max_env_bytes : Int64
+
+pub let max_import_source_bytes : Int64
+
+pub let max_json_depth : Int32
+
+pub let max_name_bytes : Int32
+
+pub let max_request_bytes : Int64
+
+pub let max_snapshot_bytes : Int64
+
+pub let max_source_key_bytes : Int32
+
+pub let max_sources : Int32
+
+pub let max_tree_depth : Int32
+
+pub let max_tree_nodes : Int32
+
+pub let max_workspace_bytes : Int64
+
 pub fn mpost_dir(String) -> String
 
+pub fn new_dir_id() -> String
+
 pub fn new_id() -> String
+
+pub fn normalize_source_for_import(String, String) -> String
 
 pub async fn remove_env(String, String) -> Unit raise WorkspaceError
 
@@ -61,6 +105,12 @@ pub async fn remove_request(String, String) -> Unit raise WorkspaceError
 pub fn request_path(String, String) -> String raise WorkspaceError
 
 pub fn requests_dir(String) -> String
+
+pub async fn reset_workspace(String) -> Workspace raise WorkspaceError
+
+pub async fn restore_backup_workspace(String) -> Workspace raise WorkspaceError
+
+pub async fn salvage_workspace(String) -> Workspace raise WorkspaceError
 
 pub async fn save_cookie_jar(String, @cookie.CookieJar) -> Unit raise WorkspaceError
 
@@ -82,7 +132,11 @@ pub async fn snapshot_variables(String, String) -> Array[@collection.Variable] n
 
 pub async fn sync_sources(String, (String) -> Result[@collection.Collection, String]) -> SyncReport raise WorkspaceError
 
+pub fn validate_tree(Array[WorkspaceNode], String) -> Unit raise WorkspaceError
+
 pub let version_current : Int32
+
+pub let version_legacy : Int32
 
 pub let workspace_dir_name : String
 
@@ -95,6 +149,10 @@ pub suberror WorkspaceError {
   InvalidJson(path~ : String, message~ : String)
   UnsupportedVersion(version~ : Int32)
   InvalidId(id~ : String)
+  InvalidTree(path~ : String, message~ : String)
+  TooDeep(path~ : String, message~ : String)
+  LimitExceeded(path~ : String, message~ : String)
+  Conflict(path~ : String, message~ : String)
 }
 
 // Types and methods
@@ -124,7 +182,7 @@ pub struct NativeRequest {
   request : @collection.Request
   assertions : Array[String]
   source : String?
-  folder : Array[String]
+  source_key : String?
   extra : Map[String, @json.Json]
 }
 pub fn NativeRequest::from_json(@json.Json) -> Self?
@@ -133,10 +191,32 @@ pub fn NativeRequest::to_json(Self) -> @json.Json
 pub fn NativeRequest::updated(Self, String, @collection.Request) -> Self
 pub fn NativeRequest::with_assertions(Self, Array[String]) -> Self
 pub fn NativeRequest::with_field(Self, String, @json.Json) -> Self
-pub fn NativeRequest::with_folder(Self, Array[String]) -> Self
 pub fn NativeRequest::with_source(Self, String) -> Self
+pub fn NativeRequest::with_source_key(Self, String) -> Self
+pub fn NativeRequest::without_source(Self) -> Self
+
+pub struct SourceBinding {
+  key : String
+  node_id : String
+}
+pub fn SourceBinding::new(String, String) -> Self
 
 pub struct SourceRef {
+  source : String
+  hash : String
+  imported_at : Int64
+  bindings : Array[SourceBinding]
+  removed : Array[String]
+  extra : Map[String, @json.Json]
+}
+pub fn SourceRef::from_json(@json.Json) -> Self
+pub fn SourceRef::new(String, String, Int64, Array[SourceBinding]) -> Self
+pub fn SourceRef::to_json(Self) -> @json.Json
+pub fn SourceRef::with_bindings(Self, Array[SourceBinding]) -> Self
+pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
+pub fn SourceRef::with_removed(Self, Array[String]) -> Self
+
+pub struct SourceRefV1 {
   source : String
   hash : String
   imported_at : Int64
@@ -144,12 +224,6 @@ pub struct SourceRef {
   tree : Array[SourceTreeNode]
   extra : Map[String, @json.Json]
 }
-pub fn SourceRef::from_json(@json.Json) -> Self
-pub fn SourceRef::new(String, String, Int64, Array[String]) -> Self
-pub fn SourceRef::to_json(Self) -> @json.Json
-pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
-pub fn SourceRef::with_tree(Self, Array[SourceTreeNode]) -> Self
-pub fn SourceRef::without_id(Self, String) -> Self
 
 pub struct SourceTreeNode {
   name : String
@@ -167,6 +241,7 @@ pub struct SyncReport {
   reimported : Array[String]
   missing : Array[String]
   failed : Array[(String, String)]
+  external : Array[String]
 }
 pub fn SyncReport::new() -> Self
 pub fn SyncReport::warnings(Self) -> Array[String]
@@ -178,18 +253,42 @@ pub struct Workspace {
   sources : Array[SourceRef]
   active_env : String?
   settings : WorkspaceSettings
+  tree : Array[WorkspaceNode]
   extra : Map[String, @json.Json]
+  sync_state : Map[String, String]
 }
+pub fn Workspace::create_folder(Self, String?, String) -> Self raise WorkspaceError
+pub fn Workspace::find_node(Self, String) -> WorkspaceNode?
 pub fn Workspace::from_json(@json.Json, String) -> Self raise WorkspaceError
+pub fn Workspace::insert_request(Self, String, String?) -> Self raise WorkspaceError
+pub fn Workspace::move_node(Self, String, String?) -> Self raise WorkspaceError
 pub fn Workspace::new(String) -> Self
+pub fn Workspace::remove_node(Self, String) -> (Self, Array[String])
+pub fn Workspace::rename_folder(Self, String, String) -> Self raise WorkspaceError
 pub fn Workspace::to_json(Self) -> @json.Json
 pub fn Workspace::with_active_env(Self, String?) -> Self
 pub fn Workspace::with_field(Self, String, @json.Json) -> Self
 pub fn Workspace::with_name(Self, String) -> Self
 pub fn Workspace::with_settings(Self, WorkspaceSettings) -> Self
 pub fn Workspace::with_sources(Self, Array[SourceRef]) -> Self
+pub fn Workspace::with_tree(Self, Array[WorkspaceNode]) -> Self
 pub fn Workspace::with_variables(Self, Array[@collection.Variable]) -> Self
 pub fn Workspace::without_request_id(Self, String) -> Self
+
+pub struct WorkspaceNode {
+  id : String
+  name : String
+  request_id : String?
+  children : Array[WorkspaceNode]
+  extra : Map[String, @json.Json]
+}
+pub fn WorkspaceNode::folder(String, String, Array[Self]) -> Self
+pub fn WorkspaceNode::is_folder(Self) -> Bool
+pub fn WorkspaceNode::is_request(Self) -> Bool
+pub fn WorkspaceNode::node_id(Self) -> String
+pub fn WorkspaceNode::request(String) -> Self
+pub fn WorkspaceNode::to_json(Self) -> @json.Json
+pub fn WorkspaceNode::with_extra(Self, String, @json.Json) -> Self
 
 pub struct WorkspaceSettings {
   timeout_ms : Int32?
@@ -201,12 +300,22 @@ pub struct WorkspaceSettings {
 }
 pub fn WorkspaceSettings::empty() -> Self
 pub fn WorkspaceSettings::from_json(@json.Json) -> Self
+pub fn WorkspaceSettings::from_json_strict(@json.Json, String) -> Self raise WorkspaceError
 pub fn WorkspaceSettings::to_json(Self) -> @json.Json
 pub fn WorkspaceSettings::with_connect_timeout(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_follow_redirects(Self, Bool) -> Self
 pub fn WorkspaceSettings::with_max_body_bytes(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_timeout(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_verify_tls(Self, Bool) -> Self
+
+pub struct WorkspaceV1 {
+  name : String
+  variables : Array[@collection.Variable]
+  sources : Array[SourceRefV1]
+  active_env : String?
+  settings : WorkspaceSettings
+  extra : Map[String, @json.Json]
+}
 
 // Type aliases
 pub type ImportParser = (String) -> Result[@collection.Collection, String]

@@ -85,6 +85,59 @@ pub fn WorkspaceSettings::from_json(json : Json) -> WorkspaceSettings {
 }
 
 ///|
+/// 严格解码（工作区权威文件用）：已知字段类型不对或数值非法直接报错。
+pub fn WorkspaceSettings::from_json_strict(
+  json : Json,
+  path : String,
+) -> WorkspaceSettings raise WorkspaceError {
+  let m = match json {
+    Object(m) => m
+    _ => raise InvalidJson(path~, message="field `settings` must be an object")
+  }
+  let timeout_ms = strict_positive_int(m, "timeout_ms", path)
+  let connect_timeout_ms = strict_positive_int(m, "connect_timeout_ms", path)
+  let max_body_bytes = strict_positive_int(m, "max_body_bytes", path)
+  let verify_tls = strict_bool_field(m, "verify_tls", path)
+  let follow_redirects = strict_bool_field(m, "follow_redirects", path)
+  {
+    timeout_ms,
+    connect_timeout_ms,
+    max_body_bytes,
+    verify_tls,
+    follow_redirects,
+    extra: unknown_of(m, [
+      "timeout_ms", "connect_timeout_ms", "max_body_bytes", "verify_tls", "follow_redirects",
+    ]),
+  }
+}
+
+///|
+fn strict_positive_int(
+  m : Map[String, Json],
+  key : String,
+  path : String,
+) -> Int32? raise WorkspaceError {
+  match m.get(key) {
+    None => None
+    Some(Number(d, ..)) =>
+      if d.is_nan() ||
+        d.is_inf() ||
+        d != d.floor() ||
+        d < 1.0 ||
+        d > 2147483647.0 {
+        raise InvalidJson(
+          path~,
+          message="field `\{key}` must be a positive integer",
+        )
+      } else {
+        Some(d.to_int64().to_int())
+      }
+    Some(_) =>
+      raise InvalidJson(path~, message="field `\{key}` must be a number")
+  }
+}
+
+///|
 fn positive_or_none(m : Map[String, Json], key : String) -> Int32? {
   match m.get(key) {
     Some(Number(d, ..)) =>

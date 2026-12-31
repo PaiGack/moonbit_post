@@ -21,15 +21,15 @@
 ///|
 
 ///|
-/// 一条原生请求。`source` 指向导入源（`workspace.json` 的 `sources[].source`），
-/// 原生新建的请求为 `None`；`folder` 是原生请求在侧栏里的文件夹路径。
+/// 一条原生请求。`source`/`source_key` 指向导入源与来源项稳定键（原生新建为
+/// `None`）；层级位置由工作区权威树决定，请求文件不再保存 `folder`。
 pub struct NativeRequest {
   id : String
   name : String
   request : @collection.Request
   assertions : Array[String]
   source : String?
-  folder : Array[String]
+  source_key : String?
   extra : Map[String, Json]
 }
 
@@ -45,7 +45,7 @@ pub fn NativeRequest::new(
     request,
     assertions: [],
     source: None,
-    folder: [],
+    source_key: None,
     extra: Map([]),
   }
 }
@@ -63,40 +63,104 @@ pub fn NativeRequest::to_json(self : NativeRequest) -> Json {
     Some(source) => m.set("source", Json::string(source))
     None => ()
   }
-  if !self.folder.is_empty() {
-    m.set("folder", Json::array(self.folder.map(Json::string)))
+  match self.source_key {
+    Some(key) => m.set("source_key", Json::string(key))
+    None => ()
   }
   put_extra(m, self.extra)
   Json::object(m)
 }
 
 ///|
-/// JSON → `NativeRequest`。结构不对（不是对象、缺 `request`）返回 `None`，
-/// 让调用方报 `InvalidJson`；字段类型不对退回默认值，未知字段进 `extra`。
-pub fn NativeRequest::from_json(json : Json) -> NativeRequest? {
-  let m = match json {
-    Object(m) => m
-    _ => return None
-  }
+/// 严格解码请求文件；结构 / 字段类型不对抛 `InvalidJson`。旧版请求文件里的
+/// `folder` 字段由迁移层单独读取，这里忽略（不再作为层级事实）。
+fn decode_request(
+  json : Json,
+  path : String,
+) -> NativeRequest raise WorkspaceError {
+  let m = strict_object(json, path)
   let request = match m.get("request") {
     Some(req_json) =>
       match @collection.request_from_json(req_json) {
         Some(req) => req
-        None => return None
+        None => raise InvalidJson(path~, message="field `request` is invalid")
       }
-    None => return None
+    None => raise InvalidJson(path~, message="missing `request`")
   }
-  Some({
-    id: text_or(m, "id", ""),
-    name: text_or(m, "name", ""),
+  let id = match strict_text_field(m, "id", path) {
+    Some(id) => id
+    None => ""
+  }
+  let name = match strict_text_field(m, "name", path) {
+    Some(name) => name
+    None => ""
+  }
+  check_name_limit(name, path, "request name")
+  let assertions : Array[String] = []
+  match strict_array_field(m, "assertions", path) {
+    Some(items) =>
+      for item in items {
+        match item {
+          String(line) => assertions.push(line)
+          _ =>
+            raise InvalidJson(
+              path~,
+              message="field `assertions` must contain strings",
+            )
+        }
+      }
+    None => ()
+  }
+  let source = strict_text_field(m, "source", path)
+  let source_key = strict_text_field(m, "source_key", path)
+  match source_key {
+    Some(key) => check_source_key_limit(key, path)
+    None => ()
+  }
+  {
+    id,
+    name,
     request,
-    assertions: strings_of(m, "assertions"),
-    source: field_text(m, "source"),
-    folder: strings_of(m, "folder"),
+    assertions,
+    source,
+    source_key,
     extra: unknown_of(m, [
-      "id", "name", "request", "assertions", "source", "folder",
+      "id", "name", "request", "assertions", "source", "source_key", "folder",
     ]),
-  })
+  }
+}
+
+///|
+/// 宽容版 JSON → `NativeRequest`（测试 / 兼容调用）；结构不对返回 `None`。
+pub fn NativeRequest::from_json(json : Json) -> NativeRequest? {
+  try Some(decode_request(json, "<request>")) catch {
+    _ => None
+  } noraise {
+    parsed => parsed
+  }
+}
+
+///|
+/// 读取旧版（v1）请求文件里的 `folder` 路径（迁移用，不参与 v2 解码）。
+pub fn legacy_request_folder(json : Json) -> Array[String]? {
+  match json {
+    Object(m) =>
+      match m.get("folder") {
+        None => Some([])
+        Some(Array(items)) => {
+          let out : Array[String] = []
+          for item in items {
+            match item {
+              String(s) => out.push(s)
+              _ => return None
+            }
+          }
+          Some(out)
+        }
+        _ => None
+      }
+    _ => None
+  }
 }
 
 ///|
@@ -113,8 +177,13 @@ pub async fn save_request(
   req : NativeRequest,
 ) -> Unit raise WorkspaceError {
   let path = request_path(root, req.id)
+  check_name_limit(req.name, path, "request name")
+  match req.source_key {
+    Some(key) => check_source_key_limit(key, path)
+    None => ()
+  }
   ensure_dir(requests_dir(root))
-  write_json_file(path, req.to_json())
+  write_json_file(root, path, req.to_json())
 }
 
 ///|
@@ -124,11 +193,9 @@ pub async fn load_request(
   id : String,
 ) -> NativeRequest raise WorkspaceError {
   let path = request_path(root, id)
-  let json = read_json_file(path)
-  match NativeRequest::from_json(json) {
-    Some(req) => { ..req, id, } // 文件名是权威 id，文件里的 `id` 以它为准
-    None => raise InvalidJson(path~, message="not a request file")
-  }
+  let json = read_json_file_limited(path, max_request_bytes)
+  let req = decode_request(json, path)
+  { ..req, id, } // 文件名是权威 id，文件里的 `id` 以它为准
 }
 
 ///|

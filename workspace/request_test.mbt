@@ -279,11 +279,13 @@ async test "request: 读 → 改编辑器字段 → 写 → 读，description / 
 }
 
 ///|
-/// 原生请求的 `folder` 路径写回 / 读回；顶层请求（空数组）不写字段。
-async test "request: folder 路径写回与读回" {
+/// 原生请求的 `source_key` 写回 / 读回；不再写 `folder` 字段。
+async test "request: source_key 写回与读回，不再写 folder" {
   let root = temp_dir("wreqfold")
   defer @async.protect_from_cancel(() => cleanup(root))
-  let req = sample_request("req-fold00000000001").with_folder(["auth", "admin"])
+  let req = sample_request("req-fold00000000001")
+    .with_source("api.json")
+    .with_source_key("id:item-1")
   @workspace.save_request(root, req) catch {
     err => fail(@workspace.error_text(err))
   }
@@ -291,13 +293,15 @@ async test "request: folder 路径写回与读回" {
     err => fail(@workspace.error_text(err))
   }
   let raw = @fs.read_file(path).text()
-  assert_true(raw.contains("\"folder\""))
+  assert_true(raw.contains("\"source_key\""))
+  assert_false(raw.contains("\"folder\""))
   let loaded = @workspace.load_request(root, req.id) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(loaded.folder, ["auth", "admin"])
+  assert_eq(loaded.source_key, Some("id:item-1"))
+  assert_eq(loaded.source, Some("api.json"))
   assert_false(loaded.extra.contains("folder"))
-  // 顶层请求不写 folder 字段
+  // 顶层原生请求不写 source_key 字段
   let top = @workspace.NativeRequest::new(
     "req-top000000000001",
     "top",
@@ -309,9 +313,9 @@ async test "request: folder 路径写回与读回" {
   let top_path = @workspace.request_path(root, top.id) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_false(@fs.read_file(top_path).text().contains("\"folder\""))
+  assert_false(@fs.read_file(top_path).text().contains("source_key"))
   let top_loaded = @workspace.load_request(root, top.id) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(top_loaded.folder, [])
+  assert_eq(top_loaded.source_key, None)
 }

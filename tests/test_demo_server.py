@@ -5,6 +5,7 @@
 - 全部标准 HTTP 方法（GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS）及自定义方法（PROPFIND/MKCOL/REPORT）
 - 全部数据类型提交（none / raw(json/xml/html/text) / urlencoded / formdata(文本+文件) / 二进制 file / graphql）
 - 边界与特殊路由（非法 JSON、chunked 请求体、204 无体、404/500、重定向链、重定向循环、307 保留方法与体、gzip/deflate/chunked 响应、delay、SSE、WebSocket）
+- Cookie 路由（单值/多值 Set-Cookie、属性、带逗号的 Expires、清理、单行多对与多行 Cookie 请求头、非法配置拒绝）
 """
 
 import base64
@@ -21,7 +22,7 @@ import zlib
 from unittest import mock
 from urllib.parse import urlencode
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 
 from demo_server import WS_GUID, create_server  # noqa: E402
 
@@ -86,6 +87,20 @@ class DemoServerTestCase(unittest.TestCase):
             return resp.status, dict(resp.getheaders()), raw
         finally:
             conn.close()
+
+    def _request_with_headers(self, method: str, path: str, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            resp = conn.getresponse()
+            raw = resp.read()
+            return resp.status, resp.getheaders(), raw
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _set_cookie_headers(headers):
+        return [v for k, v in headers if k.lower() == "set-cookie"]
 
     # ── 1. 兼容原有最小路由 ───────────────────────────────────────────
     def test_legacy_routes(self):
@@ -371,6 +386,149 @@ class DemoServerTestCase(unittest.TestCase):
             opcode, payload = _ws_read_server_frame(sock)
             self.assertEqual(opcode, 0x8)
             self.assertEqual(struct.unpack("!H", payload[:2])[0], 1000)
+
+
+    # ── 6. Cookie 路由 ────────────────────────────────────────────────
+    def test_cookie_set_single_value(self):
+        query = urlencode({"cookie": "sid=abc", "path": "/"})
+        status, headers, raw = self._request_with_headers("GET", "/cookies/set?" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(self._set_cookie_headers(headers), ["sid=abc; Path=/"])
+        data = json.loads(raw)
+        self.assertEqual(data["set_cookie_count"], 1)
+        self.assertEqual(data["set_cookie"], ["sid=abc; Path=/"])
+
+    def test_cookie_set_multi_values_and_attributes(self):
+        query = urlencode(
+            [
+                ("cookie", "a=1"),
+                ("cookie", "b=x=y"),
+                ("path", "/api"),
+                ("max_age", "60"),
+                ("secure", "1"),
+                ("httponly", "true"),
+                ("samesite", "lax"),
+            ]
+        )
+        status, headers, raw = self._request_with_headers("GET", "/cookies/set?" + query)
+        self.assertEqual(status, 200)
+        expected = [
+            "a=1; Path=/api; Max-Age=60; Secure; HttpOnly; SameSite=Lax",
+            "b=x=y; Path=/api; Max-Age=60; Secure; HttpOnly; SameSite=Lax",
+        ]
+        self.assertEqual(self._set_cookie_headers(headers), expected)
+        self.assertEqual(json.loads(raw)["set_cookie_count"], 2)
+
+    def test_cookie_set_expires_comma_single_header(self):
+        query = urlencode(
+            [
+                ("cookie", "exp=1"),
+                ("expires", "Wed, 21 Oct 2015 07:28:00 GMT"),
+            ]
+        )
+        status, headers, _ = self._request_with_headers("GET", "/cookies/set?" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self._set_cookie_headers(headers),
+            ["exp=1; Path=/; Expires=Wed, 21 Oct 2015 07:28:00 GMT"],
+        )
+
+    def test_cookie_set_rejects_invalid_config(self):
+        cases = [
+            "",
+            "cookie=sid",
+            urlencode({"cookie": "bad name=1"}),
+            urlencode({"cookie": "a=1;b=2"}),
+            urlencode({"cookie": "a=1", "path": "relative"}),
+            urlencode({"cookie": "a=1", "max_age": "abc"}),
+            urlencode({"cookie": "a=1", "samesite": "weird"}),
+            urlencode({"cookie": "a=1", "domain": "bad domain"}),
+            urlencode({"cookie": "a=1\r\nX-Injected: 1"}),
+        ]
+        for query in cases:
+            with self.subTest(query=query):
+                status, _, raw = self._request("GET", "/cookies/set?" + query)
+                self.assertEqual(status, 400)
+                self.assertIn("error", json.loads(raw))
+
+    def test_cookie_clear(self):
+        query = urlencode([("name", "sid"), ("name", "theme")])
+        status, headers, raw = self._request_with_headers("GET", "/cookies/clear?" + query)
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            self._set_cookie_headers(headers),
+            ["sid=; Max-Age=0; Path=/", "theme=; Max-Age=0; Path=/"],
+        )
+        self.assertEqual(json.loads(raw)["cleared"], 2)
+        status, _, _ = self._request("GET", "/cookies/clear")
+        self.assertEqual(status, 400)
+        status, _, _ = self._request("GET", "/cookies/clear?" + urlencode({"name": "bad name"}))
+        self.assertEqual(status, 400)
+
+    def test_cookie_echo_single_and_multi(self):
+        status, _, raw = self._request("GET", "/cookies")
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["cookie"], "")
+        self.assertEqual(data["cookie_headers"], [])
+        self.assertEqual(data["cookie_pairs"], [])
+        self.assertEqual(data["cookies"], {})
+        self.assertEqual(data["cookie_count"], 0)
+        self.assertEqual(data["cookie_header_count"], 0)
+
+        status, _, raw = self._request("GET", "/cookies", headers={"Cookie": "sid=abc"})
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["cookie"], "sid=abc")
+        self.assertEqual(data["cookie_headers"], ["sid=abc"])
+        self.assertEqual(data["cookies"], {"sid": "abc"})
+        self.assertEqual(data["cookie_pairs"], [{"name": "sid", "value": "abc"}])
+        self.assertEqual(data["cookie_count"], 1)
+
+        status, _, raw = self._request(
+            "GET", "/cookies", headers={"Cookie": "a=1; b=2; token=x=y; b=3"}
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["cookie"], "a=1; b=2; token=x=y; b=3")
+        self.assertEqual(data["cookie_count"], 4)
+        self.assertEqual(
+            data["cookie_pairs"],
+            [
+                {"name": "a", "value": "1"},
+                {"name": "b", "value": "2"},
+                {"name": "token", "value": "x=y"},
+                {"name": "b", "value": "3"},
+            ],
+        )
+        # 同名多值在 map 里取最后一条
+        self.assertEqual(data["cookies"], {"a": "1", "b": "3", "token": "x=y"})
+
+    def test_cookie_echo_multiple_header_lines(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.putrequest("GET", "/cookies")
+            conn.putheader("Cookie", "a=1")
+            conn.putheader("Cookie", "b=2")
+            conn.endheaders()
+            resp = conn.getresponse()
+            raw = resp.read()
+            status = resp.status
+        finally:
+            conn.close()
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertEqual(data["cookie_headers"], ["a=1", "b=2"])
+        self.assertEqual(data["cookie_header_count"], 2)
+        self.assertEqual(data["cookie"], "a=1; b=2")
+        self.assertEqual(data["cookie_count"], 2)
+        self.assertEqual(
+            data["cookie_pairs"],
+            [
+                {"name": "a", "value": "1"},
+                {"name": "b", "value": "2"},
+            ],
+        )
 
 
 class DemoServerStartupTest(unittest.TestCase):

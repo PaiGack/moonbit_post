@@ -72,13 +72,14 @@ async test "workspace: 公共 Postman 样例保留多级目录与空文件夹" {
   view.toggle()
   assert_eq(view.visible.length(), 6)
   assert_eq(view.visible[4].name, "F2")
-  assert_true(view.collapsed.contains(view.visible[4].path))
+  assert_true(view.collapsed.contains(view.visible[4].stable_key()))
   assert_eq(view.visible[5].name, "R1")
 }
 
 ///|
-/// 多个导入源合并进同一个工作区树：同名文件夹递归合并，不产生源文件名根节点。
-async test "workspace: 多个导入源合并到同一棵工作区树" {
+/// 多个导入源按顺序追加到工作区树顶层：同名文件夹保持独立节点、各有稳定 id，
+/// 不再按名字递归合并。
+async test "workspace: 多个导入源保持独立目录节点" {
   let root = @async_fs.tmpdir(prefix="mpostmerge")
   defer @async.protect_from_cancel(() => {
     @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
@@ -105,21 +106,27 @@ async test "workspace: 多个导入源合并到同一棵工作区树" {
   let tree = collection_of_workspace(root, ws) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(tree.items.map(fn(i) { i.name }), ["api", "ping", "admin"])
-  assert_eq(tree.items[0].items.map(fn(i) { i.name }), [
-    "list", "shared", "detail", "shared",
-  ])
+  assert_eq(tree.items.map(fn(i) { i.name }), ["api", "ping", "api", "admin"])
+  assert_eq(tree.items[0].items.map(fn(i) { i.name }), ["list", "shared"])
+  assert_eq(tree.items[2].items.map(fn(i) { i.name }), ["detail", "shared"])
+  assert_eq(tree.items[3].items.map(fn(i) { i.name }), ["me"])
+  assert_true(tree.items[0].id is Some(_))
+  assert_true(tree.items[2].id is Some(_))
+  assert_true(tree.items[0].id != tree.items[2].id)
   assert_false(
     tree.items.any(fn(i) { i.name == "one.json" || i.name == "two.json" }),
   )
   let view = @tui.ListView::from_collection(tree)
   assert_eq(view.visible.map(fn(r) { r.path }), [
-    "api", "api/list", "api/shared", "api/detail", "api/shared#2", "ping", "admin",
-    "admin/me",
+    "api", "api/list", "api/shared", "ping", "api#2", "api#2/detail", "api#2/shared",
+    "admin", "admin/me",
   ])
-  // 重名兄弟节点按 `#2` 找回的是第二条请求（不是第一条）
-  let second = @tui.raw_request_of(tree, "api/shared#2").unwrap()
-  assert_eq(second.url, "http://x/two")
+  // 显示路径只用于展示/过滤；每条请求有自己的请求 id
+  let shared_one = tree.items[0].items[1].id
+  let shared_two = tree.items[2].items[1].id
+  assert_true(shared_one is Some(_))
+  assert_true(shared_two is Some(_))
+  assert_true(shared_one != shared_two)
 }
 
 ///|
@@ -168,24 +175,35 @@ async test "workspace: 删除导入请求后保留周围目录结构" {
 }
 
 ///|
-/// TUI 新建请求可以带 `folder` 路径：backend 保存后重建的侧栏是嵌套文件夹，
-/// 请求文件持久化 folder，ListView 行带 is_native/folder 供下一次新建继承目录。
-async test "workspace: save_draft 新请求按 folder 路径落盘并还原树" {
+/// 工作区文件夹节点有稳定 id；新建请求通过 `parent_id` 挂到当前文件夹节点，
+/// 重建侧栏保留节点 id，复制/新建不再依赖名字路径拆分。
+async test "workspace: create_folder 与 save_draft 按 parent_id 落盘" {
   let root = @async_fs.tmpdir(prefix="mpostnewtree")
   defer @async.protect_from_cancel(() => {
     @async_fs.rmdir(root, recursive=true, allow_missing=true) catch {
       _ => ()
     }
   })
-  let _ws = @workspace.ensure_workspace(root) catch {
+  let ws = @workspace.ensure_workspace(root) catch {
     err => fail(@workspace.error_text(err))
   }
-  let editor = @tui.EditorState::blank(name_prefix="auth/admin")
-  editor.name.set_text("auth/admin/login")
+  let ws1 = ws.create_folder(None, "auth") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let auth_id = ws1.tree[0].node_id()
+  let ws2 = ws1.create_folder(Some(auth_id), "admin") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let admin_id = ws2.tree[0].children[0].node_id()
+  @workspace.save_workspace(root, ws2) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let editor = @tui.EditorState::blank(parent_id=Some(admin_id))
+  editor.name.set_text("login")
   editor.url.move_end()
   editor.url.insert_text("127.0.0.1:1/login")
   let draft = editor.to_request_draft()
-  assert_eq(draft.folder, ["auth", "admin"])
+  assert_eq(draft.parent_id, Some(admin_id))
   assert_eq(draft.name, "login")
   let outcome = save_draft(root, draft) catch {
     err => fail(@workspace.error_text(err))
@@ -199,8 +217,8 @@ async test "workspace: save_draft 新请求按 folder 路径落盘并还原树" 
     err => fail(@workspace.error_text(err))
   }
   assert_eq(saved.name, "login")
-  assert_eq(saved.folder, ["auth", "admin"])
   assert_eq(saved.source, None)
+  assert_eq(saved.source_key, None)
   let collection = match outcome.collection {
     Some(collection) => collection
     None => fail("save_draft did not return collection")
@@ -208,19 +226,20 @@ async test "workspace: save_draft 新请求按 folder 路径落盘并还原树" 
   assert_eq(collection.items.map(fn(i) { i.name }), ["auth"])
   let auth = collection.items[0]
   assert_true(auth.extra.contains(@collection.native_item_marker))
+  assert_eq(auth.id, Some(auth_id))
   assert_eq(auth.items.map(fn(i) { i.name }), ["admin"])
   let admin = auth.items[0]
+  assert_eq(admin.id, Some(admin_id))
   assert_eq(admin.items.map(fn(i) { i.name }), ["login"])
   let view = @tui.ListView::from_collection(collection)
   assert_eq(view.visible.map(fn(r) { r.name }), ["auth", "admin", "login"])
   assert_eq(view.visible.map(fn(r) { r.depth }), [1, 2, 3])
   assert_eq(view.visible.map(fn(r) { r.is_native }), [true, true, true])
-  assert_eq(view.visible[1].folder, ["auth", "admin"])
-  assert_eq(view.visible[2].folder, ["auth", "admin"])
+  assert_eq(view.visible[0].node_id, Some(auth_id))
   assert_eq(view.visible[2].item_id, Some(saved_id))
-  // 再建一条同目录请求：复用现有目录而不是重复建 auth/admin
-  let editor2 = @tui.EditorState::blank(name_prefix="auth/admin")
-  editor2.name.set_text("auth/admin/second")
+  // 再建一条同目录请求：复用现有文件夹节点（不按名字重新建目录）
+  let editor2 = @tui.EditorState::blank(parent_id=Some(admin_id))
+  editor2.name.set_text("second")
   editor2.url.move_end()
   editor2.url.insert_text("127.0.0.1:1/second")
   let outcome2 = save_draft(root, editor2.to_request_draft()) catch {
@@ -233,6 +252,7 @@ async test "workspace: save_draft 新请求按 folder 路径落盘并还原树" 
   assert_eq(collection2.items.map(fn(i) { i.name }), ["auth"])
   let admin2 = collection2.items[0].items[0]
   assert_eq(admin2.name, "admin")
+  assert_eq(admin2.id, Some(admin_id))
   assert_eq(admin2.items.length(), 2)
   let names = admin2.items.map(fn(i) { i.name })
   assert_true(names.contains("login"))

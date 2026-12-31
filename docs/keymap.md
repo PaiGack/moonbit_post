@@ -51,8 +51,8 @@
 | `pgup / pgdn`、`Home`/`g`、`End` | 翻页、到顶、到底 |
 | `Tab / Shift+Tab` | 焦点在 `Workspace → Request → Response` 间正向 / 反向轮转（单栏模式下轮转三视图；编辑态让给字段焦点切换） |
 | `i` | 进入就地编辑模式（右上角高亮黄色 `* (editing)`；已激活某个 Request Tab 时同步对齐对应编辑器标签） |
-| `a` | 新建请求（支持 `folder/sub/name` 路径语法自动建目录；自动预填当前选中目录） |
-| `d` | 删除请求 → 居中确认框 `44×6`，默认高亮 `[ Cancel ]`，仅 `y` 确认删除；其他键取消 |
+| `a` | 新建请求（请求名按不透明字符串保存；自动继承当前文件夹/请求所在节点作为父目录，顶层为根） |
+| `d` | 删除当前请求或文件夹 → 居中确认框 `44×6`，默认高亮 `[ Cancel ]`，仅 `y` 确认删除；其他键取消 |
 | `o` | 打开文件/目录选择器（导入 Postman v2.1 / OpenAPI / cURL 命令；支持目录导航与粘贴 curl；导入后展示 `Import Completed` 摘要浮层） |
 | `v` | 打开分栏环境与变量管理器（左侧环境列表 + 右侧实时预览环境变量、Workspace Globals 与动态变量；`e` 进入结构化 `Key / Value / [secret]` 编辑器，无 active env 按 `e` 编辑 Globals） |
 | `b` | 打开 Cookie 管理器（查看/新增/编辑/删除/清空内存 Cookie Jar；`b` 在面板浏览态也可用） |
@@ -61,7 +61,7 @@
 | `y` | Response 焦点复制当前响应视图内容；其余焦点复制当前请求的**脱敏 cURL**（Secret 变量转为 `${VAR}`，敏感头字面量转为 `<REDACTED>`，保留普通 `{{var}}`） |
 | `r` | Response 焦点处于 `Failed` 时直接重试发送；其余按响应视图 `Body → Headers → Raw → Timeline` 循环切换 |
 | `ctrl+r` | 任何焦点下重试/重发当前请求（发送中 / 流式进行中不重复发送） |
-| `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换与请求/环境跳转） |
+| `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、新建/重命名/移动文件夹与请求、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换与请求/环境跳转） |
 | `w` | 当前焦点面板的软折行开关：Response 焦点折响应区、其余焦点折请求区；也可直接点击面板右上角的 `wrap:on` / `wrap:off` 徽标切换 |
 | `m` | 响应正文超过 64KB 预览窗口时再加载 +64KB；cURL 预览中切换密钥显隐，环境管理器中同 |
 | `x` | 停止当前选中的后台 SSE 流 / 断开当前选中的 WS 连接（多请求并发运行时按当前请求独立操作） |
@@ -124,6 +124,7 @@
 | 命令面板（`Ctrl+P`） | 直接键入模糊搜索；`↑↓` 选择；`Enter` 执行；`Esc` 关闭；支持 `Ctrl+N/P/J/K` 选择与行编辑快捷键 |
 | cURL 预览（`c`） | `m` 显隐密钥；`y` 复制当前所见版本；`↑↓`/`jk`/`PgUp`/`PgDn` 滚动；`Esc`/`q`/`c` 关闭 |
 | 删除确认 | `y` 确认；`Enter`/`Esc`/`n` 取消；其余键被拦截 |
+| 文件夹输入提示（命令面板 New/Rename/Move Folder） | 直接键入单行文本（显示在状态行）；`Backspace`/`Delete`/`←→`/`Home`/`End` 行编辑；`Enter` 提交；`Esc` 取消；`Ctrl+U`/`Ctrl+A`/`Ctrl+E` 行编辑 |
 | 未保存确认 | `s` 保存；`d` 放弃；`←→`/`Tab` 移焦点；`Enter` 激活；`Esc`/`n` 取消 |
 | 退出确认 | `←→`/`Tab` 移焦点；`Enter` 激活；`y`/`q` 确认退出；`n`/`Esc` 取消 |
 

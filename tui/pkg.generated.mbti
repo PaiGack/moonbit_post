@@ -70,6 +70,8 @@ pub fn cursor_cell_for(Layout, Frame) -> (Int32, Int32)
 
 pub fn custom_headers_label(Int32) -> String
 
+pub fn detail_key(DetailSource) -> String
+
 pub fn detail_lines_for(DetailSource, ResponseState, ResponseRenderOptions) -> Array[DetailLine]
 
 pub fn detail_source_of(@collection.Collection, Row?, @collection.VarScope) -> DetailSource?
@@ -229,6 +231,8 @@ pub fn raw_body_badge_line(BodyConfig) -> DetailLine
 pub fn raw_body_language_label(BodyConfig) -> String
 
 pub fn raw_request_of(@collection.Collection, String) -> PreparedRequest?
+
+pub fn raw_request_of_key(@collection.Collection, String) -> PreparedRequest?
 
 pub fn replace_url_query_pairs(String, Array[(String, String)]) -> String
 
@@ -550,6 +554,7 @@ pub(all) struct AppState {
   mut status : String?
   mut status_error : Bool
   mut confirm_delete : String?
+  mut folder_prompt : FolderPrompt?
   mut confirm_quit : Bool
   mut confirm_quit_yes : Bool
   mut importer : ImportState?
@@ -581,6 +586,7 @@ pub fn AppState::active_stream_path(Self) -> String?
 pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::bump_request_revision(Self, String) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
+pub fn AppState::cancel_folder_prompt(Self) -> Unit
 pub fn AppState::close_paths_popup(Self) -> Unit
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
@@ -618,6 +624,7 @@ pub fn AppState::on_stream_end(Self, String, StreamEnd) -> Unit
 pub fn AppState::on_stream_update(Self, String, StreamUpdate) -> Unit
 pub fn AppState::open_command_palette(Self) -> Unit
 pub fn AppState::open_cookie_manager(Self) -> Unit
+pub fn AppState::open_create_folder_prompt(Self) -> Unit
 pub fn AppState::open_curl_preview(Self) -> Unit
 pub fn AppState::open_editor(Self) -> Unit
 pub fn AppState::open_editor_on_body(Self, EditField, form_index? : Int32?) -> Unit
@@ -631,9 +638,11 @@ pub fn AppState::open_env_manager(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_globals_editor(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
+pub fn AppState::open_move_node_prompt(Self) -> Unit
 pub fn AppState::open_named_env_editor(Self, String) -> Unit
 pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::open_paths_popup(Self) -> Unit
+pub fn AppState::open_rename_folder_prompt(Self) -> Unit
 pub fn AppState::open_request_settings_editor(Self) -> Unit
 pub fn AppState::open_settings_editor(Self) -> Unit
 pub fn AppState::pane_content_length(Self, PaneId) -> Int32
@@ -682,6 +691,7 @@ pub fn AppState::should_show_response(Self) -> Bool
 pub fn AppState::step_active_panel_tab(Self, Int32) -> Unit
 pub fn AppState::stop_stream(Self) -> Unit
 pub fn AppState::stream_is_running(Self) -> Bool
+pub fn AppState::submit_folder_prompt(Self) -> Unit
 pub fn AppState::sync_response(Self) -> Unit
 pub fn AppState::toggle_active_wrap(Self) -> Bool
 pub fn AppState::toggle_auth_secrets(Self) -> Unit
@@ -1014,6 +1024,7 @@ pub(all) enum EditorHeaderRowTarget {
 pub(all) struct EditorState {
   path : String
   id : String?
+  parent_id : String?
   is_new : Bool
   name : TextBuffer
   verb_buf : TextBuffer
@@ -1076,7 +1087,7 @@ pub fn EditorState::apply_curl(Self, String) -> Bool
 pub fn EditorState::apply_draft(Self, Draft) -> Unit
 pub fn EditorState::auth_config(Self) -> AuthConfig
 pub fn EditorState::backspace_verb(Self) -> Unit
-pub fn EditorState::blank(name_prefix? : String, defaults? : RequestLimits) -> Self
+pub fn EditorState::blank(parent_id? : String?, name_prefix? : String, defaults? : RequestLimits) -> Self
 pub fn EditorState::body_config(Self) -> BodyConfig
 pub fn EditorState::body_content_field(Self) -> EditField
 pub fn EditorState::buffer(Self, EditField) -> TextBuffer
@@ -1090,7 +1101,7 @@ pub fn EditorState::close_method_menu(Self) -> Unit
 pub fn EditorState::cycle_next(Self) -> Unit
 pub fn EditorState::cycle_prev(Self) -> Unit
 pub fn EditorState::effective_header_entries(Self) -> Array[HeaderEntry]
-pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, is_new? : Bool, initial_tab? : RequestTab?, defaults? : RequestLimits) -> Self
+pub fn EditorState::from_prepared(String, PreparedRequest, name? : String, id? : String?, parent_id? : String?, is_new? : Bool, initial_tab? : RequestTab?, defaults? : RequestLimits) -> Self
 pub fn EditorState::graphql_field_for_content_row(Self, Int32) -> EditField
 pub fn EditorState::header_items(Self) -> Array[HeaderItem]
 pub fn EditorState::header_pairs(Self) -> Array[(String, String)]
@@ -1173,6 +1184,10 @@ pub(all) enum Effect {
   ListBodyFiles(String)
   SaveRequest(RequestDraft)
   DeleteRequest(String)
+  CreateFolder(String?, String)
+  RenameFolder(String, String)
+  MoveNode(String, String?)
+  DeleteFolder(String)
   ImportFile(String)
   ImportCurl(String)
   SaveVariables(Array[(String, String)], Array[String])
@@ -1365,6 +1380,20 @@ pub fn Focus::next(Self) -> Self
 pub fn Focus::not_equal(Self, Self) -> Bool
 pub fn Focus::prev(Self) -> Self
 pub fn Focus::to_repr(Self) -> @debug.Repr
+
+#derive(@debug.Debug)
+pub(all) struct FolderPrompt {
+  kind : FolderPromptKind
+  text : TextBuffer
+}
+pub fn FolderPrompt::new(FolderPromptKind, String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FolderPromptKind {
+  CreateFolderPrompt(String?)
+  RenameFolderPrompt(String)
+  MoveNodePrompt(String)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct FormField {
@@ -1607,6 +1636,7 @@ pub fn ListView::from_collection(@collection.Collection) -> Self
 pub fn ListView::has_query(Self) -> Bool
 pub fn ListView::index_at_screen_row(Self, Int32) -> Int32?
 pub fn ListView::index_of_id(Self, String) -> Int32?
+pub fn ListView::index_of_node(Self, String) -> Int32?
 pub fn ListView::index_of_path(Self, String) -> Int32?
 pub fn ListView::move_down(Self) -> Unit
 pub fn ListView::move_to(Self, Int32) -> Unit
@@ -1660,6 +1690,9 @@ pub(all) enum PaletteAction {
   CopyCurlIncludeSecrets
   DuplicateRequest
   RenameRequest
+  FolderNew
+  FolderRename
+  FolderMove
   SetTheme(ThemeMode)
   ToggleAccessibleCursor
 }
@@ -1756,7 +1789,7 @@ pub fn Rect::width(Self) -> Int32
 #derive(Eq, @debug.Debug)
 pub(all) struct RequestDraft {
   id : String?
-  folder : Array[String]
+  parent_id : String?
   name : String
   http_method : String
   url : String
@@ -1860,11 +1893,14 @@ pub(all) struct Row {
   is_folder : Bool
   http_method : String
   item_id : String?
+  node_id : String?
+  parent_key : String?
   folder : Array[String]
   is_native : Bool
 }
 pub fn Row::equal(Self, Self) -> Bool
 pub fn Row::not_equal(Self, Self) -> Bool
+pub fn Row::stable_key(Self) -> String
 pub fn Row::to_repr(Self) -> @debug.Repr
 
 #derive(@debug.Debug)

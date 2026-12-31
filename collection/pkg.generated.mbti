@@ -189,6 +189,7 @@ pub fn Request::with_body(Self, Body) -> Self
 pub fn Request::with_description(Self, String) -> Self
 pub fn Request::with_disabled_builtins(Self, Array[String]) -> Self
 pub fn Request::with_editor_fields(Self, http_method~ : String, url_raw~ : String, headers~ : Array[Header], query~ : Array[Param], body~ : Body?, auth~ : Auth?) -> Self
+pub fn Request::with_extra_fields(Self, Map[String, @json.Json]) -> Self
 pub fn Request::with_headers(Self, Array[Header]) -> Self
 pub fn Request::with_request_settings(Self, RequestSettings) -> Self
 pub fn Request::with_ws_message(Self, String) -> Self

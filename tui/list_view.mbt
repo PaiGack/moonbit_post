@@ -22,9 +22,13 @@ pub(all) struct Row {
   is_folder : Bool
   /// 请求行的 HTTP 方法（大写）；文件夹给空串
   http_method : String
-  /// 工作区原生请求 id（导入来源 / 非工作区的项为 `None`）
+  /// 工作区请求 id（仅请求叶子；文件夹 / 非工作区项为 `None`）
   item_id : String?
-  /// 所在文件夹的真实名称路径（文件夹行含自身，请求行是父目录）
+  /// 稳定节点 id（工作区文件夹为 `dir-…`，请求为请求 id；非工作区为 `None`）
+  node_id : String?
+  /// 父文件夹节点键（顶层为 `None`；与 `stable_key()` 同一口径）
+  parent_key : String?
+  /// 所在文件夹的真实名称路径（文件夹行含自身，请求行是父目录；仅展示/过滤）
   folder : Array[String]
   /// 是否属于当前工作区树（一次性文件入口的 collection 为 false；工作区树里
   /// 原生与导入节点都带标记，新建请求可以继承其目录）
@@ -63,7 +67,7 @@ pub fn ListView::from_collection(
 ) -> ListView {
   let rows : Array[Row] = []
   let ws_paths : Map[String, Unit] = Map([])
-  walk_items(collection.items, "", 1, [], rows, ws_paths)
+  walk_items(collection.items, "", 1, [], None, rows, ws_paths)
   let view = {
     all_rows: rows,
     collapsed: {},
@@ -85,16 +89,22 @@ fn walk_items(
   parent : String,
   depth : Int32,
   folder : Array[String],
+  parent_key : String?,
   rows : Array[Row],
   ws_paths : Map[String, Unit],
 ) -> Unit {
   for item in items {
     let path = unique_path(rows, join_path(parent, item.name))
     let is_native = item.extra.contains(@collection.native_item_marker)
+    let node_id = item.id
+    let stable_key = match node_id {
+      Some(id) => id
+      None => path
+    }
     match item.request {
       Some(request) => {
         if is_websocket_url(request.url.to_string()) {
-          ws_paths[path] = ()
+          ws_paths[stable_key] = ()
         }
         rows.push({
           path,
@@ -102,7 +112,9 @@ fn walk_items(
           depth,
           is_folder: false,
           http_method: request.http_method,
-          item_id: item.id,
+          item_id: node_id,
+          node_id,
+          parent_key,
           folder: folder.copy(),
           is_native,
         })
@@ -116,11 +128,21 @@ fn walk_items(
           depth,
           is_folder: true,
           http_method: "",
-          item_id: item.id,
+          item_id: None,
+          node_id,
+          parent_key,
           folder: child_folder,
           is_native,
         })
-        walk_items(item.items, path, depth + 1, child_folder, rows, ws_paths)
+        walk_items(
+          item.items,
+          path,
+          depth + 1,
+          child_folder,
+          Some(stable_key),
+          rows,
+          ws_paths,
+        )
       }
     }
   }
@@ -158,33 +180,34 @@ fn join_path(parent : String, name : String) -> String {
 }
 
 ///|
-/// 路径的父路径；顶层项给空串。
-fn parent_of(path : String) -> String {
-  let mut index = path.length() - 1
-  while index >= 0 {
-    if path.code_unit_at(index) == '/' {
-      return path[0:index].to_owned()
-    }
-    index = index - 1
+/// 行的稳定键：工作区节点用节点 id，非工作区（一次性文件入口）退回显示路径。
+pub fn Row::stable_key(self : Row) -> String {
+  match self.node_id {
+    Some(id) => id
+    None => self.path
   }
-  ""
 }
 
 ///|
-/// 重建可见行：按 `collapsed` 过滤掉被收起文件夹的后代。光标不丢——
-/// 按原光标那行的 path 重新定位，路径没了就退到最近的合法下标。
+/// 重建可见行：按 `collapsed` 过滤掉被收起文件夹的后代（按节点键找祖先，
+/// 不依赖名字里的 `/`）。光标尽量留在原行上，留不住退到最近合法下标。
 pub fn ListView::refresh(self : ListView) -> Unit {
-  let cursor_path = self.cursor_path()
-  let matched = self.matched_paths()
+  let cursor_key = self.cursor_key()
+  let matched = self.matched_keys()
+  let parent_map : Map[String, String?] = Map([])
+  for row in self.all_rows {
+    parent_map.set(row.stable_key(), row.parent_key)
+  }
   let visible : Array[Row] = []
   for row in self.all_rows {
-    if !self.is_hidden(row.path) && keeps_row(matched, row.path) {
+    if !self.is_hidden_key(row.stable_key(), parent_map) &&
+      keeps_key(matched, row.stable_key()) {
       visible.push(row)
     }
   }
   self.visible = visible
-  let target : Int32? = match cursor_path {
-    Some(path) => self.index_of_path(path)
+  let target : Int32? = match cursor_key {
+    Some(key) => self.index_of_key(key)
     None => Some(0)
   }
   let index = match target {
@@ -219,6 +242,25 @@ fn ListView::cursor_path(self : ListView) -> String? {
 }
 
 ///|
+fn ListView::cursor_key(self : ListView) -> String? {
+  if self.cursor < 0 || self.cursor >= self.visible.length() {
+    return None
+  }
+  Some(self.visible[self.cursor].stable_key())
+}
+
+///|
+/// 按节点 id 找可见行的下标（文件夹 / 请求都适用）。
+pub fn ListView::index_of_node(self : ListView, id : String) -> Int32? {
+  for index, row in self.visible {
+    if row.node_id is Some(found) && found == id {
+      return Some(index)
+    }
+  }
+  None
+}
+
+///|
 /// 按原生请求 id 找可见行的下标（换数据源后把光标留在原来那条请求上）。
 pub fn ListView::index_of_id(self : ListView, id : String) -> Int32? {
   for index, row in self.visible {
@@ -241,19 +283,35 @@ pub fn ListView::index_of_path(self : ListView, path : String) -> Int32? {
 }
 
 ///|
-/// 路径是否被某个祖先文件夹收起。
-fn ListView::is_hidden(self : ListView, path : String) -> Bool {
-  let mut current = path
-  for ;; {
-    let parent = parent_of(current)
-    if parent == "" || parent == current {
-      return false
+fn ListView::index_of_key(self : ListView, key : String) -> Int32? {
+  for index, row in self.visible {
+    if row.stable_key() == key {
+      return Some(index)
     }
-    if self.collapsed.contains(parent) {
-      return true
-    }
-    current = parent
   }
+  None
+}
+
+///|
+/// 节点键是否被某个祖先文件夹收起。
+fn ListView::is_hidden_key(
+  self : ListView,
+  key : String,
+  parent_map : Map[String, String?],
+) -> Bool {
+  let mut current : String? = Some(key)
+  while current is Some(cur) {
+    match parent_map.get(cur) {
+      Some(Some(parent)) =>
+        if self.collapsed.contains(parent) {
+          return true
+        } else {
+          current = Some(parent)
+        }
+      _ => return false
+    }
+  }
+  false
 }
 
 ///|
@@ -301,10 +359,11 @@ pub fn ListView::toggle(self : ListView) -> Unit {
       if !row.is_folder {
         return
       }
-      if self.collapsed.contains(row.path) {
-        self.collapsed.remove(row.path)
+      let key = row.stable_key()
+      if self.collapsed.contains(key) {
+        self.collapsed.remove(key)
       } else {
-        self.collapsed.set(row.path, ())
+        self.collapsed.set(key, ())
       }
       self.refresh()
     }
@@ -317,8 +376,9 @@ pub fn ListView::toggle(self : ListView) -> Unit {
 pub fn ListView::collapse(self : ListView) -> Unit {
   match self.cursor_row() {
     Some(row) => {
-      if row.is_folder && !self.collapsed.contains(row.path) {
-        self.collapsed.set(row.path, ())
+      let key = row.stable_key()
+      if row.is_folder && !self.collapsed.contains(key) {
+        self.collapsed.set(key, ())
         self.refresh()
         return
       }
@@ -333,8 +393,9 @@ pub fn ListView::collapse(self : ListView) -> Unit {
 pub fn ListView::expand(self : ListView) -> Unit {
   match self.cursor_row() {
     Some(row) => {
-      if row.is_folder && self.collapsed.contains(row.path) {
-        self.collapsed.remove(row.path)
+      let key = row.stable_key()
+      if row.is_folder && self.collapsed.contains(key) {
+        self.collapsed.remove(key)
         self.refresh()
         return
       }
@@ -351,7 +412,7 @@ pub fn ListView::toggle_collapse_all(self : ListView) -> Unit {
   if self.any_expanded_folder() {
     for row in self.all_rows {
       if row.is_folder {
-        self.collapsed.set(row.path, ())
+        self.collapsed.set(row.stable_key(), ())
       }
     }
   } else {
@@ -363,7 +424,7 @@ pub fn ListView::toggle_collapse_all(self : ListView) -> Unit {
 ///|
 fn ListView::any_expanded_folder(self : ListView) -> Bool {
   for row in self.all_rows {
-    if row.is_folder && !self.collapsed.contains(row.path) {
+    if row.is_folder && !self.collapsed.contains(row.stable_key()) {
       return true
     }
   }
@@ -466,22 +527,25 @@ pub fn ListView::toggle_fold_at_screen_row(
 ///|
 /// 过滤命中集合：命中行本身 + 它的所有祖先文件夹（否则子行会悬空）。
 /// `query` 为空时返回 `None`，表示不过滤。
-fn ListView::matched_paths(self : ListView) -> Map[String, Unit]? {
+fn ListView::matched_keys(self : ListView) -> Map[String, Unit]? {
   let query : String = self.query.trim().to_lower().to_owned()
   if query == "" {
     return None
   }
+  let parent_map : Map[String, String?] = Map([])
+  for row in self.all_rows {
+    parent_map.set(row.stable_key(), row.parent_key)
+  }
   let matched : Map[String, Unit] = Map([])
   for row in self.all_rows {
     if row_matches(row, query) {
-      let mut path = row.path
-      for ;; {
-        matched.set(path, ())
-        let parent = parent_of(path)
-        if parent == "" || parent == path {
-          break
+      let mut current : String? = Some(row.stable_key())
+      while current is Some(key) {
+        matched.set(key, ())
+        match parent_map.get(key) {
+          Some(Some(parent)) => current = Some(parent)
+          _ => current = None
         }
-        path = parent
       }
     }
   }
@@ -489,10 +553,10 @@ fn ListView::matched_paths(self : ListView) -> Map[String, Unit]? {
 }
 
 ///|
-fn keeps_row(matched : Map[String, Unit]?, path : String) -> Bool {
+fn keeps_key(matched : Map[String, Unit]?, key : String) -> Bool {
   match matched {
     None => true
-    Some(matched) => matched.contains(path)
+    Some(matched) => matched.contains(key)
   }
 }
 
@@ -537,9 +601,9 @@ pub fn ListView::backspace_query(self : ListView) -> Unit {
 }
 
 ///|
-/// 光标行的路径在过滤后不可见了就回到首行（`refresh` 里已尽量保留）。
+/// 光标行的键在过滤后不可见了就回到首行（`refresh` 里已尽量保留）。
 fn ListView::move_to_home_if_missing(self : ListView) -> Unit {
-  match self.cursor_path() {
+  match self.cursor_key() {
     Some(_) => ()
     None => self.move_to(0)
   }

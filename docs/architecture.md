@@ -147,28 +147,38 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 目录布局（`<ws>` 为含 `.mpost/` 的目录）：
 
 ```
-<ws>/.mpost/workspace.json       version=1, name, variables, sources,
-                                 active_env, settings, 未知字段 extra
-<ws>/.mpost/requests/<id>.json   一请求一文件：id / name / folder / request /
-                                 assertions / source / 未知字段 extra
+<ws>/.mpost/workspace.json       version=2, name, variables, sources(bindings/removed),
+                                 tree, active_env, settings, 未知字段 extra
+<ws>/.mpost/requests/<id>.json   一请求一文件：id / name / request / assertions /
+                                 source / source_key / 未知字段 extra
 <ws>/.mpost/imports/<hash>.json  导入源原文快照 + 规范化 collection
 <ws>/.mpost/env/<name>.json      环境文件：{ name, values: [Variable] }
+<ws>/.mpost/backups/<name>.<n>   覆盖前轮转备份（最多 5 份）
 <ws>/.mpost/cookies.json         Cookie Jar：version=1 + cookies[]（首次有 Cookie 时创建）
 ```
 
 - 定位：`$MPOST_WORKSPACE` 优先；否则从当前目录逐级向上找 `.mpost/`（同 git 语义，
   最多 1024 层）。无参启动找不到就在当前目录新建空工作区；`mpost run` 找不到报错退 2；
-  `mpost <file>` 只读打开，不创建/写入工作区。
-- 请求 id `[A-Za-z0-9_-]{1,64}`，环境名 `[a-z0-9_-]{1,64}`，防止路径穿越。
-- 未知字段通过 `extra` 原样保留；保存已有请求只覆盖编辑器负责的字段
-  （method/url/query/headers/body/auth），其余字段补回。
+  `mpost <file>` 只读打开，不创建/写入工作区；`mpost recover --from-backup | --salvage
+  | --reset` 提供损坏恢复入口。
+- 工作区权威树：`workspace.json.tree` 是显式节点树（文件夹 `dir-` 稳定 id、请求节点
+  引用请求 id），支持新建/重命名/移动（环检测）/删除文件夹；名字是不透明字符串，显示
+  路径只用于展示。导入源按 `source_key`（`id:<文档 id>` 或路径键）绑定到节点，重导保留
+  请求 id 与用户调整的位置，消失项转本地，用户删除项 tombstone 防复活。
+- 标识与限额：请求 id / 文件夹 id `[A-Za-z0-9_-]{1,64}`，环境名 `[a-z0-9_-]{1,64}`；
+  工作区树深度 ≤64、节点 ≤20000、源 ≤1000、名字 ≤1024 字节、文件体积与 JSON 嵌套深度
+  均有限额（见 `workspace/limits.mbt`），超限报结构化错误。
+- 读写：v2 严格校验已知字段，未知字段通过 `extra` 原样保留；本文件写入临时文件 +
+  `rename(replace)` 原子替换并轮转备份到 `.mpost/backups/`，加载后修改检测返回
+  `Conflict`；v1 文件在 `load_workspace` 内存迁移，首次写回前备份原文件。保存已有请求
+  只覆盖编辑器负责的字段（method/url/query/headers/body/auth），其余字段补回。
 - 单请求扩展字段：`request.x-mpost-settings`（超时/TLS/重定向覆盖）、
   `request.x-mpost-ws`（WS 发送内容与预设）、`x-mpost-disabled-headers`（禁用内置头）。
 - 请求限制优先级：**单请求 `x-mpost-settings` > CLI flag > 环境变量 > workspace
-  `settings` > 默认值**。非法 CLI/环境变量值报错退 2；磁盘上的非法值按缺省处理。
-- 写路径：`tui` 只产生 `Effect`（保存请求/删除/导入/环境/设置/列文件/复制），由
-  `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；失败折成状态行消息，不 panic、
-  不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护。
+  `settings` > 默认值**。非法 CLI/环境变量值报错退 2；磁盘上的非法 settings 值按缺省处理。
+- 写路径：`tui` 只产生 `Effect`（保存/删除请求、新建/重命名/移动/删除文件夹、导入、
+  环境、设置、列文件、复制），由 `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；
+  失败折成状态行消息，不 panic、不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护。
 - Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（独立 `version=1`，保存
   session cookie，损坏容错）；`cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
   内存 `CookieJar`（TUI 不碰 IO），退出时在 `protect_from_cancel` 内写回；`mpost <file>`
@@ -197,8 +207,8 @@ app                                                             L4 主循环与�
   `handle_text_mode`、`EditorState`、`BodyTree`、布局计算等均为纯函数。
 - 主循环 `run_app` 负责进入/恢复终端、读取 `tty.read_event`、渲染脏格、派发 `Sender` /
   `Backend` 任务与回收回执；请求/导入等异步工作不阻塞画帧。
-- 一条请求的响应、SSE 流、WS 连接按请求路径/键管理，切换请求不丢已有响应；活动流可
-  在后台继续并通过 `x` 明确停止。
+- 一条请求的响应、SSE 流、WS 连接按请求稳定键管理（工作区节点 id / 请求 id，非工作区
+  退回显示路径），切换请求不丢已有响应；活动流可在后台继续并通过 `x` 明确停止。
 
 页面、布局、交互与终端协议细节见 [tui.md](tui.md)；完整键位与鼠标表见 [keymap.md](keymap.md)。
 

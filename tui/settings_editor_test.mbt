@@ -438,7 +438,7 @@ async test "request settings stay per request and do not leak to others" {
   assert_true(other.request.unwrap().request_settings.is_empty())
   state.open_request_settings_editor()
   let other_editor = state.editor.unwrap()
-  assert_eq(other_editor.path, "two")
+  assert_eq(other_editor.path, "req-2")
   assert_eq(other_editor.tab, Some(Settings))
   assert_eq(other_editor.settings_timeout.text(), "30000")
   assert_true(other_editor.settings_verify_tls)

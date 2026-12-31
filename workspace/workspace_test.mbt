@@ -115,12 +115,19 @@ async test "workspace.json: 未知字段与 sources 往返" {
   defer @async.protect_from_cancel(() => cleanup(root))
   let ws = @workspace.Workspace::new("json")
     .with_field("recent", Json::array([Json::string("req-1")]))
+    .with_tree([
+      @workspace.WorkspaceNode::request("req-1"),
+      @workspace.WorkspaceNode::request("req-2"),
+    ])
     .with_sources([
       @workspace.SourceRef::new(
         "api/petstore.yaml",
         "deadbeef",
         1766000000000L,
-        ["req-1", "req-2"],
+        [
+          @workspace.SourceBinding::new("id:a", "req-1"),
+          @workspace.SourceBinding::new("id:b", "req-2"),
+        ],
       ),
     ])
   @workspace.save_workspace(root, ws) catch {
@@ -134,7 +141,10 @@ async test "workspace.json: 未知字段与 sources 往返" {
   assert_eq(loaded.sources[0].source, "api/petstore.yaml")
   assert_eq(loaded.sources[0].hash, "deadbeef")
   assert_eq(loaded.sources[0].imported_at, 1766000000000L)
-  assert_eq(loaded.sources[0].ids, ["req-1", "req-2"])
+  assert_eq(loaded.sources[0].bindings.map(fn(b) { b.node_id }), [
+    "req-1", "req-2",
+  ])
+  assert_eq(loaded.tree.map(fn(n) { n.node_id() }), ["req-1", "req-2"])
   match loaded.extra.get("recent") {
     Some(Array(items)) => assert_eq(items.length(), 1)
     _ => fail("unknown field `recent` was dropped")

@@ -68,6 +68,9 @@ pub(all) enum PaletteAction {
   CopyCurlIncludeSecrets
   DuplicateRequest
   RenameRequest
+  FolderNew
+  FolderRename
+  FolderMove
   SetTheme(ThemeMode)
   ToggleAccessibleCursor
 }
@@ -184,6 +187,24 @@ pub fn palette_entries_for(
       label: "Workspace Settings",
       shortcut: "s",
       action: RunAction(EditWorkspaceSettings),
+    },
+    {
+      category: "Workspace",
+      label: "New Folder",
+      shortcut: "",
+      action: FolderNew,
+    },
+    {
+      category: "Workspace",
+      label: "Rename Folder",
+      shortcut: "",
+      action: FolderRename,
+    },
+    {
+      category: "Workspace",
+      label: "Move Folder / Request",
+      shortcut: "",
+      action: FolderMove,
     },
     {
       category: "Response",

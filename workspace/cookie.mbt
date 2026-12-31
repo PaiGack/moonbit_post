@@ -55,5 +55,5 @@ pub async fn save_cookie_jar(
     return
   }
   ensure_dir(mpost_dir(root))
-  write_json_file(path, @cookie.cookie_jar_to_json(jar))
+  write_json_file(root, path, @cookie.cookie_jar_to_json(jar))
 }

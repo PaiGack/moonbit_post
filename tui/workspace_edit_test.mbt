@@ -779,56 +779,62 @@ fn nested_native_collection() -> @collection.Collection {
   let leaf = @collection.Item::new("login", Some(req))
     .with_id("req-1")
     .with_extra_field(@collection.native_item_marker, Json::boolean(true))
-  let admin = @collection.Item::new_folder("admin", [leaf]).with_extra_field(
-    @collection.native_item_marker,
-    Json::boolean(true),
-  )
-  let auth = @collection.Item::new_folder("auth", [admin]).with_extra_field(
-    @collection.native_item_marker,
-    Json::boolean(true),
-  )
+  let admin = @collection.Item::new_folder("admin", [leaf])
+    .with_id("dir-admin")
+    .with_extra_field(@collection.native_item_marker, Json::boolean(true))
+  let auth = @collection.Item::new_folder("auth", [admin])
+    .with_id("dir-auth")
+    .with_extra_field(@collection.native_item_marker, Json::boolean(true))
   let api_leaf = @collection.Item::new("ping", Some(req))
     .with_id("req-2")
     .with_extra_field(@collection.native_item_marker, Json::boolean(true))
-  let api = @collection.Item::new_folder("api", [api_leaf]).with_extra_field(
-    @collection.native_item_marker,
-    Json::boolean(true),
-  )
+  let api = @collection.Item::new_folder("api", [api_leaf])
+    .with_id("dir-api")
+    .with_extra_field(@collection.native_item_marker, Json::boolean(true))
   @collection.Collection::new("ws", [auth, api], [], Json::object(Map([])))
 }
 
 ///|
-async test "new request name path splits into folder and name" {
-  let state = workspace_state()
-  ignore(apply_action(NewRequest, state))
+async test "new request name is opaque and inherits parent node id" {
+  let state = AppState::new(
+    nested_native_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  state.view.move_to(0)
+  state.open_new_editor()
   let editor = state.editor.unwrap()
   name_into(editor, "auth/admin/login")
   ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
-  assert_eq(draft.folder, ["auth", "admin"])
-  assert_eq(draft.name, "login")
+  assert_eq(draft.parent_id, Some("dir-auth"))
+  assert_eq(draft.name, "auth/admin/login")
 }
 
 ///|
-async test "new request trailing slash keeps folder and derives name from url" {
-  let state = workspace_state()
-  ignore(apply_action(NewRequest, state))
+async test "new request blank name derives from url and keeps parent id" {
+  let state = AppState::new(
+    nested_native_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  state.view.move_to(1)
+  state.open_new_editor()
   let editor = state.editor.unwrap()
-  name_into(editor, "auth/admin/")
   editor.url.move_end()
   editor.url.insert_text("127.0.0.1:1/fresh")
   ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   guard state.pending_effect is Some(SaveRequest(draft)) else {
     fail("expected SaveRequest effect")
   }
-  assert_eq(draft.folder, ["auth", "admin"])
+  assert_eq(draft.parent_id, Some("dir-admin"))
   assert_eq(draft.name, "fresh")
 }
 
 ///|
-async test "new request inherits folder from selected workspace folder or request" {
+async test "new request inherits parent node id from selected folder or request" {
   let state = AppState::new(
     nested_native_collection(),
     start=StartConfig::new(),
@@ -838,23 +844,24 @@ async test "new request inherits folder from selected workspace folder or reques
   state.view.move_to(1)
   state.open_new_editor()
   let editor = state.editor.unwrap()
-  assert_eq(editor.name.text(), "auth/admin/")
+  assert_eq(editor.parent_id, Some("dir-admin"))
+  assert_eq(editor.name.text(), "")
   state.editor = None
-  // 选中 admin 下的 login 请求：新建兄弟请求也落在 auth/admin
+  // 选中 admin 下的 login 请求：新建兄弟请求也落在 admin
   state.view.move_to(2)
   state.open_new_editor()
   let editor2 = state.editor.unwrap()
-  assert_eq(editor2.name.text(), "auth/admin/")
-  // 合并后的导入目录也是工作区树的一部分：选中 api 文件夹继承 api/
+  assert_eq(editor2.parent_id, Some("dir-admin"))
   state.editor = None
+  // 选中 api 文件夹
   state.view.move_to(3)
   state.open_new_editor()
   let editor3 = state.editor.unwrap()
-  assert_eq(editor3.name.text(), "api/")
-  // 选中 api 下的 ping 请求：新建兄弟请求也落在 api
+  assert_eq(editor3.parent_id, Some("dir-api"))
+  // 选中 api 下的 ping 请求
   state.editor = None
   state.view.move_to(4)
   state.open_new_editor()
   let editor4 = state.editor.unwrap()
-  assert_eq(editor4.name.text(), "api/")
+  assert_eq(editor4.parent_id, Some("dir-api"))
 }

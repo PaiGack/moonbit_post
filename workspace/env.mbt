@@ -95,7 +95,7 @@ pub async fn save_env(
 ) -> Unit raise WorkspaceError {
   check_env_name(env_file.name)
   ensure_dir(env_dir(root))
-  write_json_file(env_file_path(root, env_file.name), env_file.to_json())
+  write_json_file(root, env_file_path(root, env_file.name), env_file.to_json())
 }
 
 ///|
@@ -106,7 +106,7 @@ pub async fn load_env(
 ) -> EnvFile raise WorkspaceError {
   check_env_name(name)
   let path = env_file_path(root, name)
-  let json = read_json_file(path)
+  let json = read_json_file_limited(path, max_env_bytes)
   match EnvFile::from_json(json, name) {
     Some(env_file) => { ..env_file, name, } // 文件名是权威名字
     None => raise InvalidJson(path~, message="not an env file")

@@ -19,6 +19,20 @@ pub fn new_id() -> String {
 }
 
 ///|
+/// 生成一个文件夹节点 id：`dir-` + 16 位十六进制。
+pub fn new_dir_id() -> String {
+  let n : UInt64 = @random.uint64()
+  let hex = n.to_string(radix=16)
+  "dir-" + "0".repeat(16 - hex.length()) + hex
+}
+
+///|
+/// 是不是文件夹节点 id（`dir-` 前缀 + 合法 id）。
+pub fn is_dir_id(id : String) -> Bool {
+  id.has_prefix("dir-") && is_valid_id(id)
+}
+
+///|
 /// id 能不能当文件名用。空串、超长、带任何 `[A-Za-z0-9_-]` 之外的字符都算不合法。
 pub fn is_valid_id(id : String) -> Bool {
   let len = id.length()

@@ -118,124 +118,48 @@ async fn open_workspace_at(
 }
 
 ///|
-/// 把工作区里的请求合并成一棵给 TUI 的树（#40）。
-///
-/// 工作区是唯一的根：不画「工作区」根节点，也不给导入源套一层文件夹。
-/// 原生请求（没有 `source`）排在最前面；各导入源按 `sources` 顺序把内容
-/// 合并进来——同名文件夹递归合并（原生目录与导入目录、多个导入源之间都
-/// 一样），请求叶子按出现顺序追加。导入源内部按导入时保存的目录树还原
-/// （多级文件夹、原顺序、空文件夹都保留，见 `SourceRef.tree`），老工作区
-/// 没有目录树时退回按请求平铺。
-/// 每条请求都挂上自己的 `id`——TUI 靠它把「树上选中的那一行」映射回
-/// `requests/<id>.json`，`i` / `d` 才落得下去。
-///
-/// 坏掉的请求文件跳过并在 stderr 留一行 warning，不因为一条坏文件把整个
-/// 工作区打不开。
+/// 只读打开工作区（`mpost run` 无参用）：不跑启动对账、不写盘；v1 文件只在
+/// 内存迁移，`workspace.json` 缺失时按空工作区处理。
+async fn open_workspace_readonly(
+  root : String,
+) -> (@workspace.Workspace, @collection.Collection) raise @workspace.WorkspaceError {
+  let path = @workspace.workspace_json_path(root)
+  let exists = try @async_fs.exists(path) catch {
+    _ => false
+  } noraise {
+    ok => ok
+  }
+  let ws = if exists {
+    @workspace.load_workspace(root)
+  } else {
+    @workspace.Workspace::new("")
+  }
+  let collection = collection_of_workspace(root, ws)
+  (ws, collection)
+}
+
+///|
+/// 工作区权威树 → 给 TUI 的 `Collection`。文件夹节点带自己的 `dir-` id，
+/// 请求节点按 `request_id` 找回请求文件并挂请求 id；坏请求文件跳过并 warning，
+/// 空文件夹保留。顺序即 `workspace.json.tree` 的顺序。
 async fn collection_of_workspace(
   root : String,
   ws : @workspace.Workspace,
 ) -> @collection.Collection raise @workspace.WorkspaceError {
-  let ids = @workspace.list_request_ids(root)
-  let natives : Array[@workspace.NativeRequest] = []
+  @workspace.validate_tree(ws.tree, @workspace.workspace_json_path(root))
+  let referenced : Array[String] = []
+  collect_tree_request_ids(ws.tree, referenced)
   let native_by_id : Map[String, @workspace.NativeRequest] = Map([])
-  for id in ids {
-    match load_request_quietly(root, id) {
-      Some(request) => {
-        natives.push(request)
-        native_by_id.set(id, request)
-      }
-      None => ()
-    }
-  }
-  let items : Array[@collection.Item] = []
-  // 原生新建的（没有 source）先排：它们是「我的请求」，不是哪份文档的投影；
-  // 每条按自己的 `folder` 路径插进原生树（新请求在 TUI 里可以创建嵌套目录）。
-  let native_roots : Array[NativeTreeNode] = []
-  for native in natives {
-    if native.source is None {
-      insert_native_item(native_roots, native.folder, native)
-    }
-  }
-  for item in native_nodes_to_items(native_roots) {
-    items.push(item)
-  }
-  let refs : Map[String, @workspace.SourceRef] = Map([])
-  for source in ws.sources {
-    if !refs.contains(source.source) {
-      refs.set(source.source, source)
-    }
-  }
-  // 源顺序跟 ws.sources 一致（导入的时间顺序），没有存活请求的源（全删了）跳过
-  let seen : Array[String] = []
-  let sources : Array[String] = []
-  for source in ws.sources {
-    if !sources.contains(source.source) {
-      sources.push(source.source)
-    }
-  }
-  for native in natives {
-    match native.source {
-      Some(source) if !sources.contains(source) => sources.push(source)
-      _ => ()
-    }
-  }
-  for source in sources {
-    let children : Array[@collection.Item] = []
-    let mut live_requests = 0
-    match refs.get(source) {
-      Some(source_ref) if !source_ref.tree.is_empty() => {
-        let (tree_items, found) = source_tree_items(
-          source_ref.tree,
-          native_by_id,
-          seen,
-        )
-        for item in tree_items {
-          children.push(item)
-        }
-        live_requests += found
-      }
-      _ => ()
-    }
-    // 老工作区没有 `tree`：按 `ids` 原来的导入顺序平铺；新工作区也顺手兜底
-    // `tree` 里没记到但 `ids` 里还挂着的请求。
-    match refs.get(source) {
-      Some(source_ref) =>
-        for id in source_ref.ids {
-          match native_by_id.get(id) {
-            Some(native) =>
-              match native.source {
-                Some(owner) if owner == source && !seen.contains(id) => {
-                  seen.push(id)
-                  children.push(native_item(native))
-                  live_requests += 1
-                }
-                _ => ()
-              }
-            None => ()
-          }
-        }
-      None => ()
-    }
-    // 兜底：请求文件里 `source` 还在、但 `tree` / `ids` 都没记到的
-    //（手工拷进来的文件）。
-    for native in natives {
-      match native.source {
-        Some(owner) if owner == source && !seen.contains(native.id) => {
-          seen.push(native.id)
-          children.push(native_item(native))
-          live_requests += 1
-        }
-        _ => ()
-      }
-    }
-    if live_requests == 0 {
+  for id in referenced {
+    if native_by_id.contains(id) {
       continue
     }
-    // 工作区只有一个根：导入源的内容直接并进同一棵树，不再套源文件名节点
-    for child in children {
-      merge_workspace_item(items, child)
+    match load_request_quietly(root, id) {
+      Some(request) => native_by_id.set(id, request)
+      None => ()
     }
   }
+  let items = tree_to_collection_items(ws.tree, native_by_id)
   let title = if ws.name != "" {
     ws.name
   } else {
@@ -276,6 +200,45 @@ async fn collection_of_workspace(
 }
 
 ///|
+fn collect_tree_request_ids(
+  nodes : Array[@workspace.WorkspaceNode],
+  out : Array[String],
+) -> Unit {
+  for node in nodes {
+    match node.request_id {
+      Some(id) => out.push(id)
+      None => collect_tree_request_ids(node.children, out)
+    }
+  }
+}
+
+///|
+fn tree_to_collection_items(
+  nodes : Array[@workspace.WorkspaceNode],
+  native_by_id : Map[String, @workspace.NativeRequest],
+) -> Array[@collection.Item] {
+  let items : Array[@collection.Item] = []
+  for node in nodes {
+    match node.request_id {
+      Some(id) =>
+        match native_by_id.get(id) {
+          Some(native) => items.push(native_item(native))
+          None => ()
+        }
+      None => {
+        let children = tree_to_collection_items(node.children, native_by_id)
+        items.push(
+          @collection.Item::new_folder(node.name, children)
+          .with_id(node.id)
+          .with_extra_field(@collection.native_item_marker, Json::boolean(true)),
+        )
+      }
+    }
+  }
+  items
+}
+
+///|
 /// 一条工作区请求 → 树上的一项（挂 id + 工作区标记），供 TUI 判断
 /// 「新建请求时可以继承当前目录」。原生和导入请求都在当前工作区树里，
 /// 一律带标记；一次性文件入口的 collection 没有这个标记。
@@ -284,39 +247,6 @@ fn native_item(native : @workspace.NativeRequest) -> @collection.Item {
   .with_id(native.id)
   .with_test_script(native.assertions)
   .with_extra_field(@collection.native_item_marker, Json::boolean(true))
-}
-
-///|
-/// 把一个节点合并进工作区树：文件夹同名则递归合并子节点，请求直接追加。
-/// 工作区只有一个根，所以多个导入源 / 原生目录共用同一套层级。
-fn merge_workspace_item(
-  items : Array[@collection.Item],
-  incoming : @collection.Item,
-) -> Unit {
-  if incoming.is_folder() {
-    match find_workspace_folder(items, incoming.name) {
-      Some(existing) =>
-        for child in incoming.items {
-          merge_workspace_item(existing.items, child)
-        }
-      None => items.push(incoming)
-    }
-  } else {
-    items.push(incoming)
-  }
-}
-
-///|
-fn find_workspace_folder(
-  items : Array[@collection.Item],
-  name : String,
-) -> @collection.Item? {
-  for item in items {
-    if item.is_folder() && item.name == name {
-      return Some(item)
-    }
-  }
-  None
 }
 
 ///|
@@ -385,115 +315,4 @@ async fn sync_imports(root : String) -> Unit noraise {
   for line in report.warnings() {
     eprintln(line)
   }
-}
-
-///|
-/// 把导入源保存的目录树还原成 collection 的 Item 树：文件夹（包括空文件夹）
-/// 原样保留，请求叶子按 `request_id` 找回最新的原生请求。
-fn source_tree_items(
-  nodes : Array[@workspace.SourceTreeNode],
-  native_by_id : Map[String, @workspace.NativeRequest],
-  seen : Array[String],
-) -> (Array[@collection.Item], Int32) {
-  let items : Array[@collection.Item] = []
-  let mut live_requests = 0
-  for node in nodes {
-    match node.request_id {
-      Some(id) =>
-        match native_by_id.get(id) {
-          Some(native) if !seen.contains(id) => {
-            seen.push(id)
-            items.push(native_item(native))
-            live_requests += 1
-          }
-          _ => ()
-        }
-      None => {
-        let (children, found) = source_tree_items(
-          node.items,
-          native_by_id,
-          seen,
-        )
-        items.push(
-          @collection.Item::new_folder(node.name, children).with_extra_field(
-            @collection.native_item_marker,
-            Json::boolean(true),
-          ),
-        )
-        live_requests += found
-      }
-    }
-  }
-  (items, live_requests)
-}
-
-///|
-/// 原生请求文件夹树的可变构造节点（只在构造 Collection 时用）。
-priv enum NativeTreeNode {
-  NativeFolder(String, Array[NativeTreeNode])
-  NativeLeaf(@workspace.NativeRequest)
-}
-
-///|
-fn find_native_folder(
-  nodes : Array[NativeTreeNode],
-  name : String,
-) -> Array[NativeTreeNode]? {
-  for node in nodes {
-    match node {
-      NativeFolder(existing, children) if existing == name =>
-        return Some(children)
-      _ => ()
-    }
-  }
-  None
-}
-
-///|
-/// 按 `folder` 路径把一条原生请求插进树：路径里缺少的文件夹按出现顺序建出来，
-/// 同名文件夹复用；请求叶子追加到目标目录末尾。
-fn insert_native_item(
-  nodes : Array[NativeTreeNode],
-  folder : Array[String],
-  native : @workspace.NativeRequest,
-) -> Unit {
-  if folder.is_empty() {
-    nodes.push(NativeLeaf(native))
-    return
-  }
-  let name = folder[0]
-  let target = match find_native_folder(nodes, name) {
-    Some(children) => children
-    None => {
-      let children : Array[NativeTreeNode] = []
-      nodes.push(NativeFolder(name, children))
-      children
-    }
-  }
-  let rest : Array[String] = []
-  for i = 1; i < folder.length(); i = i + 1 {
-    rest.push(folder[i])
-  }
-  insert_native_item(target, rest, native)
-}
-
-///|
-/// 原生文件夹树 → collection Item 树（文件夹带工作区标记）。
-fn native_nodes_to_items(
-  nodes : Array[NativeTreeNode],
-) -> Array[@collection.Item] {
-  let items : Array[@collection.Item] = []
-  for node in nodes {
-    match node {
-      NativeLeaf(native) => items.push(native_item(native))
-      NativeFolder(name, children) =>
-        items.push(
-          @collection.Item::new_folder(name, native_nodes_to_items(children)).with_extra_field(
-            @collection.native_item_marker,
-            Json::boolean(true),
-          ),
-        )
-    }
-  }
-  items
 }

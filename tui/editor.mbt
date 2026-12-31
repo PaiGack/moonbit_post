@@ -436,13 +436,15 @@ pub fn FormRow::snapshot(self : FormRow) -> String {
 
 ///|
 /// 编辑器状态：请求行三字段 + 单选内容标签 + 结构化 headers / params + body（多模式）+ auth，
-/// 外加当前字段、当前行下标与正在编辑哪条请求（按路径回写）。
+/// 外加当前字段、当前行下标与正在编辑哪条请求（按稳定节点键回写）。
 #derive(Eq, Debug)
 pub(all) struct EditorState {
-  /// 正在编辑的请求的路径（存回草稿时用）
+  /// 正在编辑的请求的稳定键 / 显示路径（草稿匹配用）
   path : String
   /// 原生请求 id；`None` = 非工作区请求（一次性入口导入的），只能存内存草稿
   id : String?
+  /// 新建请求挂到哪个文件夹节点（`None` = 顶层）
+  parent_id : String?
   /// `a` / `n` 新建出来的：保存时新建一条原生请求
   is_new : Bool
   /// `name` 保留给 `to_request_draft` 用（新建请求的名称从 URI 末段派生）
@@ -541,6 +543,7 @@ pub fn EditorState::from_prepared(
   request : PreparedRequest,
   name~ : String = "",
   id~ : String? = None,
+  parent_id~ : String? = None,
   is_new~ : Bool = false,
   initial_tab~ : RequestTab? = None,
   defaults~ : RequestLimits = RequestLimits::default(),
@@ -608,6 +611,7 @@ pub fn EditorState::from_prepared(
   let editor = {
     path,
     id,
+    parent_id,
     is_new,
     name: TextBuffer::from_string(name),
     verb_buf: TextBuffer::from_string(
@@ -674,17 +678,20 @@ pub fn EditorState::from_prepared(
 
 ///|
 /// 新建请求时的空编辑器：方式 GET、URL 预填 `https://`，光标落在末尾。
-/// `name_prefix` 非空时在名称框里预填 `folder/`，保存时按路径归入对应目录。
+/// 新请求直接挂到 `parent_id` 文件夹节点（`None` = 顶层），名称是不透明字符串。
 pub fn EditorState::blank(
+  parent_id~ : String? = None,
   name_prefix~ : String = "",
   defaults~ : RequestLimits = RequestLimits::default(),
 ) -> EditorState {
-  let initial_name = if name_prefix == "" { "" } else { name_prefix + "/" }
+  // `name_prefix` 只为旧测试调用保留，不再作为目录语法解析
+  ignore(name_prefix)
   let editor = {
     path: "",
     id: None,
+    parent_id,
     is_new: true,
-    name: TextBuffer::from_string(initial_name),
+    name: TextBuffer::from_string(""),
     verb_buf: TextBuffer::from_string("GET"),
     url: TextBuffer::from_string("https://"),
     tab: Some(Body),
@@ -2219,42 +2226,11 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
 }
 
 ///|
-/// 新建请求的 Name 支持 `folder/sub/name` 路径写法：前面的段是文件夹路径，
-/// 最后一段是请求名；末尾带 `/` 表示只指定目录，请求名仍从 URL 末段派生。
-fn split_new_request_path(raw : String) -> (Array[String], String) {
-  let trimmed = raw.trim().to_owned()
-  let folder_only = trimmed.has_suffix("/")
-  let parts : Array[String] = []
-  for part in trimmed.split("/") {
-    let segment = part.trim().to_owned()
-    if segment != "" {
-      parts.push(segment)
-    }
-  }
-  if parts.is_empty() {
-    return ([], "")
-  }
-  if folder_only {
-    return (parts, "")
-  }
-  let last = parts.length() - 1
-  let folders : Array[String] = []
-  for i = 0; i < last; i = i + 1 {
-    folders.push(parts[i])
-  }
-  (folders, parts[last])
-}
-
-///|
-/// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。
+/// 编辑器内容 → 交给后端的请求草稿（`id` 为空表示新建）。请求名是不透明字符串，
+/// 不再按 `/` 拆目录；新请求挂到编辑器记录的 `parent_id` 文件夹节点。
 pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
   let body_cfg = self.body_config()
   let raw_name = self.name.text().trim().to_owned()
-  let (folder, parsed_name) = if self.is_new {
-    split_new_request_path(raw_name)
-  } else {
-    ([], raw_name)
-  }
   let fallback = match self.url.text().rev_find("/") {
     Some(index) if index + 1 < self.url.text().length() =>
       self.url.text()[index + 1:].to_owned()
@@ -2262,9 +2238,9 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
   }
   {
     id: self.id,
-    folder,
-    name: if parsed_name != "" {
-      parsed_name
+    parent_id: self.parent_id,
+    name: if raw_name != "" {
+      raw_name
     } else if fallback != "" {
       fallback
     } else {
@@ -2434,7 +2410,7 @@ pub fn apply_draft(
 ) -> DetailSource? {
   match (details, draft) {
     (Some(details), Some(draft)) =>
-      if details.path != draft.path {
+      if detail_key(details) != draft.path {
         Some(details)
       } else {
         let undefined : Array[String] = []

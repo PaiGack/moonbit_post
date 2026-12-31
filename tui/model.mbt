@@ -1188,7 +1188,7 @@ pub fn detail_source_of(
   match row {
     None => None
     Some(row) => {
-      let item = find_item(collection.items, row.path)
+      let item = find_item_for_row(collection.items, row)
       match item {
         None => None
         Some(item) =>
@@ -1197,7 +1197,7 @@ pub fn detail_source_of(
               Some({
                 name: item.name,
                 path: row.path,
-                id: item.id,
+                id: None,
                 request: None,
                 undefined_vars: [],
                 message: Some("(folder: pick a request under it)"),
@@ -1227,16 +1227,80 @@ pub fn detail_source_of(
 }
 
 ///|
-/// 按层级路径取**未插值**的请求（编辑器用）：存回磁盘时得留着 `{{var}}` 原文，
-/// 不能把插值后的结果写进去。找不到 / 选中的是文件夹给 `None`。
+/// 详情草稿 / 缓存用的稳定键：工作区请求用请求 id，否则退回显示路径。
+pub fn detail_key(details : DetailSource) -> String {
+  match details.id {
+    Some(id) => id
+    None => details.path
+  }
+}
+
+///|
+/// 按节点 id 或显示路径找回行对应的 `Item`。
+fn find_item_for_row(
+  items : Array[@collection.Item],
+  row : Row,
+) -> @collection.Item? {
+  match row.node_id {
+    Some(id) =>
+      match find_item_by_id(items, id) {
+        Some(item) => Some(item)
+        None => find_item(items, row.path)
+      }
+    None => find_item(items, row.path)
+  }
+}
+
+///|
+fn find_item_by_id(
+  items : Array[@collection.Item],
+  id : String,
+) -> @collection.Item? {
+  for item in items {
+    if item.id is Some(found) && found == id {
+      return Some(item)
+    }
+    if item.is_folder() {
+      match find_item_by_id(item.items, id) {
+        Some(found) => return Some(found)
+        None => ()
+      }
+    }
+  }
+  None
+}
+
+///|
+/// 按稳定键（请求 id / 文件夹 id）或显示路径取**未插值**的请求（编辑器用）：
+/// 存回磁盘时得留着 `{{var}}` 原文，不能把插值后的结果写进去。
+pub fn raw_request_of_key(
+  collection : @collection.Collection,
+  key : String,
+) -> PreparedRequest? {
+  let item = match find_item_by_id(collection.items, key) {
+    Some(item) => Some(item)
+    None => find_item(collection.items, key)
+  }
+  match item {
+    None => None
+    Some(item) => prepared_of_item(item)
+  }
+}
+
+///|
+/// 按层级路径取**未插值**的请求（兼容旧入口 / 测试）。
 pub fn raw_request_of(
   collection : @collection.Collection,
   path : String,
 ) -> PreparedRequest? {
-  let item = match find_item(collection.items, path) {
-    None => return None
-    Some(item) => item
+  match find_item(collection.items, path) {
+    None => None
+    Some(item) => prepared_of_item(item)
   }
+}
+
+///|
+fn prepared_of_item(item : @collection.Item) -> PreparedRequest? {
   match item.request {
     None => None
     Some(request) => {

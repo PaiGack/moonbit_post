@@ -84,7 +84,7 @@ pub(all) struct AppState {
   mut show_builtin_headers : Bool
   /// 是否显示 auth 敏感字段（默认隐藏；点 auth 类型行的 `[show secrets]` 切换）
   mut show_auth_secrets : Bool
-  /// 每条请求被用户取消勾选的内置请求头名称（按路径存储，小写）
+  /// 每条请求被用户取消勾选的内置请求头名称（按稳定请求键存储，小写）
   disabled_builtins_by_path : Map[String, Array[String]]
   /// 浏览态上一次单击自定义请求头的行号（用于双击直接进入编辑态）
   mut last_header_click_index : Int32?
@@ -144,6 +144,8 @@ pub(all) struct AppState {
   mut status_error : Bool
   /// 等待确认删除的请求 id（`d` 按一次挂上、再按 `y` 才删）
   mut confirm_delete : String?
+  /// 文件夹操作单行输入提示（新建 / 重命名 / 移动）
+  mut folder_prompt : FolderPrompt?
   /// 等待确认退出（最外层按 `Esc` 挂上、再按 `y` 才退）
   mut confirm_quit : Bool
   /// 退出确认当前选中项：`false` 为取消，`true` 为确认退出
@@ -309,6 +311,7 @@ pub fn AppState::new(
     status: None,
     status_error: false,
     confirm_delete: None,
+    folder_prompt: None,
     confirm_quit: false,
     confirm_quit_yes: false,
     importer: None,
@@ -440,7 +443,7 @@ fn AppState::apply_disabled_builtins(
 ) -> DetailSource? {
   match details {
     Some(d) =>
-      match (d.request, self.disabled_builtins_by_path.get(d.path)) {
+      match (d.request, self.disabled_builtins_by_path.get(detail_key(d))) {
         (Some(req), Some(disabled)) =>
           Some({
             ..d,
@@ -479,7 +482,7 @@ fn AppState::resolve_request_key(
     return key_or_path
   }
   for row in self.view.all_rows {
-    if row.path == key_or_path {
+    if row.path == key_or_path || (row.node_id is Some(id) && id == key_or_path) {
       return row_request_key(row)
     }
   }
@@ -1027,7 +1030,8 @@ pub fn AppState::toggle_builtin_header_by_name(
     return
   }
   guard self.details is Some(details) else { return }
-  let current = match self.disabled_builtins_by_path.get(details.path) {
+  let key = detail_key(details)
+  let current = match self.disabled_builtins_by_path.get(key) {
     Some(arr) => arr.copy()
     None =>
       match details.request {
@@ -1047,18 +1051,18 @@ pub fn AppState::toggle_builtin_header_by_name(
   } else {
     current.push(lower)
   }
-  self.disabled_builtins_by_path.set(details.path, current.copy())
+  self.disabled_builtins_by_path.set(key, current.copy())
   match self.draft {
-    Some(draft) if draft.path == details.path =>
+    Some(draft) if draft.path == key =>
       self.draft = Some({ ..draft, disabled_builtins: current.copy(), })
     _ => ()
   }
   self.details = self.apply_disabled_builtins(self.details)
   if self.backend is Some(_) && details.id is Some(_) {
-    match raw_request_of(self.collection, details.path) {
+    match raw_request_of_key(self.collection, key) {
       Some(raw) => {
         let editor = EditorState::from_prepared(
-          details.path,
+          key,
           raw,
           name=details.name,
           id=details.id,
@@ -1066,7 +1070,7 @@ pub fn AppState::toggle_builtin_header_by_name(
           defaults=self.limits,
         )
         match self.draft {
-          Some(draft) if draft.path == details.path => editor.apply_draft(draft)
+          Some(draft) if draft.path == key => editor.apply_draft(draft)
           _ => ()
         }
         editor.disabled_builtins.clear()
@@ -1087,11 +1091,10 @@ pub fn AppState::toggle_custom_header_enabled(
   index : Int32,
 ) -> Unit {
   guard self.details is Some(details) else { return }
-  guard raw_request_of(self.collection, details.path) is Some(raw) else {
-    return
-  }
+  let key = detail_key(details)
+  guard raw_request_of_key(self.collection, key) is Some(raw) else { return }
   let editor = EditorState::from_prepared(
-    details.path,
+    key,
     raw,
     name=details.name,
     id=details.id,
@@ -1099,7 +1102,7 @@ pub fn AppState::toggle_custom_header_enabled(
     defaults=self.limits,
   )
   match self.draft {
-    Some(draft) if draft.path == details.path => editor.apply_draft(draft)
+    Some(draft) if draft.path == key => editor.apply_draft(draft)
     _ => ()
   }
   if index < 0 || index >= editor.headers.length() {
@@ -1272,11 +1275,12 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
   self.show_welcome = false
   guard self.details is Some(details) else { return }
   guard details.request is Some(_) else { return }
-  guard raw_request_of(self.collection, details.path) is Some(request) else {
+  let key = detail_key(details)
+  guard raw_request_of_key(self.collection, key) is Some(request) else {
     return
   }
   let editor = EditorState::from_prepared(
-    details.path,
+    key,
     request,
     name=details.name,
     id=details.id,
@@ -1284,7 +1288,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
     defaults=self.limits,
   )
   editor.show_builtin_headers = self.show_builtin_headers
-  match self.disabled_builtins_by_path.get(details.path) {
+  match self.disabled_builtins_by_path.get(key) {
     Some(disabled) => {
       editor.disabled_builtins.clear()
       for item in disabled {
@@ -1296,7 +1300,7 @@ pub fn AppState::open_editor(self : AppState) -> Unit {
   // 上次提交留下的内存草稿（`Esc` / `Ctrl+S` 存下的）要套回来，否则重开编辑态
   // 看到的是 collection 原文，接着改就把刚才的改动丢了。
   match self.draft {
-    Some(draft) if draft.path == details.path => editor.apply_draft(draft)
+    Some(draft) if draft.path == key => editor.apply_draft(draft)
     _ => ()
   }
   self.editor = Some(editor)
@@ -1722,15 +1726,8 @@ pub fn AppState::replace_collection(
       }
       // 若正在编辑态保存新建请求，回填新 id 防止后续 ctrl+s 重复创建
       match self.editor {
-        Some(ed) if ed.is_new => {
-          let new_path = self.view.cursor_path_from_visible().unwrap_or(ed.path)
-          self.editor = Some({
-            ..ed,
-            id: Some(id),
-            is_new: false,
-            path: new_path,
-          })
-        }
+        Some(ed) if ed.is_new =>
+          self.editor = Some({ ..ed, id: Some(id), is_new: false, path: id, })
         _ => ()
       }
     }
@@ -1866,11 +1863,12 @@ pub fn AppState::open_new_editor(self : AppState) -> Unit {
     return
   }
   self.show_welcome = false
-  let name_prefix = match self.view.cursor_row() {
-    Some(row) if row.is_native => row.folder.join("/")
-    _ => ""
+  let parent_id = match self.view.cursor_row() {
+    Some(row) if row.is_folder && row.is_native => row.node_id
+    Some(row) if row.is_native => row.parent_key
+    _ => None
   }
-  self.editor = Some(EditorState::blank(name_prefix~, defaults=self.limits))
+  self.editor = Some(EditorState::blank(parent_id~, defaults=self.limits))
 }
 
 ///|
@@ -1881,21 +1879,40 @@ pub fn AppState::request_delete(self : AppState) -> Unit {
     self.refuse_no_workspace("delete")
     return
   }
-  match self.details {
-    Some(details) =>
-      match details.id {
-        Some(id) => {
+  match self.view.cursor_row() {
+    Some(row) if row.is_folder =>
+      match row.node_id {
+        Some(id) if row.is_native => {
           if !self.modal_fits() {
             self.refuse_small_terminal("delete")
             return
           }
-          self.confirm_delete = Some(id)
+          self.confirm_delete = Some("folder:" + id)
         }
-        None =>
+        _ =>
           self.set_status(
-            "delete: only workspace requests can be deleted (press a to make one)",
+            "delete: only workspace nodes can be deleted (press a to make a request)",
             error=true,
           )
+      }
+    Some(_) =>
+      match self.details {
+        Some(details) =>
+          match details.id {
+            Some(id) => {
+              if !self.modal_fits() {
+                self.refuse_small_terminal("delete")
+                return
+              }
+              self.confirm_delete = Some(id)
+            }
+            None =>
+              self.set_status(
+                "delete: only workspace requests can be deleted (press a to make one)",
+                error=true,
+              )
+          }
+        None => ()
       }
     None => ()
   }
@@ -1910,7 +1927,11 @@ pub fn AppState::resolve_delete_confirm(
   guard self.confirm_delete is Some(id) else { return }
   self.confirm_delete = None
   if confirmed {
-    self.pending_effect = Some(DeleteRequest(id))
+    if id.has_prefix("folder:") {
+      self.pending_effect = Some(DeleteFolder(id[7:].to_owned()))
+    } else {
+      self.pending_effect = Some(DeleteRequest(id))
+    }
     self.set_status_now("deleting...")
   }
 }
@@ -2043,6 +2064,12 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
   if self.confirm_quit ||
     self.confirm_delete is Some(_) ||
     self.workspace_paths.show_paths {
+    return
+  }
+  if self.folder_prompt is Some(prompt) {
+    let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join("")
+    prompt.text.insert_text(flat)
+    self.set_status_now(prompt.status_line())
     return
   }
   // Cookie 管理器模态：编辑表单接受粘贴，其余模式吞掉
@@ -2696,6 +2723,18 @@ pub fn AppState::execute_palette_entry(
       )
       false
     }
+    FolderNew => {
+      self.open_create_folder_prompt()
+      false
+    }
+    FolderRename => {
+      self.open_rename_folder_prompt()
+      false
+    }
+    FolderMove => {
+      self.open_move_node_prompt()
+      false
+    }
     RenameRequest => {
       self.open_editor()
       match self.editor {
@@ -2789,18 +2828,20 @@ pub fn AppState::duplicate_current_request(self : AppState) -> Unit {
     return
   }
   guard self.details is Some(details) else { return }
-  guard raw_request_of(self.collection, details.path) is Some(req) else {
+  guard raw_request_of_key(self.collection, detail_key(details)) is Some(req) else {
     return
   }
-  let folder_prefix = match self.view.cursor_row() {
-    Some(row) if !row.folder.is_empty() => row.folder.join("/") + "/"
-    _ => ""
+  let parent_id = match self.view.cursor_row() {
+    Some(row) if row.is_folder => row.node_id
+    Some(row) => row.parent_key
+    None => None
   }
   let ed = EditorState::from_prepared(
     "",
     req,
-    name=folder_prefix + details.name + " copy",
+    name=details.name + " copy",
     id=None,
+    parent_id~,
     is_new=true,
     defaults=self.limits,
   )
@@ -3523,6 +3564,10 @@ fn is_write_effect(effect : Effect) -> Bool {
     ListFiles(_) | ListBodyFiles(_) | CopyText(_) | ListEnvs => false
     SaveRequest(_)
     | DeleteRequest(_)
+    | CreateFolder(_, _)
+    | RenameFolder(_, _)
+    | MoveNode(_, _)
+    | DeleteFolder(_)
     | ImportFile(_)
     | ImportCurl(_)
     | SaveVariables(_, _)
@@ -3596,13 +3641,16 @@ priv enum AppEvent {
 /// 动作之后刷详情：光标路径变了才重建，避免每帧白算；
 /// 响应也跟着清回 Idle（换了一条请求，旧响应不该挂在新请求下面）。
 pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
-  let path = self.view.cursor_path_from_visible()
-  let current = match path {
-    Some(path) => path
+  let current = match self.view.cursor_row() {
+    Some(row) =>
+      match row.item_id {
+        Some(id) => id
+        None => row.path
+      }
     None => ""
   }
   let changed = match self.details {
-    Some(details) => details.path != current
+    Some(details) => detail_key(details) != current
     None => true
   }
   if changed {
@@ -3693,7 +3741,7 @@ async fn draw_frame(
   let active_streams : Array[String] = []
   for row in state.view.visible {
     if state.has_active_stream_for_row(row) {
-      active_streams.push(row.path)
+      active_streams.push(row_request_key(row))
     }
   }
   let frame : Frame = {

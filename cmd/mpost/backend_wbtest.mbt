@@ -211,7 +211,7 @@ async test "save_draft: 编辑保存后所有字段完整保留" {
   )
   let draft : @tui.RequestDraft = {
     id: Some(id),
-    folder: [],
+    parent_id: None,
     name: "renamed",
     http_method: "POST",
     url: "http://example.test/new?q=2",
@@ -428,7 +428,7 @@ async test "save_draft writes request x-mpost-settings and preserves other field
   @async_fs.write_file(path, native_json.stringify())
   let draft : @tui.RequestDraft = {
     id: Some(id),
-    folder: [],
+    parent_id: None,
     name: "demo",
     http_method: "POST",
     url: "https://example.test/api",

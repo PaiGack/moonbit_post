@@ -21,6 +21,16 @@
 - `ANY  /delay/<ms>`            -> 延迟指定毫秒（上限 30000ms）后返回 /echo
 - `GET  /sse`                   -> `text/event-stream` SSE 事件流（支持 `count`、`delay_ms` 查询参数）
 - `GET  /ws`                    -> RFC 6455 WebSocket 回显（文本返回 `echo:<text>`，二进制原样回显，支持 Ping/Close）
+
+Cookie 路由：
+- `ANY  /cookies/set`           -> 按查询参数写 `Set-Cookie`：重复 `cookie=name=value` 时每个值一条
+  独立 `Set-Cookie` 头（单值/多值均可）；可选 `path`（默认 `/`）、`domain`、`max_age`、
+  `expires`、`secure`、`httponly`、`samesite` 统一套用到本次所有 Cookie
+- `ANY  /cookies/clear`         -> 删除 Cookie：重复 `name=<cookie>`，每个回一条
+  `name=; Max-Age=0; Path=<path>`（`path` 默认 `/`）
+- `GET  /cookies`               -> 回显请求 Cookie：`cookie`（合并值）、`cookie_headers`（原始
+  请求头逐行）、`cookies`（name→value，重复取最后）、`cookie_pairs`（有序 name/value 对，
+  保留同名多值）、`cookie_count`、`cookie_header_count`
 """
 
 import base64
@@ -165,6 +175,163 @@ def _parse_multipart(content_type: str, raw: bytes):
     return form, files
 
 
+_COOKIE_TOKEN_EXTRA = "!#$%&'*+-.^_`|~"
+
+
+def _cookie_name_ok(name: str) -> bool:
+    if not name:
+        return False
+    for ch in name:
+        if ch.isascii() and (ch.isalnum() or ch in _COOKIE_TOKEN_EXTRA):
+            continue
+        return False
+    return True
+
+
+def _cookie_value_ok(value: str) -> bool:
+    for ch in value:
+        code = ord(ch)
+        if code < 0x20 or code > 0x7E or ch == ";":
+            return False
+    return True
+
+
+def _cookie_attr_text_ok(value: str) -> bool:
+    for ch in value:
+        code = ord(ch)
+        if code < 0x20 or code > 0x7E or ch == ";":
+            return False
+    return True
+
+
+def _cookie_domain_ok(domain: str) -> bool:
+    if not domain:
+        return False
+    for ch in domain:
+        code = ord(ch)
+        if code <= 32 or code >= 127:
+            return False
+        if ch in ";,/()@":
+            return False
+    return True
+
+
+def _query_flag(query: dict, key: str) -> bool:
+    if key not in query:
+        return False
+    raw = query[key][0].strip().lower()
+    if raw == "":
+        return True
+    return raw in ("1", "true", "yes", "on")
+
+
+def _parse_cookie_request(values: list[str]) -> dict:
+    """解析请求里的所有 `Cookie` 头（支持单行多对与多行同名头）。"""
+    pairs = []
+    for raw in values:
+        for part in raw.split(";"):
+            trimmed = part.strip()
+            if not trimmed:
+                continue
+            if "=" in trimmed:
+                name, value = trimmed.split("=", 1)
+                pairs.append({"name": name.strip(), "value": value.strip()})
+            else:
+                pairs.append({"name": trimmed, "value": ""})
+    cookies = {}
+    for pair in pairs:
+        cookies[pair["name"]] = pair["value"]
+    combined = "; ".join(v.strip() for v in values if v.strip())
+    return {
+        "cookie": combined,
+        "cookie_headers": list(values),
+        "cookies": cookies,
+        "cookie_pairs": pairs,
+        "cookie_count": len(pairs),
+        "cookie_header_count": len(values),
+    }
+
+
+def _build_set_cookie_headers(query: dict):
+    """把查询参数变成 Set-Cookie 头列表；返回 (headers, error)。"""
+    raw_cookies = query.get("cookie", [])
+    if not raw_cookies:
+        return None, "missing cookie=name=value query parameter"
+    path = query.get("path", ["/"])[0]
+    if not path.startswith("/") or not _cookie_attr_text_ok(path):
+        return None, f"invalid cookie path: {path}"
+    domain = query.get("domain", [""])[0]
+    if domain and not _cookie_domain_ok(domain):
+        return None, f"invalid cookie domain: {domain}"
+    max_age = None
+    if "max_age" in query:
+        raw = query["max_age"][0].strip()
+        try:
+            max_age = int(raw)
+        except ValueError:
+            return None, f"invalid max_age: {raw}"
+    expires = query.get("expires", [""])[0]
+    if expires and not _cookie_attr_text_ok(expires):
+        return None, f"invalid expires: {expires}"
+    same_site = ""
+    if "samesite" in query or "same_site" in query:
+        raw = (query.get("samesite") or query.get("same_site"))[0].strip()
+        canonical = {"lax": "Lax", "strict": "Strict", "none": "None"}.get(raw.lower())
+        if canonical is None:
+            return None, f"invalid samesite: {raw}"
+        same_site = canonical
+    secure = _query_flag(query, "secure")
+    http_only = _query_flag(query, "httponly") or _query_flag(query, "http_only")
+    headers = []
+    for raw_cookie in raw_cookies:
+        if "=" not in raw_cookie:
+            return None, f"invalid cookie pair: {raw_cookie}"
+        name, value = raw_cookie.split("=", 1)
+        name = name.strip()
+        if not _cookie_name_ok(name) or not _cookie_value_ok(value):
+            return None, f"invalid cookie pair: {raw_cookie}"
+        parts = [f"{name}={value}", f"Path={path}"]
+        if domain:
+            parts.append(f"Domain={domain}")
+        if max_age is not None:
+            parts.append(f"Max-Age={max_age}")
+        if expires:
+            parts.append(f"Expires={expires}")
+        if secure:
+            parts.append("Secure")
+        if http_only:
+            parts.append("HttpOnly")
+        if same_site:
+            parts.append(f"SameSite={same_site}")
+        headers.append("; ".join(parts))
+    return headers, None
+
+
+def _build_clear_cookie_headers(query: dict):
+    """把查询参数变成删除 Cookie 的 Set-Cookie 头；返回 (headers, error)。"""
+    names = query.get("name", [])
+    if not names:
+        return None, "missing name=<cookie> query parameter"
+    path = query.get("path", ["/"])[0]
+    if not path.startswith("/") or not _cookie_attr_text_ok(path):
+        return None, f"invalid cookie path: {path}"
+    headers = []
+    for raw_name in names:
+        name = raw_name.strip()
+        if not _cookie_name_ok(name):
+            return None, f"invalid cookie name: {name}"
+        headers.append(f"{name}=; Max-Age=0; Path={path}")
+    return headers, None
+
+
+def _iter_header_items(extra_headers):
+    if not extra_headers:
+        return []
+    if hasattr(extra_headers, "items"):
+        return list(extra_headers.items())
+    return list(extra_headers)
+
+
 def _build_echo_payload(handler: BaseHTTPRequestHandler, parsed_url, raw: bytes) -> dict:
     ct_header = handler.headers.get("Content-Type", "")
     ct_main = ct_header.split(";", 1)[0].strip().lower()
@@ -221,9 +388,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
+        for k, v in _iter_header_items(extra_headers):
+            self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD" and status not in (204, 304) and not (100 <= status < 200):
             self.wfile.write(body)
@@ -396,6 +562,36 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_bytes(code, b"", "text/plain")
             else:
                 self._send_json(code, {"status": code, "method": self.command, "path": path})
+            return
+
+        # 4.5. Cookie 路由
+        if path == "/cookies":
+            values = self.headers.get_all("Cookie", [])
+            self._send_json(200, _parse_cookie_request(values))
+            return
+        if path == "/cookies/set":
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            headers, error = _build_set_cookie_headers(query)
+            if error is not None:
+                self._send_json(400, {"error": error})
+                return
+            self._send_json(
+                200,
+                {"set_cookie_count": len(headers), "set_cookie": headers},
+                [("Set-Cookie", header) for header in headers],
+            )
+            return
+        if path == "/cookies/clear":
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            headers, error = _build_clear_cookie_headers(query)
+            if error is not None:
+                self._send_json(400, {"error": error})
+                return
+            self._send_json(
+                200,
+                {"cleared": len(headers), "set_cookie": headers},
+                [("Set-Cookie", header) for header in headers],
+            )
             return
 
         # 5. 重定向路由

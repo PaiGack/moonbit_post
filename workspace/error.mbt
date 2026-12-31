@@ -15,6 +15,14 @@ pub suberror WorkspaceError {
   UnsupportedVersion(version~ : Int32)
   /// id 不能当文件名用（空、含路径分隔符、`.`/`..`、非法字符……）
   InvalidId(id~ : String)
+  /// 结构非法（缺节点、把文件夹移入自身后代等）
+  InvalidTree(path~ : String, message~ : String)
+  /// 嵌套超过上限
+  TooDeep(path~ : String, message~ : String)
+  /// 节点数 / 源数量 / 名字长度 / 文件大小超过上限
+  LimitExceeded(path~ : String, message~ : String)
+  /// 磁盘上的文件在加载后被外部修改，拒绝覆盖
+  Conflict(path~ : String, message~ : String)
 }
 
 ///|
@@ -36,5 +44,11 @@ pub fn error_text(err : WorkspaceError) -> String {
       version_current.to_string() +
       ")"
     InvalidId(id~) => "invalid id: \"" + id + "\""
+    InvalidTree(path~, message~) =>
+      "invalid workspace tree in " + path + ": " + message
+    TooDeep(path~, message~) => "too deep in " + path + ": " + message
+    LimitExceeded(path~, message~) =>
+      "limit exceeded in " + path + ": " + message
+    Conflict(path~, message~) => "conflict on " + path + ": " + message
   }
 }

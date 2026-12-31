@@ -31,6 +31,22 @@ async fn handle_effect(
       delete_request(root, id) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
       }
+    CreateFolder(parent_id, name) =>
+      create_folder(root, parent_id, name) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    RenameFolder(id, name) =>
+      rename_folder(root, id, name) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    MoveNode(id, parent_id) =>
+      move_node(root, id, parent_id) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
+    DeleteFolder(id) =>
+      delete_folder(root, id) catch {
+        err => @tui.EffectOutcome::failed(@workspace.error_text(err))
+      }
     ImportFile(path) =>
       import_into_workspace(root, path) catch {
         err => @tui.EffectOutcome::failed(@workspace.error_text(err))
@@ -101,12 +117,24 @@ async fn save_draft(
       (id, draft.name)
     }
     None => {
+      let ws = @workspace.ensure_workspace(root)
+      match draft.parent_id {
+        Some(parent_id) =>
+          match ws.find_node(parent_id) {
+            Some(node) if node.is_folder() => ()
+            _ =>
+              return @tui.EffectOutcome::failed(
+                "folder not found: " + parent_id,
+              )
+          }
+        None => ()
+      }
       let request = build_request(draft)
       let id = @workspace.new_id()
-      let native = @workspace.NativeRequest::new(id, draft.name, request).with_folder(
-        draft.folder,
-      )
+      let native = @workspace.NativeRequest::new(id, draft.name, request)
       @workspace.save_request(root, native)
+      let next = ws.insert_request(id, draft.parent_id)
+      @workspace.save_workspace(root, next)
       (id, draft.name)
     }
   }
@@ -185,16 +213,93 @@ fn build_request(
 }
 
 ///|
-/// 删一条请求：删文件 + 从 `workspace.json` 的 `sources[].ids` 里摘掉它。
+/// 删一条请求：先从工作区树摘掉节点并保存（tombstone 源绑定），再删请求文件。
 async fn delete_request(
   root : String,
   id : String,
 ) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
-  @workspace.remove_request(root, id)
   let ws = @workspace.ensure_workspace(root)
-  @workspace.save_workspace(root, ws.without_request_id(id))
+  let (next, removed_ids) = ws.remove_node(id)
+  @workspace.save_workspace(root, next)
+  if removed_ids.is_empty() {
+    @workspace.remove_request(root, id) catch {
+      _ => ()
+    }
+  } else {
+    for req_id in removed_ids {
+      @workspace.remove_request(root, req_id) catch {
+        _ => ()
+      }
+    }
+  }
   let collection = reload_collection(root)
   @tui.EffectOutcome::done(collection=Some(collection), message="deleted \{id}")
+}
+
+///|
+async fn create_folder(
+  root : String,
+  parent_id : String?,
+  name : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let next = ws.create_folder(parent_id, name)
+  @workspace.save_workspace(root, next)
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="created folder \{name}",
+  )
+}
+
+///|
+async fn rename_folder(
+  root : String,
+  id : String,
+  name : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let next = ws.rename_folder(id, name)
+  @workspace.save_workspace(root, next)
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="renamed folder to \{name}",
+  )
+}
+
+///|
+async fn move_node(
+  root : String,
+  id : String,
+  parent_id : String?,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let next = ws.move_node(id, parent_id)
+  @workspace.save_workspace(root, next)
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(collection=Some(collection), message="moved node")
+}
+
+///|
+/// 删文件夹：保存去掉子树后的工作区，再删除被删子树里的请求文件。
+async fn delete_folder(
+  root : String,
+  id : String,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  let ws = @workspace.ensure_workspace(root)
+  let (next, removed_ids) = ws.remove_node(id)
+  @workspace.save_workspace(root, next)
+  for req_id in removed_ids {
+    @workspace.remove_request(root, req_id) catch {
+      _ => ()
+    }
+  }
+  let collection = reload_collection(root)
+  @tui.EffectOutcome::done(
+    collection=Some(collection),
+    message="deleted folder (\{removed_ids.length()} requests)",
+  )
 }
 
 ///|
@@ -268,6 +373,7 @@ async fn import_curl_text(
   }
   let items = collection.request_items()
   let mut last_id = ""
+  let mut ws = @workspace.ensure_workspace(root)
   for item in items {
     let request = match item.request {
       Some(request) => request
@@ -278,7 +384,11 @@ async fn import_curl_text(
       root,
       @workspace.NativeRequest::new(id, item.name, request),
     )
+    ws = ws.insert_request(id, None)
     last_id = id
+  }
+  if !items.is_empty() {
+    @workspace.save_workspace(root, ws)
   }
   let reloaded = reload_collection(root)
   let summary = build_import_summary(collection)

@@ -342,3 +342,74 @@ test "cookie: CLI extra header 与请求头合并" {
   jar.clear()
   assert_eq(jar.header_value(test_url(path="/"), now), None)
 }
+
+///|
+test "cookie: 单值与多值 Cookie 头、同名不同 path 与含等号值" {
+  let now = 1000L
+  let empty = @cookie.CookieJar::new()
+  assert_eq(empty.header_value(test_url(path="/"), now), None)
+  // 单条 Cookie -> 单值 Cookie 头
+  let single = @cookie.CookieJar::new()
+  assert_true(
+    single.store(
+      @cookie.Cookie::new("sid", "abc", "example.com", "/", created_at=1L),
+      now,
+    ),
+  )
+  assert_eq(single.header_value(test_url(path="/"), now), Some("sid=abc"))
+  // 多条 Cookie -> `; ` 连接的多值头；同名不同 path 两条都发，长 path 优先
+  let jar = @cookie.CookieJar::new()
+  assert_true(
+    jar.store(
+      @cookie.Cookie::new("id", "root", "example.com", "/", created_at=1L),
+      now,
+    ),
+  )
+  assert_true(
+    jar.store(
+      @cookie.Cookie::new("id", "api", "example.com", "/api", created_at=2L),
+      now,
+    ),
+  )
+  assert_true(
+    jar.store(
+      @cookie.Cookie::new("b", "2", "example.com", "/", created_at=3L),
+      now,
+    ),
+  )
+  assert_eq(
+    jar.header_value(test_url(path="/api/users"), now),
+    Some("id=api; id=root; b=2"),
+  )
+  assert_eq(
+    jar.header_value(test_url(path="/other"), now),
+    Some("id=root; b=2"),
+  )
+  // 值里含 = 保留完整；单条 Set-Cookie 的 Expires 逗号不拆分
+  let parsed = @cookie.parse_set_cookie(
+    "token=a=b; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/",
+    test_url(path="/"),
+    now,
+  ).unwrap()
+  assert_eq(parsed.name, "token")
+  assert_eq(parsed.value, "a=b")
+  assert_eq(parsed.expires_at, Some(1445412480000L))
+  assert_true(jar.store(parsed, now))
+  assert_eq(
+    jar.header_value(test_url(path="/"), now),
+    Some("id=root; b=2; token=a=b"),
+  )
+  // extra header 也支持单条/多对值
+  let extra = @cookie.CookieJar::new()
+  extra.set_extra_header(Some("seed=1; seed2=2"))
+  assert_true(
+    extra.store(
+      @cookie.Cookie::new("a", "1", "example.com", "/", created_at=1L),
+      now,
+    ),
+  )
+  assert_eq(
+    extra.header_value(test_url(path="/"), now),
+    Some("seed=1; seed2=2; a=1"),
+  )
+}

@@ -561,6 +561,57 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
+  // 文件夹操作单行输入（新建 / 重命名 / 移动）
+  if state.folder_prompt is Some(prompt) {
+    if event.modifiers.ctrl() {
+      match event.code {
+        Char('c') => return Some(true)
+        Char('u') => prompt.text.kill_to_start()
+        Char('a') => prompt.text.move_home()
+        Char('e') => prompt.text.move_end()
+        _ => ()
+      }
+      state.set_status_now(prompt.status_line())
+      return Some(false)
+    }
+    match event.code {
+      Escape => state.cancel_folder_prompt()
+      Enter => state.submit_folder_prompt()
+      Backspace => {
+        prompt.text.backspace()
+        state.set_status_now(prompt.status_line())
+      }
+      Delete => {
+        prompt.text.delete()
+        state.set_status_now(prompt.status_line())
+      }
+      Left => {
+        prompt.text.move_left()
+        state.set_status_now(prompt.status_line())
+      }
+      Right => {
+        prompt.text.move_right()
+        state.set_status_now(prompt.status_line())
+      }
+      Home => {
+        prompt.text.move_home()
+        state.set_status_now(prompt.status_line())
+      }
+      End => {
+        prompt.text.move_end()
+        state.set_status_now(prompt.status_line())
+      }
+      Char(ch) => {
+        let n = ch.to_int()
+        if n >= 32 && n != 127 {
+          prompt.text.insert(ch)
+          state.set_status_now(prompt.status_line())
+        }
+      }
+      _ => ()
+    }
+    return Some(false)
+  }
   // 导入完成摘要浮层（`46×9`）：只读浮层，`Esc` / `q` 关闭，`Tab`/`←→` 切按钮，`Enter` 激活
   if state.import_summary is Some(summary) {
     match event.code {

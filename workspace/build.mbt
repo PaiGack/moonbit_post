@@ -57,6 +57,15 @@ pub fn Workspace::with_field(
 }
 
 ///|
+/// 换掉工作区权威树。
+pub fn Workspace::with_tree(
+  self : Workspace,
+  tree : Array[WorkspaceNode],
+) -> Workspace {
+  { ..self, tree, }
+}
+
+///|
 pub fn SourceRef::with_extra(
   self : SourceRef,
   key : String,
@@ -68,6 +77,22 @@ pub fn SourceRef::with_extra(
   }
   extra.set(key, value)
   { ..self, extra, }
+}
+
+///|
+pub fn SourceRef::with_bindings(
+  self : SourceRef,
+  bindings : Array[SourceBinding],
+) -> SourceRef {
+  { ..self, bindings, }
+}
+
+///|
+pub fn SourceRef::with_removed(
+  self : SourceRef,
+  removed : Array[String],
+) -> SourceRef {
+  { ..self, removed, }
 }
 
 ///|
@@ -87,12 +112,17 @@ pub fn NativeRequest::with_source(
 }
 
 ///|
-/// 设定原生请求在侧栏里的文件夹路径（空数组 = 顶层）。
-pub fn NativeRequest::with_folder(
+pub fn NativeRequest::with_source_key(
   self : NativeRequest,
-  folder : Array[String],
+  source_key : String,
 ) -> NativeRequest {
-  { ..self, folder, }
+  { ..self, source_key: Some(source_key), }
+}
+
+///|
+/// 清掉导入源标记，转成本地请求。
+pub fn NativeRequest::without_source(self : NativeRequest) -> NativeRequest {
+  { ..self, source: None, source_key: None, }
 }
 
 ///|
@@ -111,7 +141,7 @@ pub fn NativeRequest::with_field(
 }
 
 ///|
-/// 用新的名字 / 请求内容替换（`assertions` / `source` / `extra` 保留）。
+/// 用新的名字 / 请求内容替换（`assertions` / `source` / `source_key` / `extra` 保留）。
 pub fn NativeRequest::updated(
   self : NativeRequest,
   name : String,
@@ -121,30 +151,7 @@ pub fn NativeRequest::updated(
 }
 
 ///|
-/// 从导入源引用里摘掉一个 id（删请求后用，别留悬空引用）；目录树里的
-/// 对应叶子也摘掉，被删空的文件夹节点保留。
-pub fn SourceRef::without_id(self : SourceRef, id : String) -> SourceRef {
-  let tree : Array[SourceTreeNode] = []
-  for node in self.tree {
-    match node.without_request_id(id) {
-      Some(kept) => tree.push(kept)
-      None => ()
-    }
-  }
-  { ..self, ids: self.ids.filter(fn(x) { x != id }), tree, }
-}
-
-///|
-/// 换掉导入源保存的目录树。
-pub fn SourceRef::with_tree(
-  self : SourceRef,
-  tree : Array[SourceTreeNode],
-) -> SourceRef {
-  { ..self, tree, }
-}
-
-///|
-/// 从目录树里摘掉一条请求叶子；被删空的文件夹节点保留。
+/// 从目录树里摘掉一条请求叶子（仅 v1 迁移 / 兼容工具）；被删空的文件夹节点保留。
 pub fn SourceTreeNode::without_request_id(
   self : SourceTreeNode,
   id : String,
@@ -163,13 +170,4 @@ pub fn SourceTreeNode::without_request_id(
       Some({ ..self, items, })
     }
   }
-}
-
-///|
-/// 从每一处导入源引用里摘掉这个 id。
-pub fn Workspace::without_request_id(
-  self : Workspace,
-  id : String,
-) -> Workspace {
-  { ..self, sources: self.sources.map(fn(s) { s.without_id(id) }), }
 }

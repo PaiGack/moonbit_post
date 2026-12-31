@@ -13,8 +13,8 @@
 pub(all) struct RequestDraft {
   /// `None` 表示新建（id 由后端生成）
   id : String?
-  /// 新建请求在侧栏里的文件夹路径（空 = 顶层）；编辑已有请求时后端保留原位
-  folder : Array[String]
+  /// 新建请求挂到哪个文件夹节点（`None` = 顶层）；编辑已有请求时后端保留原位
+  parent_id : String?
   name : String
   http_method : String
   url : String
@@ -66,6 +66,14 @@ pub(all) enum Effect {
   SaveRequest(RequestDraft)
   /// 删一条原生请求
   DeleteRequest(String)
+  /// 新建空文件夹：`parent_id` 为空表示顶层
+  CreateFolder(String?, String)
+  /// 重命名文件夹（id 为 `dir-...`）
+  RenameFolder(String, String)
+  /// 移动节点（文件夹或请求）到另一个文件夹节点（`None` = 顶层）
+  MoveNode(String, String?)
+  /// 删除文件夹节点（连同子树）
+  DeleteFolder(String)
   /// 导入一份文件（collection / openapi / curl 文本文件）进工作区
   ImportFile(String)
   /// 把一段粘贴进来的 curl 命令直接落成原生请求（不写 imports/ 快照）

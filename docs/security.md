@@ -29,7 +29,10 @@
 | collection 嵌套 | ≤ 64 层 | 超限报错 | `collection/parse.mbt` |
 | OpenAPI `$ref` 深度 | ≤ 32 | 环检测 + 深度上限，外部引用不跟进 | `openapi/ref.mbt` |
 | 变量插值 | 深度 ≤ 32，结果 ≤ 4 MB | 循环/超限报 `Circular` | `collection/variable.mbt` |
-| 请求 / 环境文件名 | 请求 id `[A-Za-z0-9_-]{1,64}`；环境名 `[a-z0-9_-]{1,64}` | 其余一律 `InvalidId`，堵路径穿越与大小写冲突 | `workspace` |
+| 请求 / 环境文件名 | 请求 id / 文件夹 id `[A-Za-z0-9_-]{1,64}`（`req-` / `dir-` 前缀）；环境名 `[a-z0-9_-]{1,64}` | 其余一律 `InvalidId`，堵路径穿越与大小写冲突 | `workspace` |
+| 工作区树 / 节点 / 源 | 深度 ≤64 / 节点 ≤20000 / 源 ≤1000 / 名字 ≤1024 字节 / `source_key` ≤512 字节 | 超限报 `TooDeep` / `LimitExceeded`，不截断 | `workspace/limits.mbt` |
+| 工作区文件体积 | `workspace.json` ≤16 MB；请求 / 环境文件 ≤4 MB；导入快照 ≤64 MB；自动对账源 ≤32 MB | 读前查普通文件与大小；JSON 嵌套深度 ≤128 | `workspace/io.mbt` |
+| 自动对账源路径 | 仅工作区内普通文件 | 工作区外标记外部源跳过，仅显式导入时读取 | `workspace/import.mbt` |
 | 请求方法名 | 1..=32 个 RFC 7230 tchar | 空串回退 `GET`；其它非法/超长报 `InvalidMethod`，文案 `invalid method: <值>`；TUI 编辑态在保存前拦截 | `collection/method.mbt` / `http_client` / `tui` |
 
 ## 二、配置优先级
@@ -92,19 +95,28 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 
 ## 四、磁盘侧的边界
 
-- `workspace.json` 的 `version` 是硬门槛：不等于 `version_current` 直接 `UnsupportedVersion`，
-  不猜结构。
-- 未知字段全部进 `extra` 原样写回（`collection` / `workspace` / `NativeRequest` / `EnvFile` 一致）。
+- `workspace.json` 的 `version` 是硬门槛：接受 `version_current = 2`；v1 仅在
+  `load_workspace` 中内存迁移（首次写回前备份），其它版本直接 `UnsupportedVersion`。
+- v2 严格校验已知字段（缺 `tree`、类型不对、重复节点 id、非法文件夹 id 均报错），
+  未知字段全部进 `extra` 原样写回。
+- 权威树为显式 `WorkspaceNode` 树：文件夹稳定 `dir-` id，请求节点引用请求 id；
+  请求文件不再保存 `folder`，只保留可选 `source_key`。
 - 请求 / 环境 / 快照文件名都过校验；`active_env` 读到非法名字当作没有环境。
 - `imports/<hash>.json` 的 hash 同样过 id 校验，坏快照当没有（触发重导）。
-- 单个导入源出问题只记 warning（`SyncReport::warnings`），不影响其它源。
+- 单个导入源出问题只记 warning（`SyncReport::warnings`），不影响其它源；源里消失的项
+  转本地保留，用户删除项记入 `SourceRef.removed` tombstone，重导不复活。
+- 写盘统一同目录临时文件 + `rename(replace)` 原子替换并尽量同步落盘；覆盖前把上一份
+  有效文件备份到 `.mpost/backups/<name>.1..5` 并轮转。
+- 加载 `workspace.json` 时记录文件 sha256，保存前比对；外部修改返回 `Conflict` 不覆盖。
+- 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset`；`salvage` 只
+  保留有效请求为顶层请求树（降级恢复，层级丢失）并按 `source_key` 还原源绑定。
 - 保存完整性：
   - 编辑已有请求保存：`build_request` + `Request::with_editor_fields` 以原请求为基底，只覆盖
     method / url（raw + query）/ headers / body / auth；`description`、请求级 `extra`、url 的
     其它字段与 `extra`、header / query / urlencoded / formdata 的 `disabled` + `description` +
     `extra`、同 mode body 的 `extra`（如 v2.1 的 `options`）、编辑器不认识的 body mode / auth
     类型原样保留；老的禁用项不在新列表里就补回末尾。
-  - `NativeRequest::updated` 保留 `assertions` / `source` / 顶层 `extra`；`save_variables` /
+  - `NativeRequest::updated` 保留 `assertions` / `source` / `source_key` / 顶层 `extra`；`save_variables` /
     `save_env_variables` 按 key 合并保留旧变量的 `type_` / `disabled` / `extra`；
     `save_settings` 只替换 workspace `settings` 的已知字段，未知字段照旧；单请求设置随
     inline 编辑的 `SaveRequest` 写回 `request.x-mpost-settings`。

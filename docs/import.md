@@ -74,14 +74,27 @@
 - **路径参数**：`{petId}` → `{{petId}}`，默认值按 `example` → `default` → `enum[0]` →
   类型占位，同时写入 collection 变量。
 - **分组/命名**：`tags[0]` → 文件夹，按出现顺序，无 tag 归 `default`；请求名按
-  `summary` → `operationId` → `METHOD /path`。
+  `summary` → `operationId` → `METHOD /path`。同时给 Item 写入稳定 `id`（`operationId`
+  优先，否则 `METHOD <path>`），供工作区导入的 `source_key` 在重导时保留请求 id。
 - **参数**：query / header 按 `in` 落 `url.query` / `headers`，`in: cookie` 按占位值合并成
   一条 `Cookie` 请求头（任一必填则启用，否则 `disabled=true`）；非必填项标
   `disabled=true`；`Authorization`、`Content-Type`、`Accept` 等系统头不重复添加。
-- **请求体**：JSON 媒体类型落 `raw + raw_language: json`，内容按 schema 生成示例
-  （`example` → `examples` → `default` → `enum[0]` → 类型占位；`allOf` 合并、
-  `oneOf`/`anyOf` 取第一支、数组给一个元素、环检测与深度上限 8）；`urlencoded` /
-  `formdata` 分别落对应 Body 数组；`text/*` 原样文本。
+- **请求体**：`content` 只挑一个媒体类型（`application/json` → `*+json` → 表单 →
+  第一个，媒体类型参数如 `; charset=utf-8` 不参与匹配但保留进 `Content-Type`）；
+  `requestBody` / 媒体类型 / `parameters[in=body]` 的 `$ref` 均解析。
+  - JSON 媒体落 `raw + raw_language: json`，内容按媒体示例（`example` → `examples` 第一个
+    有效项，`externalValue` 跳过不抓取）→ schema 生成示例；示例写成 JSON 字符串
+    （YAML 常见）且内容是对象/数组时解包为结构化 JSON。schema 取值优先级
+    `example` → `examples` → `default` → `enum[0]` → `const` → 类型占位，`allOf` 合并、
+    `oneOf`/`anyOf` 取第一支、数组给一个元素、`readOnly` 字段跳过、环检测与深度上限 8。
+  - `urlencoded` / `formdata` 落对应 Body 数组：`schema.properties` 打底，媒体示例对象提示
+    的同名字段覆盖并补充额外字段，`required` 之外的字段 `disabled`；multipart 的
+    `format: binary`（Swagger 的 `type: file`）落文件字段（路径留空待选）。
+  - XML 媒体有字符串示例时原样写入；只有 schema 时按示例结构生成简单 XML（根名取
+    `xml.name`，文本做 XML 转义）；`text/*` 等原样文本，其余媒体用示例的字符串形式。
+  - Swagger 2.0：`consumes` 依次取 operation → 文档根 → 默认 `application/json`，
+    `in: body` 参数上的 `x-example` / `example` 优先于 schema；`formData` 字段支持
+    `example` / `default` / `enum` 占位。
 - **认证**：`bearer` / `oauth2` / `openIdConnect` → bearer；`basic` / `http+basic` →
   basic；`apiKey` header → apikey，query → apikey + URL 占位参数，cookie → `Cookie`
   请求头 `name={{apiKey}}`（不误当 header）；全局 `security` 打底，
@@ -150,15 +163,21 @@
 
 ```text
 .mpost/imports/<sha256>.json   原文快照 + 规范化后的 collection
-.mpost/requests/<id>.json      按 collection 重建的原生请求（记录 source）
-.mpost/workspace.json          sources[]：source / hash / imported_at / ids / tree
+.mpost/requests/<id>.json      按 collection 落盘的原生请求（记录 source / source_key）
+.mpost/workspace.json          tree[] 节点树 + sources[]：source / hash / imported_at /
+                               bindings[] / removed[]
 ```
 
-- `source` 为源路径、`hash` 为原文 sha256、`tree` 保留多级文件夹与空文件夹；
+- `source` 为源路径（工作区内规范化为相对路径，工作区外保留绝对路径）、`hash` 为原文
+  sha256；导入源按 `source_key`（文档自带 id 优先，OpenAPI 用 `operationId` 或
+  `METHOD <path>`，否则路径名 + 同层序号）绑定到工作区树节点，文件夹与空文件夹都是显式
+  `dir-` 节点；
 - 启动时按 hash 对账：未变直接信快照（不重解析 YAML/OpenAPI）、变了重导并换快照、源
-  文件缺失只报 warning 并走快照；同源同 hash 且快照存在时幂等；
-- 重导时删除旧请求 id 对应文件，不留孤儿；原生请求与导入请求合并为同一棵工作区树
-  （同名文件夹递归合并）；
+  文件缺失只报 warning 并走快照；工作区外源（外部源）跳过自动对账；同源同 hash 且快照
+  存在时幂等；
+- 重导按 `source_key` 就地合并：保留请求 id、用户移动后的树位置与请求级扩展字段，刷新
+  源字段；新增项挂到绑定文件夹/顶层；源里消失项解除绑定并转成本地请求（不删除文件）；
+  用户删除项由 tombstone 跳过，不再整组删除重建；多个导入源的同名文件夹保持独立节点；
 - TUI 粘贴 curl 命令直接落成原生请求，不写 `imports/` 快照与 `sources[]`；
 - 导入完成后展示 `Import Completed` 摘要（请求数/文件夹数/环境数/断言数/警告明细）。
 

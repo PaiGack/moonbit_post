@@ -95,7 +95,7 @@ pub async fn save_snapshot(
 ) -> Unit raise WorkspaceError {
   check_id(snap.hash)
   ensure_dir(imports_dir(root))
-  write_json_file(import_snapshot_path(root, snap.hash), snap.to_json())
+  write_json_file(root, import_snapshot_path(root, snap.hash), snap.to_json())
 }
 
 ///|
@@ -107,7 +107,7 @@ pub async fn load_snapshot(
 ) -> ImportSnapshot raise WorkspaceError {
   check_id(hash)
   let path = import_snapshot_path(root, hash)
-  let json = read_json_file(path)
+  let json = read_json_file_limited(path, max_snapshot_bytes)
   match ImportSnapshot::from_json(json) {
     Some(snap) => snap
     None => raise InvalidJson(path~, message="not an import snapshot")
@@ -158,10 +158,221 @@ pub async fn snapshot_variables(
 }
 
 ///|
-/// 导入（或重导）一个源：写快照、按 collection 重建 `requests/<id>.json`、
-/// 把 `workspace.json` 的 `sources` 换成新引用（旧 id 的文件删掉，不留孤儿）。
-///
-/// 同源同 hash 且快照还在 → 什么都不写，直接把当前 `Workspace` 返回（幂等）。
+/// 导入源重导时的上下文：引用工作区树的节点表，边遍历边追加新节点，
+/// 并把每个来源项键绑定到节点 id。
+priv struct ImportContext {
+  root : String
+  source : String
+  tree : Array[WorkspaceNode]
+  key_map : Map[String, String]
+  old_bindings : Map[String, String]
+  removed : Map[String, Unit]
+  out_bindings : Array[SourceBinding]
+  present : Map[String, Unit]
+  folder_children : Map[String, Array[WorkspaceNode]]
+  node_by_id : Map[String, WorkspaceNode]
+  all_ids : Map[String, Unit]
+}
+
+///|
+fn index_workspace_tree_into(
+  nodes : Array[WorkspaceNode],
+  folder_children : Map[String, Array[WorkspaceNode]],
+  node_by_id : Map[String, WorkspaceNode],
+  all_ids : Map[String, Unit],
+) -> Unit {
+  for node in nodes {
+    let id = node.node_id()
+    all_ids.set(id, ())
+    node_by_id.set(id, node)
+    if node.is_folder() {
+      folder_children.set(id, node.children)
+      index_workspace_tree_into(
+        node.children,
+        folder_children,
+        node_by_id,
+        all_ids,
+      )
+    }
+  }
+}
+
+///|
+fn import_add_child(
+  ctx : ImportContext,
+  parent_id : String?,
+  node : WorkspaceNode,
+) -> Unit raise WorkspaceError {
+  match parent_id {
+    None => ctx.tree.push(node)
+    Some(id) =>
+      match ctx.folder_children.get(id) {
+        Some(children) => children.push(node)
+        None =>
+          raise InvalidTree(
+            path="workspace.json",
+            message="folder not found: " + id,
+          )
+      }
+  }
+}
+
+///|
+fn import_new_request_id(ctx : ImportContext) -> String {
+  let mut id = new_id()
+  while ctx.all_ids.contains(id) {
+    id = new_id()
+  }
+  ctx.all_ids.set(id, ())
+  id
+}
+
+///|
+fn import_new_folder_id(ctx : ImportContext) -> String {
+  let mut id = new_dir_id()
+  while ctx.all_ids.contains(id) {
+    id = new_dir_id()
+  }
+  ctx.all_ids.set(id, ())
+  id
+}
+
+///|
+fn merge_imported_request(
+  existing : NativeRequest,
+  item_name : String,
+  source_request : @collection.Request,
+  assertions : Array[String],
+  source : String,
+  key : String,
+) -> NativeRequest {
+  let extra = source_request.extra.copy()
+  for k, v in existing.request.extra {
+    if !extra.contains(k) {
+      extra.set(k, v)
+    }
+  }
+  let request = source_request.with_extra_fields(extra)
+  {
+    ..existing,
+    name: item_name,
+    request,
+    assertions,
+    source: Some(source),
+    source_key: Some(key),
+  }
+}
+
+///|
+async fn import_collection_items_v2(
+  ctx : ImportContext,
+  items : Array[@collection.Item],
+  index_prefix : String,
+  parent_id : String?,
+) -> Unit raise WorkspaceError {
+  for i, item in items {
+    let ordinal = i + 1
+    let index = index_prefix + "/" + ordinal.to_string()
+    let key = match ctx.key_map.get(index) {
+      Some(key) => key
+      None =>
+        raise InvalidTree(
+          path="workspace.json",
+          message="missing source key at " + index,
+        )
+    }
+    check_source_key_limit(key, "workspace.json")
+    if ctx.removed.contains(key) {
+      continue
+    }
+    ctx.present.set(key, ())
+    check_name_limit(item.name, "workspace.json", "request name")
+    match item.request {
+      Some(request) => {
+        let bound_id = match ctx.old_bindings.get(key) {
+          Some(node_id) =>
+            match ctx.node_by_id.get(node_id) {
+              Some(node) if node.is_request() &&
+                node.request_id == Some(node_id) => Some(node_id)
+              _ => None
+            }
+          None => None
+        }
+        let req_id = match bound_id {
+          Some(id) => {
+            let existing : NativeRequest? = try
+              Some(load_request(ctx.root, id))
+            catch {
+              _ => None
+            } noraise {
+              r => r
+            }
+            let next = match existing {
+              Some(old) =>
+                merge_imported_request(
+                  old,
+                  item.name,
+                  request,
+                  @collection.test_script_lines(item.extra),
+                  ctx.source,
+                  key,
+                )
+              None =>
+                NativeRequest::new(id, item.name, request)
+                .with_assertions(@collection.test_script_lines(item.extra))
+                .with_source(ctx.source)
+                .with_source_key(key)
+            }
+            save_request(ctx.root, next)
+            id
+          }
+          None => {
+            let id = import_new_request_id(ctx)
+            let native = NativeRequest::new(id, item.name, request)
+              .with_assertions(@collection.test_script_lines(item.extra))
+              .with_source(ctx.source)
+              .with_source_key(key)
+            save_request(ctx.root, native)
+            let node = WorkspaceNode::request(id)
+            import_add_child(ctx, parent_id, node)
+            ctx.node_by_id.set(id, node)
+            id
+          }
+        }
+        ctx.out_bindings.push(SourceBinding::new(key, req_id))
+      }
+      None => {
+        let bound_folder = match ctx.old_bindings.get(key) {
+          Some(node_id) =>
+            match ctx.node_by_id.get(node_id) {
+              Some(node) if node.is_folder() => Some(node.id)
+              _ => None
+            }
+          None => None
+        }
+        let folder_id = match bound_folder {
+          Some(id) => id
+          None => {
+            let id = import_new_folder_id(ctx)
+            let children : Array[WorkspaceNode] = []
+            let node = WorkspaceNode::folder(id, item.name, children)
+            import_add_child(ctx, parent_id, node)
+            ctx.folder_children.set(id, children)
+            ctx.node_by_id.set(id, node)
+            id
+          }
+        }
+        ctx.out_bindings.push(SourceBinding::new(key, folder_id))
+        import_collection_items_v2(ctx, item.items, index, Some(folder_id))
+      }
+    }
+  }
+}
+
+///|
+/// 导入（或重导）一个源：写快照、按 collection 与 `source_key` 合并进工作区树、
+/// 更新 `sources[]` 绑定。已有节点保留 id 与用户位置；源里消失的项转本地；
+/// 用户删除项由 tombstone 跳过。同源同 hash 且快照可用时幂等。
 pub async fn import_source(
   root : String,
   source : String,
@@ -169,28 +380,103 @@ pub async fn import_source(
   collection : @collection.Collection,
 ) -> Workspace raise WorkspaceError {
   let ws = ensure_workspace(root)
+  let source_name = normalize_source_for_import(root, source)
   let hash = sha256_hex(@utf8.encode(text))
-  let unchanged = ws.sources.any(fn(s) { s.source == source && s.hash == hash })
-  if unchanged && snapshot_opt(root, hash) is Some(_) {
-    return ws
+  let mut existing_ref : SourceRef? = None
+  for existing in ws.sources {
+    if existing.source == source_name && existing_ref is None {
+      existing_ref = Some(existing)
+    }
   }
-  let snap = ImportSnapshot::new(source, text, collection, now_ms())
+  match existing_ref {
+    Some(old_ref) if old_ref.hash == hash && snapshot_opt(root, hash) is Some(_) =>
+      return ws
+    _ => ()
+  }
+  let snap = ImportSnapshot::new(source_name, text, collection, now_ms())
   save_snapshot(root, snap)
-  let ids : Array[String] = []
-  let tree : Array[SourceTreeNode] = []
-  import_collection_items(root, source, collection.items, ids, tree)
-  let next = SourceRef::new(source, hash, snap.imported_at, ids).with_tree(tree)
+  let key_ordered = compute_collection_keys(collection.items)
+  let key_map = keys_to_map(key_ordered)
+  let folder_children : Map[String, Array[WorkspaceNode]] = Map([])
+  let node_by_id : Map[String, WorkspaceNode] = Map([])
+  let all_ids : Map[String, Unit] = Map([])
+  index_workspace_tree_into(ws.tree, folder_children, node_by_id, all_ids)
+  let old_bindings : Map[String, String] = Map([])
+  let removed_map : Map[String, Unit] = Map([])
+  let old_removed : Array[String] = []
+  match existing_ref {
+    Some(old_ref) => {
+      for binding in old_ref.bindings {
+        old_bindings.set(binding.key, binding.node_id)
+      }
+      for key in old_ref.removed {
+        removed_map.set(key, ())
+        old_removed.push(key)
+      }
+    }
+    None => ()
+  }
+  let ctx : ImportContext = {
+    root,
+    source: source_name,
+    tree: ws.tree,
+    key_map,
+    old_bindings,
+    removed: removed_map,
+    out_bindings: [],
+    present: Map([]),
+    folder_children,
+    node_by_id,
+    all_ids,
+  }
+  import_collection_items_v2(ctx, collection.items, "", None)
+  // 源里消失的项：解除绑定，导入请求转成本地（清 source/source_key），不删文件。
+  match existing_ref {
+    Some(old_ref) =>
+      for binding in old_ref.bindings {
+        if ctx.present.contains(binding.key) {
+          continue
+        }
+        match ctx.node_by_id.get(binding.node_id) {
+          Some(node) if node.is_request() => {
+            let loaded : NativeRequest? = try
+              Some(load_request(root, binding.node_id))
+            catch {
+              _ => None
+            } noraise {
+              r => r
+            }
+            match loaded {
+              Some(native) =>
+                if native.source == Some(source_name) {
+                  save_request(root, native.without_source())
+                }
+              None => ()
+            }
+          }
+          _ => ()
+        }
+      }
+    None => ()
+  }
+  let next : SourceRef = {
+    source: source_name,
+    hash,
+    imported_at: snap.imported_at,
+    bindings: ctx.out_bindings,
+    removed: old_removed,
+    extra: match existing_ref {
+      Some(old_ref) => old_ref.extra
+      None => Map([])
+    },
+  }
   let sources : Array[SourceRef] = []
-  let stale : Array[String] = []
   let mut replaced = false
   for existing in ws.sources {
-    if existing.source == source {
+    if existing.source == source_name {
       if !replaced {
         sources.push(next)
         replaced = true
-      }
-      for id in existing.ids {
-        stale.push(id)
       }
     } else {
       sources.push(existing)
@@ -199,44 +485,9 @@ pub async fn import_source(
   if !replaced {
     sources.push(next)
   }
-  save_workspace(root, ws.with_sources(sources))
-  // 旧的请求文件：先写新的再删旧的，中途失败也不至于整组丢
-  for id in stale {
-    remove_request(root, id) catch {
-      _ => ()
-    }
-  }
-  ws.with_sources(sources)
-}
-
-///|
-/// 按 collection 原始层级落盘：叶子请求写 `requests/<id>.json`，同时把
-/// 文件夹树记进 `SourceRef.tree`（空文件夹也保留），供工作区侧栏重建。
-async fn import_collection_items(
-  root : String,
-  source : String,
-  items : Array[@collection.Item],
-  ids : Array[String],
-  tree : Array[SourceTreeNode],
-) -> Unit raise WorkspaceError {
-  for item in items {
-    match item.request {
-      Some(request) => {
-        let id = new_id()
-        let native = NativeRequest::new(id, item.name, request)
-          .with_assertions(@collection.test_script_lines(item.extra))
-          .with_source(source)
-        save_request(root, native)
-        ids.push(id)
-        tree.push(SourceTreeNode::request(item.name, id))
-      }
-      None => {
-        let children : Array[SourceTreeNode] = []
-        import_collection_items(root, source, item.items, ids, children)
-        tree.push(SourceTreeNode::folder(item.name, children))
-      }
-    }
-  }
+  let next_ws = ws.with_sources(sources)
+  save_workspace(root, next_ws)
+  next_ws
 }
 
 ///|
@@ -253,13 +504,15 @@ pub struct SyncReport {
   reimported : Array[String]
   /// 源文件不在了，走快照继续
   missing : Array[String]
-  /// 源文件在但解析失败，保留旧缓存
+  /// 源文件在但解析失败 / 非法 / 超限，保留旧缓存
   failed : Array[(String, String)]
+  /// 指向工作区外的外部源：跳过自动对账，只在显式导入时读取
+  external : Array[String]
 }
 
 ///|
 pub fn SyncReport::new() -> SyncReport {
-  { cached: [], reimported: [], missing: [], failed: [], }
+  { cached: [], reimported: [], missing: [], failed: [], external: [], }
 }
 
 ///|
@@ -290,9 +543,10 @@ pub fn SyncReport::warnings(self : SyncReport) -> Array[String] {
 /// 按 `workspace.json` 的 `sources` 逐个对账（启动时跑一遍）：
 ///
 /// - 读磁盘原文算 hash，没变且快照还在 → 跳过解析（`cached`）
-/// - hash 变了（或快照丢了）→ 重导：`ImportParser` 解析 → 换快照 + 重建 requests
-/// - 解析失败 → 保留旧缓存，记 `failed`
+/// - hash 变了（或快照丢了）→ 重导：`ImportParser` 解析 → 换快照 + 按 key 合并
+/// - 解析失败 / 非法文件 / 超限 → 保留旧缓存，记 `failed`
 /// - 源文件没了 → 只记 `missing`，快照与既有请求照旧可用，工作区不瘫
+/// - 工作区外的源 → 跳过（`external`），不自动读取
 ///
 /// 单个源出问题不影响其它源；`WorkspaceError` 只在 `workspace.json` 本身读不了
 /// 或写不了时抛。
@@ -303,20 +557,21 @@ pub async fn sync_sources(
   let report = SyncReport::new()
   let ws = ensure_workspace(root)
   for existing in ws.sources {
-    let path = resolve_source_path(root, existing.source)
-    let text : String? = try Some(@fs.read_file(path).text()) catch {
-      _ => None
-    } noraise {
-      t => t
+    if is_external_source(root, existing.source) {
+      report.external.push(existing.source)
+      continue
     }
-    match text {
-      None => {
+    let path = resolve_source_path(root, existing.source)
+    let text_res = source_file_text(path)
+    match text_res {
+      Err("missing") => {
         report.missing.push(existing.source)
         if snapshot_opt(root, existing.hash) is None {
           report.failed.push((existing.source, "no usable snapshot"))
         }
       }
-      Some(text) => {
+      Err(message) => report.failed.push((existing.source, message))
+      Ok(text) => {
         let hash = sha256_hex(@utf8.encode(text))
         if hash == existing.hash && snapshot_opt(root, hash) is Some(_) {
           report.cached.push(existing.source)
@@ -336,11 +591,122 @@ pub async fn sync_sources(
 }
 
 ///|
-/// 源路径相对工作区根解释；已经是绝对路径就用原样。
-fn resolve_source_path(root : String, source : String) -> String {
-  let raw : @path.Path = source
-  if raw.is_absolute() {
-    return raw.to_string()
+/// 路径字符串统一 `/` 分隔用于边界比较。
+fn norm_sep_text(path : String) -> String {
+  let out = StringBuilder()
+  for ch in path {
+    if ch == '\\' {
+      out.write_char('/')
+    } else {
+      out.write_char(ch)
+    }
   }
-  join_path(root, source)
+  out.to_string()
+}
+
+///|
+/// 源路径绝对化（相对工作区根拼接后归一化）。
+fn path_norm_abs(root : String, source : String) -> String {
+  let raw : @path.Path = source
+  let joined = if raw.is_absolute() {
+    @path.Path::normalize(raw)
+  } else {
+    @path.Path::normalize(@path.Path::join(Path(root), raw))
+  }
+  joined.to_string()
+}
+
+///|
+/// 绝对路径是否在工作区根内（不含根本身）。
+fn abs_path_within_root(root : String, abs_path : String) -> Bool {
+  let root_text = norm_sep_text(@path.Path::normalize(Path(root)).to_string())
+  let path_text = norm_sep_text(abs_path)
+  let root_prefix = if root_text.has_suffix("/") {
+    root_text
+  } else {
+    root_text + "/"
+  }
+  path_text.has_prefix(root_prefix)
+}
+
+///|
+/// 导入时规范化源路径：工作区内缩成相对路径，工作区外保留绝对路径。
+pub fn normalize_source_for_import(root : String, source : String) -> String {
+  let abs = path_norm_abs(root, source)
+  let root_text = norm_sep_text(@path.Path::normalize(Path(root)).to_string())
+  let path_text = norm_sep_text(abs)
+  let root_prefix = if root_text.has_suffix("/") {
+    root_text
+  } else {
+    root_text + "/"
+  }
+  if path_text.has_prefix(root_prefix) &&
+    path_text.length() > root_prefix.length() {
+    path_text[root_prefix.length():].to_owned()
+  } else {
+    abs
+  }
+}
+
+///|
+/// 源是否指向工作区外（外部源不参与自动对账）。
+pub fn is_external_source(root : String, source : String) -> Bool {
+  let abs = path_norm_abs(root, source)
+  !abs_path_within_root(root, abs)
+}
+
+///|
+/// 读源文件前的检查：普通文件、≤ 32MB。错误文本 `missing` 表示缺失，
+/// 其它文本表示存在但不可用。
+async fn source_file_text(path : String) -> Result[String, String] noraise {
+  let kind_res : Result[@fs.FileKind, String] = try
+    Ok(@fs.kind(path, follow_symlink=false))
+  catch {
+    _ => Err("missing")
+  } noraise {
+    kind => kind
+  }
+  match kind_res {
+    Err(_) => Err("missing")
+    Ok(kind) =>
+      if kind != Regular {
+        Err("not a regular file")
+      } else {
+        let size_res : Result[Int64, String] = try
+          Ok(@fs.file_size(path))
+        catch {
+          err => Err(err.to_string())
+        } noraise {
+          size => size
+        }
+        match size_res {
+          Err(message) => Err(message)
+          Ok(size) =>
+            if size > max_import_source_bytes {
+              Err(
+                "source file too large (" +
+                size.to_string() +
+                " bytes, limit " +
+                max_import_source_bytes.to_string() +
+                ")",
+              )
+            } else {
+              let text_res : Result[String, String] = try
+                Ok(@fs.read_file(path).text())
+              catch {
+                err => Err(err.to_string())
+              } noraise {
+                text => text
+              }
+              text_res
+            }
+        }
+      }
+  }
+}
+
+///|
+/// 源路径相对工作区根解释；已经是绝对路径就用原样（归一化）。
+fn resolve_source_path(root : String, source : String) -> String {
+  path_norm_abs(root, source)
 }

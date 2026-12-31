@@ -162,6 +162,15 @@ pub fn Request::with_description(
 }
 
 ///|
+/// 替换请求级 `extra`（导入重导时合并源字段与本地扩展字段用）。
+pub fn Request::with_extra_fields(
+  self : Request,
+  extra : Map[String, Json],
+) -> Request {
+  { ..self, extra, }
+}
+
+///|
 /// 用编辑器给出的字段更新一条已有请求：method / url(raw) / headers / body 换掉，
 /// 其余（auth / description / extra / url 拆出来的字段）保留。
 ///

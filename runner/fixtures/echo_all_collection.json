@@ -240,6 +240,41 @@
           "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/delay/30" } }
         }
       ]
+    },
+    {
+      "name": "cookies",
+      "item": [
+        {
+          "name": "cookie set single",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.set_cookie_count == 1"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies/set?cookie=a=1&path=/" } }
+        },
+        {
+          "name": "cookie echo single",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.cookie == \"a=1\"", "json_path $.cookies.a == \"1\"", "json_path $.cookie_count == 1", "json_path $.cookie_header_count == 1"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies" } }
+        },
+        {
+          "name": "cookie set multi",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.set_cookie_count == 2"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies/set?cookie=a=1&cookie=b=2&path=/" } }
+        },
+        {
+          "name": "cookie echo multi",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.cookie == \"a=1; b=2\"", "json_path $.cookies.b == \"2\"", "json_path $.cookie_count == 2", "json_path $.cookie_header_count == 1"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies" } }
+        },
+        {
+          "name": "cookie clear",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.cleared == 2"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies/clear?name=a&name=b" } }
+        },
+        {
+          "name": "cookie echo cleared",
+          "event": [{ "listen": "test", "script": { "exec": ["status == 200", "json_path $.cookie == \"\"", "json_path $.cookie_count == 0", "json_path $.cookie_header_count == 0"] } }],
+          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/cookies" } }
+        }
+      ]
     }
   ]
 }

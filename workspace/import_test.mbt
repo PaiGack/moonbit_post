@@ -7,6 +7,7 @@ fn sample_collection(name : String) -> @collection.Collection {
     "info": { "name": name },
     "item": [
       {
+        "id": "item-1",
         "name": name + "-req",
         "request": { "method": "GET", "url": { "raw": "http://x/" + name } },
       },
@@ -16,6 +17,17 @@ fn sample_collection(name : String) -> @collection.Collection {
     InvalidJson(msg) => abort(msg)
     NotCollection(msg) => abort(msg)
   }
+}
+
+///|
+fn source_request_ids(source : @workspace.SourceRef) -> Array[String] {
+  source.bindings.filter_map(fn(b) {
+    if b.node_id.has_prefix("req-") {
+      Some(b.node_id)
+    } else {
+      None
+    }
+  })
 }
 
 ///|
@@ -80,17 +92,25 @@ async test "import_source: 写快照 + requests + sources 引用；同源同 has
   assert_eq(ws.sources.length(), 1)
   assert_eq(ws.sources[0].source, "api.json")
   assert_eq(ws.sources[0].hash, hash)
-  assert_eq(ws.sources[0].ids.length(), 1)
+  assert_eq(source_request_ids(ws.sources[0]).length(), 1)
+  assert_eq(ws.tree.length(), 1)
   assert_true(@fs.exists(@workspace.import_snapshot_path(root, hash)))
   let ids = @workspace.list_request_ids(root) catch {
     err => fail(@workspace.error_text(err))
   }
   assert_eq(ids.length(), 1)
-  // 再来一次：什么都不写，id 不变
+  // 再来一次：什么都不写，节点 id 不变
   let again = @workspace.import_source(root, "api.json", text, c) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(again.sources[0].ids, ws.sources[0].ids)
+  assert_eq(
+    again.sources[0].bindings.map(fn(b) { b.node_id }),
+    ws.sources[0].bindings.map(fn(b) { b.node_id }),
+  )
+  assert_eq(
+    again.tree.map(fn(n) { n.node_id() }),
+    ws.tree.map(fn(n) { n.node_id() }),
+  )
   let ids2 = @workspace.list_request_ids(root) catch {
     err => fail(@workspace.error_text(err))
   }
@@ -98,7 +118,7 @@ async test "import_source: 写快照 + requests + sources 引用；同源同 has
 }
 
 ///|
-async test "import_source: 同源换内容 → 重导，旧请求文件删掉" {
+async test "import_source: 同源换内容 → 重导保留请求 id 并刷新源字段" {
   let root = temp_dir("wrein")
   defer @async.protect_from_cancel(() => cleanup(root))
   let first = @workspace.import_source(
@@ -109,10 +129,8 @@ async test "import_source: 同源换内容 → 重导，旧请求文件删掉" {
   ) catch {
     err => fail(@workspace.error_text(err))
   }
-  let old_ids = first.sources[0].ids
-  let stale_path = @workspace.request_path(root, old_ids[0]) catch {
-    err => fail(@workspace.error_text(err))
-  }
+  let old_ids = source_request_ids(first.sources[0])
+  let old_id = old_ids[0]
   let second = @workspace.import_source(
     root,
     "api.json",
@@ -123,13 +141,16 @@ async test "import_source: 同源换内容 → 重导，旧请求文件删掉" {
   }
   assert_eq(second.sources.length(), 1)
   assert_eq(second.sources[0].hash, @workspace.sha256_hex(@utf8.encode("v2")))
-  assert_false(second.sources[0].ids == old_ids)
-  assert_false(@fs.exists(stale_path))
+  assert_eq(source_request_ids(second.sources[0]), old_ids)
+  let loaded = @workspace.load_request(root, old_id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(loaded.name, "v2-req")
+  assert_eq(loaded.source_key, Some("id:item-1"))
   let ids = @workspace.list_request_ids(root) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(ids.length(), 1)
-  assert_eq(ids[0], second.sources[0].ids[0])
+  assert_eq(ids, old_ids)
 }
 
 ///|
@@ -222,9 +243,9 @@ async test "sync_sources: 源在但解析失败 → 保留旧缓存并报 warnin
 ///|
 /// 公共样例：postmanlabs/postman-collection
 /// `examples/nested-v2-collection.json`（Apache-2.0，develop@42072b6）。
-/// 导入时把整棵目录树写进 `SourceRef.tree`：多级文件夹、顺序和空文件夹 F4
-/// 都保留；删请求只摘掉对应叶子，空文件夹仍在。
-async test "import_source: 保留公共 Postman 样例的多级目录树" {
+/// 导入后权威树直接保留多级文件夹、顺序和空文件夹 F4；删请求只摘叶子，
+/// 空文件夹仍在，源绑定进入 tombstone。
+async test "import_source: 公共 Postman 样例的多级目录树" {
   let root = temp_dir("wtree")
   defer @async.protect_from_cancel(() => cleanup(root))
   let text = @fs.read_file("collection/fixtures/nested-v2-collection.json").text()
@@ -239,47 +260,69 @@ async test "import_source: 保留公共 Postman 样例的多级目录树" {
   }
   assert_eq(ws.sources.length(), 1)
   let source = ws.sources[0]
-  assert_eq(source.ids.length(), 6)
-  assert_eq(source.tree.length(), 3)
-  assert_eq(source.tree.map(fn(n) { n.name }), ["F1", "F2", "R1"])
-  let f1 = source.tree[0]
-  assert_true(f1.request_id is None)
-  assert_eq(f1.items.map(fn(n) { n.name }), ["F1.R1", "F1.R2", "F1.R3"])
-  let f2 = source.tree[1]
-  assert_true(f2.request_id is None)
-  assert_eq(f2.items.map(fn(n) { n.name }), ["F2.F3", "F4", "F2.R1"])
-  let f2f3 = f2.items[0]
-  assert_eq(f2f3.items.map(fn(n) { n.name }), ["F2.F3.R1"])
-  let f4 = f2.items[1]
-  assert_true(f4.request_id is None)
-  assert_true(f4.items.is_empty())
-  let r1 = source.tree[2]
-  match r1.request_id {
+  assert_eq(source_request_ids(source).length(), 6)
+  assert_eq(ws.tree.length(), 3)
+  let f1 = ws.tree[0]
+  let f2 = ws.tree[1]
+  let r1 = ws.tree[2]
+  assert_true(f1.is_folder())
+  assert_true(is_valid_dir_id_for_test(f1))
+  assert_eq(f1.name, "F1")
+  assert_eq(f1.children.length(), 3)
+  assert_true(f2.is_folder())
+  assert_eq(f2.name, "F2")
+  assert_eq(f2.children.length(), 3)
+  let f2f3 = f2.children[0]
+  assert_true(f2f3.is_folder())
+  assert_eq(f2f3.name, "F2.F3")
+  assert_eq(f2f3.children.length(), 1)
+  let f4 = f2.children[1]
+  assert_true(f4.is_folder())
+  assert_eq(f4.name, "F4")
+  assert_true(f4.children.is_empty())
+  let r1_id = match r1.request_id {
     Some(id) => {
-      assert_true(source.ids.contains(id))
       let loaded = @workspace.load_request(root, id) catch {
         err => fail(@workspace.error_text(err))
       }
       assert_eq(loaded.name, "R1")
       assert_eq(loaded.source, Some("postman/nested.json"))
+      assert_true(loaded.source_key is Some(_))
+      id
     }
     None => fail("top-level request R1 is not a leaf")
   }
-  // workspace.json 往返后目录树仍在
-  let reloaded = @workspace.ensure_workspace(root) catch {
-    err => fail(@workspace.error_text(err))
-  }
-  assert_eq(reloaded.sources[0].tree.length(), 3)
-  assert_eq(reloaded.sources[0].tree[1].items.map(fn(n) { n.name }), [
-    "F2.F3", "F4", "F2.R1",
-  ])
-  // 删一条请求：只摘对应叶子，空文件夹 F4 仍保留
-  let deleted_id = match f1.items[0].request_id {
+  assert_true(source_request_ids(source).contains(r1_id))
+  let f1_first = f1.children[0]
+  let f1_first_id = match f1_first.request_id {
     Some(id) => id
     None => fail("F1.R1 is not a leaf")
   }
-  let pruned = @workspace.SourceRef::without_id(source, deleted_id)
-  assert_eq(pruned.ids.length(), 5)
-  assert_eq(pruned.tree[0].items.map(fn(n) { n.name }), ["F1.R2", "F1.R3"])
-  assert_eq(pruned.tree[1].items.map(fn(n) { n.name }), ["F2.F3", "F4", "F2.R1"])
+  let loaded_first = @workspace.load_request(root, f1_first_id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(loaded_first.name, "F1.R1")
+  // workspace.json 往返后节点 id 与结构不变
+  let reloaded = @workspace.ensure_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(
+    reloaded.tree.map(fn(n) { n.node_id() }),
+    ws.tree.map(fn(n) { n.node_id() }),
+  )
+  assert_eq(reloaded.tree[1].children.map(fn(n) { n.name }), ["F2.F3", "F4", ""])
+  // 删一条请求：只摘对应叶子，空文件夹 F4 仍保留，源键进入 tombstone
+  let (pruned, removed_ids) = reloaded.remove_node(f1_first_id)
+  assert_eq(removed_ids, [f1_first_id])
+  assert_eq(pruned.tree.length(), 3)
+  assert_eq(pruned.tree[0].children.length(), 2)
+  assert_eq(pruned.tree[1].children[0].name, "F2.F3")
+  assert_true(pruned.tree[1].children[1].children.is_empty())
+  assert_eq(pruned.sources[0].removed.length(), 1)
+  assert_eq(source_request_ids(pruned.sources[0]).length(), 5)
+}
+
+///|
+fn is_valid_dir_id_for_test(node : @workspace.WorkspaceNode) -> Bool {
+  node.is_folder() && node.id.has_prefix("dir-")
 }

@@ -45,6 +45,12 @@ pub fn env_dir(root : String) -> String {
 }
 
 ///|
+/// 工作区备份目录（写盘覆盖前轮转备份）。
+pub fn backups_dir(root : String) -> String {
+  join_path(mpost_dir(root), "backups")
+}
+
+///|
 /// 工作区 Cookie Jar 文件路径（不预建空文件）。
 pub fn cookies_path(root : String) -> String {
   join_path(mpost_dir(root), "cookies.json")
@@ -121,6 +127,7 @@ async fn ensure_layout(root : String) -> Unit raise WorkspaceError {
   ensure_dir(requests_dir(root))
   ensure_dir(imports_dir(root))
   ensure_dir(env_dir(root))
+  ensure_dir(backups_dir(root))
 }
 
 ///|

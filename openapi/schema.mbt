@@ -68,6 +68,11 @@ fn example_of_depth(
     Some(Array(items)) => if items.length() > 0 { return items[0] }
     _ => ()
   }
+  // 3.1 `const`：固定值（包括 null）
+  match m.get("const") {
+    Some(v) => return v
+    None => ()
+  }
   // 2. allOf：合并成一个对象
   match m.get("allOf") {
     Some(Array(branches)) =>
@@ -138,9 +143,21 @@ fn object_example(
 ) -> Json {
   let out : Map[String, Json] = Map([])
   for key, prop in props {
+    if read_only_prop(root, prop) {
+      continue
+    }
     out.set(key, example_of_depth(root, prop, seen, depth + 1))
   }
   Json::object(out)
+}
+
+///|
+/// 请求方向的示例跳过 `readOnly: true` 字段（只有响应里才会带上）。
+fn read_only_prop(root : Json, prop : Json) -> Bool {
+  match resolve_ref(root, prop, 0) {
+    Object(m) => bool_or(m.get("readOnly"), false)
+    _ => false
+  }
 }
 
 ///|

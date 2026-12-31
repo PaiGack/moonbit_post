@@ -194,8 +194,8 @@ async fn collection_of_current_workspace() -> Result[
     Ok(root) => root
     Err(message) => return Err(message)
   }
-  // `open_workspace_at` 里已经跑过启动对账（`sync_imports`），这里不重复
-  try open_workspace_at(root) catch {
+  // 只读打开：不跑写盘的启动对账，v1 只在内存迁移
+  try open_workspace_readonly(root) catch {
     err => Err(@workspace.error_text(err))
   } noraise {
     (_ws, collection) => Ok(collection)

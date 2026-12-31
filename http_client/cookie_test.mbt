@@ -214,3 +214,61 @@ async test "cookie: open_stream 普通响应返回 Full 时也吸收并累计" {
     )
   }
 }
+
+///|
+async test "cookie: 多值 Set-Cookie（含 Expires 逗号）与单值 Set-Cookie、多值 Cookie 头" {
+  let (server, port) = cookie_start_server()
+  defer server.close()
+  let seen : Array[String] = []
+  let responses = [
+    cookie_response(
+      "200 OK",
+      "Set-Cookie: a=1; Path=/\r\n" +
+      "Set-Cookie: b=2; Path=/api; Expires=Wed, 21 Oct 2099 07:28:00 GMT\r\n",
+      body="ok",
+    ),
+    cookie_response("200 OK", "Set-Cookie: c=3; Path=/\r\n", body="ok"),
+    cookie_response("200 OK", "", body="ok"),
+  ]
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      cookie_serve_sequence(server, responses, seen)
+    }
+    let jar = @cookie.CookieJar::new()
+    let opts = @http_client.RequestOptions::default().with_cookie_jar(Some(jar))
+    let base = "http://127.0.0.1:" + port.to_string()
+    let first = @http_client.send(
+      @http_client.HttpRequest::new(
+        "GET",
+        @http_client.HttpUrl::parse(base + "/start"),
+      ),
+      options=opts,
+    )
+    assert_eq(first.status, 200)
+    assert_eq(first.cookies_stored, 2)
+    assert_eq(jar.length(), 2)
+    // 同一响应多条 Set-Cookie 全部生效：下一条请求带多值 Cookie 头
+    let second = @http_client.send(
+      @http_client.HttpRequest::new(
+        "GET",
+        @http_client.HttpUrl::parse(base + "/api/data"),
+      ),
+      options=opts,
+    )
+    assert_eq(second.status, 200)
+    assert_eq(second.cookies_stored, 1)
+    assert_true(seen[1].contains("Cookie: b=2; a=1\r\n"))
+    // 单条 Set-Cookie 也写入；path 不匹配的 b 不再发送
+    let third = @http_client.send(
+      @http_client.HttpRequest::new(
+        "GET",
+        @http_client.HttpUrl::parse(base + "/other"),
+      ),
+      options=opts,
+    )
+    assert_eq(third.status, 200)
+    assert_eq(third.cookies_stored, 0)
+    assert_true(seen[2].contains("Cookie: a=1; c=3\r\n"))
+    assert_false(seen[2].contains("b=2"))
+  }
+}

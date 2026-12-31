@@ -34,16 +34,6 @@ fn array_or(m : Map[String, Json], key : String) -> Array[Json] {
 }
 
 ///|
-fn strings_of(m : Map[String, Json], key : String) -> Array[String] {
-  array_or(m, key).map(fn(x) {
-    match x {
-      String(s) => s
-      _ => ""
-    }
-  })
-}
-
-///|
 /// 取 `m` 里不在 `known` 列表中的字段，原样保留。
 fn unknown_of(
   m : Map[String, Json],
