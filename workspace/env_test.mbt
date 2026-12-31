@@ -159,10 +159,10 @@ async test "workspace.json: active_env 往返，缺省不写该字段，非法�
     err => fail(@workspace.error_text(err))
   }
   assert_eq(loaded.active_env, Some("dev"))
-  // 没有 active_env 的旧文件照读（version 还是 1）
+  // 没有 active_env 的文件照读
   @fs.write_file(
     @workspace.workspace_json_path(root),
-    "{ \"version\": 1, \"name\": \"old\", \"variables\": [], \"sources\": [] }",
+    "{ \"version\": 2, \"name\": \"old\", \"variables\": [], \"sources\": [], \"tree\": [] }",
   ) catch {
     err => fail(err.to_string())
   }
@@ -174,7 +174,7 @@ async test "workspace.json: active_env 往返，缺省不写该字段，非法�
   // active_env 写成路径穿越的串，读的时候丢掉（当没有）
   @fs.write_file(
     @workspace.workspace_json_path(root),
-    "{ \"version\": 1, \"name\": \"bad\", \"active_env\": \"../evil\" }",
+    "{ \"version\": 2, \"name\": \"bad\", \"active_env\": \"../evil\", \"tree\": [] }",
   ) catch {
     err => fail(err.to_string())
   }
@@ -313,7 +313,7 @@ async test "env: 环境名只接受小写，list / active_env 同一规则" {
   // workspace.json 的 active_env 拒绝大写
   @fs.write_file(
     @workspace.workspace_json_path(root),
-    "{ \"version\": 1, \"name\": \"x\", \"active_env\": \"Dev\" }",
+    "{ \"version\": 2, \"name\": \"x\", \"active_env\": \"Dev\", \"tree\": [] }",
   ) catch {
     err => fail(err.to_string())
   }

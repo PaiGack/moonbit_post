@@ -149,25 +149,3 @@ pub fn NativeRequest::updated(
 ) -> NativeRequest {
   { ..self, name, request, }
 }
-
-///|
-/// 从目录树里摘掉一条请求叶子（仅 v1 迁移 / 兼容工具）；被删空的文件夹节点保留。
-pub fn SourceTreeNode::without_request_id(
-  self : SourceTreeNode,
-  id : String,
-) -> SourceTreeNode? {
-  match self.request_id {
-    Some(request_id) if request_id == id => None
-    Some(_) => Some(self)
-    None => {
-      let items : Array[SourceTreeNode] = []
-      for child in self.items {
-        match child.without_request_id(id) {
-          Some(kept) => items.push(kept)
-          None => ()
-        }
-      }
-      Some({ ..self, items, })
-    }
-  }
-}

@@ -95,12 +95,12 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 
 ## 四、磁盘侧的边界
 
-- `workspace.json` 的 `version` 是硬门槛：接受 `version_current = 2`；v1 仅在
-  `load_workspace` 中内存迁移（首次写回前备份），其它版本直接 `UnsupportedVersion`。
+- `workspace.json` 的 `version` 是硬门槛：只接受 `version_current = 2`，其它版本直接
+  `UnsupportedVersion`。
 - v2 严格校验已知字段（缺 `tree`、类型不对、重复节点 id、非法文件夹 id 均报错），
   未知字段全部进 `extra` 原样写回。
 - 权威树为显式 `WorkspaceNode` 树：文件夹稳定 `dir-` id，请求节点引用请求 id；
-  请求文件不再保存 `folder`，只保留可选 `source_key`。
+  请求文件不保存 `folder`，只保留可选 `source_key`。
 - 请求 / 环境 / 快照文件名都过校验；`active_env` 读到非法名字当作没有环境。
 - `imports/<hash>.json` 的 hash 同样过 id 校验，坏快照当没有（触发重导）。
 - 单个导入源出问题只记 warning（`SyncReport::warnings`），不影响其它源；源里消失的项

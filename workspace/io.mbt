@@ -193,26 +193,15 @@ async fn file_sha256_opt(path : String) -> String? noraise {
 }
 
 ///|
-/// 读 `<ws>/.mpost/workspace.json`。v1 文件在这里做内存迁移（不写盘）；
-/// v2 走严格解码；读到更大版本按 `UnsupportedVersion` 拒绝。
+/// 读 `<ws>/.mpost/workspace.json`：只接受 `version_current`，其它版本按
+/// `UnsupportedVersion` 拒绝。
 pub async fn load_workspace(root : String) -> Workspace raise WorkspaceError {
   let path = workspace_json_path(root)
   let text = read_text_file_limited(path, max_workspace_bytes)
   let json = @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
-  let m = strict_object(json, path)
-  if !has_number(m, "version") {
-    raise InvalidJson(path~, message="missing `version`")
-  }
-  let version = int_or(m, "version", 0)
-  let ws = if version == version_current {
-    Workspace::from_json(json, path)
-  } else if version == version_legacy {
-    migrate_v1_workspace(root, json, path)
-  } else {
-    raise UnsupportedVersion(version~)
-  }
+  let ws = Workspace::from_json(json, path)
   ws.sync_state.set("hash", sha256_hex(@utf8.encode(text)))
   ws
 }

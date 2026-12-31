@@ -22,7 +22,7 @@
 | [auth.md](auth.md) | 认证支持矩阵与各认证模式说明 |
 | [env.md](env.md) | 环境文件、工作区变量与 TUI 环境管理器 |
 | [websocket.md](websocket.md) | WebSocket 支持：判定、握手、发送输入行/预设、消息日志 |
-| [workspace.md](workspace.md) | 工作区（Workspace）v2 设计：目录布局、显式节点树、导入与 source_key 对账、迁移、限额、原子写与恢复、TUI/后端交互 |
+| [workspace.md](workspace.md) | 工作区（Workspace）v2 设计：目录布局、显式节点树、导入与 source_key 对账、限额、原子写与恢复、TUI/后端交互 |
 | [security.md](security.md) | 安全与边界：默认值/上限、配置优先级、恶意服务端应对、磁盘边界 |
 | [templates.md](templates.md) | 内置服务模板与服务识别方案（待实现，路线图引用） |
 | [项目申报书.md](项目申报书.md) | 项目申报材料 |

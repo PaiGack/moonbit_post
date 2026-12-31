@@ -3,11 +3,24 @@
 ///
 /// ```json
 /// {
-///   "version": 1,
+///   "version": 2,
 ///   "name": "my workspace",
 ///   "variables": [{ "key": "baseUrl", "value": "http://localhost:8080" }],
 ///   "sources": [
-///     { "source": "api/postman_collection.json", "hash": "…", "imported_at": 1766…, "ids": ["…"] }
+///     {
+///       "source": "api/postman_collection.json",
+///       "hash": "…",
+///       "imported_at": 1766…,
+///       "bindings": [{ "key": "id:item-1", "node_id": "req-…" }]
+///     }
+///   ],
+///   "tree": [
+///     {
+///       "kind": "folder",
+///       "id": "dir-…",
+///       "name": "auth",
+///       "children": [{ "kind": "request", "request_id": "req-…" }]
+///     }
 ///   ],
 ///   "active_env": "dev"
 /// }
@@ -18,10 +31,6 @@
 ///|
 /// 当前 `workspace.json` 的版本号。读到的 `version` 不等于它 → `UnsupportedVersion`。
 pub let version_current : Int32 = 2
-
-///|
-/// 旧版（v1）工作区的版本号，仅供读取迁移。
-pub let version_legacy : Int32 = 1
 
 ///|
 /// 一个导入源的缓存引用：源路径、原文 hash、导入时间（毫秒时间戳）、
@@ -145,7 +154,7 @@ pub fn Workspace::to_json(self : Workspace) -> Json {
 }
 
 ///|
-/// JSON → `Workspace`（仅接受 v2；v1 由 `load_workspace` 走迁移）。
+/// JSON → `Workspace`（仅接受 `version_current`）。
 /// `version` 缺失或不是本层认识的版本会抛错 —— 版本是硬门槛。
 pub fn Workspace::from_json(
   json : Json,
@@ -341,243 +350,5 @@ fn decode_source_ref(
     extra: unknown_of(m, [
       "source", "hash", "imported_at", "bindings", "removed",
     ]),
-  }
-}
-
-///|
-/// 从 v1 文件解析出来的旧 `SourceRef`（仅供迁移使用）。
-pub struct SourceRefV1 {
-  source : String
-  hash : String
-  imported_at : Int64
-  ids : Array[String]
-  tree : Array[SourceTreeNode]
-  extra : Map[String, Json]
-}
-
-///|
-/// 从 v1 文件解析出来的旧工作区（仅供迁移使用）。
-pub struct WorkspaceV1 {
-  name : String
-  variables : Array[@collection.Variable]
-  sources : Array[SourceRefV1]
-  active_env : String?
-  settings : WorkspaceSettings
-  extra : Map[String, Json]
-}
-
-///|
-fn decode_v1_workspace(
-  json : Json,
-  path : String,
-) -> WorkspaceV1 raise WorkspaceError {
-  let m = strict_object(json, path)
-  let name = match strict_text_field(m, "name", path) {
-    Some(name) => name
-    None => ""
-  }
-  check_name_limit(name, path, "workspace name")
-  let variables : Array[@collection.Variable] = []
-  match strict_array_field(m, "variables", path) {
-    Some(items) =>
-      for item in items {
-        match @collection.variable_from_json(item) {
-          Some(variable) => variables.push(variable)
-          None => raise InvalidJson(path~, message="invalid variable entry")
-        }
-      }
-    None => ()
-  }
-  let sources : Array[SourceRefV1] = []
-  match strict_array_field(m, "sources", path) {
-    Some(items) => {
-      if items.length() > max_sources {
-        raise LimitExceeded(
-          path~,
-          message="source count exceeds " + max_sources.to_string(),
-        )
-      }
-      for item in items {
-        let sm = strict_object(item, path)
-        let source = match strict_text_field(sm, "source", path) {
-          Some(s) => s
-          None => ""
-        }
-        check_name_limit(source, path, "source path")
-        let hash = match strict_text_field(sm, "hash", path) {
-          Some(s) => s
-          None => ""
-        }
-        let imported_at = match strict_int64_field(sm, "imported_at", path) {
-          Some(n) => n
-          None => 0L
-        }
-        let ids : Array[String] = []
-        match strict_array_field(sm, "ids", path) {
-          Some(rows) =>
-            for row in rows {
-              match row {
-                String(id) => ids.push(id)
-                _ =>
-                  raise InvalidJson(
-                    path~,
-                    message="field `ids` must contain strings",
-                  )
-              }
-            }
-          None => ()
-        }
-        let tree : Array[SourceTreeNode] = []
-        match strict_array_field(sm, "tree", path) {
-          Some(rows) =>
-            for row in rows {
-              match decode_v1_source_node(row, 1, [0], path) {
-                Some(node) => tree.push(node)
-                None =>
-                  raise InvalidJson(
-                    path~,
-                    message="invalid v1 source tree node",
-                  )
-              }
-            }
-          None => ()
-        }
-        sources.push({
-          source,
-          hash,
-          imported_at,
-          ids,
-          tree,
-          extra: unknown_of(sm, ["source", "hash", "imported_at", "ids", "tree"]),
-        })
-      }
-    }
-    None => ()
-  }
-  let active_env = match m.get("active_env") {
-    None | Some(Null) => None
-    Some(String(name)) if is_valid_env_name(name) => Some(name)
-    Some(String(_)) => None
-    Some(_) =>
-      raise InvalidJson(path~, message="field `active_env` must be a string")
-  }
-  let settings = match m.get("settings") {
-    Some(json) => WorkspaceSettings::from_json_strict(json, path)
-    None => WorkspaceSettings::empty()
-  }
-  {
-    name,
-    variables,
-    sources,
-    active_env,
-    settings,
-    extra: unknown_of(m, [
-      "version", "name", "variables", "sources", "active_env", "settings",
-    ]),
-  }
-}
-
-///|
-fn decode_v1_source_node(
-  json : Json,
-  depth : Int32,
-  counter : Array[Int32],
-  path : String,
-) -> SourceTreeNode? raise WorkspaceError {
-  if depth > max_tree_depth {
-    raise TooDeep(
-      path~,
-      message="v1 source tree depth exceeds " + max_tree_depth.to_string(),
-    )
-  }
-  counter[0] = counter[0] + 1
-  if counter[0] > max_tree_nodes {
-    raise LimitExceeded(
-      path~,
-      message="v1 source tree node count exceeds " + max_tree_nodes.to_string(),
-    )
-  }
-  match json {
-    Object(m) => {
-      let name = match strict_text_field(m, "name", path) {
-        Some(name) => name
-        None => ""
-      }
-      check_name_limit(name, path, "folder name")
-      let request_id = match strict_text_field(m, "request_id", path) {
-        Some(id) => Some(id)
-        None => None
-      }
-      let items : Array[SourceTreeNode] = []
-      match strict_array_field(m, "items", path) {
-        Some(rows) =>
-          for row in rows {
-            match decode_v1_source_node(row, depth + 1, counter, path) {
-              Some(node) => items.push(node)
-              None => ()
-            }
-          }
-        None => ()
-      }
-      Some({ name, request_id, items, })
-    }
-    _ => None
-  }
-}
-
-///|
-/// 导入源目录树上的一个节点（v1 迁移与兼容读取保留）：文件夹（`request_id == None`，`items` 是子节点）
-/// 或请求叶子（`request_id == Some(id)`）。空文件夹用 `items: []` 的文件夹表示。
-pub struct SourceTreeNode {
-  name : String
-  request_id : String?
-  items : Array[SourceTreeNode]
-}
-
-///|
-pub fn SourceTreeNode::folder(
-  name : String,
-  items : Array[SourceTreeNode],
-) -> SourceTreeNode {
-  { name, request_id: None, items, }
-}
-
-///|
-pub fn SourceTreeNode::request(name : String, id : String) -> SourceTreeNode {
-  { name, request_id: Some(id), items: [], }
-}
-
-///|
-pub fn SourceTreeNode::to_json(self : SourceTreeNode) -> Json {
-  let m : Map[String, Json] = Map([])
-  m.set("name", Json::string(self.name))
-  match self.request_id {
-    Some(id) => m.set("request_id", Json::string(id))
-    None => ()
-  }
-  if !self.items.is_empty() {
-    m.set("items", Json::array(self.items.map(fn(n) { n.to_json() })))
-  }
-  Json::object(m)
-}
-
-///|
-pub fn SourceTreeNode::from_json(json : Json) -> SourceTreeNode? {
-  match json {
-    Object(m) => {
-      let items : Array[SourceTreeNode] = []
-      for child in array_or(m, "items") {
-        match SourceTreeNode::from_json(child) {
-          Some(node) => items.push(node)
-          None => ()
-        }
-      }
-      Some({
-        name: text_or(m, "name", ""),
-        request_id: field_text(m, "request_id"),
-        items,
-      })
-    }
-    _ => None
   }
 }

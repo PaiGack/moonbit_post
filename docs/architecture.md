@@ -170,8 +170,8 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   均有限额（见 `workspace/limits.mbt`），超限报结构化错误。
 - 读写：v2 严格校验已知字段，未知字段通过 `extra` 原样保留；本文件写入临时文件 +
   `rename(replace)` 原子替换并轮转备份到 `.mpost/backups/`，加载后修改检测返回
-  `Conflict`；v1 文件在 `load_workspace` 内存迁移，首次写回前备份原文件。保存已有请求
-  只覆盖编辑器负责的字段（method/url/query/headers/body/auth），其余字段补回。
+  `Conflict`。保存已有请求只覆盖编辑器负责的字段（method/url/query/headers/body/auth），
+  其余字段补回。
 - 单请求扩展字段：`request.x-mpost-settings`（超时/TLS/重定向覆盖）、
   `request.x-mpost-ws`（WS 发送内容与预设）、`x-mpost-disabled-headers`（禁用内置头）。
 - 请求限制优先级：**单请求 `x-mpost-settings` > CLI flag > 环境变量 > workspace

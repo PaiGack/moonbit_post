@@ -41,7 +41,7 @@
 3. 无参启动 `mpost` 一路到根都没找到 → 在当前目录就地新建空工作区（`ensure_workspace`
    建出 `.mpost/` 与子目录）。
 4. `mpost run` 无参只接受**已存在**的工作区，找不到报错退 `2`，不新建 `.mpost/`；
-   只读打开，不跑启动对账、不迁移写盘。
+   只读打开，不跑启动对账、不写盘。
 5. `mpost recover --from-backup | --salvage | --reset` 提供损坏恢复入口。
 6. 当前目录不可用时返回一句话错误，退出码 `2`。
 
@@ -49,7 +49,7 @@
 
 | 文件 | 读写 API（`workspace` 包） | 说明 |
 |---|---|---|
-| `.mpost/workspace.json` | `load_workspace` / `save_workspace` / `ensure_workspace` | `version=2` 硬门槛；v1 读入时内存迁移；未知字段进 `extra` 原样保留 |
+| `.mpost/workspace.json` | `load_workspace` / `save_workspace` / `ensure_workspace` | `version=2` 硬门槛；未知字段进 `extra` 原样保留 |
 | `.mpost/requests/<id>.json` | `save_request` / `load_request` / `list_request_ids` / `remove_request` | 文件名即权威 id；`request_path` 先 `check_id` |
 | `.mpost/imports/<hash>.json` | `save_snapshot` / `load_snapshot` | `hash` 同样过 `check_id`；坏快照当没有 |
 | `.mpost/env/<name>.json` | `load_env` / `load_env_opt` / `save_env` / `list_env_names` / `remove_env` | 文件名即权威环境名；非法名一律拒绝 |
@@ -93,7 +93,7 @@
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
-| `version` | `Int32` | 必须存在且等于 `version_current = 2`；缺 `version` 报 `InvalidJson`，v2 解码读到其它版本报 `UnsupportedVersion`（v1 由 `load_workspace` 走迁移） |
+| `version` | `Int32` | 必须存在且等于 `version_current = 2`；缺 `version` 报 `InvalidJson`，读到其它版本报 `UnsupportedVersion` |
 | `name` | `String` | 空串算匿名工作区；树标题空时回退 `<ws>` 目录名；UTF-8 ≤ 1024 字节 |
 | `variables` | `Array<Variable>` | 工作区级变量，与 `collection.Variable` 同构 |
 | `sources` | `Array<SourceRef>` | 导入源引用与绑定，顺序即导入顺序；最多 1000 条 |
@@ -148,8 +148,7 @@
 - `assertions` 是 `collection.parse_script` 认的原始脚本行（为空不输出）。
 - `source` / `source_key` 只归导入请求所有；原生新建为 `None`。`source_key` 是来源项的
   稳定键，用于重导时找回同一请求节点。
-- 请求层级由 `workspace.json.tree` 决定，请求文件**不再保存 `folder`**；旧 v1 文件里的
-  `folder` 由迁移层读取后忽略。
+- 请求层级由 `workspace.json.tree` 决定，请求文件不保存 `folder`。
 - 顶层未知字段进 `extra` 原样写回；已知字段严格校验类型（名字 ≤ 1024 字节）。
 - `load_request` 以文件名为权威 id（覆盖文件内 `id`）；`list_request_ids` 只返回合法 id
   的 `.json`，目录不存在返回空数组；`remove_request` 幂等。
@@ -258,16 +257,6 @@ workspace `settings` > 默认值**；非法 CLI/环境变量报错退 `2`。
   工作区内普通文件，读取前检查文件类型与 32 MB 上限。
 - 用户主动导入（TUI `o` 选择器 / 文件名）读取前有 32 MB 体积上限
   （`cmd/mpost/import.mbt::read_import_file`）；`mpost run` 无参只读打开、不对账写盘。
-
-### 5.4 v1 → v2 迁移
-
-- `load_workspace` 读到 `version = 1` 时在内存中迁移（不写盘）：v1 解码器保留，按原
-  合并算法物化 `tree`（原生请求按 `folder` 路径插节点；导入源按 `SourceRef.tree` /
-  `ids` / 孤儿兜底还原并合并同名文件夹；分配新的 `dir-` id，保留既有请求 id）；
-  从快照 collection 重新计算 `source_key` 填充 `bindings`（快照不可用退回按名字路径+序号）。
-- 首次 `save_workspace` 才落成 v2：覆盖前把原 v1 `workspace.json` 备份到
-  `.mpost/backups/workspace.json.1`；旧程序读到 v2 按 `UnsupportedVersion` 拒绝。
-- 迁移遇到损坏的已知字段严格报错，不把 v1 宽容默认值写进 v2；坏请求文件跳过且不删除。
 
 ## 6. 工作区树重建与层级关系
 
@@ -406,9 +395,9 @@ collection_of_workspace(root, ws)
   `ensure_workspace` + `collection_of_workspace`，不重新跑 `sync_sources`。
 - `mpost <file>` / `mpost -`：只读打开文件，不创建/不写工作区；TUI 置只读，写盘键被拒绝。
 - `mpost run` 无参：`existing_workspace_root` 必须找到已有 `.mpost/`；用
-  `open_workspace_readonly`（不跑对账、不写盘，v1 只在内存迁移；树为空且源未绑定/未
-  tombstone 时只读解析源文件兜底）重建树；`runner` 逐请求应用 `x-mpost-settings`；无法
-  定位 / 工作区读不了退 `2`。`mpost run <file>` 直接解析文档。
+  `open_workspace_readonly`（不跑对账、不写盘；树为空且源未绑定/未 tombstone 时只读
+  解析源文件兜底）重建树；`runner` 逐请求应用 `x-mpost-settings`；无法定位 / 工作区
+  读不了退 `2`。`mpost run <file>` 直接解析文档。
 - `mpost recover --from-backup | --salvage | --reset`：恢复损坏工作区（见 8.3）。
 
 ## 8. 错误处理、原子写与恢复
@@ -459,22 +448,20 @@ collection_of_workspace(root, ws)
 
 ## 9. 版本与兼容
 
-- `workspace.json` 的 `version` 是硬门槛：只接受 `version_current = 2`；v2 解码读到更大
-  未来版本直接 `UnsupportedVersion`，不尝试部分读取；v1 只经迁移读取。
+- `workspace.json` 的 `version` 是硬门槛：只接受 `version_current = 2`；读到其它版本
+  直接 `UnsupportedVersion`，不尝试部分读取。
 - 未知字段通过 `extra`（`Workspace` / `WorkspaceNode` / `SourceRef` / `NativeRequest` /
   `EnvFile` / `WorkspaceSettings`）原样保留，实现前向兼容。
-- v1 → v2：保留 v1 解码器与迁移算法；迁移只在内存进行，首次写盘前备份原文件；v1 的
-  `SourceRef.ids` / `tree` 与 `NativeRequest.folder` 在 v2 中不再写出。
 - 请求文件缺 `source_key` 视为普通导入请求（可被重导按路径键兜底匹配/新建）；缺 `source`
   视为原生请求；缺少可选项按缺省读取。
-- 结构性变更必须继续升版本并提供迁移路径，不能悄悄改变已有版本语义。
+- 结构性变更必须继续升版本，不能悄悄改变已有版本语义。
 
 ## 10. 测试覆盖
 
 | 范围 | 文件 | 主要用例 |
 |---|---|---|
 | 布局/定位/序列化/设置 | `workspace/workspace_test.mbt` | 向上查找、最近优先、相对路径、workspace.json 未知字段往返、坏 json、版本不支持、缺文件、settings 类型容错 |
-| v2 树/迁移/重导/恢复 | `workspace/v2_test.mbt` | 节点往返、严格解码、限额、v1 内存迁移与备份、原子写/备份/冲突、source_key 重导/tombstone、文件夹操作、恢复 |
+| v2 树/重导/恢复 | `workspace/v2_test.mbt` | 节点往返、严格解码、限额、原子写/备份/冲突、source_key 重导/tombstone、文件夹操作、恢复 |
 | 导入/快照/对账 | `workspace/import_test.mbt` | 快照往返、同源同 hash 幂等、重导保留 id、sync 三态与解析失败保留旧缓存、多级目录与空文件夹、绑定与 tombstone |
 | 请求文件/ID | `workspace/request_test.mbt`、`workspace/fuzz_test.mbt` | 请求往返与未知字段、坏文件报错、id 校验防路径穿越与随机 fuzz、source_key 往返、编辑字段保留元数据 |
 | 树重建/文件夹/TUI 数据源 | `cmd/mpost/workspace_wbtest.mbt` | 公共 Postman 样例多级目录与空文件夹、多源独立节点、删除请求保留目录、create_folder/save_draft parent_id、复制/继承目录 |

@@ -1,5 +1,5 @@
 ///|
-/// `scripts/demo_server.py` 与 `mpost run` 端到端验收：
+/// `tests/demo_server.py` 与 `mpost run` 端到端验收：
 /// 覆盖全部 HTTP 方法、全部 body 数据类型、重定向（含过多重定向报错）、压缩与分块响应。
 
 ///|
@@ -57,7 +57,7 @@ async fn with_demo_server(cwd : String, f : async (Int32) -> Unit) -> Unit {
     let proc = @process.spawn(
       group,
       "python3",
-      ["-u", "scripts/demo_server.py", "0"],
+      ["-u", "tests/demo_server.py", "0"],
       stdout=writer,
       cwd~,
       cancel_handler=@process.hard_cancel(),
@@ -151,7 +151,7 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
       // echo_all_collection.json 自带的 baseUrl 是 8080；由 active_env 覆盖成真实端口
       @fs.write_file("\{root}/echo_all.json", fixture)
       let ws : Json = {
-        "version": Json::number(1),
+        "version": Json::number(2),
         "name": Json::string("demo_ws"),
         "active_env": Json::string("dev"),
         "variables": Json::array([]),
@@ -160,9 +160,10 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
             "source": Json::string("echo_all.json"),
             "hash": Json::string("stale"),
             "imported_at": Json::number(1),
-            "ids": Json::array([]),
+            "bindings": Json::array([]),
           },
         ]),
+        "tree": Json::array([]),
       }
       @fs.write_file(
         "\{root}/.mpost/workspace.json",

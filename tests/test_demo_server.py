@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/demo_server.py 的完整单元测试。
+"""tests/demo_server.py 的完整单元测试。
 
 覆盖：
 - 全部标准 HTTP 方法（GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS）及自定义方法（PROPFIND/MKCOL/REPORT）
@@ -15,16 +15,13 @@ import json
 import os
 import socket
 import struct
-import sys
 import threading
 import unittest
 import zlib
 from unittest import mock
 from urllib.parse import urlencode
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
-
-from demo_server import WS_GUID, create_server  # noqa: E402
+from demo_server import WS_GUID, create_server
 
 
 def _ws_pack_client_frame(opcode: int, payload: bytes = b"") -> bytes:

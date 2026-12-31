@@ -194,7 +194,7 @@ async fn collection_of_current_workspace() -> Result[
     Ok(root) => root
     Err(message) => return Err(message)
   }
-  // 只读打开：不跑写盘的启动对账，v1 只在内存迁移
+  // 只读打开：不跑写盘的启动对账
   try open_workspace_readonly(root) catch {
     err => Err(@workspace.error_text(err))
   } noraise {

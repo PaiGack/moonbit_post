@@ -121,37 +121,10 @@ fn compute_collection_keys(
 }
 
 ///|
-fn walk_legacy_node_keys(
-  nodes : Array[SourceTreeNode],
-  index_prefix : String,
-  path_prefix : String,
-  out : Array[(String, String)],
-  used : Map[String, Int32],
-) -> Unit {
-  for i, node in nodes {
-    let ordinal = i + 1
-    let index = index_prefix + "/" + ordinal.to_string()
-    let path_root = path_source_key(node.name, path_prefix, ordinal)
-    let child_path_prefix = match path_root.strip_prefix("path:") {
-      Some(rest) => rest.to_owned()
-      None => encode_key_segment(node.name) + "@" + ordinal.to_string()
-    }
-    let base = path_source_key(node.name, path_prefix, ordinal)
-    let key = unique_source_key(base, used)
-    out.push((index, key))
-    if node.request_id is None {
-      walk_legacy_node_keys(node.items, index, child_path_prefix, out, used)
-    }
+fn keys_to_map(ordered : Array[(String, String)]) -> Map[String, String] {
+  let map : Map[String, String] = Map([])
+  for entry in ordered {
+    map.set(entry.0, entry.1)
   }
-}
-
-///|
-/// 快照不可用时，按 v1 保存的 `SourceTreeNode` 名字路径计算兜底键。
-fn compute_legacy_node_keys(
-  nodes : Array[SourceTreeNode],
-) -> Array[(String, String)] {
-  let out : Array[(String, String)] = []
-  let used : Map[String, Int32] = Map([])
-  walk_legacy_node_keys(nodes, "", "", out, used)
-  out
+  map
 }

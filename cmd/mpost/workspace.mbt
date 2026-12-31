@@ -118,8 +118,8 @@ async fn open_workspace_at(
 }
 
 ///|
-/// 只读打开工作区（`mpost run` 无参用）：不跑启动对账、不写盘；v1 文件只在
-/// 内存迁移，`workspace.json` 缺失时按空工作区处理。
+/// 只读打开工作区（`mpost run` 无参用）：不跑启动对账、不写盘；
+/// `workspace.json` 缺失时按空工作区处理。
 async fn open_workspace_readonly(
   root : String,
 ) -> (@workspace.Workspace, @collection.Collection) raise @workspace.WorkspaceError {
@@ -140,8 +140,8 @@ async fn open_workspace_readonly(
 }
 
 ///|
-/// `mpost run` 只读兜底：v1 迁移后树为空但源列表仍指向文档（或全新未导入树）
-/// 时，在内存里解析显式源得到请求；不写快照 / 请求文件 / workspace.json。
+/// `mpost run` 只读兜底：树为空但源列表仍指向未绑定/未 tombstone 的文档时，
+/// 在内存里解析显式源得到请求；不写快照 / 请求文件 / workspace.json。
 async fn readonly_source_fallback(
   root : String,
   ws : @workspace.Workspace,

@@ -8,11 +8,9 @@
 ///   "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/login" } },
 ///   "assertions": ["status == 200"],
 ///   "source": "api/postman_collection.json",
-///   "folder": ["auth", "admin"]
+///   "source_key": "id:item-1"
 /// }
 /// ```
-/// `folder` 是原生请求在侧栏里的嵌套文件夹路径（空 / 缺省 = 顶层），
-/// 新请求保存时写入；编辑请求时保留原位。
 ///
 /// `request` 就是 `collection.Request` 的那套 JSON 形态（写出见 `collection/emit.mbt`），
 /// 未知字段原样留在 `extra` 里；`assertions` 是 `collection.parse_script` 认的原始脚本行。
@@ -22,7 +20,7 @@
 
 ///|
 /// 一条原生请求。`source`/`source_key` 指向导入源与来源项稳定键（原生新建为
-/// `None`）；层级位置由工作区权威树决定，请求文件不再保存 `folder`。
+/// `None`）；层级位置由工作区权威树决定，请求文件不保存 `folder`。
 pub struct NativeRequest {
   id : String
   name : String
@@ -72,8 +70,7 @@ pub fn NativeRequest::to_json(self : NativeRequest) -> Json {
 }
 
 ///|
-/// 严格解码请求文件；结构 / 字段类型不对抛 `InvalidJson`。旧版请求文件里的
-/// `folder` 字段由迁移层单独读取，这里忽略（不再作为层级事实）。
+/// 严格解码请求文件；结构 / 字段类型不对抛 `InvalidJson`。
 fn decode_request(
   json : Json,
   path : String,
@@ -125,7 +122,7 @@ fn decode_request(
     source,
     source_key,
     extra: unknown_of(m, [
-      "id", "name", "request", "assertions", "source", "source_key", "folder",
+      "id", "name", "request", "assertions", "source", "source_key",
     ]),
   }
 }
@@ -137,29 +134,6 @@ pub fn NativeRequest::from_json(json : Json) -> NativeRequest? {
     _ => None
   } noraise {
     parsed => parsed
-  }
-}
-
-///|
-/// 读取旧版（v1）请求文件里的 `folder` 路径（迁移用，不参与 v2 解码）。
-pub fn legacy_request_folder(json : Json) -> Array[String]? {
-  match json {
-    Object(m) =>
-      match m.get("folder") {
-        None => Some([])
-        Some(Array(items)) => {
-          let out : Array[String] = []
-          for item in items {
-            match item {
-              String(s) => out.push(s)
-              _ => return None
-            }
-          }
-          Some(out)
-        }
-        _ => None
-      }
-    _ => None
   }
 }
 

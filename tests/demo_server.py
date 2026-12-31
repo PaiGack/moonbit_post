@@ -2,7 +2,7 @@
 """本地演示与测试服务端：配合 runner fixtures 及端到端测试使用。
 
 启动方式：
-    python3 scripts/demo_server.py [port]   # 默认 8080
+    python3 tests/demo_server.py [port]   # 默认 8080
 
 兼容原有最小路由：
 - `POST /auth/login` -> 200 `{"token": "abc123", "expires_in": 3600}`

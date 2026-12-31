@@ -77,10 +77,16 @@ async fn ws_mkdir(path : String) -> Unit {
 async fn plant_native_request(root : String, name : String) -> Unit {
   ws_mkdir("\{root}/.mpost/requests")
   let json : Json = {
-    "version": Json::number(1),
+    "version": Json::number(2),
     "name": Json::string("planted"),
     "variables": Json::array([]),
     "sources": Json::array([]),
+    "tree": Json::array([
+      {
+        "kind": Json::string("request"),
+        "request_id": Json::string("req-planted0000000a"),
+      },
+    ]),
   }
   @fs.write_file("\{root}/.mpost/workspace.json", json.stringify(indent=2))
   let request : Json = {
@@ -1002,7 +1008,7 @@ async fn plant_import_source(root : String, tag : String) -> Unit {
   ws_mkdir("\{root}/.mpost/imports")
   @fs.write_file("\{root}/api.json", ws_doc_text(tag))
   let ws_json : Json = {
-    "version": Json::number(1),
+    "version": Json::number(2),
     "name": Json::string("syncws"),
     "variables": Json::array([]),
     "sources": Json::array([
@@ -1010,9 +1016,10 @@ async fn plant_import_source(root : String, tag : String) -> Unit {
         "source": Json::string("api.json"),
         "hash": Json::string("stale"),
         "imported_at": Json::number(1),
-        "ids": Json::array([Json::string("req-old-old-old-old0")]),
+        "bindings": Json::array([]),
       },
     ]),
+    "tree": Json::array([]),
   }
   @fs.write_file(
     "\{root}/.mpost/workspace.json",
@@ -1109,10 +1116,16 @@ async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
   @fs.write_file(
     "\{root}/.mpost/workspace.json",
     Json::object({
-      "version": Json::number(1),
+      "version": Json::number(2),
       "name": Json::string("planted"),
       "variables": Json::array([]),
       "sources": Json::array([]),
+      "tree": Json::array([
+        {
+          "kind": Json::string("request"),
+          "request_id": Json::string("req-planted0000000a"),
+        },
+      ]),
       "settings": Json::object({ "note": Json::string("keep me") }),
     }).stringify(indent=2),
   )
@@ -1205,7 +1218,7 @@ async test "ws: active_env 在 TUI 里覆盖工作区变量并插值" {
   ws_mkdir("\{root}/.mpost/requests")
   ws_mkdir("\{root}/.mpost/env")
   let ws : Json = {
-    "version": Json::number(1),
+    "version": Json::number(2),
     "name": Json::string("envtui"),
     "active_env": Json::string("dev"),
     "variables": Json::array([
@@ -1215,6 +1228,12 @@ async test "ws: active_env 在 TUI 里覆盖工作区变量并插值" {
       },
     ]),
     "sources": Json::array([]),
+    "tree": Json::array([
+      {
+        "kind": Json::string("request"),
+        "request_id": Json::string("req-envtui0000000001"),
+      },
+    ]),
   }
   @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2))
   let dev_env : Json = {
@@ -1269,7 +1288,7 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
   defer @async.protect_from_cancel(() => ws_cleanup(root))
   ws_mkdir("\{root}/.mpost/requests")
   let ws : Json = {
-    "version": Json::number(1),
+    "version": Json::number(2),
     "name": Json::string("envmgr"),
     "variables": Json::array([
       {
@@ -1278,6 +1297,12 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
       },
     ]),
     "sources": Json::array([]),
+    "tree": Json::array([
+      {
+        "kind": Json::string("request"),
+        "request_id": Json::string("req-envmgr000000001"),
+      },
+    ]),
   }
   @fs.write_file("\{root}/.mpost/workspace.json", ws.stringify(indent=2))
   let req : Json = {

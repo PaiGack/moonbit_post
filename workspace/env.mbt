@@ -5,7 +5,7 @@
 /// { "name": "dev", "values": [{ "key": "baseUrl", "value": "http://localhost:3000" }] }
 /// ```
 ///
-/// `workspace.json` 里只记 `active_env`（缺省=没有激活环境，旧文件照读）。
+/// `workspace.json` 里只记 `active_env`（缺省=没有激活环境）。
 /// 作用域优先级：激活环境 > workspace 变量 > 导入源 collection 变量。
 /// 文件名过 `check_env_name`（比请求 id 更严：只许小写 `[a-z0-9_-]`），
 /// 天然堵住路径穿越，也避免大小写不敏感文件系统上的同名冲突。

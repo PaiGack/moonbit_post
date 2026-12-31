@@ -46,8 +46,6 @@ pub fn is_valid_id(String) -> Bool
 
 pub async fn latest_workspace_backup(String) -> String? noraise
 
-pub fn legacy_request_folder(@json.Json) -> Array[String]?
-
 pub async fn list_backups(String) -> Array[String] noraise
 
 pub async fn list_env_names(String) -> Array[String] noraise
@@ -136,8 +134,6 @@ pub fn validate_tree(Array[WorkspaceNode], String) -> Unit raise WorkspaceError
 
 pub let version_current : Int32
 
-pub let version_legacy : Int32
-
 pub let workspace_dir_name : String
 
 pub fn workspace_json_path(String) -> String
@@ -216,26 +212,6 @@ pub fn SourceRef::with_bindings(Self, Array[SourceBinding]) -> Self
 pub fn SourceRef::with_extra(Self, String, @json.Json) -> Self
 pub fn SourceRef::with_removed(Self, Array[String]) -> Self
 
-pub struct SourceRefV1 {
-  source : String
-  hash : String
-  imported_at : Int64
-  ids : Array[String]
-  tree : Array[SourceTreeNode]
-  extra : Map[String, @json.Json]
-}
-
-pub struct SourceTreeNode {
-  name : String
-  request_id : String?
-  items : Array[SourceTreeNode]
-}
-pub fn SourceTreeNode::folder(String, Array[Self]) -> Self
-pub fn SourceTreeNode::from_json(@json.Json) -> Self?
-pub fn SourceTreeNode::request(String, String) -> Self
-pub fn SourceTreeNode::to_json(Self) -> @json.Json
-pub fn SourceTreeNode::without_request_id(Self, String) -> Self?
-
 pub struct SyncReport {
   cached : Array[String]
   reimported : Array[String]
@@ -307,15 +283,6 @@ pub fn WorkspaceSettings::with_follow_redirects(Self, Bool) -> Self
 pub fn WorkspaceSettings::with_max_body_bytes(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_timeout(Self, Int32) -> Self
 pub fn WorkspaceSettings::with_verify_tls(Self, Bool) -> Self
-
-pub struct WorkspaceV1 {
-  name : String
-  variables : Array[@collection.Variable]
-  sources : Array[SourceRefV1]
-  active_env : String?
-  settings : WorkspaceSettings
-  extra : Map[String, @json.Json]
-}
 
 // Type aliases
 pub type ImportParser = (String) -> Result[@collection.Collection, String]

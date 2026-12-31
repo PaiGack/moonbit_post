@@ -277,7 +277,7 @@ async test "env backend: SaveVariables merges with baseline" {
     err => fail(@workspace.error_text(err))
   }
   let json : Json = {
-    "version": 1,
+    "version": 2,
     "name": "w",
     "variables": [
       { "key": "a", "value": "1", "type": "default", "x_k": 1 },
@@ -285,6 +285,7 @@ async test "env backend: SaveVariables merges with baseline" {
       { "key": "off", "value": "o", "disabled": true, "x_note": "keep" },
     ],
     "sources": [],
+    "tree": [],
   }
   @async_fs.write_file(
     @workspace.workspace_json_path(root),

@@ -1,5 +1,5 @@
 ///|
-/// 工作区 v2：节点树、严格解码、限额、迁移、重导合并、文件夹操作、
+/// 工作区 v2：节点树、严格解码、限额、重导合并、文件夹操作、
 /// 原子写与恢复。
 
 ///|
@@ -142,110 +142,6 @@ async test "v2: limits reject too deep tree and overlong names" {
     err => @workspace.error_text(err)
   }
   assert_eq(got2, "deep")
-}
-
-///|
-async test "v2: v1 workspace migrates in memory then writes v2 with backup" {
-  let root = v2_temp_dir("wv2mig")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
-  @fs.mkdir(@workspace.requests_dir(root), recursive=true, allow_exist=true)
-  let req = @collection.Request::new(
-    "GET",
-    @collection.Url::make("http://x/login"),
-  )
-  let native = @workspace.NativeRequest::new("req-legacy00000001", "login", req).with_source(
-    "api.json",
-  )
-  let native_path = @workspace.request_path(root, native.id) catch {
-    _ => abort("path")
-  }
-  @fs.write_file(native_path, native.to_json().stringify())
-  let folder_req = @collection.Request::new(
-    "GET",
-    @collection.Url::make("http://x/native"),
-  )
-  let native2 = @workspace.NativeRequest::new(
-    "req-legacy00000002", "native", folder_req,
-  )
-  let native2_json = match native2.to_json() {
-    Object(m) => {
-      let copy : Map[String, Json] = Map([])
-      for k, v in m {
-        copy.set(k, v)
-      }
-      copy.set(
-        "folder",
-        Json::array([Json::string("local"), Json::string("dir")]),
-      )
-      Json::object(copy)
-    }
-    _ => native2.to_json()
-  }
-  let native2_path = @workspace.request_path(root, native2.id) catch {
-    _ => abort("path")
-  }
-  @fs.write_file(native2_path, native2_json.stringify())
-  let v1 : Json = {
-    "version": 1,
-    "name": "legacy",
-    "variables": [],
-    "sources": [
-      {
-        "source": "api.json",
-        "hash": "deadbeef",
-        "imported_at": 1,
-        "ids": ["req-legacy00000001"],
-        "tree": [
-          {
-            "name": "auth",
-            "items": [{ "name": "login", "request_id": "req-legacy00000001" }],
-          },
-        ],
-      },
-    ],
-  }
-  @fs.write_file(@workspace.workspace_json_path(root), v1.stringify())
-  let migrated = @workspace.load_workspace(root) catch {
-    err => fail(@workspace.error_text(err))
-  }
-  assert_true(
-    @fs.read_file(@workspace.workspace_json_path(root))
-    .text()
-    .contains("\"version\":1"),
-  )
-  assert_eq(migrated.version, 2)
-  assert_eq(migrated.name, "legacy")
-  assert_eq(migrated.tree.map(fn(n) { n.name }), ["local", "auth"])
-  let local_folder = migrated.tree[0]
-  assert_true(local_folder.is_folder())
-  assert_eq(local_folder.children[0].name, "dir")
-  assert_eq(
-    local_folder.children[0].children[0].node_id(),
-    "req-legacy00000002",
-  )
-  let folder_id = migrated.tree[1].node_id()
-  assert_eq(migrated.sources[0].bindings.length(), 2)
-  assert_true(
-    migrated.sources[0].bindings.any(fn(b) {
-      b.node_id == "req-legacy00000001" && b.key.has_prefix("path:")
-    }),
-  )
-  @workspace.save_workspace(root, migrated) catch {
-    err => fail(@workspace.error_text(err))
-  }
-  let backup = @fs.read_file(
-    @workspace.mpost_dir(root) + "/backups/workspace.json.1",
-  ).text()
-  assert_true(
-    backup.contains("\"version\": 1") || backup.contains("\"version\":1"),
-  )
-  let raw_v2 = @fs.read_file(@workspace.workspace_json_path(root)).text()
-  assert_true(raw_v2.contains("\"version\": 2"))
-  let reloaded = @workspace.load_workspace(root) catch {
-    err => fail(@workspace.error_text(err))
-  }
-  assert_eq(reloaded.tree[1].node_id(), folder_id)
-  assert_eq(reloaded.tree[1].children[0].node_id(), "req-legacy00000001")
 }
 
 ///|

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Python PTY E2E verification for mpost + scripts/demo_server.py."""
+"""Python PTY E2E verification for mpost + tests/demo_server.py."""
 
 import fcntl
 import json
@@ -18,7 +18,7 @@ import time
 
 REPO = "/workspace"
 MPOST = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
-DEMO_SERVER = f"{REPO}/scripts/demo_server.py"
+DEMO_SERVER = f"{REPO}/tests/demo_server.py"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 
 

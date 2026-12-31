@@ -6,7 +6,7 @@
 /// ```
 /// <ws>/.mpost/imports/<sha256>.json   原文快照 + 规范化后的 collection（可读、可 diff）
 /// <ws>/.mpost/requests/<id>.json      每条请求一个文件，`source` 指回导入源
-/// <ws>/.mpost/workspace.json          `sources[].{source, hash, imported_at, ids}`
+/// <ws>/.mpost/workspace.json          `sources[].{source, hash, imported_at, bindings, removed}`
 /// ```
 ///
 /// `hash` 是原文的 sha256：**原文变了就重导**的唯一判据。启动时的

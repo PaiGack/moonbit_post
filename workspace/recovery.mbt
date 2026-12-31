@@ -41,18 +41,7 @@ pub async fn load_backup_workspace(
   let json = @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
-  let m = strict_object(json, path)
-  if !has_number(m, "version") {
-    raise InvalidJson(path~, message="missing `version`")
-  }
-  let version = int_or(m, "version", 0)
-  if version == version_current {
-    Workspace::from_json(json, path)
-  } else if version == version_legacy {
-    migrate_v1_workspace(root, json, path)
-  } else {
-    raise UnsupportedVersion(version~)
-  }
+  Workspace::from_json(json, path)
 }
 
 ///|
