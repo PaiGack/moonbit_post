@@ -741,6 +741,7 @@ fn draw_request_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     focused && !editing,
     frame.request_cursor,
     frame.request_scroll.offset,
+    frame.editor is None && frame.details is Some(_),
   )
   if frame.editor is Some(_) || frame.details is Some(_) {
     match send_button_rect(layout, frame.focus.canonical()) {
@@ -783,6 +784,39 @@ fn draw_wrap_badge(
 }
 
 ///|
+/// 内容区正文统一从左侧固定 2 列光标槽之后开始：选中只在槽内画 `> `，
+/// 不把正文整体右移，避免切换选中行时 JSON 缩进 / 列位置左右跳动。
+fn draw_detail_content_row(
+  screen : Screen,
+  origin_col : Int32,
+  row : Int32,
+  width : Int32,
+  line : DetailLine,
+  selected : Bool,
+  offset : Int32,
+) -> Unit {
+  if selected && !line.group_label {
+    screen.write_styled(origin_col, row, "> ", style_title)
+  }
+  let content_col = origin_col + 2
+  let content_width = max(width - 2, 1)
+  if selected && line.group_label {
+    // 分组折叠行自身已带 `▸`/`▾`，聚焦时用光标样式高亮而不叠加 `> `
+    let highlighted = line.spans.map(fn(s) { Span::new(s.text, style_cursor) })
+    write_spans(screen, content_col, row, content_width, highlighted)
+  } else {
+    write_spans_offset(
+      screen,
+      content_col,
+      row,
+      content_width,
+      offset,
+      line.spans,
+    )
+  }
+}
+
+///|
 /// 把一组请求行画到指定区域（浏览态与编辑态共用）。
 /// 前 `header_rows` 行（请求行、URI 行、标签行、展开时的横线）固定不滚，其后按 `scroll_offset` 滚动。
 fn draw_request_section(
@@ -796,6 +830,7 @@ fn draw_request_section(
   focused : Bool,
   cursor : Int32,
   scroll_offset : Int32,
+  gutter : Bool,
 ) -> Unit {
   for row = 0; row < height; row = row + 1 {
     if origin_row + row >= screen.rows {
@@ -815,7 +850,17 @@ fn draw_request_section(
           line_index - header_rows == cursor &&
           row >= header_rows &&
           !is_sticky
-        if selected {
+        if gutter && row >= header_rows {
+          draw_detail_content_row(
+            screen,
+            origin_col,
+            origin_row + row,
+            width,
+            line,
+            selected,
+            0,
+          )
+        } else if selected {
           if line.group_label {
             // 分组折叠行自身已带 `▸`/`▾`，聚焦时用光标样式高亮而不叠加 `> `
             let highlighted = line.spans.map(fn(s) {
@@ -1024,19 +1069,15 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         let selected = focused &&
           line_index - header_rows == frame.response_cursor &&
           row >= header_rows
-        let offset = if row < header_rows { 0 } else { frame.response_hscroll }
-        if selected {
-          let marker : Array[Span] = [
-            Span::new("> ", style_title),
-            ..line.spans,
-          ]
-          write_spans_offset(
+        if row >= header_rows {
+          draw_detail_content_row(
             screen,
             origin_col,
             origin_row + row,
             width,
-            offset,
-            marker,
+            line,
+            selected,
+            frame.response_hscroll,
           )
         } else {
           write_spans_offset(
@@ -1044,7 +1085,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
             origin_col,
             origin_row + row,
             width,
-            offset,
+            0,
             line.spans,
           )
         }

@@ -24,7 +24,7 @@ fn usage() -> Unit {
   eprintln("usage: mpost [--accessible] [file]")
   eprintln("       mpost --version")
   eprintln(
-    "       mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
+    "       mpost run [file] [--json] [--show-body] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
     "                 [--cookie-jar file] [--cookie name=value|file]... [--no-cookies] [--workspace-cookies]",

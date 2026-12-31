@@ -333,3 +333,115 @@ async test "runner: 单请求 x-mpost-settings 覆盖 RunOptions 默认值" {
   assert_eq(report.cases[0].outcome, Passed)
   assert_eq(report.cases[0].status, Some(302))
 }
+
+///|
+async test "runner: capture_body 捕获响应体，默认不带" {
+  let (server, port) = start_loopback()
+  defer server.close()
+  let json = @json.parse(
+    ("{\n  \"info\": { \"name\": \"body\" },\n  \"item\": [\n" +
+    "    { \"name\": \"login\", \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:" +
+    port.to_string() +
+    "/login\" } } }\n  ]\n}")[:],
+  ) catch {
+    _ => abort("bad json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad collection")
+  }
+  let holder : Ref[@runner.RunReport?] = Ref(None)
+  @async.with_timeout(5000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_routes(server, 1))
+      holder.val = Some(
+        @runner.run_collection(
+          collection,
+          options=@runner.RunOptions::new(
+            @collection.VarScope::from_collection(collection),
+          ).with_capture_body(true),
+        ),
+      )
+    })
+  })
+  let report = holder.val.unwrap()
+  assert_eq(report.cases[0].body, Some("{\"token\":\"abc\"}"))
+  assert_eq(report.cases[0].body_truncated, false)
+  // 默认不捕获 body（构造器初始值）
+  assert_eq(
+    @runner.CaseResult::new(
+      "x",
+      "GET",
+      "http://x",
+      Passed,
+      Some(200),
+      1L,
+      @runner.CaseAssert::new([], []),
+      None,
+    ).body,
+    None,
+  )
+}
+
+///|
+async test "runner: 多行 pm.test + pm.expect(pm.response.code) 在非 2xx 时失败" {
+  let (server, port) = start_loopback()
+  defer server.close()
+  let json = @json.parse(
+    ("{\n  \"info\": { \"name\": \"probe\" },\n  \"item\": [\n" +
+    "    { \"name\": \"users\", \"event\": [ { \"listen\": \"test\", \"script\": { \"exec\": [\n" +
+    "      \"pm.test(\\\"status 200\\\", function () {\",\n" +
+    "      \"  pm.expect(pm.response.code).to.equal(200);\",\n" +
+    "      \"});\"\n" +
+    "    ] } } ],\n" +
+    "      \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:" +
+    port.to_string() +
+    "/users\" } } }\n  ]\n}")[:],
+  ) catch {
+    _ => abort("bad json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad collection")
+  }
+  let holder : Ref[@runner.RunReport?] = Ref(None)
+  @async.with_timeout(5000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_routes(server, 1))
+      holder.val = Some(@runner.run_collection(collection))
+    })
+  })
+  let report = holder.val.unwrap()
+  assert_eq(report.cases[0].outcome, AssertFailed(1))
+  assert_eq(report.cases[0].status, Some(500))
+  assert_true(report.to_text().contains("status: expected 200, got 500"))
+}
+
+///|
+async test "runner: 认不出的脚本行判失败而不是静默 PASS" {
+  let (server, port) = start_loopback()
+  defer server.close()
+  let json = @json.parse(
+    ("{\n  \"info\": { \"name\": \"probe\" },\n  \"item\": [\n" +
+    "    { \"name\": \"login\", \"event\": [ { \"listen\": \"test\", \"script\": { \"exec\": [\n" +
+    "      \"pm.sendRequest('http://x', function () {});\"\n" +
+    "    ] } } ],\n" +
+    "      \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:" +
+    port.to_string() +
+    "/login\" } } }\n  ]\n}")[:],
+  ) catch {
+    _ => abort("bad json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad collection")
+  }
+  let holder : Ref[@runner.RunReport?] = Ref(None)
+  @async.with_timeout(5000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_routes(server, 1))
+      holder.val = Some(@runner.run_collection(collection))
+    })
+  })
+  let report = holder.val.unwrap()
+  assert_true(report.cases[0].outcome is AssertFailed(_))
+  assert_false(report.passed())
+  assert_true(report.to_text().contains("unsupported script line"))
+}

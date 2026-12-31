@@ -151,3 +151,46 @@ test "script: with_test_script 还原成 event[listen=test]" {
   let bare = @collection.Item::new("r", Some(request)).with_test_script([])
   assert_true(bare.extra.get("event") is None)
 }
+
+///|
+test "script: 多行 pm.test 与 pm.response.code/text 断言" {
+  let parsed = @collection.parse_script([
+    "pm.test(\"status 200\", function () {", "  pm.expect(pm.response.code).to.equal(200);",
+    "});", "pm.test(\"body\", function () {", "  pm.expect(pm.response.text()).to.include(\"token\");",
+    "});",
+  ])
+  assert_eq(parsed.warnings, [])
+  assert_eq(parsed.assertions.length(), 2)
+  assert_eq(parsed.assertions[0].target, Status)
+  assert_eq(parsed.assertions[0].op, Equal)
+  assert_eq(parsed.assertions[0].value, Some("200"))
+  assert_eq(parsed.assertions[1].target, BodyText)
+  assert_eq(parsed.assertions[1].op, Contains)
+  assert_eq(parsed.assertions[1].value, Some("token"))
+  let facts = facts_of("{\"token\":\"abc\"}")
+  for a in parsed.assertions {
+    assert_eq(a.evaluate(facts), Pass)
+  }
+  let failed = @collection.ResponseFacts::new(401, [], "unauthorized", 12L)
+  assert_true(parsed.assertions[0].evaluate(failed) is Fail(_))
+  assert_true(parsed.assertions[1].evaluate(failed) is Fail(_))
+}
+
+///|
+test "script: body 声明式与 pm.response.text/body/headers.get" {
+  let parsed = @collection.parse_script([
+    "body contains \"abc\"", "body == \"abc\"", "pm.expect(pm.response.text()).to.eql(\"abc\")",
+    "pm.response.to.have.body(\"abc\")", "pm.expect(pm.response.headers.get(\"X-Test\")).to.include(\"json\")",
+  ])
+  assert_eq(parsed.warnings, [])
+  assert_eq(parsed.assertions.length(), 5)
+  let facts = @collection.ResponseFacts::new(
+    200,
+    [("X-Test", "application/json")],
+    "abc",
+    1L,
+  )
+  for a in parsed.assertions {
+    assert_eq(a.evaluate(facts), Pass)
+  }
+}

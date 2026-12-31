@@ -50,7 +50,7 @@ test "assert: 全过 / 部分失败 / 没断言" {
 }
 
 ///|
-test "assert: 认不出的脚本行只记 warning 不影响通过" {
+test "assert: 认不出的脚本行记 warning 并判失败，不静默 PASS" {
   let facts = @collection.ResponseFacts::new(200, [], "{}", 1L)
   let report = @runner.evaluate_item(
     item_with_script([
@@ -58,6 +58,10 @@ test "assert: 认不出的脚本行只记 warning 不影响通过" {
     ]),
     facts,
   )
-  assert_true(report.passed())
+  assert_false(report.passed())
+  assert_eq(report.failed_count(), 1)
   assert_eq(report.warnings.length(), 1)
+  assert_eq(report.results.length(), 2)
+  assert_true(report.results[0].verdict is Pass)
+  assert_true(report.results[1].verdict is Fail(_))
 }

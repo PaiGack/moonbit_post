@@ -30,6 +30,8 @@ pub struct RunOptions {
   follow_redirects : Bool
   /// 可选共享 Cookie Jar（默认 None；批量跑时跨请求共享）
   cookie_jar : @cookie.CookieJar?
+  /// 是否把响应体文本收进报告（`mpost run --show-body`）
+  capture_body : Bool
 }
 
 ///|
@@ -43,6 +45,7 @@ pub fn RunOptions::new(scope : @collection.VarScope) -> RunOptions {
     verify_tls: true,
     follow_redirects: true,
     cookie_jar: None,
+    capture_body: false,
   }
 }
 
@@ -93,6 +96,15 @@ pub fn RunOptions::with_cookie_jar(
 }
 
 ///|
+/// 把响应体文本收进 `CaseResult`（文本 / JSON 报告默认不带 body）。
+pub fn RunOptions::with_capture_body(
+  self : RunOptions,
+  capture : Bool,
+) -> RunOptions {
+  { ..self, capture_body: capture, }
+}
+
+///|
 /// 一条请求的结局。
 #derive(Eq, Debug)
 pub(all) enum CaseOutcome {
@@ -119,6 +131,10 @@ pub struct CaseResult {
   asserts : CaseAssert
   /// 请求失败时的错误文本
   error : String?
+  /// 响应体文本（仅 `RunOptions.capture_body` 打开时有值）
+  body : String?
+  /// 响应体是否因 `max_body_bytes` 被截断
+  body_truncated : Bool
 }
 
 ///|
@@ -126,7 +142,7 @@ pub struct CaseResult {
 pub struct RunReport {
   collection_name : String
   cases : Array[CaseResult]
-  /// 脚本里认不出的行（`(请求名, 原始行)`），不参与判定
+  /// 脚本里认不出的行（`(请求名, 原始行)`），同时会转成失败断言参与判定
   warnings : Array[(String, String)]
 }
 
@@ -141,7 +157,27 @@ pub fn CaseResult::new(
   asserts : CaseAssert,
   error : String?,
 ) -> CaseResult {
-  { name, http_method, url, outcome, status, elapsed_ms, asserts, error, }
+  {
+    name,
+    http_method,
+    url,
+    outcome,
+    status,
+    elapsed_ms,
+    asserts,
+    error,
+    body: None,
+    body_truncated: false,
+  }
+}
+
+///|
+pub fn CaseResult::with_body(
+  self : CaseResult,
+  body : String,
+  truncated : Bool,
+) -> CaseResult {
+  { ..self, body: Some(body), body_truncated: truncated, }
 }
 
 ///|
@@ -220,7 +256,7 @@ pub async fn run_collection(
   collect_entries(collection.items, "", entries)
   for entry in entries {
     let (path, item) = entry
-    let result = run_one(item, path, opts.scope, http_opts)
+    let result = run_one(item, path, opts.scope, http_opts, opts.capture_body)
     for w in result.asserts.warnings {
       warnings.push((path, w))
     }
@@ -252,6 +288,7 @@ async fn run_one(
   path : String,
   scope : @collection.VarScope,
   http_opts : @http_client.RequestOptions,
+  capture_body : Bool,
 ) -> CaseResult {
   let request = item.request.unwrap()
   let http_method = request.http_method
@@ -296,6 +333,8 @@ async fn run_one(
         elapsed_ms: 0L,
         asserts: empty_assert,
         error: Some(reason),
+        body: None,
+        body_truncated: false,
       }
     }
     Ok(req) => req
@@ -318,6 +357,8 @@ async fn run_one(
         elapsed_ms: 0L,
         asserts: empty_assert,
         error: Some(reason),
+        body: None,
+        body_truncated: false,
       }
     }
     Ok(resp) => resp
@@ -329,7 +370,7 @@ async fn run_one(
   } else {
     AssertFailed(asserts.failed_count())
   }
-  {
+  let result : CaseResult = {
     name: path,
     http_method,
     url: final_url,
@@ -338,6 +379,13 @@ async fn run_one(
     elapsed_ms: resp.elapsed_ms,
     asserts,
     error: None,
+    body: None,
+    body_truncated: false,
+  }
+  if capture_body {
+    result.with_body(resp.text(), resp.truncated)
+  } else {
+    result
   }
 }
 

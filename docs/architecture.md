@@ -135,10 +135,12 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 ### 4.4 Runner 与断言
 
 - `collection/script.mbt` 解析 Postman `event[listen=test].script.exec` 的声明式子集：
-  `status`、`header`、`json_path`、`response_time` 的比较/存在/包含，以及常见 `pm.*` 写法；
-  认不出的行记 warning 跳过，不中断后续请求。
+  `status`、`header`、`json_path`、`body`、`response_time` 的比较/存在/包含，以及常见
+  `pm.*` 写法（含跨行 `pm.test`、`pm.response.text()` / `pm.response.code`）；
+  认不出的断言行作为失败断言并记 warning，不再静默跳过导致假 PASS。
 - `runner` 按 collection 顺序执行，单条失败不中断后续请求；生成 `RunReport`，输出文本或
-  JSON 报告。
+  JSON 报告（含 warnings）；`--show-body` 捕获响应体并写入文本 / JSON（文本保留换行并
+  清洗控制字符，JSON 带 `body` / `body_truncated`）。
 - 退出码：全部通过 / 无断言 `0`；断言失败或请求出错 `1`；参数/读取/解析/工作区定位错误 `2`。
 - `mpost run` 无参跑当前工作区（必须已存在 `.mpost/`，不就地新建）；逐请求应用
   `x-mpost-settings`。

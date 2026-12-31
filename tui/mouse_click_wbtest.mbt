@@ -401,22 +401,17 @@ async test "click builtin headers toggle in browse and edit modes" {
   )
   ignore(handle_mouse(mouse_event(Press(Left), toggle_row, toggle_col), state))
   assert_false(state.show_builtin_headers)
-  // 浏览态点击自定义头 `[*]` 勾选框（第 6 行，第 1 列）可禁用自定义头，再点恢复启用
+  // 浏览态点击自定义头 `[*]` 勾选框（第 6 行，固定 2 列光标槽之后）可禁用自定义头，再点恢复启用
   let custom_row = req_pane.inner_top() + 4 + 1
+  let custom_box_col = req_pane.inner_left() + 4
   ignore(
-    handle_mouse(
-      mouse_event(Press(Left), custom_row, req_pane.inner_left() + 2),
-      state,
-    ),
+    handle_mouse(mouse_event(Press(Left), custom_row, custom_box_col), state),
   )
   assert_false(
     state.details.unwrap().request.unwrap().custom_header_items()[0].enabled,
   )
   ignore(
-    handle_mouse(
-      mouse_event(Press(Left), custom_row, req_pane.inner_left() + 2),
-      state,
-    ),
+    handle_mouse(mouse_event(Press(Left), custom_row, custom_box_col), state),
   )
   assert_true(
     state.details.unwrap().request.unwrap().custom_header_items()[0].enabled,

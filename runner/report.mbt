@@ -35,6 +35,36 @@ fn sanitize_report_text(text : String) -> String {
 }
 
 ///|
+/// 清洗要打印的响应体：保留换行（方便阅读 JSON / 逐行文本），其余控制字符
+/// 处理同 `sanitize_report_text`，防止响应体里的终端转义注入。
+fn sanitize_report_body(text : String) -> String {
+  let out = StringBuilder()
+  let mut last_cr = false
+  for ch in text {
+    let code = ch.to_int()
+    if code == 0x0d {
+      out.write_char('\n')
+      last_cr = true
+    } else if code == 0x0a {
+      if !last_cr {
+        out.write_char('\n')
+      }
+      last_cr = false
+    } else {
+      last_cr = false
+      if code == 0x09 {
+        out.write_char(' ')
+      } else if code < 0x20 || (code >= 0x7f && code <= 0x9f) {
+        out.write_char('?')
+      } else {
+        out.write_char(ch)
+      }
+    }
+  }
+  out.to_string()
+}
+
+///|
 /// text 形态的报告。
 pub fn RunReport::to_text(self : RunReport) -> String {
   let buf = StringBuilder()
@@ -90,6 +120,26 @@ pub fn RunReport::to_text(self : RunReport) -> String {
       }
       None => ()
     }
+    match c.body {
+      Some(body) => {
+        buf.write_char('\n')
+        buf.write_string("       body")
+        if c.body_truncated {
+          buf.write_string(" (truncated)")
+        }
+        let clean = sanitize_report_body(body)
+        if clean == "" {
+          buf.write_string(": (empty)")
+        } else {
+          buf.write_char(':')
+          for line in clean.split("\n") {
+            buf.write_char('\n')
+            buf.write_string("       " + line.to_owned())
+          }
+        }
+      }
+      None => ()
+    }
   }
   if !self.warnings.is_empty() {
     buf.write_string("\n\nwarnings:")
@@ -139,6 +189,13 @@ pub fn RunReport::to_json(self : RunReport) -> Json {
       Some(err) => m.set("error", Json::string(err))
       None => ()
     }
+    match c.body {
+      Some(body) => {
+        m.set("body", Json::string(body))
+        m.set("body_truncated", Json::boolean(c.body_truncated))
+      }
+      None => ()
+    }
     m.set("asserts", Json::array(verdicts))
     cases.push(Json::object(m))
   }
@@ -147,9 +204,18 @@ pub fn RunReport::to_json(self : RunReport) -> Json {
   summary.set("passed", Json::number(self.passed_count().to_double()))
   summary.set("failed", Json::number(self.failed_count().to_double()))
   summary.set("errored", Json::number(self.errored_count().to_double()))
+  let warnings : Array[Json] = []
+  for entry in self.warnings {
+    let (path, message) = entry
+    warnings.push({
+      "name": Json::string(path),
+      "message": Json::string(message),
+    })
+  }
   let root : Map[String, Json] = Map([])
   root.set("collection", Json::string(self.collection_name))
   root.set("summary", Json::object(summary))
   root.set("cases", Json::array(cases))
+  root.set("warnings", Json::array(warnings))
   Json::object(root)
 }

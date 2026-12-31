@@ -1000,3 +1000,152 @@ async test "cli run: MPOST_FOLLOW_REDIRECTS 非法值退 2" {
     fail("env bool error missing: \{text}")
   }
 }
+
+///|
+/// `--show-body`：text 报告打印响应体，JSON 报告带 `body` 字段。
+async test "cli run: --show-body 输出响应体" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let collection = write_runner_collection(server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 4))
+      let (code, out) = @process.collect_stdout(app, [
+        "run", collection, "--show-body",
+      ])
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      if !text.contains("body:") ||
+        !text.contains("{\"token\":\"abc123\"}") ||
+        !text.contains("{\"error\":\"boom\"}") {
+        fail("response body missing from report: \{text}")
+      }
+      let (code2, out2) = @process.collect_stdout(app, [
+        "run", collection, "--json", "--show-body",
+      ])
+      let text2 = out2.text() catch { _ => "" }
+      if code2 != 1 {
+        fail("expected exit code 1, got \{code2}: \{text2}")
+      }
+      guard @json.parse(text2[:]) is Object(root) else {
+        fail("output is not a JSON object: \{text2}")
+      }
+      guard root.get("cases") is Some(Array(cases)) else {
+        fail("missing cases: \{text2}")
+      }
+      guard cases[0] is Object(first) else {
+        fail("case is not an object: \{text2}")
+      }
+      if first.get("body") != Some(@json.Json::string("{\"token\":\"abc123\"}")) {
+        fail("body field missing in json report: \{text2}")
+      }
+    })
+  })
+}
+
+///|
+/// Postman 多行 `pm.test` + `pm.response.text()` 断言能执行并判结果。
+async test "cli run: pm.response.text() 断言生效" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let cwd = @env.current_dir().unwrap_or(".")
+  let collection = "\{cwd}/_build/runner_text_assert_collection.json"
+  let doc : Json = {
+    "info": { "name": Json::string("text assert") },
+    "item": [
+      {
+        "name": Json::string("login"),
+        "event": [
+          {
+            "listen": Json::string("test"),
+            "script": {
+              "exec": Json::array([
+                Json::string("pm.test(\"body\", function () {"),
+                Json::string(
+                  "  pm.expect(pm.response.text()).to.include(\"abc123\");",
+                ),
+                Json::string("});"),
+              ]),
+            },
+          },
+        ],
+        "request": {
+          "method": Json::string("GET"),
+          "url": {
+            "raw": Json::string(
+              "http://127.0.0.1:" + server.addr.port().to_string() + "/login",
+            ),
+          },
+        },
+      },
+    ],
+  }
+  @fs.write_file(collection, doc.stringify(indent=2) + "\n")
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 1))
+      let (code, out) = @process.collect_stdout(app, ["run", collection])
+      let text = out.text() catch { _ => "" }
+      if code != 0 {
+        fail("expected exit code 0, got \{code}: \{text}")
+      }
+      if !text.contains("text assert — 1 passed, 0 failed, 0 errored") {
+        fail("report summary missing: \{text}")
+      }
+    })
+  })
+}
+
+///|
+/// 认不出的 test 脚本行判失败，不再静默 PASS。
+async test "cli run: 认不出的 test 脚本行判失败" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let cwd = @env.current_dir().unwrap_or(".")
+  let collection = "\{cwd}/_build/runner_unsupported_script_collection.json"
+  let doc : Json = {
+    "info": { "name": Json::string("unsupported script") },
+    "item": [
+      {
+        "name": Json::string("login"),
+        "event": [
+          {
+            "listen": Json::string("test"),
+            "script": {
+              "exec": Json::array([
+                Json::string("pm.sendRequest('http://x', function () {});"),
+              ]),
+            },
+          },
+        ],
+        "request": {
+          "method": Json::string("GET"),
+          "url": {
+            "raw": Json::string(
+              "http://127.0.0.1:" + server.addr.port().to_string() + "/login",
+            ),
+          },
+        },
+      },
+    ],
+  }
+  @fs.write_file(collection, doc.stringify(indent=2) + "\n")
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 1))
+      let (code, out) = @process.collect_stdout(app, ["run", collection])
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      if !text.contains("FAIL") || !text.contains("unsupported script line") {
+        fail("unsupported script line should fail the case: \{text}")
+      }
+    })
+  })
+}

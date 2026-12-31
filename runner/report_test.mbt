@@ -90,6 +90,15 @@ test "report: json 形态给汇总、逐条断言与错误" {
   assert_eq(summary.get("passed"), Some(Json::number(1.0)))
   assert_eq(summary.get("failed"), Some(Json::number(1.0)))
   assert_eq(summary.get("errored"), Some(Json::number(1.0)))
+  guard root.get("warnings") is Some(Array(warnings)) else {
+    fail("missing warnings")
+  }
+  assert_eq(warnings.length(), 1)
+  guard warnings[0] is Object(warning) else { fail("warning is not an object") }
+  assert_eq(
+    warning.get("message"),
+    Some(Json::string("unsupported script line: pm.sendRequest(...)")),
+  )
   guard root.get("cases") is Some(Array(cases)) else { fail("missing cases") }
   assert_eq(cases.length(), 3)
   guard cases[1] is Object(failed) else { fail("case is not an object") }
@@ -143,4 +152,60 @@ test "report: text 形态清洗服务端返回的 ANSI 转义与控制字符" {
   assert_false(text.contains("\u{1b}"))
   assert_false(text.contains("\u{07}"))
   assert_true(text.contains("?[2J?]0;pwn?"))
+}
+
+///|
+test "report: 捕获的响应体输出到 text/json（text 保留换行并清洗转义）" {
+  let raw_body = "line1\n\u{1b}[31mred\u{1b}[0m\nline3"
+  let cases : Array[@runner.CaseResult] = [
+    @runner.CaseResult::new(
+      "demo",
+      "GET",
+      "http://127.0.0.1:1/x",
+      Passed,
+      Some(200),
+      1L,
+      @runner.CaseAssert::new([], []),
+      None,
+    ).with_body(raw_body, true),
+  ]
+  let report = @runner.RunReport::new("body demo", cases, [])
+  let text = report.to_text()
+  assert_true(text.contains("body (truncated):"))
+  assert_true(text.contains("       line1"))
+  assert_true(text.contains("       ?[31mred?[0m"))
+  assert_false(text.contains("\u{1b}"))
+  let json = report.to_json()
+  guard json is Object(root) else { fail("root is not an object") }
+  guard root.get("cases") is Some(Array(out_cases)) else {
+    fail("missing cases")
+  }
+  guard out_cases[0] is Object(case) else { fail("case is not an object") }
+  assert_eq(case.get("body"), Some(Json::string(raw_body)))
+  assert_eq(case.get("body_truncated"), Some(Json::boolean(true)))
+}
+
+///|
+test "report: 未捕获响应体时 text/json 都不带 body" {
+  let cases : Array[@runner.CaseResult] = [
+    @runner.CaseResult::new(
+      "demo",
+      "GET",
+      "http://127.0.0.1:1/x",
+      Passed,
+      Some(200),
+      1L,
+      @runner.CaseAssert::new([], []),
+      None,
+    ),
+  ]
+  let report = @runner.RunReport::new("demo", cases, [])
+  assert_false(report.to_text().contains("body"))
+  let json = report.to_json()
+  guard json is Object(root) else { fail("root is not an object") }
+  guard root.get("cases") is Some(Array(out_cases)) else {
+    fail("missing cases")
+  }
+  guard out_cases[0] is Object(case) else { fail("case is not an object") }
+  assert_true(case.get("body") is None)
 }

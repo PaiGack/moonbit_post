@@ -75,6 +75,7 @@ pub(all) enum AssertTarget {
   ResponseTime
   Header(String)
   JsonPath(String)
+  BodyText
 }
 
 #derive(Eq, @debug.Debug)

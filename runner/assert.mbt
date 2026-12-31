@@ -93,5 +93,9 @@ pub fn evaluate_item(
       verdict: assertion.evaluate(facts),
     })
   }
+  // 认不出的脚本行不能静默跳过：否则脚本压根没执行的请求会显示 PASS。
+  for warning in parsed.warnings {
+    results.push({ source: warning, verdict: Fail(warning), })
+  }
   { results, warnings: parsed.warnings, }
 }

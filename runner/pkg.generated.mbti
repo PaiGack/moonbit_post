@@ -49,8 +49,11 @@ pub struct CaseResult {
   elapsed_ms : Int64
   asserts : CaseAssert
   error : String?
+  body : String?
+  body_truncated : Bool
 }
 pub fn CaseResult::new(String, String, String, CaseOutcome, Int32?, Int64, CaseAssert, String?) -> Self
+pub fn CaseResult::with_body(Self, String, Bool) -> Self
 
 pub struct RunOptions {
   scope : @collection.VarScope
@@ -61,8 +64,10 @@ pub struct RunOptions {
   verify_tls : Bool
   follow_redirects : Bool
   cookie_jar : @cookie.CookieJar?
+  capture_body : Bool
 }
 pub fn RunOptions::new(@collection.VarScope) -> Self
+pub fn RunOptions::with_capture_body(Self, Bool) -> Self
 pub fn RunOptions::with_connect_timeout(Self, Int32) -> Self
 pub fn RunOptions::with_cookie_jar(Self, @cookie.CookieJar) -> Self
 pub fn RunOptions::with_follow_redirects(Self, Bool) -> Self

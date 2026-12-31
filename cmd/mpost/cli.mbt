@@ -23,6 +23,7 @@ let exit_run_failed : Int32 = 1
 priv struct RunFlags {
   path : String?
   json : Bool
+  show_body : Bool
   timeout_ms : Int32?
   connect_timeout_ms : Int32?
   max_body_bytes : Int32?
@@ -40,6 +41,7 @@ priv struct RunFlags {
 fn parse_run_flags(args : ArrayView[String]) -> Result[RunFlags, String] {
   let mut path : String? = None
   let mut json = false
+  let mut show_body = false
   let mut timeout_ms : Int32? = None
   let mut connect_timeout_ms : Int32? = None
   let mut max_body_bytes : Int32? = None
@@ -84,6 +86,8 @@ fn parse_run_flags(args : ArrayView[String]) -> Result[RunFlags, String] {
       None =>
         if flag == "--json" {
           json = true
+        } else if flag == "--show-body" {
+          show_body = true
         } else if flag == "--verify-tls" {
           verify_tls = Some(true)
         } else if flag == "--no-verify-tls" || flag == "--insecure" {
@@ -121,6 +125,7 @@ fn parse_run_flags(args : ArrayView[String]) -> Result[RunFlags, String] {
   Ok({
     path,
     json,
+    show_body,
     timeout_ms,
     connect_timeout_ms,
     max_body_bytes,
@@ -136,7 +141,7 @@ fn parse_run_flags(args : ArrayView[String]) -> Result[RunFlags, String] {
 ///|
 fn run_usage() -> Unit {
   eprintln(
-    "usage: mpost run [file] [--json] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
+    "usage: mpost run [file] [--json] [--show-body] [--timeout ms] [--connect-timeout ms] [--max-body bytes] [--no-verify-tls] [--no-redirect]",
   )
   eprintln(
     "                 [--cookie-jar file] [--cookie name=value|file]... [--no-cookies] [--workspace-cookies]",
@@ -347,6 +352,7 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   options = options.with_max_body_bytes(limits.max_body_bytes)
   options = options.with_verify_tls(limits.verify_tls)
   options = options.with_follow_redirects(limits.follow_redirects)
+  options = options.with_capture_body(flags.show_body)
   if !flags.no_cookies {
     options = options.with_cookie_jar(jar)
   }

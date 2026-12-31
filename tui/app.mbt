@@ -3834,24 +3834,13 @@ async fn draw_frame(
 }
 
 ///|
-/// 浏览态请求区某个内容行在渲染时是否带有 2 列光标前缀 `"> "`（非分组标题且非吸顶行）。
+/// 浏览态请求区内容行左侧固定保留 2 列光标槽（`> ` 画在槽内、不推动正文），
+/// 点击命中换算统一扣掉这 2 列；编辑态与占位模板不预留。
 fn AppState::request_browse_row_prefix(
   self : AppState,
   content_row : Int32,
 ) -> Int32 {
-  if self.editor is Some(_) ||
-    self.focus.canonical() != Request ||
-    content_row != self.request_cursor ||
-    content_row < 0 {
-    return 0
-  }
-  let lines = self.request_view_lines()
-  let header_rows = self.request_header_row_count()
-  let line_index = header_rows + content_row
-  if line_index < 0 || line_index >= lines.length() {
-    return 0
-  }
-  if lines[line_index].group_label {
+  if self.editor is Some(_) || self.details is None || content_row < 0 {
     return 0
   }
   2

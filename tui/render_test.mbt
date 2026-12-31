@@ -1567,3 +1567,84 @@ async test "curl preview renders single toggle button without duplicate badge" {
   let hide_col = shown_row.find("[hide secrets]").unwrap()
   assert_eq(shown_screen.style_at(hide_col, top_row_idx), style_removed)
 }
+
+///|
+/// 响应区选中行只在固定 2 列光标槽里画 `> `，正文列位置不随选中状态变化，
+/// 保证 JSON 层级缩进在移动光标/切换焦点时保持对齐。
+async test "response selection keeps json indentation aligned" {
+  let response : ResponseState = Received({
+    ..test_outcome(),
+    body: @utf8.encode("{\"data\":{\"count\":89,\"label\":\"x\"}}"),
+  })
+  let (screen_selected, frame) = frame_fixture(response~)
+  let pane = frame.layout.pane(Response).unwrap()
+  let origin_col = pane.inner_left()
+  let selected_frame = { ..frame, focus: Response, response_cursor: 2, }
+  draw(screen_selected, selected_frame)
+  let (screen_unselected, _) = frame_fixture(response~)
+  draw(screen_unselected, frame)
+  let mut count_row = -1
+  let mut label_row = -1
+  for row = pane.inner_top(); row <= pane.inner_bottom(); row = row + 1 {
+    let text = screen_selected.row_string(row)
+    if text.contains("\"count\"") {
+      count_row = row
+    } else if text.contains("\"label\"") {
+      label_row = row
+    }
+  }
+  assert_true(count_row >= 0 && label_row >= 0)
+  let selected_count_col = screen_selected
+    .row_string(count_row)
+    .find("\"count\"")
+    .unwrap()
+  let label_col = screen_selected
+    .row_string(label_row)
+    .find("\"label\"")
+    .unwrap()
+  // 同层兄弟键列对齐；选中行只多左侧槽里的 `> `，正文不从原位置右移。
+  assert_eq(selected_count_col, label_col)
+  let unselected_count_col = screen_unselected
+    .row_string(count_row)
+    .find("\"count\"")
+    .unwrap()
+  assert_eq(selected_count_col, unselected_count_col)
+  assert_eq(screen_selected.get(origin_col, count_row), ">")
+  assert_eq(screen_selected.get(origin_col + 1, count_row), " ")
+  assert_eq(screen_unselected.get(origin_col, count_row), " ")
+  assert_eq(screen_selected.get(origin_col + 2, label_row), " ")
+  assert_true(selected_count_col > origin_col + 2)
+}
+
+///|
+/// 请求区浏览态选中行同样使用固定 2 列光标槽，内容列不因选中而右移。
+async test "request browse selection keeps content column fixed" {
+  let (screen, frame) = frame_fixture()
+  let pane = frame.layout.pane(Request).unwrap()
+  let origin_col = pane.inner_left()
+  let selected_frame = {
+    ..frame,
+    focus: Request,
+    request_tab: Some(Headers),
+    request_cursor: 2,
+  }
+  draw(screen, selected_frame)
+  let mut content_row = -1
+  let mut legacy_row = -1
+  for row = pane.inner_top(); row <= pane.inner_bottom(); row = row + 1 {
+    let text = screen.row_string(row)
+    if text.contains("Content-Type") {
+      content_row = row
+    } else if text.contains("X-Legacy") {
+      legacy_row = row
+    }
+  }
+  assert_true(content_row >= 0 && legacy_row >= 0)
+  let content_col = screen.row_string(content_row).find("Content-Type").unwrap()
+  let legacy_col = screen.row_string(legacy_row).find("X-Legacy").unwrap()
+  assert_eq(content_col, legacy_col)
+  assert_eq(screen.get(origin_col, content_row), ">")
+  assert_eq(screen.get(origin_col + 1, content_row), " ")
+  assert_eq(screen.get(origin_col, legacy_row), " ")
+  assert_eq(screen.get(origin_col + 2, legacy_row), "[")
+}

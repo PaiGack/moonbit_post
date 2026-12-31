@@ -8,7 +8,7 @@
 - **多格式导入导出**：Postman Collection v2.1、OpenAPI / Swagger（JSON 与 YAML）、`curl` 命令。
 - **调试能力**：变量插值与环境管理、Cookie Jar、4 种 Auth、8 种 Body 模式（含 JSON/XML 树编辑）。
 - **本地工作区**：`.mpost/` 一请求一文件，支持单请求与工作区设置、导入源对账。
-- **批量 Runner**：`mpost run` 执行集合或工作区，支持断言与文本 / `--json` 报告，适合 CI。
+- **批量 Runner**：`mpost run` 执行集合或工作区，支持断言与文本 / `--json` 报告，`--show-body` 附带响应体，适合 CI。
 
 ## 安装
 
@@ -37,6 +37,9 @@ cat request.curl | mpost -
 
 # 批量执行集合并打印断言报告
 mpost run runner/fixtures/runner_collection.json
+
+# 需要查看每个请求的响应体时加 --show-body（也可与 --json 组合）
+mpost run runner/fixtures/runner_collection.json --show-body
 ```
 
 TUI 常用操作：`Enter` 发送、`i` 编辑、`/` 搜索、`?` 帮助、`q` 退出；完整键位见 [docs/keymap.md](docs/keymap.md)，界面说明见 [docs/tui.md](docs/tui.md)。仓库内置演示服务与集合说明见 [runner/fixtures/README.md](runner/fixtures/README.md)。

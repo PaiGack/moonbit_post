@@ -46,7 +46,8 @@
   协议与 Windows win32-input-mode（`Ctrl+Enter` 等）；`--version`、`--accessible`、
   `NO_COLOR`、主题。
 - **Runner 与断言**：`mpost run [file|-]`（集合/工作区/stdin/curl 文件）、text / JSON
-  报告、逐请求应用设置、单条失败不中断、退出码 0/1/2。
+  报告、`--show-body` 响应体输出、认不出的脚本行判失败、逐请求应用设置、单条失败不中断、
+  退出码 0/1/2。
 - **安全、边界与质量**：输入校验与限额、终端控制字符清洗、授权/Secret 遮蔽、固定种子
   模糊测试、单元/白盒/PTY 端到端测试与 CI（check/build/fmt/test/release）。
 - **文档体系**：README、架构设计、TUI、键位、导入、请求体、认证、环境、WebSocket、

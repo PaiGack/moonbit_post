@@ -378,7 +378,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
       MouseEvent(
         Press(Left),
         pane.inner_top() + 2 + 2 + 1,
-        1 + pane.inner_left() + 24,
+        1 + pane.inner_left() + 26,
       ),
       state,
     ),

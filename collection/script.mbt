@@ -21,13 +21,20 @@
 /// ```text
 /// pm.response.to.have.status(200)
 /// pm.response.to.have.header("X-Trace-Id")
+/// pm.response.to.have.body("...")
+/// pm.expect(pm.response.code).to.equal(200)
 /// pm.expect(pm.response.responseTime).to.be.below(500)
 /// pm.expect(pm.response.json().token).to.eql("abc")
-/// pm.test("name", function () { ... });
+/// pm.expect(pm.response.text()).to.include("...")
+/// pm.test("name", function () {
+///   pm.response.to.have.status(200);
+/// });
 /// ```
 ///
-/// `pm.collectionVariables.*` / `pm.environment.*` / `console.log(...)` 这类不是断言，
-/// 静默跳过。`==` 的右值能当 JSON 解析就按 JSON 值比（`42` / `true` / `"a"`），
+/// `pm.test(...)` 的函数体跨行也能解析；`pm.collectionVariables.*` /
+/// `pm.environment.*` / `console.log(...)` 这类不是断言，静默跳过。
+/// 认不出的断言行由 `runner` 判为失败（避免把未执行的脚本当成 PASS）。
+/// `==` 的右值能当 JSON 解析就按 JSON 值比（`42` / `true` / `"a"`），
 /// 否则按字符串比；`contains` 是「字符串形式里包含这段文本」。
 ///
 /// JSON 路径是子集：`$.a.b`、`$.a[0]`、`$['a b']`，不支持 `[*]` 通配与过滤表达式。
@@ -42,6 +49,7 @@ pub(all) enum AssertTarget {
   ResponseTime
   Header(String)
   JsonPath(String)
+  BodyText
 }
 
 ///|
@@ -139,55 +147,256 @@ pub fn test_script_lines(extra : Map[String, Json]) -> Array[String] {
 }
 
 ///|
-/// 解析一组脚本行。
+/// 解析一组脚本行。支持多行 `pm.test(...)` 包装（按花括号配对提取函数体），
+/// 每条普通语句按换行/分号切分后再交给单条解析。
 pub fn parse_script(lines : Array[String]) -> ScriptParse {
   let assertions : Array[Assertion] = []
   let warnings : Array[String] = []
-  for line in lines {
-    collect_line(line, assertions, warnings)
-  }
+  parse_script_text(lines.join("\n"), assertions, warnings)
   { assertions, warnings, }
 }
 
 ///|
-fn collect_line(
-  raw : String,
+fn parse_script_text(
+  text : String,
   out : Array[Assertion],
   warnings : Array[String],
 ) -> Unit {
-  let line = strip_semicolon(raw.trim())
-  if line == "" || line.has_prefix("//") || line.has_prefix("#") {
-    return
-  }
-  if is_ignorable(line) {
-    return
-  }
-  if line.contains("pm.test(") {
-    match (line.find("{"), line.rev_find("}")) {
-      (Some(open), Some(close)) if open < close => {
-        let body = line[open + 1:close]
-        for part in body.split(";") {
-          collect_line(part.to_owned(), out, warnings)
-        }
-        return
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let c = text.code_unit_at(i)
+    if is_script_space(c) || c == ';' {
+      i = i + 1
+      continue
+    }
+    if c == '/' && i + 1 < n && text.code_unit_at(i + 1) == '/' {
+      while i < n && text.code_unit_at(i) != '\n' {
+        i = i + 1
       }
-      _ => {
-        warnings.push("unsupported script line: " + line)
-        return
+      continue
+    }
+    if starts_at(text, i, "pm.test(") {
+      match find_matching_brace_from(text, i) {
+        Some((open, close)) => {
+          let body = text[open + 1:close].to_owned()
+          parse_script_text(body, out, warnings)
+          i = close + 1
+          // 跳过 pm.test(...) 调用的收尾 `)` / `;`
+          while i < n &&
+                (
+                  is_script_space(text.code_unit_at(i)) ||
+                  text.code_unit_at(i) == ')' ||
+                  text.code_unit_at(i) == ';'
+                ) {
+            i = i + 1
+          }
+        }
+        None => {
+          let mut end = i
+          while end < n && text.code_unit_at(end) != '\n' {
+            end = end + 1
+          }
+          warnings.push(
+            "unsupported script line: " + text[i:end].trim().to_owned(),
+          )
+          i = end
+        }
+      }
+      continue
+    }
+    let start = i
+    let mut in_single = false
+    let mut in_double = false
+    let mut escaped = false
+    let mut parens = 0
+    while i < n {
+      let ch = text.code_unit_at(i)
+      if in_double {
+        if escaped {
+          escaped = false
+        } else if ch == '\\' {
+          escaped = true
+        } else if ch == '"' {
+          in_double = false
+        }
+        i = i + 1
+        continue
+      }
+      if in_single {
+        if escaped {
+          escaped = false
+        } else if ch == '\\' {
+          escaped = true
+        } else if ch == '\'' {
+          in_single = false
+        }
+        i = i + 1
+        continue
+      }
+      if ch == '"' {
+        in_double = true
+        i = i + 1
+        continue
+      }
+      if ch == '\'' {
+        in_single = true
+        i = i + 1
+        continue
+      }
+      if ch == '(' {
+        parens = parens + 1
+        i = i + 1
+        continue
+      }
+      if ch == ')' {
+        if parens > 0 {
+          parens = parens - 1
+        }
+        i = i + 1
+        continue
+      }
+      if parens == 0 && (ch == '\n' || ch == ';') {
+        break
+      }
+      i = i + 1
+    }
+    let statement = strip_inline_comment(text[start:i].trim().to_owned())
+    if i < n {
+      let ch = text.code_unit_at(i)
+      if ch == '\n' || ch == ';' {
+        i = i + 1
       }
     }
+    if statement != "" {
+      parse_statement(statement, out, warnings)
+    }
   }
-  match parse_pm_sugar(line) {
+}
+
+///|
+fn parse_statement(
+  line : String,
+  out : Array[Assertion],
+  warnings : Array[String],
+) -> Unit {
+  let cleaned = strip_semicolon(line.trim())
+  if cleaned == "" || cleaned.has_prefix("//") || cleaned.has_prefix("#") {
+    return
+  }
+  if is_ignorable(cleaned) {
+    return
+  }
+  match parse_pm_sugar(cleaned) {
     Some(assertion) => {
       out.push(assertion)
       return
     }
     None => ()
   }
-  match parse_declarative(line) {
+  match parse_declarative(cleaned) {
     Some(assertion) => out.push(assertion)
-    None => warnings.push("unsupported script line: " + line)
+    None => warnings.push("unsupported script line: " + cleaned)
   }
+}
+
+///|
+fn is_script_space(c : UInt16) -> Bool {
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+///|
+fn starts_at(text : String, start : Int32, prefix : String) -> Bool {
+  if start + prefix.length() > text.length() {
+    false
+  } else {
+    text[start:start + prefix.length()].to_owned() == prefix
+  }
+}
+
+///|
+/// 从 `from` 起找第一对配对的花括号，返回 `(open, close)` 下标。
+fn find_matching_brace_from(text : String, from : Int32) -> (Int32, Int32)? {
+  let n = text.length()
+  let mut i = from
+  let mut open = -1
+  let mut depth = 0
+  let mut in_single = false
+  let mut in_double = false
+  let mut escaped = false
+  while i < n {
+    let c = text.code_unit_at(i)
+    if in_double {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '"' {
+        in_double = false
+      }
+    } else if in_single {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '\'' {
+        in_single = false
+      }
+    } else if c == '"' {
+      in_double = true
+    } else if c == '\'' {
+      in_single = true
+    } else if c == '{' {
+      if open < 0 {
+        open = i
+      }
+      depth = depth + 1
+    } else if c == '}' && depth > 0 {
+      depth = depth - 1
+      if depth == 0 {
+        return Some((open, i))
+      }
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+fn strip_inline_comment(line : String) -> String {
+  let n = line.length()
+  let mut i = 0
+  let mut in_single = false
+  let mut in_double = false
+  let mut escaped = false
+  while i < n {
+    let c = line.code_unit_at(i)
+    if in_double {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '"' {
+        in_double = false
+      }
+    } else if in_single {
+      if escaped {
+        escaped = false
+      } else if c == '\\' {
+        escaped = true
+      } else if c == '\'' {
+        in_single = false
+      }
+    } else if c == '"' {
+      in_double = true
+    } else if c == '\'' {
+      in_single = true
+    } else if c == '/' && i + 1 < n && line.code_unit_at(i + 1) == '/' {
+      return line[:i].trim().to_owned()
+    }
+    i = i + 1
+  }
+  line
 }
 
 ///|
@@ -216,11 +425,19 @@ fn is_ignorable(line : String) -> Bool {
 /// `pm.*` 常见写法的糖，翻成一条断言。
 fn parse_pm_sugar(line : String) -> Assertion? {
   let source = line.trim().to_owned()
+  if line.contains(".to.not.") {
+    return None
+  }
   if line.contains("pm.response.to.have.status(") {
     guard arg_of(line, "pm.response.to.have.status(") is Some(v) else {
       return None
     }
-    return Some({ target: Status, op: Equal, value: Some(v), source, })
+    return Some({
+      target: Status,
+      op: Equal,
+      value: Some(strip_quotes(v)),
+      source,
+    })
   }
   if line.contains("pm.response.to.have.header(") {
     guard arg_of(line, "pm.response.to.have.header(") is Some(v) else {
@@ -233,36 +450,92 @@ fn parse_pm_sugar(line : String) -> Assertion? {
       source,
     })
   }
-  if line.contains("pm.response.responseTime") && line.contains("below(") {
+  if line.contains("pm.response.to.have.body(") {
+    guard arg_of(line, "pm.response.to.have.body(") is Some(v) else {
+      return None
+    }
+    return Some({
+      target: BodyText,
+      op: Equal,
+      value: Some(strip_quotes(v)),
+      source,
+    })
+  }
+  if line.contains("pm.expect(pm.response.code)") {
+    guard eq_arg_of(line) is Some(v) else { return None }
+    return Some({
+      target: Status,
+      op: Equal,
+      value: Some(strip_quotes(v)),
+      source,
+    })
+  }
+  if line.contains("pm.expect(pm.response.responseTime)") &&
+    line.contains("below(") {
     guard arg_of(line, "below(") is Some(v) else { return None }
     return Some({ target: ResponseTime, op: LessThan, value: Some(v), source, })
+  }
+  if line.contains("pm.expect(pm.response.text())") {
+    return assertion_for_target(line, BodyText, source)
+  }
+  if line.contains("pm.expect(pm.response.headers.get(") {
+    guard arg_of(line, "pm.response.headers.get(") is Some(name_raw) else {
+      return None
+    }
+    let name = strip_quotes(name_raw)
+    if line.contains(".to.exist") {
+      return Some({ target: Header(name), op: Exists, value: None, source, })
+    }
+    return assertion_for_target(line, Header(name), source)
   }
   if line.contains("pm.expect(pm.response.json()") {
     guard line.find("json()") is Some(at) else { return None }
     let after = line[at + 6:]
     guard after.find(")") is Some(close) else { return None }
     let path = "$" + after[:close].to_owned()
-    if line.contains("to.eql(") {
-      guard arg_of(line, "to.eql(") is Some(v) else { return None }
-      return Some({ target: JsonPath(path), op: Equal, value: Some(v), source, })
+    return assertion_for_target(line, JsonPath(path), source)
+  }
+  None
+}
+
+///|
+fn assertion_for_target(
+  line : String,
+  target : AssertTarget,
+  source : String,
+) -> Assertion? {
+  if eq_arg_of(line) is Some(v) {
+    return Some({ target, op: Equal, value: Some(strip_quotes(v)), source, })
+  }
+  if include_arg_of(line) is Some(v) {
+    return Some({ target, op: Contains, value: Some(strip_quotes(v)), source, })
+  }
+  None
+}
+
+///|
+fn eq_arg_of(line : String) -> String? {
+  let markers = [".to.be.equal(", ".to.be.eql(", ".to.equal(", ".to.eql("]
+  for marker in markers {
+    if line.contains(marker) {
+      match arg_of(line, marker) {
+        Some(v) => return Some(v)
+        None => ()
+      }
     }
-    if line.contains("to.include(") {
-      guard arg_of(line, "to.include(") is Some(v) else { return None }
-      return Some({
-        target: JsonPath(path),
-        op: Contains,
-        value: Some(v),
-        source,
-      })
-    }
-    if line.contains("to.contain(") {
-      guard arg_of(line, "to.contain(") is Some(v) else { return None }
-      return Some({
-        target: JsonPath(path),
-        op: Contains,
-        value: Some(v),
-        source,
-      })
+  }
+  None
+}
+
+///|
+fn include_arg_of(line : String) -> String? {
+  let markers = [".to.include(", ".to.contain("]
+  for marker in markers {
+    if line.contains(marker) {
+      match arg_of(line, marker) {
+        Some(v) => return Some(v)
+        None => ()
+      }
     }
   }
   None
@@ -338,6 +611,11 @@ fn parse_declarative(line : String) -> Assertion? {
         None => None
       }
     }
+    "body" =>
+      match condition(rest) {
+        Some((op, value)) => Some({ target: BodyText, op, value, source, })
+        None => None
+      }
     _ => None
   }
 }
@@ -488,6 +766,36 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
               }
           }
       }
+    BodyText =>
+      match self.op {
+        Exists => if facts.body_text == "" { Fail("body: empty") } else { Pass }
+        Equal =>
+          if value_equals(
+              Json::string(facts.body_text),
+              self.value.unwrap_or(""),
+            ) {
+            Pass
+          } else {
+            Fail(
+              "body: expected " +
+              self.value.unwrap_or("") +
+              ", got " +
+              body_preview(facts.body_text),
+            )
+          }
+        Contains =>
+          if facts.body_text.contains(self.value.unwrap_or("")) {
+            Pass
+          } else {
+            Fail(
+              "body: expected to contain " +
+              self.value.unwrap_or("") +
+              ", got " +
+              body_preview(facts.body_text),
+            )
+          }
+        LessThan => Fail("unsupported op for body")
+      }
     JsonPath(path) =>
       match facts.json {
         None => Fail("json_path " + path + ": response body is not JSON")
@@ -539,6 +847,15 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
               }
           }
       }
+  }
+}
+
+///|
+fn body_preview(text : String) -> String {
+  if text.length() <= 120 {
+    text
+  } else {
+    text[:120].to_owned() + "..."
   }
 }
 
