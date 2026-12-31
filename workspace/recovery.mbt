@@ -109,7 +109,6 @@ pub async fn salvage_workspace(root : String) -> Workspace raise WorkspaceError 
     })
   }
   {
-    version: version_current,
     name: "",
     variables: [],
     sources,

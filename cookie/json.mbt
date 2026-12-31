@@ -60,7 +60,6 @@ pub fn cookie_jar_to_json(jar : CookieJar) -> Json {
     items.push(Json::object(m))
   }
   let root : Map[String, Json] = Map([])
-  root.set("version", Json::number(cookies_json_version.to_double()))
   root.set("cookies", Json::array(items))
   Json::object(root)
 }
@@ -76,16 +75,6 @@ pub fn cookie_jar_from_json(json : Json) -> (CookieJar, Array[String]) {
       warnings.push("cookies.json: root is not an object")
       return (jar, warnings)
     }
-  }
-  let version = match m.get("version") {
-    Some(Number(d, ..)) => d.to_int()
-    _ => -1
-  }
-  if version != cookies_json_version {
-    warnings.push(
-      "cookies.json: unsupported version \{version}, ignoring all entries",
-    )
-    return (jar, warnings)
   }
   let items = match m.get("cookies") {
     Some(Array(items)) => items

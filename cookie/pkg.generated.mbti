@@ -13,8 +13,6 @@ pub fn cookie_jar_to_json(CookieJar) -> @json.Json
 
 pub fn cookies_from_netscape(String, Int64) -> (Array[Cookie], Array[String])
 
-pub let cookies_json_version : Int32
-
 pub fn cookies_to_netscape(Array[Cookie]) -> String
 
 pub let max_cookie_bytes : Int32

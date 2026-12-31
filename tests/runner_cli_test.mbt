@@ -277,7 +277,6 @@ async test "cli run: 认不出的文档报错退 2" {
 async fn write_run_workspace(root : String, port : Int32) -> Unit {
   @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
   let ws : Json = {
-    "version": Json::number(2),
     "name": Json::string("runws"),
     "variables": Json::array([
       {
@@ -645,7 +644,6 @@ async test "cli run: active_env 优先于 workspace.json 变量，disabled 变�
   @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
   @fs.mkdir("\{root}/.mpost/env", recursive=true, allow_exist=true)
   let ws : Json = {
-    "version": Json::number(2),
     "name": Json::string("envws"),
     "active_env": Json::string("dev"),
     "variables": Json::array([
@@ -751,7 +749,6 @@ async test "cli run: active_env 指向不存在的环境文件时回退到工作
   })
   @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
   let ws : Json = {
-    "version": Json::number(2),
     "name": Json::string("envmiss"),
     "active_env": Json::string("missing"),
     "variables": Json::array([
@@ -907,7 +904,6 @@ async test "cli run: workspace settings follow_redirects=false 生效" {
   defer redirect_server.close()
   @fs.mkdir("\{root}/.mpost/requests", recursive=true, allow_exist=true)
   let ws_json : Json = {
-    "version": Json::number(2),
     "name": Json::string("redir ws"),
     "variables": Json::array([]),
     "sources": Json::array([]),
@@ -985,7 +981,7 @@ async test "cli run: MPOST_FOLLOW_REDIRECTS 非法值退 2" {
   @fs.mkdir("\{root}/.mpost", recursive=true, allow_exist=true)
   @fs.write_file(
     "\{root}/.mpost/workspace.json",
-    "{\"version\":2,\"name\":\"boolws\",\"variables\":[],\"sources\":[],\"tree\":[]}",
+    "{\"name\":\"boolws\",\"variables\":[],\"sources\":[],\"tree\":[]}",
   )
   let err_path = "\{root}/run.stderr"
   let err_out = @process.redirect_to_file(err_path)

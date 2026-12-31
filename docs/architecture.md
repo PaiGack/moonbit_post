@@ -147,14 +147,14 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 目录布局（`<ws>` 为含 `.mpost/` 的目录）：
 
 ```
-<ws>/.mpost/workspace.json       version=2, name, variables, sources(bindings/removed),
+<ws>/.mpost/workspace.json       name, variables, sources(bindings/removed),
                                  tree, active_env, settings, 未知字段 extra
 <ws>/.mpost/requests/<id>.json   一请求一文件：id / name / request / assertions /
                                  source / source_key / 未知字段 extra
 <ws>/.mpost/imports/<hash>.json  导入源原文快照 + 规范化 collection
 <ws>/.mpost/env/<name>.json      环境文件：{ name, values: [Variable] }
 <ws>/.mpost/backups/<name>.<n>   覆盖前轮转备份（最多 5 份）
-<ws>/.mpost/cookies.json         Cookie Jar：version=1 + cookies[]（首次有 Cookie 时创建）
+<ws>/.mpost/cookies.json         Cookie Jar：cookies[]（首次有 Cookie 时创建）
 ```
 
 - 定位：`$MPOST_WORKSPACE` 优先；否则从当前目录逐级向上找 `.mpost/`（同 git 语义，
@@ -168,7 +168,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 - 标识与限额：请求 id / 文件夹 id `[A-Za-z0-9_-]{1,64}`，环境名 `[a-z0-9_-]{1,64}`；
   工作区树深度 ≤64、节点 ≤20000、源 ≤1000、名字 ≤1024 字节、文件体积与 JSON 嵌套深度
   均有限额（见 `workspace/limits.mbt`），超限报结构化错误。
-- 读写：v2 严格校验已知字段，未知字段通过 `extra` 原样保留；本文件写入临时文件 +
+- 读写：严格校验已知字段，未知字段通过 `extra` 原样保留；本文件写入临时文件 +
   `rename(replace)` 原子替换并轮转备份到 `.mpost/backups/`，加载后修改检测返回
   `Conflict`。保存已有请求只覆盖编辑器负责的字段（method/url/query/headers/body/auth），
   其余字段补回。
@@ -179,7 +179,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 - 写路径：`tui` 只产生 `Effect`（保存/删除请求、新建/重命名/移动/删除文件夹、导入、
   环境、设置、列文件、复制），由 `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；
   失败折成状态行消息，不 panic、不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护。
-- Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（独立 `version=1`，保存
+- Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（保存
   session cookie，损坏容错）；`cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
   内存 `CookieJar`（TUI 不碰 IO），退出时在 `protect_from_cancel` 内写回；`mpost <file>`
   只用内存 jar。`mpost run` 默认本次运行独立内存 jar，`--cookie-jar` / `--cookie` /

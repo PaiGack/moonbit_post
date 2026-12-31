@@ -264,7 +264,7 @@ fn merge_imported_request(
 }
 
 ///|
-async fn import_collection_items_v2(
+async fn import_collection_items(
   ctx : ImportContext,
   items : Array[@collection.Item],
   index_prefix : String,
@@ -363,7 +363,7 @@ async fn import_collection_items_v2(
           }
         }
         ctx.out_bindings.push(SourceBinding::new(key, folder_id))
-        import_collection_items_v2(ctx, item.items, index, Some(folder_id))
+        import_collection_items(ctx, item.items, index, Some(folder_id))
       }
     }
   }
@@ -433,7 +433,7 @@ pub async fn import_source(
     node_by_id,
     all_ids,
   }
-  import_collection_items_v2(ctx, collection.items, "", None)
+  import_collection_items(ctx, collection.items, "", None)
   // 源里消失的项：解除绑定，导入请求转成本地（清 source/source_key），不删文件。
   match existing_ref {
     Some(old_ref) =>

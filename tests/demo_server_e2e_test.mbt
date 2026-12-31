@@ -151,7 +151,6 @@ async test "e2e demo_server: 工作区导入 + active_env 覆盖 baseUrl 批量�
       // echo_all_collection.json 自带的 baseUrl 是 8080；由 active_env 覆盖成真实端口
       @fs.write_file("\{root}/echo_all.json", fixture)
       let ws : Json = {
-        "version": Json::number(2),
         "name": Json::string("demo_ws"),
         "active_env": Json::string("dev"),
         "variables": Json::array([]),

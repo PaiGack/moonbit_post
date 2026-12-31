@@ -6,7 +6,7 @@
 ## 1. 数据模型与优先级
 
 ```
-<ws>/.mpost/workspace.json   version=2, name, variables[], active_env, settings, sources, tree
+<ws>/.mpost/workspace.json   name, variables[], active_env, settings, sources, tree
 <ws>/.mpost/env/<name>.json  { name, values: [Variable], ...未知字段 }
 ```
 

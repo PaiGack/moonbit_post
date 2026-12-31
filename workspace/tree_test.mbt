@@ -1,21 +1,20 @@
 ///|
-/// 工作区 v2：节点树、严格解码、限额、重导合并、文件夹操作、
-/// 原子写与恢复。
+/// 工作区节点树：严格解码、限额、重导合并、文件夹操作、原子写与恢复。
 
 ///|
-async fn v2_temp_dir(prefix : String) -> String {
+async fn tree_temp_dir(prefix : String) -> String {
   @fs.tmpdir(prefix~)
 }
 
 ///|
-async fn v2_cleanup(root : String) -> Unit {
+async fn tree_cleanup(root : String) -> Unit {
   @fs.rmdir(root, recursive=true, allow_missing=true) catch {
     _ => ()
   }
 }
 
 ///|
-fn v2_collection_two(
+fn tree_collection_two(
   items : Array[(String, String, String)],
   with_folder : Bool,
 ) -> @collection.Collection {
@@ -40,10 +39,10 @@ fn v2_collection_two(
 }
 
 ///|
-async test "v2: tree roundtrip with folder ids, request nodes and extra" {
-  let root = v2_temp_dir("wv2tree")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
-  let ws = @workspace.Workspace::new("v2")
+async test "tree: roundtrip with folder ids, request nodes and extra" {
+  let root = tree_temp_dir("wtreetree")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
+  let ws = @workspace.Workspace::new("tree")
   let ws = ws.create_folder(None, "dir/with/slash") catch {
     err => fail(@workspace.error_text(err))
   }
@@ -57,7 +56,6 @@ async test "v2: tree roundtrip with folder ids, request nodes and extra" {
   let loaded = @workspace.load_workspace(root) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(loaded.version, 2)
   assert_eq(loaded.tree.length(), 1)
   assert_eq(loaded.tree[0].name, "dir/with/slash")
   assert_eq(loaded.tree[0].node_id(), folder_id)
@@ -65,17 +63,16 @@ async test "v2: tree roundtrip with folder ids, request nodes and extra" {
 }
 
 ///|
-async test "v2: strict decode rejects missing tree / bad types / duplicate ids" {
-  let root = v2_temp_dir("wv2strict")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
+async test "tree: strict decode rejects missing tree / bad types / duplicate ids" {
+  let root = tree_temp_dir("wtreestrict")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
   @fs.mkdir(@workspace.mpost_dir(root), recursive=true, allow_exist=true)
   let path = @workspace.workspace_json_path(root)
   let cases : Array[(Json, String)] = [
-    ({ "version": 2, "name": "x" }, "InvalidJson"),
-    ({ "version": 2, "name": 1, "tree": [] }, "InvalidJson"),
+    ({ "name": "x" }, "InvalidJson"),
+    ({ "name": 1, "tree": [] }, "InvalidJson"),
     (
       {
-        "version": 2,
         "tree": [
           { "kind": "request", "request_id": "req-1" },
           { "kind": "request", "request_id": "req-1" },
@@ -85,7 +82,6 @@ async test "v2: strict decode rejects missing tree / bad types / duplicate ids" 
     ),
     (
       {
-        "version": 2,
         "tree": [
           { "kind": "folder", "id": "bad-id", "name": "x", "children": [] },
         ],
@@ -114,9 +110,9 @@ async test "v2: strict decode rejects missing tree / bad types / duplicate ids" 
 }
 
 ///|
-async test "v2: limits reject too deep tree and overlong names" {
-  let root = v2_temp_dir("wv2limit")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
+async test "tree: limits reject too deep tree and overlong names" {
+  let root = tree_temp_dir("wtreelimit")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
   let ws = @workspace.ensure_workspace(root) catch {
     err => fail(@workspace.error_text(err))
   }
@@ -145,9 +141,9 @@ async test "v2: limits reject too deep tree and overlong names" {
 }
 
 ///|
-async test "v2: atomic save keeps backup, detects external conflict, restores" {
-  let root = v2_temp_dir("wv2atomic")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
+async test "tree: atomic save keeps backup, detects external conflict, restores" {
+  let root = tree_temp_dir("wtreeatomic")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
   let ws = @workspace.ensure_workspace(root) catch {
     err => fail(@workspace.error_text(err))
   }
@@ -190,14 +186,14 @@ async test "v2: atomic save keeps backup, detects external conflict, restores" {
 }
 
 ///|
-async test "v2: reimport preserves ids/positions, localizes vanished, honors tombstones" {
-  let root = v2_temp_dir("wv2reimport")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
-  let c1 = v2_collection_two(
-    [("op-1", "list", "http://x/v1"), ("op-2", "gone", "http://x/gone")],
+async test "tree: reimport preserves ids/positions, localizes vanished, honors tombstones" {
+  let root = tree_temp_dir("wtreereimport")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
+  let c1 = tree_collection_two(
+    [("op-1", "list", "http://x/a"), ("op-2", "gone", "http://x/gone")],
     true,
   )
-  let ws = @workspace.import_source(root, "doc.json", "text-v1", c1) catch {
+  let ws = @workspace.import_source(root, "doc.json", "text-a", c1) catch {
     err => fail(@workspace.error_text(err))
   }
   assert_eq(ws.tree.length(), 1)
@@ -218,17 +214,17 @@ async test "v2: reimport preserves ids/positions, localizes vanished, honors tom
   @workspace.save_workspace(root, ws) catch {
     err => fail(@workspace.error_text(err))
   }
-  let c2 = v2_collection_two(
-    [("op-1", "list-v2", "http://x/v2"), ("op-3", "added", "http://x/new")],
+  let c2 = tree_collection_two(
+    [("op-1", "list-b", "http://x/b"), ("op-3", "added", "http://x/new")],
     true,
   )
-  let ws2 = @workspace.import_source(root, "doc.json", "text-v2", c2) catch {
+  let ws2 = @workspace.import_source(root, "doc.json", "text-b", c2) catch {
     err => fail(@workspace.error_text(err))
   }
   let saved1 = @workspace.load_request(root, req1) catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(saved1.name, "list-v2")
+  assert_eq(saved1.name, "list-b")
   assert_eq(saved1.source_key, Some("id:op-1"))
   let mine = ws2.tree[1]
   assert_eq(mine.name, "mine")
@@ -248,11 +244,11 @@ async test "v2: reimport preserves ids/positions, localizes vanished, honors tom
   @workspace.save_workspace(root, ws3) catch {
     err => fail(@workspace.error_text(err))
   }
-  let c3 = v2_collection_two(
-    [("op-1", "list-v3", "http://x/v3"), ("op-3", "added", "http://x/new")],
+  let c3 = tree_collection_two(
+    [("op-1", "list-c", "http://x/c"), ("op-3", "added", "http://x/new")],
     true,
   )
-  let ws4 = @workspace.import_source(root, "doc.json", "text-v3", c3) catch {
+  let ws4 = @workspace.import_source(root, "doc.json", "text-c", c3) catch {
     err => fail(@workspace.error_text(err))
   }
   assert_false(
@@ -264,9 +260,9 @@ async test "v2: reimport preserves ids/positions, localizes vanished, honors tom
 }
 
 ///|
-async test "v2: folder rename/move cycle/delete with tombstones" {
-  let root = v2_temp_dir("wv2fold")
-  defer @async.protect_from_cancel(() => v2_cleanup(root))
+async test "tree: folder rename/move cycle/delete with tombstones" {
+  let root = tree_temp_dir("wtreefold")
+  defer @async.protect_from_cancel(() => tree_cleanup(root))
   let ws = @workspace.ensure_workspace(root) catch {
     err => fail(@workspace.error_text(err))
   }
@@ -299,22 +295,22 @@ async test "v2: folder rename/move cycle/delete with tombstones" {
 }
 
 ///|
-async test "v2: external source skipped by sync; salvage and reset work" {
-  let root = v2_temp_dir("wv2ext")
-  let ext = v2_temp_dir("wv2extsrc")
+async test "tree: external source skipped by sync; salvage and reset work" {
+  let root = tree_temp_dir("wtreeext")
+  let ext = tree_temp_dir("wtreeextsrc")
   defer @async.protect_from_cancel(() => {
-    v2_cleanup(root)
-    v2_cleanup(ext)
+    tree_cleanup(root)
+    tree_cleanup(ext)
   })
   let ext_file = ext + "/doc.json"
-  @fs.write_file(ext_file, "text-v1")
-  let c = v2_collection_two([("op-1", "list", "http://x/v1")], false)
-  let ws = @workspace.import_source(root, ext_file, "text-v1", c) catch {
+  @fs.write_file(ext_file, "text-a")
+  let c = tree_collection_two([("op-1", "list", "http://x/a")], false)
+  let ws = @workspace.import_source(root, ext_file, "text-a", c) catch {
     err => fail(@workspace.error_text(err))
   }
   assert_eq(ws.sources.length(), 1)
   assert_true(@workspace.is_external_source(root, ws.sources[0].source))
-  @fs.write_file(ext_file, "text-v2")
+  @fs.write_file(ext_file, "text-b")
   let calls = [0]
   let parser : @workspace.ImportParser = fn(_text) {
     calls[0] = calls[0] + 1

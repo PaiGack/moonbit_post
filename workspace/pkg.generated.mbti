@@ -132,8 +132,6 @@ pub async fn sync_sources(String, (String) -> Result[@collection.Collection, Str
 
 pub fn validate_tree(Array[WorkspaceNode], String) -> Unit raise WorkspaceError
 
-pub let version_current : Int32
-
 pub let workspace_dir_name : String
 
 pub fn workspace_json_path(String) -> String
@@ -143,7 +141,6 @@ pub suberror WorkspaceError {
   ReadFailed(path~ : String, message~ : String)
   WriteFailed(path~ : String, message~ : String)
   InvalidJson(path~ : String, message~ : String)
-  UnsupportedVersion(version~ : Int32)
   InvalidId(id~ : String)
   InvalidTree(path~ : String, message~ : String)
   TooDeep(path~ : String, message~ : String)
@@ -223,7 +220,6 @@ pub fn SyncReport::new() -> Self
 pub fn SyncReport::warnings(Self) -> Array[String]
 
 pub struct Workspace {
-  version : Int32
   name : String
   variables : Array[@collection.Variable]
   sources : Array[SourceRef]

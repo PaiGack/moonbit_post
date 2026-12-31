@@ -1,5 +1,5 @@
 ///|
-/// 工作区权威树的节点与 v2 JSON 编解码。
+/// 工作区权威树的节点与 JSON 编解码。
 ///
 /// 文件夹节点：`{ "kind": "folder", "id": "dir-…", "name": "…", "children": [...] }`；
 /// 请求节点：`{ "kind": "request", "request_id": "req-…" }`。节点都可带未知字段

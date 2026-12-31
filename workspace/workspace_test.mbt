@@ -81,7 +81,6 @@ async test "ensure_workspace: 空目录新建出 .mpost/ 与三套子目录" {
   let ws = @workspace.ensure_workspace(root, name="demo") catch {
     err => fail(@workspace.error_text(err))
   }
-  assert_eq(ws.version, @workspace.version_current)
   assert_eq(ws.name, "demo")
   assert_true(ws.variables.is_empty())
   assert_true(ws.sources.is_empty())
@@ -168,23 +167,6 @@ async test "workspace.json: 坏 json 报 InvalidJson 不 panic" {
 }
 
 ///|
-async test "workspace.json: 版本不支持报 UnsupportedVersion" {
-  let root = temp_dir("wver")
-  defer @async.protect_from_cancel(() => cleanup(root))
-  touch_dir(@workspace.mpost_dir(root))
-  let json : Json = { "version": 99, "name": "future" }
-  @fs.write_file(@workspace.workspace_json_path(root), json.stringify())
-  let got = try {
-    ignore(@workspace.load_workspace(root))
-    "no error"
-  } catch {
-    UnsupportedVersion(version~) => "v" + version.to_string()
-    err => @workspace.error_text(err)
-  }
-  assert_eq(got, "v99")
-}
-
-///|
 async test "workspace.json: 缺文件报 ReadFailed" {
   let root = temp_dir("wmiss")
   defer @async.protect_from_cancel(() => cleanup(root))
@@ -199,11 +181,11 @@ async test "workspace.json: 缺文件报 ReadFailed" {
 }
 
 ///|
-async test "workspace.json: 缺 version 报 InvalidJson" {
-  let root = temp_dir("wnover")
+async test "workspace.json: 缺 tree 报 InvalidJson" {
+  let root = temp_dir("wnotree")
   defer @async.protect_from_cancel(() => cleanup(root))
   touch_dir(@workspace.mpost_dir(root))
-  let json : Json = { "name": "no version" }
+  let json : Json = { "name": "no tree" }
   @fs.write_file(@workspace.workspace_json_path(root), json.stringify())
   let got = try {
     ignore(@workspace.load_workspace(root))

@@ -284,14 +284,7 @@ test "cookie: JSON 往返与容错" {
   assert_eq(entries[0].name, "sess")
   assert_eq(entries[0].expires_at, None)
   assert_eq(loaded.get_extra_header(), None)
-  let (bad, bad_warnings) = @cookie.cookie_jar_from_json({
-    "version": 99,
-    "cookies": [],
-  })
-  assert_eq(bad.length(), 0)
-  assert_true(bad_warnings.length() > 0)
   let (partial, partial_warnings) = @cookie.cookie_jar_from_json({
-    "version": 1,
     "cookies": [
       { "name": "ok", "value": "1", "domain": "example.com", "path": "/" },
       { "name": "", "value": "bad", "domain": "example.com" },

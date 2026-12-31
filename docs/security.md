@@ -95,9 +95,7 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 
 ## 四、磁盘侧的边界
 
-- `workspace.json` 的 `version` 是硬门槛：只接受 `version_current = 2`，其它版本直接
-  `UnsupportedVersion`。
-- v2 严格校验已知字段（缺 `tree`、类型不对、重复节点 id、非法文件夹 id 均报错），
+- 严格校验已知字段（缺 `tree`、类型不对、重复节点 id、非法文件夹 id 均报错），
   未知字段全部进 `extra` 原样写回。
 - 权威树为显式 `WorkspaceNode` 树：文件夹稳定 `dir-` id，请求节点引用请求 id；
   请求文件不保存 `folder`，只保留可选 `source_key`。
@@ -122,8 +120,8 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
     inline 编辑的 `SaveRequest` 写回 `request.x-mpost-settings`。
   - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
   - 写盘动作在退出时受 `protect_from_cancel` 保护，保存后马上退出不会把写盘掐断。
-- `.mpost/cookies.json`：独立 `version=1`，明文落盘（同 curl/Postman）；工作区 jar 保留
-  session cookie（`expires_at: null`，用于跨重启复用登录态）；未知版本/损坏 JSON/单条畸形
+- `.mpost/cookies.json`：明文落盘（同 curl/Postman）；工作区 jar 保留
+  session cookie（`expires_at: null`，用于跨重启复用登录态）；损坏 JSON/单条畸形
   只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时删除文件；`.mpost/` 已在
   `.gitignore`。退出写盘受 `protect_from_cancel` 保护。
 

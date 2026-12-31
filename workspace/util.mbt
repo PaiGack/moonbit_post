@@ -18,14 +18,6 @@ fn text_or(m : Map[String, Json], key : String, default : String) -> String {
 }
 
 ///|
-fn int_or(m : Map[String, Json], key : String, default : Int32) -> Int32 {
-  match m.get(key) {
-    Some(Number(d, ..)) => d.to_int()
-    _ => default
-  }
-}
-
-///|
 fn array_or(m : Map[String, Json], key : String) -> Array[Json] {
   match m.get(key) {
     Some(Array(items)) => items
@@ -61,13 +53,5 @@ fn put_extra(m : Map[String, Json], extra : Map[String, Json]) -> Unit {
       Some(value) => m.set(key, value)
       None => ()
     }
-  }
-}
-
-///|
-fn has_number(m : Map[String, Json], key : String) -> Bool {
-  match m.get(key) {
-    Some(Number(_, ..)) => true
-    _ => false
   }
 }

@@ -193,8 +193,7 @@ async fn file_sha256_opt(path : String) -> String? noraise {
 }
 
 ///|
-/// 读 `<ws>/.mpost/workspace.json`：只接受 `version_current`，其它版本按
-/// `UnsupportedVersion` 拒绝。
+/// 读 `<ws>/.mpost/workspace.json`：坏 JSON / 结构不对抛 `InvalidJson`。
 pub async fn load_workspace(root : String) -> Workspace raise WorkspaceError {
   let path = workspace_json_path(root)
   let text = read_text_file_limited(path, max_workspace_bytes)

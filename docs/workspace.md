@@ -1,6 +1,6 @@
 # 工作区（Workspace）设计
 
-> 本文描述 `.mpost/` 工作区的完整设计（`workspace.json` 版本 `2`）：目录布局、数据模型、
+> 本文描述 `.mpost/` 工作区的完整设计：目录布局、数据模型、
 > 导入与对账、显式节点树、TUI/后端交互、限额、容错与恢复。
 > 概览见 [architecture.md](architecture.md) 第 5 节；变量与环境见 [env.md](env.md)；
 > 安全上限见 [security.md](security.md)。
@@ -22,7 +22,7 @@
 `<ws>` 指含 `.mpost/` 的那一层目录（`find_root` 的返回值）。
 
 ```text
-<ws>/.mpost/workspace.json         version=2, name, variables, sources, tree,
+<ws>/.mpost/workspace.json         name, variables, sources, tree,
                                    active_env, settings, 未知字段 extra
 <ws>/.mpost/requests/<id>.json     一条请求一个文件
 <ws>/.mpost/imports/<hash>.json    导入源原文快照 + 规范化 collection
@@ -49,22 +49,21 @@
 
 | 文件 | 读写 API（`workspace` 包） | 说明 |
 |---|---|---|
-| `.mpost/workspace.json` | `load_workspace` / `save_workspace` / `ensure_workspace` | `version=2` 硬门槛；未知字段进 `extra` 原样保留 |
+| `.mpost/workspace.json` | `load_workspace` / `save_workspace` / `ensure_workspace` | 未知字段进 `extra` 原样保留 |
 | `.mpost/requests/<id>.json` | `save_request` / `load_request` / `list_request_ids` / `remove_request` | 文件名即权威 id；`request_path` 先 `check_id` |
 | `.mpost/imports/<hash>.json` | `save_snapshot` / `load_snapshot` | `hash` 同样过 `check_id`；坏快照当没有 |
 | `.mpost/env/<name>.json` | `load_env` / `load_env_opt` / `save_env` / `list_env_names` / `remove_env` | 文件名即权威环境名；非法名一律拒绝 |
 | `.mpost/backups/` | `list_backups` / `latest_workspace_backup` / `load_backup_workspace` | 轮转备份与恢复依据 |
 
 `ensure_layout` 幂等创建 `.mpost/`、`requests/`、`imports/`、`env/`、`backups/` 五个目录。
-`ensure_workspace` 有 `workspace.json` 就直接读，否则创建空 `Workspace`（version 2）并写盘。
+`ensure_workspace` 有 `workspace.json` 就直接读，否则创建空 `Workspace` 并写盘。
 
 ## 3. 数据模型
 
-### 3.1 `workspace.json`（version = 2）
+### 3.1 `workspace.json`
 
 ```json
 {
-  "version": 2,
   "name": "my workspace",
   "variables": [{ "key": "baseUrl", "value": "http://localhost:8080" }],
   "sources": [
@@ -93,7 +92,6 @@
 
 | 字段 | 类型 | 语义 |
 |---|---|---|
-| `version` | `Int32` | 必须存在且等于 `version_current = 2`；缺 `version` 报 `InvalidJson`，读到其它版本报 `UnsupportedVersion` |
 | `name` | `String` | 空串算匿名工作区；树标题空时回退 `<ws>` 目录名；UTF-8 ≤ 1024 字节 |
 | `variables` | `Array<Variable>` | 工作区级变量，与 `collection.Variable` 同构 |
 | `sources` | `Array<SourceRef>` | 导入源引用与绑定，顺序即导入顺序；最多 1000 条 |
@@ -102,7 +100,7 @@
 | `settings` | `WorkspaceSettings` | 请求默认限制，全字段可选；空对象不写 |
 | `extra` | `Map<String, Json>` | 顶层未知字段，写回时按键名排序补回，不覆盖已知字段 |
 
-`workspace.json` 写出固定字段顺序，2 空格缩进 + 末尾换行，便于 diff。v2 解码严格校验
+`workspace.json` 写出固定字段顺序，2 空格缩进 + 末尾换行，便于 diff。解码严格校验
 已知字段类型：类型不对、缺 `tree`、坏变量项、重复节点 id、非法文件夹 id 都报
 `InvalidJson` / `InvalidId`，不静默默认化；未知字段进 `extra`。
 
@@ -405,11 +403,11 @@ collection_of_workspace(root, ws)
 ### 8.1 错误与校验
 
 - 所有工作区失败收敛为 `WorkspaceError`：`ReadFailed` / `WriteFailed` / `InvalidJson` /
-  `UnsupportedVersion` / `InvalidId` / `InvalidTree` / `TooDeep` / `LimitExceeded` /
-  `Conflict`，`error_text` 统一成一句话（含路径/字段）供 CLI 展示；`workspace` 层不 panic。
+  `InvalidId` / `InvalidTree` / `TooDeep` / `LimitExceeded` / `Conflict`，`error_text`
+  统一成一句话（含路径/字段）供 CLI 展示；`workspace` 层不 panic。
 - 坏请求文件：跳过 + stderr warning，其余照常打开；坏环境文件（非激活）在列表里标
   `load_error`，激活时拒绝；坏快照当不存在（触发重导）；源缺失/非法/解析失败保留旧缓存。
-- `workspace.json` 本身坏 json / 缺 version / 版本不支持 / 缺文件：`open_workspace_at`
+- `workspace.json` 本身坏 json / 缺字段 / 缺文件：`open_workspace_at`
   直接抛错，CLI 打印一句话退 `2`，可用 `mpost recover` 恢复。
 - 读取前检查：普通文件（不跟随符号链接）、体积上限、JSON 解析嵌套深度 ≤ 128；
   已知字段严格类型校验，未知字段始终进 `extra` 保留。
@@ -446,22 +444,19 @@ collection_of_workspace(root, ws)
   恢复，源绑定按 `source`/`source_key` 还原且 hash 占位触发下次重导按 key 合并）；
   `--reset` 备份当前文件后重置为空工作区。单条坏请求保持跳过 + warning 且不删除。
 
-## 9. 版本与兼容
+## 9. 未知字段与可选字段
 
-- `workspace.json` 的 `version` 是硬门槛：只接受 `version_current = 2`；读到其它版本
-  直接 `UnsupportedVersion`，不尝试部分读取。
 - 未知字段通过 `extra`（`Workspace` / `WorkspaceNode` / `SourceRef` / `NativeRequest` /
-  `EnvFile` / `WorkspaceSettings`）原样保留，实现前向兼容。
+  `EnvFile` / `WorkspaceSettings`）原样保留。
 - 请求文件缺 `source_key` 视为普通导入请求（可被重导按路径键兜底匹配/新建）；缺 `source`
   视为原生请求；缺少可选项按缺省读取。
-- 结构性变更必须继续升版本，不能悄悄改变已有版本语义。
 
 ## 10. 测试覆盖
 
 | 范围 | 文件 | 主要用例 |
 |---|---|---|
-| 布局/定位/序列化/设置 | `workspace/workspace_test.mbt` | 向上查找、最近优先、相对路径、workspace.json 未知字段往返、坏 json、版本不支持、缺文件、settings 类型容错 |
-| v2 树/重导/恢复 | `workspace/v2_test.mbt` | 节点往返、严格解码、限额、原子写/备份/冲突、source_key 重导/tombstone、文件夹操作、恢复 |
+| 布局/定位/序列化/设置 | `workspace/workspace_test.mbt` | 向上查找、最近优先、相对路径、workspace.json 未知字段往返、坏 json、缺 tree、缺文件、settings 类型容错 |
+| 节点树/重导/恢复 | `workspace/tree_test.mbt` | 节点往返、严格解码、限额、原子写/备份/冲突、source_key 重导/tombstone、文件夹操作、恢复 |
 | 导入/快照/对账 | `workspace/import_test.mbt` | 快照往返、同源同 hash 幂等、重导保留 id、sync 三态与解析失败保留旧缓存、多级目录与空文件夹、绑定与 tombstone |
 | 请求文件/ID | `workspace/request_test.mbt`、`workspace/fuzz_test.mbt` | 请求往返与未知字段、坏文件报错、id 校验防路径穿越与随机 fuzz、source_key 往返、编辑字段保留元数据 |
 | 树重建/文件夹/TUI 数据源 | `cmd/mpost/workspace_wbtest.mbt` | 公共 Postman 样例多级目录与空文件夹、多源独立节点、删除请求保留目录、create_folder/save_draft parent_id、复制/继承目录 |
@@ -473,7 +468,7 @@ collection_of_workspace(root, ws)
 已有的边界：
 
 - 请求 id / 文件夹 id / 环境名 / 快照 hash 的字符集与长度校验堵住文件名路径穿越；
-  `active_env` 非法名字视为无环境；`workspace.json` 版本硬门槛；未知字段保留。
+  `active_env` 非法名字视为无环境；未知字段保留。
 - 导入文件与自动对账源读取前检查普通文件与 32 MB 上限；collection 嵌套 ≤ 64 层；
   工作区树深度/节点数/源数/名字/文件体积/JSON 嵌套深度均有上限（见 8.2）。
 - 自动对账只读工作区内源；工作区外源标记外部跳过，只在显式导入时读取。

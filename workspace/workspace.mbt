@@ -3,7 +3,6 @@
 ///
 /// ```json
 /// {
-///   "version": 2,
 ///   "name": "my workspace",
 ///   "variables": [{ "key": "baseUrl", "value": "http://localhost:8080" }],
 ///   "sources": [
@@ -27,10 +26,6 @@
 /// ```
 ///
 /// 未知字段进 `extra` 原样保留（对齐 `collection` 的路子）；字段顺序固定。
-
-///|
-/// 当前 `workspace.json` 的版本号。读到的 `version` 不等于它 → `UnsupportedVersion`。
-pub let version_current : Int32 = 2
 
 ///|
 /// 一个导入源的缓存引用：源路径、原文 hash、导入时间（毫秒时间戳）、
@@ -102,7 +97,6 @@ pub fn SourceRef::from_json(json : Json) -> SourceRef {
 ///|
 /// 整份 `workspace.json`。`name` 为空时算匿名工作区（新建的空工作区就是这种）。
 pub struct Workspace {
-  version : Int32
   name : String
   variables : Array[@collection.Variable]
   sources : Array[SourceRef]
@@ -120,7 +114,6 @@ pub struct Workspace {
 ///|
 pub fn Workspace::new(name : String) -> Workspace {
   {
-    version: version_current,
     name,
     variables: [],
     sources: [],
@@ -135,7 +128,6 @@ pub fn Workspace::new(name : String) -> Workspace {
 ///|
 pub fn Workspace::to_json(self : Workspace) -> Json {
   let m : Map[String, Json] = Map([])
-  m.set("version", Json::number(self.version.to_double()))
   m.set("name", Json::string(self.name))
   m.set("variables", Json::array(self.variables.map(fn(v) { v.to_json() })))
   m.set("sources", Json::array(self.sources.map(fn(s) { s.to_json() })))
@@ -154,20 +146,12 @@ pub fn Workspace::to_json(self : Workspace) -> Json {
 }
 
 ///|
-/// JSON → `Workspace`（仅接受 `version_current`）。
-/// `version` 缺失或不是本层认识的版本会抛错 —— 版本是硬门槛。
+/// JSON → `Workspace`；结构 / 字段类型不对抛 `InvalidJson`。
 pub fn Workspace::from_json(
   json : Json,
   path : String,
 ) -> Workspace raise WorkspaceError {
   let m = strict_object(json, path)
-  if !has_number(m, "version") {
-    raise InvalidJson(path~, message="missing `version`")
-  }
-  let version = int_or(m, "version", 0)
-  if version != version_current {
-    raise UnsupportedVersion(version~)
-  }
   let name = match strict_text_field(m, "name", path) {
     Some(name) => name
     None => ""
@@ -216,7 +200,6 @@ pub fn Workspace::from_json(
     None => WorkspaceSettings::empty()
   }
   {
-    version,
     name,
     variables,
     sources,
@@ -224,7 +207,7 @@ pub fn Workspace::from_json(
     settings,
     tree,
     extra: unknown_of(m, [
-      "version", "name", "variables", "sources", "active_env", "settings", "tree",
+      "name", "variables", "sources", "active_env", "settings", "tree",
     ]),
     sync_state: Map([]),
   }

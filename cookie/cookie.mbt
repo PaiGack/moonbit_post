@@ -95,10 +95,6 @@ pub let max_cookies_total : Int32 = 3000
 pub let max_cookie_header_bytes : Int32 = 8192
 
 ///|
-/// cookies.json 的格式版本（独立于 workspace.json）。
-pub let cookies_json_version : Int32 = 1
-
-///|
 fn utf8_len(text : String) -> Int32 {
   @utf8.encode(text).length()
 }

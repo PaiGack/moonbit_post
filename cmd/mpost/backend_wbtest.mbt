@@ -361,7 +361,6 @@ async test "save_settings writes verify_tls and follow_redirects, keeping unknow
     err => fail("mkdir failed: \{err.to_string()}")
   }
   let initial : Json = {
-    "version": Json::number(2),
     "name": Json::string("settings ws"),
     "variables": Json::array([]),
     "sources": Json::array([]),

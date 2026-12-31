@@ -77,7 +77,6 @@ async fn ws_mkdir(path : String) -> Unit {
 async fn plant_native_request(root : String, name : String) -> Unit {
   ws_mkdir("\{root}/.mpost/requests")
   let json : Json = {
-    "version": Json::number(2),
     "name": Json::string("planted"),
     "variables": Json::array([]),
     "sources": Json::array([]),
@@ -1008,7 +1007,6 @@ async fn plant_import_source(root : String, tag : String) -> Unit {
   ws_mkdir("\{root}/.mpost/imports")
   @fs.write_file("\{root}/api.json", ws_doc_text(tag))
   let ws_json : Json = {
-    "version": Json::number(2),
     "name": Json::string("syncws"),
     "variables": Json::array([]),
     "sources": Json::array([
@@ -1116,7 +1114,6 @@ async test "ws: 设置浮层 S 改 timeout 并落盘 workspace settings 段" {
   @fs.write_file(
     "\{root}/.mpost/workspace.json",
     Json::object({
-      "version": Json::number(2),
       "name": Json::string("planted"),
       "variables": Json::array([]),
       "sources": Json::array([]),
@@ -1218,7 +1215,6 @@ async test "ws: active_env 在 TUI 里覆盖工作区变量并插值" {
   ws_mkdir("\{root}/.mpost/requests")
   ws_mkdir("\{root}/.mpost/env")
   let ws : Json = {
-    "version": Json::number(2),
     "name": Json::string("envtui"),
     "active_env": Json::string("dev"),
     "variables": Json::array([
@@ -1288,7 +1284,6 @@ async test "ws: V 环境管理器 新建/激活/切换/删除 端到端" {
   defer @async.protect_from_cancel(() => ws_cleanup(root))
   ws_mkdir("\{root}/.mpost/requests")
   let ws : Json = {
-    "version": Json::number(2),
     "name": Json::string("envmgr"),
     "variables": Json::array([
       {
