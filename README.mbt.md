@@ -14,7 +14,7 @@
 
 把下面这段话直接复制给 AI 助手：
 
-> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://raw.githubusercontent.com/PaiGack/moonbit_post/main/skills/mpost-install/SKILL.md 。
+> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
 
 如果 AI 无法访问网页，也可以把 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md) 的内容直接发给它。
 
