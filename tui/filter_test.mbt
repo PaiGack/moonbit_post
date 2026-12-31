@@ -75,7 +75,7 @@ async test "key table covers p3 keys" {
   // `i` 进编辑模式（#53），导入挪到 `o`
   assert_eq(action_of_key(key(Char('i'))), Edit)
   assert_eq(action_of_key(key(Char('o'))), ImportFile)
-  assert_eq(action_of_key(key(Char('e'))), None)
+  assert_eq(action_of_key(key(Char('e'))), OpenHistory)
   assert_eq(action_of_key(key(Char('a'))), NewRequest)
   assert_eq(action_of_key(key(Char('r'))), SwitchView)
   assert_eq(action_of_key(key(Char('/'))), StartFilter)

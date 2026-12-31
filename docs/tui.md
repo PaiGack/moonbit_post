@@ -63,15 +63,15 @@
   有状态标识。`/` 实时过滤（名称/路径/方法）；`z` 全折/全展。折叠、选择、过滤按节点 id
   而不是显示路径。命令面板提供 New Folder / Rename Folder / Move Folder / Request，
   输入内容显示在状态行（`Enter` 提交 / `Esc` 取消）。
-  点击 Workspace 顶边框 `[-]` 或标题，或按 `Ctrl+W`，可折叠左栏；折叠后左侧保留 5 列带边框
-  的竖直 `workspace` 条带，右栏吃满余宽，点击条带任意位置或再次按 `Ctrl+W` 展开；`Tab` 切回
+  点击 Workspace 顶边框 `[-]` 或标题，或按 `\`，可折叠左栏；折叠后左侧保留 5 列带边框
+  的竖直 `workspace` 条带，右栏吃满余宽，点击条带任意位置或再次按 `\` 展开；`Tab` 切回
   Workspace 或按 `/` 过滤时也会自动展开。
 - **Request**：顶边框显示 `Request · /<path>`，未保存修改加 `*`，编辑态标题显示
   `(editing)`；行 0 为 `[METHOD] URL ... [SEND]`，行 1 为无括号标签行：
   `Params  Body(...)  Auth  Headers(n)  [WS(...)]  Settings  cURL`（`Settings`/`cURL`
   居右，溢出时 `‹`/`›` 横向滚动）。`cURL` 标签是按钮，点击/`c` 打开独立预览浮层。
 - **Response**：顶边框显示状态摘要（状态码、耗时、大小、来源环境 `(stale)` 标记）；
-  标签行为 `Body  Headers  Raw  Timeline` 与右侧 `wrap:on/off`。空闲/未发送时保留
+  标签行为 `Body  Headers  Raw  Timeline` 与右侧 `[wrap]` / `[nowrap]`。空闲/未发送时保留
   3 行锚点卡片，发送后展开。
 - **Status Bar**：按当前上下文显示可用快捷键，右侧显示当前面板光标/行计数；临时消息
   占前缀显示而不是替换掉键位提示；错误消息红色且配合文本符号。
@@ -112,11 +112,10 @@
   `r` 直接重试。`/` 在 Workspace 过滤树，在 Response 搜索正文。
 - `y`：Workspace/Request 焦点复制脱敏 cURL；Response 焦点复制当前响应视图正文。
   `c`：打开居中 cURL 预览浮层（默认脱敏，`m` 切换显隐，`y` 所见即所得复制）。
-- `Ctrl+H`（标准终端下解码为 `Backspace`）：浏览态打开当前请求的历史浮层（编辑态仍跳
-  Headers 标签）；命令面板 `Request History` 与 Response 面板标签行的 `History ▾` 按钮
-  同样打开当前请求的历史浮层。顶栏 `[History]` 打开全部请求的历史浮层（两者复用同一
-  浮层组件，见 5.6）。
-- `Ctrl+W`：浏览态折叠 / 展开 Workspace 左栏（编辑态仍为文本格前删一词）；命令面板
+- `e`：浏览态打开当前请求的历史浮层（编辑态仍由 `Ctrl+h` 跳 Headers 标签）；命令面板
+  `Request History` 与 Response 面板标签行的 `History ▾` 按钮同样打开当前请求的历史浮层。
+  顶栏 `[History]` 打开全部请求的历史浮层（两者复用同一浮层组件，见 5.6）。
+- `\` / `Ctrl+\`：折叠 / 展开 Workspace 左栏（编辑态 `Ctrl+\` 可用，`Ctrl+w` 仍为文本格前删一词）；命令面板
   `Toggle Workspace Pane` 与 Workspace 顶边框 `[-]` 同样切换，详见 2. Workspace。
 - Request / Response 内容行左侧固定预留 2 列光标槽：选中时只在槽内画 `> `，正文始终从槽后
   同一列开始，移动光标或切换焦点不会左移/右移 JSON 缩进与表格列。
@@ -131,21 +130,21 @@
 - **可编辑内容**：
   - `Name`（顶边框内嵌，空名在保存时从 URL 末段派生）、`Method`（可输入下拉，支持任意
     RFC 7230 tchar 方法名，≤32 位、统一大写；非法输入留在状态行红字）、`URL`
-    （`Ctrl+P` 在 URL 框不再切换协议，协议切换走命令面板 `Toggle http/https`）。
-  - `Params` / `Headers` 结构化 k/v：启用勾选、删除、常驻 `+ Add` 行（`Enter`/`Space` 新增，`Ctrl+N` 直接新增）、非文本编辑态 `←→` 在列间切换；内置请求头可折叠查看
-    并单独禁用；`Ctrl+D` 删除当前行/重置单请求设置。
+    （`Ctrl+p` 在 URL 框不再切换协议，协议切换走命令面板 `Toggle http/https`）。
+  - `Params` / `Headers` 结构化 k/v：启用勾选、删除、常驻 `+ Add` 行（`Enter`/`Space` 新增，`Ctrl+n` 直接新增）、非文本编辑态 `←→` 在列间切换；内置请求头可折叠查看
+    并单独禁用；`Ctrl+d` 删除当前行/重置单请求设置。
   - `Body`：8 种模式 `none / raw / json / xml / urlencoded / formdata / file / graphql`。
     `json`/`xml` 进入树节点编辑；`graphql` 分 Query 与 Variables 两块；`file` 与
-    `formdata [File]` 支持文件选择器；`Ctrl+R` 在树文本回退时重新解析。
+    `formdata [File]` 支持文件选择器；`Ctrl+r` 在树文本回退时重新解析。
   - `Auth`：`none / bearer / basic / apikey`，敏感字段默认遮蔽，`m` 或 `[show secrets]`
     切换；API Key 支持 `header` / `query`。
-  - `WS`：多行发送内容 + 预设列表（`Enter` 载入/保存预设，`Ctrl+D` 删除预设）。
+  - `WS`：多行发送内容 + 预设列表（`Enter` 载入/保存预设，`Ctrl+d` 删除预设）。
   - `Settings`：单请求覆盖项（超时 / 连接超时 / 响应体上限 / `verify_tls` /
-    `follow_redirects`），继承值暗灰，`Ctrl+D` 重置回 `(inherited)`；非法值留在编辑态
+    `follow_redirects`），继承值暗灰，`Ctrl+d` 重置回 `(inherited)`；非法值留在编辑态
     并在状态行报错，不保存。
 - **保存与退出语义**：
-  - `Ctrl+S`：保存当前修改并**留在编辑态**（清除 `*` 脏标记）；
-  - `Ctrl+Enter`（及兼容终端的 `Ctrl+J`）：保存并立即发送；工作区请求等落盘回执后发送；
+  - `Ctrl+s`：保存当前修改并**留在编辑态**（清除 `*` 脏标记）；
+  - `Ctrl+Enter`（及兼容终端的 `Ctrl+j`）：保存并立即发送；工作区请求等落盘回执后发送；
   - `Esc`：层级退出——单元格输入先退回字段导航；根级无修改直接退出，有未保存修改弹
     `Unsaved Changes` 确认框（`s` 保存 / `d` 放弃 / `←→`/`tab` 选按钮 / `esc` 取消）。
 - **新建请求 `a`**：直接进入编辑态并聚焦 Name；新请求挂到当前选中的文件夹节点（或当前
@@ -164,9 +163,9 @@
   `{{var}}` 占位节点；XML 元素/属性/文本，并保留声明、DTD、注释、CDATA、PI。
 - 交互：`↑↓` 选行、`←→` 切格（JSON key/type/value；XML tag/attr/text）、`Enter` 进入
   内联编辑/执行动作/切布尔、`Space` 折叠或打开类型菜单、`t` 打开类型菜单、`a` 新增、
-  `Ctrl+D` 删除（根不可删）、鼠标点击格/类型徽标/折叠标记/动作行。
+  `Ctrl+d` 删除（根不可删）、鼠标点击格/类型徽标/折叠标记/动作行。
 - 打开已有文本不立即重排；只有首次结构改动才按规范 2 空格序列化写回正文。解析失败或
-  超出容量（>256KB 或超深）时保留原文回退普通文本编辑，`Ctrl+R` 可重新解析回树。
+  超出容量（>256KB 或超深）时保留原文回退普通文本编辑，`Ctrl+r` 可重新解析回树。
 - JSON 树深度上限 128；响应 JSON 预览解析深度上限 64。
 
 ### 4.4 自定义 HTTP 方法与方法校验
@@ -216,7 +215,7 @@
   清空 `active_env`。
 - 结构化变量编辑器（`e`）：`Key / Value / [secret]` 表格，`↑↓` 选行、`Tab`/`←→` 切列、
   `Enter` 进入单元格编辑或切换/新增、`Space` 置/取消 Secret（焦点在删除列时删除）、
-  `Ctrl+D` 删行、`Ctrl+S` 保存、`Esc` 取消；支持粘贴多行 `KEY=VALUE` 批量导入。
+  `Ctrl+d` 删行、`Ctrl+s` 保存、`Esc` 取消；支持粘贴多行 `KEY=VALUE` 批量导入。
   Secret 变量默认以 `*` 遮蔽，`m`/`[show secrets]` 显示；保存写回 `type: "secret"`。
 
 ### 5.3 Workspace Settings（`s` / `[Settings]`）
@@ -224,7 +223,7 @@
 - 浮层字段：`timeout_ms`、`connect_timeout_ms`、`max_body_bytes`、`verify_tls`、
   `follow_redirects`、`Path Display`（`auto` / `cwd` / `home` / `abs`）与完整工作区路径。
 - `↑↓`/`jk`/`Tab` 选字段；数值字段只接受数字；布尔与路径模式用 `Space`/`Enter`/`←→`
-  切换；`Ctrl+S` 保存（写 `workspace.json.settings`），`Esc` 取消。非法值留在浮层内
+  切换；`Ctrl+s` 保存（写 `workspace.json.settings`），`Esc` 取消。非法值留在浮层内
   给一行红字，不关闭也不写盘。
 
 ### 5.4 Cookie 管理器（`b`）
@@ -235,7 +234,7 @@
 - `↑↓`/`jk` 选择，`a` 新增，`e`/`Enter` 编辑，`d` 删除（`y` 确认），`X` 清空全部
   （`y` 确认），`Esc` 关闭；关闭/取消不丢已保存到 jar 的修改。
 - 编辑表单字段：Name / Value / Domain / Path / Expires（epoch 毫秒，空=session）/ Secure /
-  HttpOnly / SameSite；`↑↓`/`Tab` 换字段，布尔用 `Space`/`Enter`/`t/f`，`Ctrl+S` 校验并
+  HttpOnly / SameSite；`↑↓`/`Tab` 换字段，布尔用 `Space`/`Enter`/`t/f`，`Ctrl+s` 校验并
   保存，`Esc` 取消；非法值留在浮层底部红字，不写 jar。
 - 管理器直接读写共享内存 `CookieJar`（纯逻辑、非磁盘 IO），`mpost <file>` 只读入口也能用；
   工作区会话启动加载 `.mpost/cookies.json`、退出时写回；响应带 `Set-Cookie` 时状态行提示
@@ -243,7 +242,7 @@
 
 ### 5.5 命令面板、cURL 预览与其他浮层
 
-- **Command Palette（`Ctrl+P`）**：模糊筛选中英文字符串（子序列）——请求动作、cURL 预览/
+- **Command Palette（`Ctrl+p`）**：模糊筛选中英文字符串（子序列）——请求动作、cURL 预览/
   复制（含显式含密钥复制）、导入、Cookie 管理器、环境管理、设置、响应视图、Response
   History、折行/停流、主题（Dark/Light/High-Contrast）、无障碍光标、帮助/退出，以及
   按名称跳转环境与请求。
@@ -259,29 +258,29 @@
 - **剪贴板**：`y` 复制先尝试系统命令（`pbcopy`/`clip`/`wl-copy`/`xclip`/`xsel`），不可用
   时回落 OSC 52；失败在状态行提示。
 
-### 5.6 请求历史浮层（`Ctrl+H` / 顶栏 `[History]`）
+### 5.6 请求历史浮层（`e` / 顶栏 `[History]`）
 
-- 居中浮层条目按时间倒序（最新在顶部）。顶栏 `[History]` 汇总工作区所有请求的历史
+- 覆盖主体区域的大浮层，条目按时间倒序（最新在顶部）。顶栏 `[History]` 汇总工作区所有请求的历史
   文件（`.mpost/history/<id>.json`）合并展示（无历史时显示 `(no history yet)`，无需选中
-  请求）；`Ctrl+H`、命令面板 `Request History`/`Response History` 与 Response 面板
+  请求）；`e`、命令面板 `Request History`/`Response History` 与 Response 面板
   `History ▾` 只展示打开时选中的当前请求（没有历史时显示 `(no history for this request)`，
   没有选中请求时打开浮层并提示 `Select a request in Workspace to view its history.`，不在
   状态行报错）；不生成空文件，有 warning 时在浮层顶部提示。
-- 左侧列表（宽屏）显示请求时间（本地时间 `HH:MM:SS`）、结果徽标 `OK`/`FAIL`/`ERR`、
-  状态码、耗时与 `error` 或正文首行摘要；右侧详情（按 `Tab`/`Enter` 切换列表/详情）
-  展示请求行（方法 + URL）、环境、请求时间（本地日期时间 `YYYY-MM-DD HH:MM:SS`）、结果、
-  状态码 + 原因、耗时、完整 `error`、流结束说明、响应头与响应体摘录（截断标明
-  `(truncated)`）；所有展示文本渲染前清洗 C0/C1/DEL 控制字符。时间为请求完成时的
-  本地时间，直接显示而不随查看时刻刷新。
+- 左侧列表（宽屏）按本地日期 `YYYY-MM-DD` 分组分隔：单请求模式精简显示彩色状态圆点 `●`、
+  本地时间 `HH:MM:SS` 与耗时，尽量把宽度留给右侧；全局模式额外显示 HTTP 方法与请求名。
+  右侧详情（按 `Tab`/`Enter` 切换列表/详情）展示请求行（方法 + 请求名 + 完整 URL）、
+  `Status` + 耗时、`Time`（`YYYY-MM-DD HH:MM:SS`）+ `Env`、完整 `Error`、流结束说明、
+  `Headers` 与 `Body` 摘录（截断标明 `(truncated)`）；所有展示文本渲染前清洗 C0/C1/DEL 控制字符。
 - 浮层覆盖主体区域（80×24 下为 76×20，四周仍露出底层界面以提示还有内容）；列表与详情
-  超出视口时显示滚动条，详情长行支持水平滚动并带省略号提示。
-- 按键：`↑↓`/`jk` 选条目，`PgUp`/`PgDn`/`Home`/`End` 按当前焦点滚动列表或详情，
-  `Tab` 切换列表/详情焦点，`←→`/`hl` 在详情焦点下横向滚动长行，`y` 复制当前条目完整
-  详情文本（沿用剪贴板/OSC 52 回落，不受可见窗口影响），`Esc`/`q`/`Ctrl+H` 关闭；
+  超出视口时显示滚动条，详情带 JSON 美化、折行/不折行切换（`w` 或点击 `[wrap]` / `[nowrap]` 徽标），
+  不折行时 `←→`/`hl` 横向滚动长行。
+- 按键：`↑↓`/`jk` 选条目或滚动详情，`PgUp`/`PgDn`/`Home`/`End` 按当前焦点滚动列表或详情，
+  `Tab` 切换列表/详情焦点，`w` 切换自动折行，`←→`/`hl` 在详情焦点下横向滚动长行，`y` 复制当前条目完整
+  详情文本（沿用剪贴板/OSC 52 回落，不受可见窗口影响），`Esc`/`q`/`e` 关闭；
   滚轮与点击同样按焦点滚动/切换，模态拦截鼠标与按键不穿透。
-- 历史详情是**已存结果查看**：历史浮层不回填到 Response 面板、不重新发送（`Ctrl+H`、顶栏
+- 历史详情是**已存结果查看**：历史浮层不回填到 Response 面板、不重新发送（`e`、顶栏
   `[History]`、命令面板 `Request History`/`Response History` 与 Response 面板 `History ▾`
-  都打开同一浮层组件），不改写当前响应缓存；重试/重发仍走 `Ctrl+R`/`Enter`。
+  都打开同一浮层组件），不改写当前响应缓存；重试/重发仍走 `Ctrl+r`/`Enter`。
 - 采集与加载：每次发送分配唯一发送序号并在结束时只消费一次；普通响应在 `Completed` 记录，
   请求失败在 `StreamEnd::Failed` 记录，SSE/WebSocket 在流结束（含 `x` 用户停止补记）记录摘要
   （首尾入站内容、入站事件/帧数、握手状态与结束说明）；迟到事件不会覆盖新发送或重复记录。
@@ -291,7 +290,7 @@
   只保留内存历史，不落盘。
 - Response 面板首行右侧始终提供 `History ▾` 按钮（完整显示、不截断；面板足够宽时显示；
   响应尚为 `Idle` 时也可点击）：点击打开当前请求的居中历史浮层（不改写 Response 面板的
-  当前响应，`Idle` 时也不展开 3 行锚点卡片）；浮层按键与历史浮层一致，`Esc`/`q`/`Ctrl+H`
+  当前响应，`Idle` 时也不展开 3 行锚点卡片）；浮层按键与历史浮层一致，`Esc`/`q`/`e`
   关闭，打开期间模态拦截按键与鼠标；命令面板
   `Response History` 同样打开该浮层。
 
@@ -329,9 +328,9 @@
     浏览态粘贴 `curl` 命令直接打开导入选择器并预填。
   - `Ctrl+Enter`：启动时推入 kitty keyboard protocol 的 `disambiguate` 标志
     （`CSI >1u` / `CSI <1u`）；Windows 额外开启 win32-input-mode（`CSI ?9001h/l`）。
-    旧终端兼容：`Ctrl+J`（`0x0A`）与物理 `Ctrl` + `Enter`（Win32 `GetAsyncKeyState`）同样
+    旧终端兼容：`Ctrl+j`（`0x0A`）与物理 `Ctrl` + `Enter`（Win32 `GetAsyncKeyState`）同样
     触发保存并发送。
-  - `Ctrl+S`/`Ctrl+P` 依赖 raw 模式关闭 `IXON` 流控；`Ctrl+S` 不再被系统暂停信号吞掉。
+  - `Ctrl+s` 依赖 raw 模式关闭 `IXON` 流控，不再被系统暂停信号吞掉（`Ctrl+p` 不受 `IXON` 影响）。
   - 事件分层：`Ctrl+C` 退出（读事件任务遇到终端错误/EOF 时关闭事件队列，主循环也会
     退出并还原终端）→ 确认框/浮层 → 文本输入态 → 结构化编辑态 → 面板浏览 → 全局快捷键；
     高优先级消费后不向下穿透。

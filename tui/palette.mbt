@@ -90,17 +90,29 @@ pub(all) struct CommandPaletteState {
   query : TextBuffer
   mut cursor : Int32
   mut offset : Int32
+  mut env_names : Array[String]
 }
 
 ///|
 pub fn CommandPaletteState::new() -> CommandPaletteState {
-  { query: TextBuffer::from_string(""), cursor: 0, offset: 0, }
+  { query: TextBuffer::from_string(""), cursor: 0, offset: 0, env_names: [], }
 }
 
 ///|
 /// 按模糊子串匹配过滤命令面板条目（大小写不敏感）。
 pub fn palette_entries_for(
   state : AppState,
+  query : String,
+) -> Array[PaletteEntry] {
+  let env_names = state.env_info.entries.map(fn(entry) { entry.name })
+  palette_entries(env_names, state.view.all_rows, query)
+}
+
+///|
+/// 构造命令面板条目列表（渲染与执行共用同一数据源，避免显示与回车动作错位）。
+fn palette_entries(
+  env_names : Array[String],
+  rows : Array[Row],
   query : String,
 ) -> Array[PaletteEntry] {
   let all : Array[PaletteEntry] = [
@@ -143,7 +155,7 @@ pub fn palette_entries_for(
     {
       category: "Request",
       label: "Request History",
-      shortcut: "ctrl+h",
+      shortcut: "e",
       action: RunAction(OpenHistory),
     },
     {
@@ -215,7 +227,7 @@ pub fn palette_entries_for(
     {
       category: "Workspace",
       label: "Toggle Workspace Pane",
-      shortcut: "ctrl+w",
+      shortcut: "\\",
       action: RunAction(ToggleWorkspace),
     },
     {
@@ -274,12 +286,12 @@ pub fn palette_entries_for(
     },
     { category: "App", label: "Quit", shortcut: "q", action: RunAction(Quit), },
   ]
-  for entry in state.env_info.entries {
+  for name in env_names {
     all.push({
       category: "Env",
-      label: "Activate env: " + entry.name,
+      label: "Activate env: " + name,
       shortcut: "",
-      action: ActivateEnv(Some(entry.name)),
+      action: ActivateEnv(Some(name)),
     })
   }
   all.push({
@@ -288,7 +300,7 @@ pub fn palette_entries_for(
     shortcut: "",
     action: ActivateEnv(None),
   })
-  for idx, row in state.view.all_rows {
+  for idx, row in rows {
     if !row.is_folder {
       all.push({
         category: row.http_method,

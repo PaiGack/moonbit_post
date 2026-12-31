@@ -287,7 +287,7 @@ async test "history: overlay renders, navigates, copies and closes" {
   let path2 = history_begin_send(state)
   state.on_stream_end(path2, Failed("second failed"))
   state.pending_effect = None
-  assert_eq(action_of_key(key(Char('h'), ctrl=true)), OpenHistory)
+  assert_eq(action_of_key(key(Char('e'))), OpenHistory)
   ignore(apply_action(OpenHistory, state))
   assert_true(state.history_view is Some(_))
   assert_eq(state.history_entries_for_view().length(), 2)
@@ -566,7 +566,7 @@ async test "history: Response pane history while idle opens the floating overlay
   assert_false(idle_text.contains("History…"))
   let button = response_history_button_rect(layout, true, reserve_wrap=false).unwrap()
   ignore(handle_mouse(history_mouse(button.top + 1, button.left + 1), state))
-  // 点击后立即弹出与 `Ctrl+H` 相同的历史浮层，而不是贴在底部的 3 行 Response 面板
+  // 点击后立即弹出与 `e` 相同的历史浮层，而不是贴在底部的 3 行 Response 面板
   let view = state.history_view.unwrap()
   assert_eq(view.cursor, 0)
   guard state.pending_effect is Some(LoadHistory("req-1")) else {
@@ -679,4 +679,16 @@ async test "history: list groups entries by local date across days" {
   // 跨天记录在左栏展示两个不同的 YYYY-MM-DD 日期分组头
   assert_true(text.contains("2025-01-"))
   assert_true(text.contains("2024-12-"))
+  // 鼠标点击详情标题行的 `[wrap]` 徽标可切换自动折行
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let pane = history_popup_pane(layout).unwrap()
+  let list_w = min(max(pane.inner_width() * 34 / 100, 24), 44)
+  let detail_x = pane.inner_left() + list_w + 2
+  let wrap_col0 = detail_x + 11
+  let wrap_row0 = pane.inner_top()
+  assert_true(state.history_view.unwrap().detail_wrap)
+  ignore(handle_mouse(history_mouse(wrap_row0 + 1, wrap_col0 + 1), state))
+  assert_false(state.history_view.unwrap().detail_wrap)
+  assert_true(state.history_view.unwrap().detail_focus)
 }

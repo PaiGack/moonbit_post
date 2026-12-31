@@ -5,7 +5,8 @@
 /// 模态浮层——左栏请求树照旧可见，右栏的响应区在退出编辑后立刻回来。
 /// 按键层面仍是模态的（`AppState.editor` 非空时吃下所有键）。
 ///
-/// `Esc` 保存并退出编辑模式（退出后 `Enter` 直接发送），`Ctrl+Enter` 保存并立刻发送。
+/// `Esc` 退出编辑模式（有未保存改动时弹 `Unsaved Changes` 确认框），
+/// `Ctrl+s` 保存并留在编辑态，`Ctrl+Enter` 保存并立刻发送。
 /// 工作区请求落盘写回 `.mpost/requests/<id>.json`，一次性入口（`mpost <file>`）的请求
 /// 存成一份 `Draft` 挂在 `AppState` 上——`draft` 按路径匹配，只有当前选中的请求会
 /// 用它覆盖插值后的请求。**不写回 collection.json**（方案 §8 第 4 条）。
@@ -1460,7 +1461,7 @@ pub fn EditorState::url_text(self : EditorState) -> String {
 }
 
 ///|
-/// 快速切换 URL 协议前缀（`Ctrl+P`）：`https://` ↔ `http://`；
+/// 快速切换 URL 协议前缀（供命令面板 `Toggle http/https` 调用）：`https://` ↔ `http://`；
 /// 没有协议前缀时补上 `https://`，并同步调整光标位置。
 pub fn EditorState::toggle_url_scheme(self : EditorState) -> Unit {
   let raw = self.url.text()

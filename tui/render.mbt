@@ -94,7 +94,7 @@ pub(all) struct Frame {
   command_palette : CommandPaletteState?
   /// 只读 cURL 预览浮层（`c`）
   curl_preview : CurlPreviewState?
-  /// 当前请求的历史浮层（`Ctrl+H`）及条目
+  /// 当前请求的历史浮层（`e`）及条目
   history_view : HistoryViewState?
   history_entries : Array[@history.HistoryEntry]
   /// Response 面板历史入口是否可用（`Some` 时显示 `History ▾`）
@@ -1514,6 +1514,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                 ("i", "edit"),
                 ("c", "curl"),
                 ("enter", "send"),
+                ("e", "hist"),
                 ("?", "help"),
               ]
             Response =>
@@ -1540,6 +1541,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                   ("i", "edit"),
                   ("v", "env"),
                   ("r", "view"),
+                  ("e", "hist"),
                   ("?", "help"),
                 ]
               } else {
@@ -1549,6 +1551,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
                   ("r", "view"),
                   ("w", "wrap"),
                   ("y", "copy"),
+                  ("e", "hist"),
                   ("/", "search"),
                 ]
               }
@@ -1640,9 +1643,9 @@ fn draw_help(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   paint_pane_styled(screen, pane, true, ascii=frame.accessible)
   clear_pane(screen, pane)
   let lines = [
-    "global       Tab/Shift+Tab pane   Ctrl+p palette   o import", "             v env & globals   s settings   c curl preview",
+    "global       Tab/Shift+Tab pane   Ctrl+p palette   \\ workspace", "             o import   v env   b cookies   s settings   c curl",
     "workspace    ↑↓/jk move   ←→/hl fold   z fold all   / search", "             a new   d delete   i edit   Enter/Space send/fold",
-    "request      [ ] switch tab   y copy curl   Ctrl+r retry", "history      Ctrl+h request history   ↑↓ pick   y copy",
+    "request      [ ] switch tab   y copy curl   Ctrl+r retry", "history      e request history   ↑↓ pick   w wrap   y copy",
     "response     [ ] switch tab   r cycle view   w wrap   m more", "             / search body   y copy view   x stop stream/ws",
     "edit         Tab cell   Enter edit/add   Space toggle   Ctrl+d del", "             Ctrl+s save (stay)   Ctrl+Enter save & send   Esc back",
     "mouse        click tab/row   wheel scroll   Ctrl+click focus",
@@ -2102,7 +2105,7 @@ fn header_left_layout(
 }
 
 ///|
-/// Top Bar 左侧 spans：`mpost v0.2.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
+/// Top Bar 左侧 spans：`mpost v0.3.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
 fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
   let (spans, _) = header_left_layout(
     frame.layout.cols,

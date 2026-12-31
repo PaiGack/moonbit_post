@@ -286,7 +286,7 @@ pub fn wrap_badge_reserve(width : Int32) -> Int32 {
 }
 
 ///|
-/// Request 面板顶边右侧摘要：未定义变量告警 + 折行开关徽标（`wrap:on` / `wrap:off`）。
+/// Request 面板顶边右侧摘要：未定义变量告警 + 折行开关徽标（`[wrap]` / `[nowrap]`）。
 /// 浏览态和编辑态都显示，点击徽标即可切换请求区折行。
 pub fn request_pane_summary(
   undefined_count : Int32,
@@ -314,18 +314,18 @@ pub fn request_summary_wrap_offset(undefined_count : Int32) -> Int32 {
 }
 
 ///|
-/// 折行徽标文本：`wrap:on` / `wrap:off`（窄面板简写 `w:on` / `w:off`）。
+/// 折行徽标文本：`[wrap]` / `[nowrap]`（窄面板简写 `[w]` / `[nw]`）。
 pub fn wrap_badge_label(on : Bool, width : Int32) -> String {
   if width >= 52 {
     if on {
-      "wrap:on"
+      "[wrap]"
     } else {
-      "wrap:off"
+      "[nowrap]"
     }
   } else if on {
-    "w:on"
+    "[w]"
   } else {
-    "w:off"
+    "[nw]"
   }
 }
 

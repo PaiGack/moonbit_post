@@ -1471,136 +1471,14 @@ fn draw_command_palette(
 }
 
 ///|
-/// 从 Frame 构造命令面板可搜条目（与 `palette_entries_for(AppState, ...)` 对齐）。
+/// 从 Frame 构造命令面板可搜条目（与 `palette_entries_for(AppState, ...)` 共用同一实现）。
 fn palette_entries_for_frame(
   frame : Frame,
   query : String,
 ) -> Array[PaletteEntry] {
-  let base : Array[PaletteEntry] = [
-    {
-      category: "Action",
-      label: "Send Request",
-      shortcut: keycap_label("enter"),
-      action: RunAction(Send),
-    },
-    {
-      category: "Action",
-      label: "Edit Request",
-      shortcut: "i",
-      action: RunAction(Edit),
-    },
-    {
-      category: "Action",
-      label: "New Request",
-      shortcut: "a",
-      action: RunAction(NewRequest),
-    },
-    {
-      category: "Action",
-      label: "Duplicate Current Request",
-      shortcut: "",
-      action: DuplicateRequest,
-    },
-    {
-      category: "Action",
-      label: "Toggle http / https",
-      shortcut: "",
-      action: ToggleHttpHttps,
-    },
-    {
-      category: "Action",
-      label: "Copy cURL (redacted)",
-      shortcut: "y",
-      action: RunAction(CopyContext),
-    },
-    {
-      category: "Action",
-      label: "Copy cURL (include secrets)",
-      shortcut: "",
-      action: CopyCurlIncludeSecrets,
-    },
-    {
-      category: "Action",
-      label: "Open cURL Preview",
-      shortcut: "c",
-      action: RunAction(OpenCurlPreview),
-    },
-    {
-      category: "View",
-      label: "Switch Response View",
-      shortcut: "r",
-      action: RunAction(SwitchView),
-    },
-    {
-      category: "View",
-      label: "Toggle Response Wrap",
-      shortcut: "w",
-      action: RunAction(ToggleWrap),
-    },
-    {
-      category: "Modal",
-      label: "Environments & Globals",
-      shortcut: "v",
-      action: RunAction(ManageEnvs),
-    },
-    {
-      category: "Modal",
-      label: "Workspace Settings",
-      shortcut: "s",
-      action: RunAction(EditWorkspaceSettings),
-    },
-    {
-      category: "Modal",
-      label: "Import Collection / File",
-      shortcut: "o",
-      action: RunAction(ImportFile),
-    },
-    {
-      category: "Modal",
-      label: "Help",
-      shortcut: "?",
-      action: RunAction(ToggleHelp),
-    },
-    {
-      category: "Theme",
-      label: "Theme: Dark",
-      shortcut: "",
-      action: SetTheme(Dark),
-    },
-    {
-      category: "Theme",
-      label: "Theme: Light",
-      shortcut: "",
-      action: SetTheme(Light),
-    },
-    {
-      category: "Theme",
-      label: "Theme: High Contrast",
-      shortcut: "",
-      action: SetTheme(HighContrast),
-    },
-    {
-      category: "Accessibility",
-      label: "Toggle Accessible Cursor",
-      shortcut: "",
-      action: ToggleAccessibleCursor,
-    },
-  ]
-  for i, row in frame.view.all_rows {
-    if !row.is_folder {
-      base.push({
-        category: "Request",
-        label: "\{row.http_method} /\{row.path}",
-        shortcut: "",
-        action: JumpRow(i),
-      })
-    }
+  let env_names = match frame.command_palette {
+    Some(palette) => palette.env_names
+    None => []
   }
-  let q = query.trim().to_lower()
-  if q == "" {
-    return base
-  }
-  base.filter(fn(e) {
-    e.label.to_lower().contains(q) || e.category.to_lower().contains(q)
-  })
+  palette_entries(env_names, frame.view.all_rows, query)
 }

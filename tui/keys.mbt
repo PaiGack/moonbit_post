@@ -48,7 +48,7 @@ pub(all) enum Action {
   ImportFile
   /// 切换响应区软折行（`w`）
   ToggleWrap
-  /// 收起/展开 Workspace 左栏（`Ctrl+W`）
+  /// 收起/展开 Workspace 左栏（`\`）
   ToggleWorkspace
   /// 加载更多响应体字节（`m`）
   LoadMoreResponse
@@ -66,7 +66,7 @@ pub(all) enum Action {
   StartFilter
   /// 打开只读 cURL 预览浮层（`c`）
   OpenCurlPreview
-  /// 打开当前请求的历史浮层（`Ctrl+H`）
+  /// 打开当前请求的历史浮层（`e`）
   OpenHistory
   /// 打开 Response 面板的历史下拉（命令面板入口）
   OpenResponseHistory
@@ -102,8 +102,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
       Char(' ') => ToggleCollapseAll
       Char('p') => OpenPalette
       Char('r') => RetryRequest
-      Char('h') => OpenHistory
-      Char('w') => ToggleWorkspace
+      Char('\\') => ToggleWorkspace
       _ => None
     }
   }
@@ -117,7 +116,6 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     Left => Collapse
     Right => Expand
     Enter => Send
-    Backspace => OpenHistory
     Char(' ') => Toggle
     Escape => ConfirmQuit
     Char('q') => Quit
@@ -130,12 +128,14 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     Char('a') => NewRequest
     Char('d') => DeleteRequest
     Char('i') => Edit
+    Char('e') => OpenHistory
     Char('o') => ImportFile
     Char('v') => ManageEnvs
     Char('b') => ManageCookies
     Char('s') => EditWorkspaceSettings
     Char('r') => SwitchView
     Char('w') => ToggleWrap
+    Char('\\') => ToggleWorkspace
     Char('m') => LoadMoreResponse
     Char('[') => PrevTab
     Char(']') => NextTab
@@ -589,18 +589,14 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
-  // 历史浮层（`Ctrl+H` 打开）：模态拦截，Esc/q/Ctrl+H 关闭
+  // 历史浮层（`e` 打开）：模态拦截，Esc/q/e 关闭
   if state.history_view is Some(view) {
     let entries = state.history_entries_for_view()
     if event.modifiers.ctrl() {
-      match event.code {
-        Char('h') => state.close_history()
-        _ => ()
-      }
       return Some(false)
     }
     match event.code {
-      Escape | Char('q') => state.close_history()
+      Escape | Char('q') | Char('e') => state.close_history()
       Up | Char('k') =>
         if view.detail_focus {
           view.scroll_detail(-1)
@@ -660,6 +656,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       match event.code {
         Char('c') => return Some(true)
         Char('u') => prompt.text.kill_to_start()
+        Char('k') => prompt.text.kill_to_end()
+        Char('w') => prompt.text.delete_word_backward()
         Char('a') => prompt.text.move_home()
         Char('e') => prompt.text.move_end()
         _ => ()
@@ -834,8 +832,32 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         if event.modifiers.ctrl() {
           match event.code {
             Char('s') => manager.save_edit(state.cookie_jar, @async.now())
+            Char('a') =>
+              if !editor.active_is_bool() {
+                editor.active_buffer().move_home()
+              }
+            Char('e') =>
+              if !editor.active_is_bool() {
+                editor.active_buffer().move_end()
+              }
+            Char('u') =>
+              if !editor.active_is_bool() {
+                editor.active_buffer().kill_to_start()
+                editor.error = None
+              }
+            Char('k') =>
+              if !editor.active_is_bool() {
+                editor.active_buffer().kill_to_end()
+                editor.error = None
+              }
+            Char('w') =>
+              if !editor.active_is_bool() {
+                editor.active_buffer().delete_word_backward()
+                editor.error = None
+              }
             _ => ()
           }
+          manager.mode = Edit(editor)
           return Some(false)
         }
         match event.code {
@@ -928,6 +950,23 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     match manager.mode {
       NewName(buf) => {
         if event.modifiers.ctrl() {
+          match event.code {
+            Char('a') => buf.move_home()
+            Char('e') => buf.move_end()
+            Char('u') => {
+              buf.kill_to_start()
+              manager.error = None
+            }
+            Char('k') => {
+              buf.kill_to_end()
+              manager.error = None
+            }
+            Char('w') => {
+              buf.delete_word_backward()
+              manager.error = None
+            }
+            _ => ()
+          }
           return Some(false)
         }
         match event.code {
@@ -1037,6 +1076,37 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       match event.code {
         Char('s') => state.confirm_env()
         Char('d') => editor.delete_current_row()
+        Char('a') if editor.editing_cell =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_home()
+            None => ()
+          }
+        Char('e') if editor.editing_cell =>
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.move_end()
+            None => ()
+          }
+        Char('u') if editor.editing_cell => {
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.kill_to_start()
+            None => ()
+          }
+          editor.sync_buf_from_rows()
+        }
+        Char('k') if editor.editing_cell => {
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.kill_to_end()
+            None => ()
+          }
+          editor.sync_buf_from_rows()
+        }
+        Char('w') if editor.editing_cell => {
+          match editor.active_cell_buffer() {
+            Some(buf) => buf.delete_word_backward()
+            None => ()
+          }
+          editor.sync_buf_from_rows()
+        }
         _ => ()
       }
       return Some(false)
@@ -1246,6 +1316,23 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 导入选择器
   if state.importer is Some(importer) {
     if event.modifiers.ctrl() {
+      match event.code {
+        Char('a') => importer.query.move_home()
+        Char('e') => importer.query.move_end()
+        Char('u') => {
+          importer.query.kill_to_start()
+          importer.error = None
+        }
+        Char('k') => {
+          importer.query.kill_to_end()
+          importer.error = None
+        }
+        Char('w') => {
+          importer.query.delete_word_backward()
+          importer.error = None
+        }
+        _ => ()
+      }
       return Some(false)
     }
     match event.code {
@@ -1254,6 +1341,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       Up => importer.move_by(-1)
       Down => importer.move_by(1)
       Backspace => importer.query.backspace()
+      Delete => importer.query.delete()
       Left => importer.query.move_left()
       Right => importer.query.move_right()
       Home => importer.query.move_home()
@@ -1263,12 +1351,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     return Some(false)
   }
-  // Help 浮层：只读浮层，`Esc` / `?` / `q` 关闭，`Tab` 不穿透
+  // Help 浮层：只读浮层，`Esc` / `?` / `q` 关闭，`Tab` 不穿透，其余业务键先关浮层再执行
   if state.help_visible {
     match event.code {
-      Escape | Char('?') | Char('q') if !event.modifiers.ctrl() =>
+      Escape | Char('?') | Char('q') if !event.modifiers.ctrl() => {
         state.help_visible = false
-      _ => ()
+        return Some(false)
+      }
+      Tab => return Some(false)
+      _ =>
+        if action_of_key(event) != None {
+          state.help_visible = false
+          return None
+        }
     }
     return Some(false)
   }
@@ -1328,6 +1423,18 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
           Some(_) => state.open_command_palette()
           None => ()
         }
+        return Some(false)
+      }
+      Char('\\') => {
+        ignore(apply_action(ToggleWorkspace, state))
+        return Some(false)
+      }
+      Char('v') => {
+        ignore(apply_action(ManageEnvs, state))
+        return Some(false)
+      }
+      Char('x') => {
+        ignore(apply_action(StopStream, state))
         return Some(false)
       }
       // Windows Terminal 未被 win32-input-mode 覆盖时，Ctrl+Enter 发 LF，

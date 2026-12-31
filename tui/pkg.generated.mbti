@@ -907,6 +907,7 @@ pub(all) struct CommandPaletteState {
   query : TextBuffer
   mut cursor : Int32
   mut offset : Int32
+  mut env_names : Array[String]
 }
 pub fn CommandPaletteState::new() -> Self
 

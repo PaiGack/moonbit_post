@@ -13,7 +13,7 @@
 
 ///|
 /// 应用版本号（与 `moon.mod` 同步，集中供顶栏、Welcome 引导卡与 `--version` 使用）。
-pub let app_version : String = "0.2.0"
+pub let app_version : String = "0.3.0"
 
 ///|
 /// 自定义请求头条目（含启用状态）。

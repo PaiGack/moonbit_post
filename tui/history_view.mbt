@@ -1289,6 +1289,50 @@ fn history_detail_display_lines(
 }
 
 ///|
+/// 命中检测：点击详情标题行的 `[wrap]` / `[nowrap]` 徽标。
+fn history_wrap_badge_hit(
+  pane : Pane,
+  view : HistoryViewState,
+  col0 : Int32,
+  row0 : Int32,
+) -> Bool {
+  let warn_rows = if view.warning is Some(_) { 1 } else { 0 }
+  let base_top = pane.inner_top() + warn_rows
+  let total_rows = max(pane.inner_bottom() - base_top + 1, 1)
+  if total_rows < 3 || row0 != base_top {
+    return false
+  }
+  let w = pane.inner_width()
+  let wide = w >= 64
+  if !wide && !view.detail_focus {
+    return false
+  }
+  let all_mode = view.request_key == all_history_key
+  let detail_x = if wide {
+    let list_w = history_list_width(w, all_mode)
+    pane.inner_left() + list_w + 2
+  } else {
+    pane.inner_left()
+  }
+  let detail_w = if wide {
+    max(w - history_list_width(w, all_mode) - 3, 1)
+  } else {
+    w
+  }
+  let wrap_mode = if view.detail_wrap && view.detail_hscroll == 0 {
+    "[wrap]"
+  } else {
+    "[nowrap]"
+  }
+  let badge_start = detail_x + 10
+  let badge_end = min(
+    badge_start + display_width(wrap_mode),
+    detail_x + detail_w,
+  )
+  col0 >= badge_start && col0 < badge_end
+}
+
+///|
 /// 绘制历史浮层（大尺寸居中；宽屏左右分栏，窄屏单栏用 Tab/Enter 切换列表/详情）。
 fn draw_history_overlay(
   screen : Screen,

@@ -51,15 +51,15 @@ async test "request wrap folds long request content lines only" {
 }
 
 ///|
-/// 折行徽标列宽与文本：宽面板 `wrap:on` / `wrap:off`，窄面板简写 `w:on` / `w:off`。
+/// 折行徽标列宽与文本：宽面板 `[wrap]` / `[nowrap]`，窄面板简写 `[w]` / `[nw]`。
 async test "wrap badge reserve and label adapt to pane width" {
   assert_eq(wrap_badge_reserve(60), 9)
   assert_eq(wrap_badge_reserve(40), 6)
   assert_eq(wrap_badge_reserve(30), 0)
-  assert_eq(wrap_badge_label(true, 60), "wrap:on")
-  assert_eq(wrap_badge_label(false, 60), "wrap:off")
-  assert_eq(wrap_badge_label(true, 40), "w:on")
-  assert_eq(wrap_badge_label(false, 40), "w:off")
+  assert_eq(wrap_badge_label(true, 60), "[wrap]")
+  assert_eq(wrap_badge_label(false, 60), "[nowrap]")
+  assert_eq(wrap_badge_label(true, 40), "[w]")
+  assert_eq(wrap_badge_label(false, 40), "[nw]")
 }
 
 ///|
@@ -107,7 +107,7 @@ async test "request wrap badge sits on the pane top border" {
   let layout = state.last_layout.unwrap()
   let req = layout.pane(Request).unwrap()
   let summary = state.request_summary_text(req.inner_width())
-  assert_eq(summary, "wrap:off")
+  assert_eq(summary, "[nowrap]")
   // 徽标文本从顶边右侧 ` ` + summary + ` ` 里的第 2 列开始
   let badge_col = req.rect.right -
     1 -
@@ -119,7 +119,7 @@ async test "request wrap badge sits on the pane top border" {
   )
   assert_true(state.request_wrap)
   assert_true(state.status.unwrap().contains("request wrap: on"))
-  // 徽标文本变短（`wrap:on`），按新摘要重新定位再点一次
+  // 徽标文本变短（`[wrap]`），按新摘要重新定位再点一次
   let summary2 = state.request_summary_text(req.inner_width())
   let badge_col2 = req.rect.right - 1 - display_width(" " + summary2 + " ") + 2
   ignore(
@@ -131,13 +131,13 @@ async test "request wrap badge sits on the pane top border" {
 ///|
 /// 顶边右侧摘要：没有未定义变量时只有徽标；有告警时徽标偏移紧跟 `! N undef · ` 之后。
 async test "request pane summary prefixes undefined-variable warning" {
-  assert_eq(request_pane_summary(0, true, 60), "wrap:on")
-  assert_eq(request_pane_summary(0, false, 60), "wrap:off")
+  assert_eq(request_pane_summary(0, true, 60), "[wrap]")
+  assert_eq(request_pane_summary(0, false, 60), "[nowrap]")
   let with_warn = request_pane_summary(2, true, 60)
-  assert_eq(with_warn, "! 2 undef · wrap:on")
+  assert_eq(with_warn, "! 2 undef · [wrap]")
   let offset = request_summary_wrap_offset(2)
   assert_eq(
     with_warn[offset:offset + display_width(wrap_badge_label(true, 60))].to_owned(),
-    "wrap:on",
+    "[wrap]",
   )
 }

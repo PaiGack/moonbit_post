@@ -353,9 +353,9 @@ async test "failed response retries on r and ctrl+r" {
 }
 
 ///|
-/// 浏览态全局 `Ctrl` 快捷键不被 `handle_text_mode` 吞掉，能落到 `action_of_key`：
-/// `Ctrl+P` 命令面板、`Ctrl+H` 历史浮层、`Ctrl+R` 重试、`Ctrl+Space` 全折/全展；
-/// 编辑态则仍由 `handle_text_mode` 接管（`Ctrl+H` 切 Headers 标签而非开历史）。
+/// 浏览态全局快捷键不被 `handle_text_mode` 吞掉，能落到 `action_of_key`：
+/// `Ctrl+P` 命令面板、`e` 历史浮层、`Ctrl+R` 重试、`Ctrl+Space` 全折/全展；
+/// 编辑态则仍由 `handle_text_mode` 接管（`Ctrl+H` 切 Headers 标签）。
 async test "browse mode ctrl shortcuts reach action_of_key" {
   let state = test_state()
   state.view.move_to(1)
@@ -371,13 +371,13 @@ async test "browse mode ctrl shortcuts reach action_of_key" {
   ignore(handle_text_mode(key(Escape), state))
   assert_true(state.command_palette is None)
 
-  // Ctrl+H：历史浮层
-  let history_ev = key(Char('h'), ctrl=true)
+  // e：历史浮层（再按 e 可关闭）
+  let history_ev = key(Char('e'))
   assert_eq(handle_text_mode(history_ev, state), None)
   assert_eq(action_of_key(history_ev), OpenHistory)
   ignore(apply_action(action_of_key(history_ev), state))
   assert_true(state.history_view is Some(_))
-  ignore(handle_text_mode(key(Escape), state))
+  ignore(handle_text_mode(history_ev, state))
   assert_true(state.history_view is None)
 
   // Ctrl+R：重试当前请求
@@ -400,19 +400,19 @@ async test "browse mode ctrl shortcuts reach action_of_key" {
   // 编辑态对比：Ctrl+H 被文本态吃掉并切 Headers 标签，不开历史浮层
   ignore(apply_action(Edit, state))
   assert_true(state.editor is Some(_))
-  assert_eq(handle_text_mode(history_ev, state), Some(false))
+  assert_eq(handle_text_mode(key(Char('h'), ctrl=true), state), Some(false))
   assert_eq(state.editor.unwrap().tab, Some(Headers))
   assert_true(state.history_view is None)
 }
 
 ///|
-/// `Ctrl+W` 收起 Workspace 并把焦点从 List 移到 Request；再次按下展开且焦点不变；
+/// `\` 收起 Workspace 并把焦点从 List 移到 Request；再次按下展开且焦点不变；
 /// `Tab` 回到 List 时也会自动展开。
-async test "ctrl+w toggles workspace collapse and tab re-expands" {
-  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+async test "backslash toggles workspace collapse and tab re-expands" {
+  let state = workspace_state()
   assert_eq(state.focus, List)
   assert_false(state.workspace_collapsed)
-  let ev = key(Char('w'), ctrl=true)
+  let ev = key(Char('\\'))
   assert_eq(handle_text_mode(ev, state), None)
   assert_eq(action_of_key(ev), ToggleWorkspace)
   ignore(apply_action(action_of_key(ev), state))
@@ -433,14 +433,14 @@ async test "ctrl+w toggles workspace collapse and tab re-expands" {
 }
 
 ///|
-/// 标准终端下 Ctrl+H 会被解码为 Backspace；浏览态下 Backspace 也应触发 OpenHistory，
-/// 而响应搜索输入态的 Ctrl+U 应清空搜索词。
-async test "browse backspace opens history and response search ctrl+u clears" {
-  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+/// 浏览态下 Backspace 不再误触历史浮层；响应搜索输入态的 Ctrl+U 应清空搜索词。
+async test "browse backspace does not open history and response search ctrl+u clears" {
+  let state = workspace_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  assert_eq(action_of_key(key(Backspace)), OpenHistory)
-  ignore(apply_action(action_of_key(key(Backspace)), state))
+  assert_eq(action_of_key(key(Backspace)), None)
+  assert_eq(action_of_key(key(Char('e'))), OpenHistory)
+  ignore(apply_action(action_of_key(key(Char('e'))), state))
   assert_true(state.history_view is Some(_))
   ignore(handle_text_mode(key(Escape), state))
   assert_true(state.history_view is None)
@@ -453,4 +453,178 @@ async test "browse backspace opens history and response search ctrl+u clears" {
   assert_eq(state.response_search_query, "")
   ignore(handle_text_mode(key(Enter), state))
   assert_false(state.response_search_input)
+}
+
+///|
+/// 浏览态 `\` 与编辑态 `Ctrl+\` 同义折叠 Workspace；编辑态 `Ctrl+v` 打开环境管理器、`Ctrl+x` 停流。
+async test "browse backslash and edit ctrl+backslash/v/x map to global actions without conflicts" {
+  let state = workspace_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_eq(action_of_key(key(Char('\\'))), ToggleWorkspace)
+  assert_eq(action_of_key(key(Char('\\'), ctrl=true)), ToggleWorkspace)
+  ignore(apply_action(action_of_key(key(Char('\\'))), state))
+  assert_true(state.workspace_collapsed)
+  ignore(apply_action(action_of_key(key(Char('\\'))), state))
+  assert_false(state.workspace_collapsed)
+
+  ignore(apply_action(Edit, state))
+  assert_true(state.editor is Some(_))
+  assert_eq(handle_text_mode(key(Char('\\'), ctrl=true), state), Some(false))
+  assert_true(state.workspace_collapsed)
+  assert_eq(handle_text_mode(key(Char('\\'), ctrl=true), state), Some(false))
+  assert_false(state.workspace_collapsed)
+
+  assert_eq(handle_text_mode(key(Char('v'), ctrl=true), state), Some(false))
+  assert_true(state.env_manager is Some(_))
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.env_manager is None)
+  state.env_busy = false
+
+  assert_eq(handle_text_mode(key(Char('x'), ctrl=true), state), Some(false))
+}
+
+///|
+/// 命令面板渲染输出与执行条目共用同一数据源（含 env 与全部动作，支持子序列匹配）。
+async test "command palette rendered output matches execution entries" {
+  let state = test_state()
+  state.env_info = EnvInfo::new(Some("dev"), [EnvEntry::new("dev", [])])
+  state.open_command_palette()
+  let palette = state.command_palette.unwrap()
+  let (screen, base_frame) = frame_fixture()
+  palette.query.set_text("dev")
+  draw(screen, {
+    ..base_frame,
+    view: state.view,
+    command_palette: Some(palette),
+  })
+  let mut rendered = ""
+  for r = 0; r < screen.rows; r = r + 1 {
+    rendered = rendered + screen.row_string(r) + "\n"
+  }
+  assert_true(rendered.contains("Activate env: dev"))
+  assert_true(
+    palette_entries_for(state, "dev").any(fn(e) {
+      e.label == "Activate env: dev"
+    }),
+  )
+  palette.query.set_text("cookie")
+  let (screen2, _) = frame_fixture()
+  draw(screen2, {
+    ..base_frame,
+    view: state.view,
+    command_palette: Some(palette),
+  })
+  let mut rendered2 = ""
+  for r = 0; r < screen2.rows; r = r + 1 {
+    rendered2 = rendered2 + screen2.row_string(r) + "\n"
+  }
+  assert_true(rendered2.contains("Cookies"))
+  // Help 浮层包含 `b cookies`
+  let (help_screen, _) = frame_fixture()
+  draw(help_screen, { ..base_frame, help_visible: true, })
+  let mut help_text = ""
+  for r = 0; r < help_screen.rows; r = r + 1 {
+    help_text = help_text + help_screen.row_string(r) + "\n"
+  }
+  assert_true(help_text.contains("b cookies"))
+}
+
+///|
+/// Help 浮层：`Esc`/`q`/`?` 关闭，`Tab` 拦截，其他业务键先关闭浮层再交回全局分发。
+async test "help overlay closes and passes through business keys" {
+  let state = test_state()
+  state.help_visible = true
+  assert_eq(handle_text_mode(key(Tab), state), Some(false))
+  assert_true(state.help_visible)
+  assert_eq(handle_text_mode(key(Char('q')), state), Some(false))
+  assert_false(state.help_visible)
+  state.help_visible = true
+  assert_eq(handle_text_mode(key(Char('b')), state), None)
+  assert_false(state.help_visible)
+  ignore(apply_action(action_of_key(key(Char('b'))), state))
+  assert_true(state.cookie_manager is Some(_))
+}
+
+///|
+/// 各类单行输入浮层支持一致的 `Delete` 与 Readline `Ctrl+a/e/u/k/w` 行编辑。
+async test "modal inputs support delete and readline shortcuts" {
+  let state = workspace_state()
+  // importer：Delete 与 Ctrl+a/e/k/w/u
+  let importer = ImportState::new()
+  importer.query.set_text("foo/bar baz")
+  state.importer = Some(importer)
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Delete), state))
+  assert_eq(importer.query.text(), "oo/bar baz")
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
+  assert_eq(importer.query.text(), "oo/bar ")
+  ignore(handle_text_mode(key(Char('u'), ctrl=true), state))
+  assert_eq(importer.query.text(), "")
+  importer.query.set_text("abcdef")
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Right), state))
+  ignore(handle_text_mode(key(Char('k'), ctrl=true), state))
+  assert_eq(importer.query.text(), "a")
+  state.importer = None
+  // folder_prompt：Ctrl+w / Ctrl+k
+  state.open_create_folder_prompt()
+  let fp = state.folder_prompt.unwrap()
+  fp.text.set_text("alpha beta")
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
+  assert_eq(fp.text.text(), "alpha ")
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('k'), ctrl=true), state))
+  assert_eq(fp.text.text(), "")
+  state.folder_prompt = None
+  // env_manager NewName：Ctrl+a/e/u/k/w
+  let em = EnvManagerState::from_info(EnvInfo::empty())
+  let name_buf = TextBuffer::from_string("dev_api")
+  em.mode = NewName(name_buf)
+  state.env_manager = Some(em)
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Right), state))
+  ignore(handle_text_mode(key(Char('k'), ctrl=true), state))
+  assert_eq(name_buf.text(), "d")
+  name_buf.set_text("foo_bar baz")
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
+  assert_eq(name_buf.text(), "foo_bar ")
+  ignore(handle_text_mode(key(Char('u'), ctrl=true), state))
+  assert_eq(name_buf.text(), "")
+  state.env_manager = None
+  // cookie_manager Edit：Ctrl+a/e/u/k/w
+  let cm = CookieManagerState::new([])
+  cm.begin_new()
+  match cm.mode {
+    Edit(ed) => ed.active_buffer().set_text("sess_id token")
+    _ => fail("expected Edit mode")
+  }
+  state.cookie_manager = Some(cm)
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
+  match cm.mode {
+    Edit(ed) => assert_eq(ed.active_buffer().text(), "sess_id ")
+    _ => fail("expected Edit mode")
+  }
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('k'), ctrl=true), state))
+  match cm.mode {
+    Edit(ed) => assert_eq(ed.active_buffer().text(), "")
+    _ => fail("expected Edit mode")
+  }
+  state.cookie_manager = None
+  // env_editor editing_cell：Ctrl+a/e/u/k/w
+  let ee = EnvEditorState::from_env_pairs("dev", [("HOST", "example.com")])
+  ee.editing_cell = true
+  ee.col = 1
+  state.env_editor = Some(ee)
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
+  assert_eq(ee.rows[0].value.text(), "example.")
+  ignore(handle_text_mode(key(Char('u'), ctrl=true), state))
+  assert_eq(ee.rows[0].value.text(), "")
+  state.env_editor = None
 }

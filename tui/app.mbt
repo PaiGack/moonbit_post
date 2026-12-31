@@ -49,7 +49,7 @@ pub(all) struct AppState {
   request_revisions : Map[String, Int32]
   /// 当前焦点（List / Request / Response；Detail 兼容 Request）
   mut focus : Focus
-  /// Workspace 左栏是否已收起（`Ctrl+W` / Workspace 顶边框 `[-]` 切换）
+  /// Workspace 左栏是否已收起（`\` / Workspace 顶边框 `[-]` 切换）
   mut workspace_collapsed : Bool
   /// 请求区（右栏上段）的滚动位置
   request_scroll : Viewport
@@ -405,7 +405,7 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 }
 
 ///|
-/// `Ctrl+W` / Workspace 顶边框 `[-]`：收起或展开 Workspace 左栏
+/// `\` / Workspace 顶边框 `[-]`：收起或展开 Workspace 左栏
 /// （收起后的左侧竖直条带也可单击展开）。
 /// 收起时右栏吃满宽度；若焦点停在左栏则移到 Request，避免焦点落在不可见面板。
 pub fn AppState::toggle_workspace_collapsed(self : AppState) -> Unit {
@@ -1607,7 +1607,7 @@ fn AppState::execute_unsaved_target(
       self.view.move_to(index)
       self.refresh_details_after_action()
     }
-    OpenPalette => self.command_palette = Some(CommandPaletteState::new())
+    OpenPalette => self.open_command_palette()
   }
 }
 
@@ -2721,7 +2721,9 @@ pub fn AppState::open_command_palette(self : AppState) -> Unit {
     self.refuse_small_terminal("command palette")
     return
   }
-  self.command_palette = Some(CommandPaletteState::new())
+  let palette = CommandPaletteState::new()
+  palette.env_names = self.env_info.entries.map(fn(entry) { entry.name })
+  self.command_palette = Some(palette)
 }
 
 ///|
@@ -3895,7 +3897,13 @@ async fn draw_frame(
     env_busy: state.env_busy,
     settings_editor: state.settings_editor,
     cookie_manager: state.cookie_manager,
-    command_palette: state.command_palette,
+    command_palette: match state.command_palette {
+      Some(palette) => {
+        palette.env_names = state.env_info.entries.map(fn(entry) { entry.name })
+        Some(palette)
+      }
+      None => None
+    },
     curl_preview: state.curl_preview,
     history_view: state.history_view,
     history_entries: state.history_entries_for_view(),
@@ -4350,6 +4358,11 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 < pane.rect.top ||
         row0 > pane.rect.bottom {
         state.close_history()
+      } else if action == Select &&
+        !entries.is_empty() &&
+        history_wrap_badge_hit(pane, view, col0, row0) {
+        view.detail_focus = true
+        view.toggle_detail_wrap()
       } else if pane.inner_width() >= 64 {
         let all_mode = view.request_key == all_history_key
         let list_w = history_list_width(pane.inner_width(), all_mode)
