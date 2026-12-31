@@ -10,8 +10,7 @@ using seeded, reproducible sequences of:
   * bracketed pastes (curl commands and arbitrary binary-ish text)
   * dynamic terminal resizes (with forced `SIGWINCH` so the TUI always notices)
 
-Each round verifies the general acceptance baseline from
-`docs/tui-test-plan/README.md` §2: no panic / abnormal exit, no deadlock,
+Each round verifies the general TUI baseline: no panic / abnormal exit, no deadlock,
 clean alternate-screen and mouse/paste teardown, and no corrupt workspace JSON.
 
 Usage:

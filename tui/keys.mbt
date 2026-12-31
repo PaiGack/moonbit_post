@@ -76,7 +76,7 @@ pub(all) enum Action {
 }
 
 ///|
-/// 把一次按键翻成动作（§6.2 统一全小写快捷键）。
+/// 把一次按键翻成动作（统一全小写快捷键）。
 pub fn action_of_key(event : @input.KeyEvent) -> Action {
   match event.kind {
     Press | Repeat => ()

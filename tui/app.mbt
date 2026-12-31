@@ -2485,7 +2485,7 @@ pub fn AppState::set_response_search(self : AppState, query : String) -> Unit {
 }
 
 ///|
-/// `P`：打开路径浮层（完整路径 + 显示模式切换）。没有工作区路径 / 终端太小时
+/// 打开路径浮层（完整路径 + 显示模式切换）。没有工作区路径 / 终端太小时
 /// 只在状态行说一句，不进模态态。
 pub fn AppState::open_paths_popup(self : AppState) -> Unit {
   if self.workspace_paths.config is None {

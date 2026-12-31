@@ -35,7 +35,7 @@
 2. `Ctrl+T` 直达 `auth` 标签（或在标签行用 `←→` 切到 `auth`）；
 3. 聚焦 Auth Type，`Space` / `Enter` 打开下拉，`↑↓` 选择后回车（也可用 `←→` 轮转候选）；
 4. 按提示填写参数；API Key 的 `in` 在 `header` / `query` 之间切换；
-5. `Esc` / `Ctrl+S` 保存退出，或 `Ctrl+Enter` 保存并立即发送。
+5. `Ctrl+S` 保存并留在编辑态；`Ctrl+Enter` 保存并立即发送；`Esc` 逐层退出（有未保存修改时弹出 `Unsaved Changes` 确认框）。
 
 所有认证字段都支持 `{{var}}` 插值（环境变量 > collection 变量 > 内置动态变量），
 未定义变量会显式报错，不会静默替换成空串。密钥建议写成 `{{apiKey}}` / `{{token}}`
@@ -291,13 +291,4 @@ unsupported body mode: auth:oauth2
 | `curl/parser.mbt` / `curl/emit.mbt` | curl 双向转换（仅 Basic / Bearer / API Key） |
 | `openapi/to_collection.mbt` `scheme_of` | OpenAPI 安全方案 → collection auth |
 
-## 六、测试覆盖
 
-- `collection/persist_test.mbt`：不支持的 auth（`oauth2`）保存后保留；Postman 数组写法
-  未改动时保留原结构、改过后写新值。
-- `cmd/mpost/backend_wbtest.mbt`：编辑保存后 `oauth2` auth 仍存在。
-- `cmd/mpost/fuzz_wbtest.mbt`：随机编辑合并 60 轮不丢不支持的 auth。
-- `http_client/request_test.mbt`：Basic / `noauth` 行为。
-- `tui/editor_test.mbt`：Bearer / Basic / API Key（header ↔ query）编辑与发送头生成。
-- `curl/curl_test.mbt`：`-u` 导入、Basic / Bearer / API Key 导出。
-- `openapi/openapi_test.mbt`：`security` 映射、`oauth2 → bearer`、`apiKey` header。

@@ -1,7 +1,7 @@
 ///|
 /// 逆向：`@collection.Request` → `curl` 文本。
 ///
-/// 口径（对应 `docs/curl-import.md`）：
+/// 口径（对应 `docs/import.md`）：
 ///
 /// - `GET` 不写 `-X`，其余方法都写
 /// - 内置头（`Host` / `Accept` / `Accept-Encoding` / `Content-Length` /

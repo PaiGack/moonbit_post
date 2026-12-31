@@ -1,7 +1,7 @@
 # 工作区（Workspace）设计
 
-> 适用版本：`mpost 0.2.0`，`workspace.json` 版本 `1`。本文描述 `.mpost/` 工作区的完整
-> 设计：目录布局、数据模型、导入与对账、树重建、TUI/后端交互、边界与演进方向。
+> 本文描述 `.mpost/` 工作区的完整设计（`workspace.json` 版本 `1`）：目录布局、数据模型、
+> 导入与对账、树重建、TUI/后端交互、边界与演进方向。
 > 概览见 [architecture.md](architecture.md) 第 5 节；变量与环境见 [env.md](env.md)；
 > 安全上限见 [security.md](security.md)。
 

@@ -1,0 +1,60 @@
+# 路线图
+
+> 状态口径固定为三类：**已经实现**、**待实现，已有方案（引用方案文档）**、
+> **待实现，无方案**。完成后把条目移入「已经实现」并删除对应方案文档（或归档到实现文档）。
+
+## 已经实现
+
+- **数据模型与集合**：Postman Collection v2.1 解析/写回（未知字段原样保留）、`{{var}}`
+  插值（优先级、循环检测、深度/预算上限、未定义变量报错）、内置动态变量
+  `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`、声明式断言脚本子集（含常见
+  `pm.*` 写法）。
+- **工作区 `.mpost/`**：向上查找、`$MPOST_WORKSPACE` 覆盖、一请求一文件、请求/环境 id
+  安全校验；导入源原文快照与 sha256 对账（源缺失/解析失败走旧快照兜底）；空工作区自动
+  创建；`mpost <file>` / `mpost -` 只读入口；工作区变量与环境文件（`v` 环境管理器、
+  结构化 `Key/Value/[secret]` 编辑器、baseline 合并保存、active env 即时生效）。
+- **请求与工作区配置**：单请求 `x-mpost-settings`（就地 Settings 标签编辑）与 workspace
+  `settings` 浮层；优先级 `单请求 > CLI > 环境变量 > workspace > 默认`；
+  `Path Display` 模式（auto/cwd/home/abs）。
+- **导入与导出**：Postman Collection v2.1；OpenAPI / Swagger 2.0 / 3.0 / 3.1（JSON 与
+  YAML，事件流式 YAML → Json，`$ref` 环/深度保护，按 tag 分组，schema 示例生成，认证折算）；
+  curl 命令导入/导出（文件、stdin、TUI 粘贴、多条命令、常见 flag、往返保留变量）；导入
+  摘要浮层与 warning；删除/导入/重建的导入源对账。
+- **HTTP/1.1 传输层**：自研 URL 解析与编码、请求组装、TCP + TLS、超时/取消、重定向规则、
+  chunked、gzip/deflate、响应头上限/正文上限与截断；header/multipart 注入防护；
+  精确的 `HttpError` 分类。
+- **流式能力**：SSE 自动识别与增量事件解析（BOM/CRLF/多行 data/注释/上限/空闲超时）；
+  WebSocket `ws://` / `wss://`（文本/二进制接收、文本发送、预设消息、消息日志、断连、
+  timeline）；多请求后台流独立管理。
+- **全屏 TUI**：响应式三面板布局（连续宽度/高度降级、单栏/极限保护）；请求树折展/搜索；
+  三焦点发送；就地请求编辑（Name/Method/Url/Params/Headers/Body/Auth/WS/Settings）；
+  8 种 Body 模式（含 JSON/XML 语法树节点编辑、GraphQL、file/formdata 文件选择器）；
+  4 种 Auth（none/bearer/basic/apikey）；自定义 HTTP 方法可输入下拉；响应四视图、
+  JSON/XML 折叠、二进制 hex、大响应 64KB 分段加载、软折行/水平滚动、响应搜索；
+  cURL 预览与默认脱敏复制；命令面板（模糊搜索、主题切换、无障碍光标、重命名/复制/跳转）；
+  Workspace Settings、环境管理器、导入选择器/摘要、帮助/确认框；SGR 鼠标；Kitty 键盘
+  协议与 Windows win32-input-mode（`Ctrl+Enter` 等）；`--version`、`--accessible`、
+  `NO_COLOR`、主题。
+- **Runner 与断言**：`mpost run [file|-]`（集合/工作区/stdin/curl 文件）、text / JSON
+  报告、逐请求应用设置、单条失败不中断、退出码 0/1/2。
+- **安全、边界与质量**：输入校验与限额、终端控制字符清洗、授权/Secret 遮蔽、固定种子
+  模糊测试、单元/白盒/PTY 端到端测试与 CI（check/build/fmt/test/release）。
+- **文档体系**：README、架构设计、TUI、键位、导入、请求体、认证、环境、WebSocket、
+  安全、路线图。
+
+## 待实现，已有方案
+
+| 方向 | 方案文档 | 简介 |
+|---|---|---|
+| **Cookie Jar** | [cookies.md](cookies.md) | 自动解析并回传 `Set-Cookie`，重定向每跳重算，工作区持久化 `.mpost/cookies.json`，TUI 管理器，runner/CLI 与 curl/OpenAPI 入口；分阶段 P1–P5 |
+| **内置服务模板与服务识别** | [templates.md](templates.md) | `templates/` 包内置 Elasticsearch / Milvus / StarRocks 模板，CLI/TUI 一键导入；响应指纹与请求特征识别服务并提示套用模板（不自动改写请求） |
+
+## 待实现，无方案
+
+- 请求/响应历史记录与回放（TUI 历史列表、工作区持久化）。
+- 更多导入来源：Insomnia、HAR 等（沿用「适配器只依赖 collection」的路子）。
+- 断言与脚本能力扩展（在声明式子集之外，保持不内嵌完整 JS 沙箱的边界）。
+- 更多认证方式：JWT Bearer、OAuth 1.0、OAuth 2.0 授权流、AWS SigV4、NTLM、父级认证继承
+  （当前仅原样保留字段，不支持发送；见 [auth.md](auth.md)）。
+- CLI 环境覆盖（如 `mpost run --env <name>` 或临时变量覆盖）。
+- 国际化（i18n）与启动 ASCII 动画。

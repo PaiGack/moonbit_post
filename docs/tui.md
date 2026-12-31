@@ -1,0 +1,298 @@
+# TUI 设计
+
+> 本文是 TUI 的唯一设计说明；完整键位与鼠标操作表见 [keymap.md](keymap.md)，
+> 整体架构见 [architecture.md](architecture.md)。
+
+## 1. 设计原则
+
+- **一次运行**：启动即进入完整单屏工作台，浏览、编辑、发送、流式监控、环境切换在同一
+  会话内闭环完成；窄屏/矮屏按连续规则降级而不是裁切内容。
+- **随时可导、入口克制**：`o` 导入 Postman / OpenAPI / cURL，导入资产并入同一棵工作区
+  请求树；日常主界面不常驻导入入口。
+- **一等环境管理**：环境文件（Environments）与工作区全局变量（Workspace Globals）在
+  `v` 浮层中统一管理，支持作用域覆盖预览与即时切换。
+- **单请求与全局配置分层**：单请求超时/TLS/重定向在 req 页 `Settings` 标签就地编辑；
+  全局默认值与路径显示模式收拢到顶栏 `[Settings]` / `s` 浮层。
+- **克制、一致、可访问**：去掉面板编号与冗余装饰；快捷键统一小写（`tab`/`ctrl+*` 等
+  除外）；不以颜色作为唯一状态表达；支持 `NO_COLOR`、主题与 `--accessible`。
+- **TUI 不碰 IO**：网络与磁盘动作都编成 effect，由 `cmd/mpost` 注入的发送器/后端执行。
+
+## 2. 画面结构（80×24 基准）
+
+```text
+行 0   mpost v<version>   ~/repo/.mpost   env: dev                           [Settings]
+行 1   ╭─ Workspace ──────────╮╭─ Request · /auth/login ─────────────────────────────╮
+行 2   │ ▾ auth               ││ [POST] http://127.0.0.1:8080/auth/login      [Send] │
+行 3   │   login        POST  ││ Params   ▸ Body (raw)   Auth   Headers (7)  Settings cURL │
+行 4   │ > refresh      POST  ││ {                                                    │
+行 5   │ ▸ users              ││   "user": "alice"                                    │
+行 6   │   health       GET   ││ }                                                    │
+行 7   │   ws-chat      WS    ││                                                      │
+行 8   │                      │╰──────────────────────────────────────────────────────╯
+行 9   │                      │╭─ Response ─────────── ✓ 200 OK · 12ms · 110 B · dev ─╮
+行 10  │                      ││ ▸ Body   Headers (5)   Raw   Timeline       wrap:on  │
+行 11  │                      ││ ▾ {                                                  ┃
+行 12  │                      ││     "token": "eyJhbGciOiJIUzI1Ni...",                ┃
+行 13  │                      ││     "expires_in": 3600,                              ┃
+行 14  │                      ││     "user": { "id": 42, "active": true }             ┃
+行 15  │                      ││   }                                                  ┃
+...    │                      ││                                                      ┃
+行 22  ╰──────────────────────╯╰──────────────────────────────────────────────────────╯
+行 23  tab 切区  enter 发送  i 编辑  / 搜索  ctrl+p 命令  ? 帮助  q 退出            2/7
+```
+
+行高分配（80×24，浏览态与编辑态均严格对齐）：
+
+| 区域 | 浏览态（有响应） | 编辑态 | Idle 态（未发送） |
+|---|---:|---:|---:|
+| Top Bar（行 0） | 1 | 1 | 1 |
+| Workspace（左栏） | 22 | 22 | 22 |
+| Request（右上） | 9 | 15 | 19 |
+| Response（右下） | 13 | 7 | 3 |
+| Status Bar（行 23） | 1 | 1 | 1 |
+| 合计 | 24 | 24 | 24 |
+
+- **Top Bar**：`mpost v<version>`、当前 `.mpost` 路径（`auto`/`cwd`/`home`/`abs` 显示
+  模式）、激活环境名（未激活显示 `(none)`）；右侧固定 `[Settings]`。窄于 80 列优先省略
+  版本号；只读入口弱化 `[Settings]`。点击 `[Settings]` 或路径区打开 Workspace Settings，
+  点击 `env` 区打开环境管理器。
+- **Workspace**：唯一根是工作区，树里没有工作区根节点；原生请求与导入源按目录树合并，
+  支持多级文件夹与空文件夹。行右侧显示方法徽标（自定义方法列自动加宽至最多 8 列并截断）
+  与派生的 `WS` 徽标；活动流有状态标识。`/` 实时过滤（名称/路径/方法/URL）；`z` 全折/全展。
+- **Request**：顶边框显示 `Request · /<path>`，未保存修改加 `*`，编辑态标题显示
+  `(editing)`；行 0 为 `[METHOD] URL ... [SEND]`，行 1 为无括号标签行：
+  `Params  Body(...)  Auth  Headers(n)  [WS(...)]  Settings  cURL`（`Settings`/`cURL`
+  居右，溢出时 `‹`/`›` 横向滚动）。`cURL` 标签是按钮，点击/`c` 打开独立预览浮层。
+- **Response**：顶边框显示状态摘要（状态码、耗时、大小、来源环境 `(stale)` 标记）；
+  标签行为 `Body  Headers  Raw  Timeline` 与右侧 `wrap:on/off`。空闲/未发送时保留
+  3 行锚点卡片，发送后展开。
+- **Status Bar**：按当前上下文显示可用快捷键，右侧显示当前面板光标/行计数；临时消息
+  占前缀显示而不是替换掉键位提示；错误消息红色且配合文本符号。
+
+## 3. 响应式布局
+
+布局由纯函数 `calculate_layout(cols, rows, active_panel, editing, response_idle, ...)`
+计算，保证连续且单调：
+
+- **宽度**：
+  - `w ≥ 110`：宽屏双栏，`gap = 1`，`left_w = clamp(w / 4, 28, 32)`，`right_w = w - left_w - 1`。
+  - `80 ≤ w ≤ 109`：标准双栏，`gap = 0`，`left_w = clamp(w - 56, 24, 28)`，`right_w = w - left_w`。
+  - `57 ≤ w ≤ 79`：窄双栏，`gap = 0`，`left_w = clamp(w - 39, 18, 24)`，`right_w = w - left_w`。
+  - `20 ≤ w < 57`：单栏，只显示当前焦点面板，`tab` 在 Workspace / Request / Response
+    间轮转，底栏提示切视图。
+  - `w < 20` 或 `h < 4`：极限保护模式，关闭边框与浮层，仅显示核心列表与提示。
+- **高度**：
+  - `h ≥ 24`：标准切分（见上表）；多余高度优先给浏览态 Response 或编辑态 Request。
+  - `14 ≤ h ≤ 23`：紧凑双栏；活动/编辑面板保底正文可见，非活动面板最小 3 行外框；
+    Idle 态 Response 固定 3 行；编辑态 Request 至少 9 行。
+  - `8 ≤ h ≤ 13`：退化为高度单栏模式，`tab` 在三视图间轮转。
+  - `4 ≤ h ≤ 7`：隐藏 Top Bar，保留 Status 与当前面板。
+  - `h < 4`：极限保护模式。
+- **浮层钳位**：`overlay_width = min(preferred_width, max(20, w - 4))`，
+  `overlay_height = min(preferred_height, max(6, h - 4))`；内容超高时内部滚动。
+  终端小于 `20×4` 时拒绝打开模态/浮层并在状态行提示。
+
+## 4. 请求浏览与编辑
+
+### 4.1 浏览态
+
+- 三个面板统一发送语义：`Enter` 发送当前请求（Workspace 焦点在文件夹行时折展）；
+  `Space` 在可折叠容器行切换折叠，否则发送；请求树、Request、Response 焦点均可触发。
+- Request 标签：`Params` / `Body` / `Auth` / `Headers`（含内置头计数与折叠分组）/
+  `WS`（仅 `ws://`/`wss://` 请求）/ `Settings` / `cURL`。`[` / `]` 在当前面板标签间
+  切换；鼠标点击标签不抢当前键盘焦点。
+- `r` 循环切换响应视图（Body → Headers → Raw → Timeline）；Response 处于失败态时
+  `r` 直接重试。`/` 在 Workspace 过滤树，在 Response 搜索正文。
+- `y`：Workspace/Request 焦点复制脱敏 cURL；Response 焦点复制当前响应视图正文。
+  `c`：打开居中 cURL 预览浮层（默认脱敏，`m` 切换显隐，`y` 所见即所得复制）。
+
+### 4.2 就地编辑（`i` / `a`）
+
+编辑表单画在右栏 Request 面板内（不盖模态浮层），左栏树保持可见，Response 保留在上方
+对照。编辑状态分两层：字段导航（第 3 层）与单元格文本输入（第 2 层）。
+
+- **字段导航**：`Tab`/`Shift+Tab` 或 `↑↓` 在 Name / Method / URL / Tabs / 各标签内容
+  字段间移动；文本格按 `Enter` 进入文本输入，下拉/开关类按 `Space`/`Enter` 切换。
+- **可编辑内容**：
+  - `Name`（顶边框内嵌，空名在保存时从 URL 末段派生）、`Method`（可输入下拉，支持任意
+    RFC 7230 tchar 方法名，≤32 位、统一大写；非法输入留在状态行红字）、`URL`
+    （`Ctrl+P` 在 URL 框不再切换协议，协议切换走命令面板 `Toggle http/https`）。
+  - `Params` / `Headers` 结构化 k/v：启用勾选、删除、`+ add` 行；内置请求头可折叠查看
+    并单独禁用；`Ctrl+D` 删除当前行/重置单请求设置。
+  - `Body`：8 种模式 `none / raw / json / xml / urlencoded / formdata / file / graphql`。
+    `json`/`xml` 进入树节点编辑；`graphql` 分 Query 与 Variables 两块；`file` 与
+    `formdata [File]` 支持文件选择器；`Ctrl+R` 在树文本回退时重新解析。
+  - `Auth`：`none / bearer / basic / apikey`，敏感字段默认遮蔽，`m` 或 `[show secrets]`
+    切换；API Key 支持 `header` / `query`。
+  - `WS`：多行发送内容 + 预设列表（`Enter` 载入/保存预设，`Ctrl+D` 删除预设）。
+  - `Settings`：单请求覆盖项（超时 / 连接超时 / 响应体上限 / `verify_tls` /
+    `follow_redirects`），继承值暗灰，`Ctrl+D` 重置回 `(inherited)`；非法值留在编辑态
+    并在状态行报错，不保存。
+- **保存与退出语义**：
+  - `Ctrl+S`：保存当前修改并**留在编辑态**（清除 `*` 脏标记）；
+  - `Ctrl+Enter`（及兼容终端的 `Ctrl+J`）：保存并立即发送；工作区请求等落盘回执后发送；
+  - `Esc`：层级退出——单元格输入先退回字段导航；根级无修改直接退出，有未保存修改弹
+    `Unsaved Changes` 确认框（`s` 保存 / `d` 放弃 / `←→`/`tab` 选按钮 / `esc` 取消）。
+- **新建请求 `a`**：直接进入编辑态并聚焦 Name；支持 `folder/sub/name` 路径语法继承/
+  创建嵌套目录；空名保存时自动从 URL 末段派生。
+- 保存不丢字段：`description`、请求级 `extra`、URL 其它字段、header/query 的
+  `disabled`/`description`、同 mode body `extra`、不支持的 auth/body 原样保留。
+- 未改动保存不重写文件；一次性只读入口（`mpost <file>`）保存只留内存草稿并在状态行说明。
+
+### 4.3 请求体 JSON/XML 树编辑
+
+- `json` / `xml` 与 `raw` 并列为一等模式，但落盘仍为 Postman 兼容的
+  `mode: "raw"` + `options.raw.language: "json" | "xml"`；显式 json/xml 空正文也保留类型。
+- 树模型支持：JSON 对象有序成员（允许重复键）、数组、字符串/数字/布尔/null、未加引号
+  `{{var}}` 占位节点；XML 元素/属性/文本，并保留声明、DTD、注释、CDATA、PI。
+- 交互：`↑↓` 选行、`←→` 切格（JSON key/type/value；XML tag/attr/text）、`Enter` 进入
+  内联编辑/执行动作/切布尔、`Space` 折叠或打开类型菜单、`t` 打开类型菜单、`a` 新增、
+  `Ctrl+D` 删除（根不可删）、鼠标点击格/类型徽标/折叠标记/动作行。
+- 打开已有文本不立即重排；只有首次结构改动才按规范 2 空格序列化写回正文。解析失败或
+  超出容量（>256KB 或超深）时保留原文回退普通文本编辑，`Ctrl+R` 可重新解析回树。
+- JSON 树深度上限 128；响应 JSON 预览解析深度上限 64。
+
+### 4.4 自定义 HTTP 方法与方法校验
+
+- 方法字符串贯通 collection、curl、runner、http_client；TUI 下拉为「可输入下拉」：
+  7 项标准候选可选，也可直接键入自定义方法；下拉打开时键入字符会关闭下拉并插入缓冲。
+- `←→` 在 Method 字段内移动光标，不再轮转候选；`Space`/`Enter`/`↓` 打开菜单。
+- 方法名校验只此一处（`collection/method.mbt`）：1..=32 个 RFC 7230 tchar，空串回退
+  `GET`，非法输入在 TUI 留在编辑态，http_client 发送前兜底抛 `InvalidMethod`。
+- `Content-Length: 0` 仅对 `POST/PUT/PATCH` 自动补；自定义方法 301/302/303 重定向沿用
+  保守降级为 `GET`。
+
+### 4.5 文件选择器与导入选择器
+
+`o` 导入选择器与 `file`/`formdata[File]` 文件选择器共用单层目录浏览模型：
+
+- 列表展示 `../`、当前目录的子目录（`name/`）、可确认的文件；Windows 盘符根额外列出
+  `C:/`、`D:/` 等可用盘符，支持跨盘切换，`C:/` 的 `../` 留在本盘。
+- 标题显示当前目录绝对路径；`Enter` 在目录行进入目录并请求新列表（浮层不关闭），在
+  文件行则确认回填/触发导入；目录本身不能作为最终确认值。
+- 手输路径优先于高亮候选；支持相对路径、`../` 与 `{{var}}` 模板。导入选择器还可直接
+  粘贴 `curl ...` 命令（提示行变 `curl:`，`Enter` 解析为原生请求落盘，不写导入快照）。
+- 列表上限 50 条，跳过隐藏项与 `_build`；目录不可读时返回只含 `../` 的列表不崩溃。
+
+## 5. 工作区、环境与浮层
+
+### 5.1 工作区树与导入摘要
+
+- 启动路由：无参且全新空工作区展示居中的 `Welcome to mpost` 引导卡（`o` 导入 / `a` 新建 /
+  `v` 环境 / `s` 设置 / `ctrl+p` 命令面板 / `?` 帮助 / `q` 退出）；已有请求、已有配置或
+  带文件/stdin 参数启动直接进入工作台（后者只读）。
+- 删除请求 `d` 弹居中确认框，默认高亮 `[Cancel]`，仅 `y` 确认。
+- 导入完成后展示 `Import Completed` 摘要浮层（请求/文件夹/环境/断言计数与 warning 明细，
+  `Tab`/`←→` 切 `[View Details]`/`[Close]`，`Enter` 激活，`Esc`/`q` 关闭）；
+  浮层外部点击可关闭只读浮层。
+
+### 5.2 环境与全局变量管理器（`v`）
+
+- 居中分栏浮层：左侧 `(none)` + 环境文件列表（`[active]` / `[missing]` / `[error]` 标记），
+  右侧实时预览当前光标环境的变量、Workspace Globals 的覆盖关系与动态内置变量。
+- `↑↓`/`jk` 移动（`Tab` 在环境列表与 Globals 间切焦点），`Enter`/`Space` 激活选中环境
+  （或切回 `(none)`），`e` 编辑选中环境或 Globals，`a` 新建环境（名称小写
+  `[a-z0-9_-]{1,64}`，查重），`d` 删除确认（`y` 确认），`m`/`[show secrets]` 切换 Secret
+  明文，`Esc` 关闭并重置显隐。
+- 环境操作串行（`env_busy`），在途时重复提交被忽略并提示；激活/保存/删除后只替换
+  collection 与变量并刷新详情，不清响应缓存、折叠、草稿与滚动位置；删除 active 环境会
+  清空 `active_env`。
+- 结构化变量编辑器（`e`）：`Key / Value / [secret]` 表格，`↑↓` 选行、`Tab`/`←→` 切列、
+  `Enter` 进入单元格编辑或切换/新增、`Space` 置/取消 Secret（焦点在删除列时删除）、
+  `Ctrl+D` 删行、`Ctrl+S` 保存、`Esc` 取消；支持粘贴多行 `KEY=VALUE` 批量导入。
+  Secret 变量默认以 `*` 遮蔽，`m`/`[show secrets]` 显示；保存写回 `type: "secret"`。
+
+### 5.3 Workspace Settings（`s` / `[Settings]`）
+
+- 浮层字段：`timeout_ms`、`connect_timeout_ms`、`max_body_bytes`、`verify_tls`、
+  `follow_redirects`、`Path Display`（`auto` / `cwd` / `home` / `abs`）与完整工作区路径。
+- `↑↓`/`jk`/`Tab` 选字段；数值字段只接受数字；布尔与路径模式用 `Space`/`Enter`/`←→`
+  切换；`Ctrl+S` 保存（写 `workspace.json.settings`），`Esc` 取消。非法值留在浮层内
+  给一行红字，不关闭也不写盘。
+
+### 5.4 命令面板、cURL 预览与其他浮层
+
+- **Command Palette（`Ctrl+P`）**：模糊筛选中英文字符串（子序列）——请求动作、cURL 预览/
+  复制（含显式含密钥复制）、导入、环境管理、设置、响应视图、折行/停流、主题
+  （Dark/Light/High-Contrast）、无障碍光标、帮助/退出，以及按名称跳转环境与请求。
+- **cURL 预览（`c` / 点 cURL 标签）**：居中只读浮层，默认脱敏（Secret 变量 → `${VAR}`，
+  认证/`Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量 →
+  `<REDACTED>`，普通 `{{var}}` 保留）；`m`/`[show secrets]` 切换，`y`/`[copy]` 按当前
+  所见内容复制，`↑↓`/`PgUp/PgDn` 滚动，`Esc`/`q`/`c` 关闭。
+- **Help（`?`）**：分组键位对照，`Esc`/`q`/`?` 关闭；按其他业务键时先关闭再执行（不吞键）。
+- **确认框**：退出确认默认 `Cancel`；未保存确认默认 `Cancel`；删除确认默认 `Cancel`。
+  浮层/模态严格拦截键盘与鼠标，不穿透到底层。
+- **剪贴板**：`y` 复制先尝试系统命令（`pbcopy`/`clip`/`wl-copy`/`xclip`/`xsel`），不可用
+  时回落 OSC 52；失败在状态行提示。
+
+## 6. 响应区与流式生命周期
+
+- **状态**：`Idle`；`Sending`（Spinner + 耗时）；`Success`（状态码着色、耗时、大小、
+  来源环境）；`Failed`（结构化错因 + `ctrl+r` 重试 / `i` 编辑 / `v` 检查环境 / `r` 切视图）；
+  SSE `Streaming`（事件计数/字节数/停止）；WS `Connected`（消息数/字节数/断连）。
+- **视图**：
+  - `Body`：JSON/XML 树形折叠与语法着色（JSON 深度 ≤64）；二进制显示前 512 字节
+    hex dump；文本按行展示；未定义变量等标记明确。
+  - `Headers`：响应头列表；`Raw`：原始报文（SSE/WS 为日志/报文）；`Timeline`：生效设置、
+    请求/响应过程与警告。
+- **大响应与长行**：默认预览 64KB，按 `m` 每次 +64KB（UTF-8 边界对齐）；响应行缓存仅在
+  响应/视图/折叠/折行/宽度/预览上限变化时失效；`w` 切换软折行，关闭时非折叠行可用
+  `←→`/`hl` 每次 8 列水平滚动；JSON 大文本 >256KB 或非 `{`/`[` 开头跳过解析按文本渲染。
+- **SSE**：响应头 `Content-Type: text/event-stream` 自动进入增量流；事件逐条追加，保留
+  最近 2000 条（丢弃计数提示）；`x` 停止当前流，`Enter`/`Space` 在流进行中按上下文处理；
+  空流时 `x` 提示 `no running stream`。
+- **WebSocket**：见 [websocket.md](websocket.md)。握手/timeline 与普通响应一致；日志保留最近 2000 条，
+  从末条自动跟随，手动上滚解除跟随。
+- **并发**：响应、SSE 流、WS 连接按请求键分别保存，多请求后台流互不覆盖；切换请求不
+  丢响应缓存。
+
+## 7. 终端生命周期与输入协议
+
+- **进入/退出**：启动时先探测控制终端；无 `/dev/tty` 不输出切屏序列，只打一行错误并退 2。
+  进入 alternate screen 后成对 defer 恢复（鼠标跟踪、bracketed paste、键盘协议、raw mode、
+  光标、alt screen）；正常退出/异常退出都幂等还原。
+- **输入协议**：
+  - 鼠标：SGR mouse tracking；滚轮只滚鼠标所在面板、不抢焦点；`Ctrl`+左/右键切换焦点。
+  - 粘贴：bracketed paste 成对开关；多行粘贴进入当前输入框（单行字段换行转空格），
+    浏览态粘贴 `curl` 命令直接打开导入选择器并预填。
+  - `Ctrl+Enter`：启动时推入 kitty keyboard protocol 的 `disambiguate` 标志
+    （`CSI >1u` / `CSI <1u`）；Windows 额外开启 win32-input-mode（`CSI ?9001h/l`）。
+    旧终端兼容：`Ctrl+J`（`0x0A`）与物理 `Ctrl` + `Enter`（Win32 `GetAsyncKeyState`）同样
+    触发保存并发送。
+  - `Ctrl+S`/`Ctrl+P` 依赖 raw 模式关闭 `IXON` 流控；`Ctrl+S` 不再被系统暂停信号吞掉。
+  - 事件分层：`Ctrl+C` 无条件退出 → 确认框/浮层 → 文本输入态 → 结构化编辑态 → 面板浏览 →
+    全局快捷键；高优先级消费后不向下穿透。
+- **事件与渲染**：主循环异步读事件；请求/保存/导入在独立任务中执行，回执带回新
+  collection；画帧只重绘脏格，窗口化渲染长列表/长响应。
+
+## 8. 视觉与无障碍
+
+- 语义色限定在少量强调色（青：焦点/自定义/连接；绿：成功/安全方法；黄：编辑/3xx/
+  流式；红：错误/4xx/5xx/危险方法）；其余用终端默认前景与暗灰。
+- 非颜色冗余标识：焦点标题 `▸` + 加粗、激活标签 `▸`、编辑态 `(editing)`/`*`、覆盖项
+  `[custom]`、选项 `[auto]`、成功/失败 `✓`/`✗`、`WS` 徽标等。
+- 主题：DSL 提供 Dark / Light / High-Contrast，经命令面板切换；`NO_COLOR` 非空时剥除
+  ANSI 颜色但保留加粗/暗灰/下划线/反显；`--accessible` 或 `MPOST_ACCESSIBLE=1` 开启
+  ASCII 安全符号与跟随当前行的终端硬件光标。
+- CJK/宽字符按显示宽度对齐与截断；画布写入时清洗 C0/C1/DEL 控制字符防止转义注入。
+- 窗口最小保护：小于 `20×4` 时关闭边框/浮层并提示放大窗口；模态打开前检查可用空间。
+
+## 9. 性能与资源上限
+
+- 请求/保存/导入/解析在异步任务中执行，画帧路径无同步阻塞；按键响应不等待网络。
+- 响应行缓存与增量脏格重绘；长列表/长响应按视口窗口化切片。
+- 资源上限：响应预览初始 64KB、每次 +64KB；二进制预览 512 字节；SSE/WS 日志各保留最近
+  2000 条；JSON 树深度 ≤128；变量展开深度 ≤32、输出 ≤4MB；请求体文件/formdata 8MB；
+  导入文件 32MB；详细网络限额见 [security.md](security.md)。
+
+## 10. 代码分层
+
+- `tui/app.mbt`：`AppState` 与主循环接线、effect 派发、模态状态转移。
+- `tui/keys.mbt` / `mouse.mbt` / `focus.mbt`：按键与鼠标动作表、文本态与编辑态输入处理。
+- `tui/layout.mbt` / `render.mbt` / `overlay.mbt` / `detail_view.mbt` / `editor_view.mbt` /
+  `body_tree_view.mbt` / `tab_strip.mbt` / `components.mbt`：布局与渲染。
+- `tui/editor.mbt` / `body_tree.mbt` / `body_tree_editor.mbt` / `settings_editor.mbt` /
+  `env_editor.mbt` / `env_manager.mbt` / `palette.mbt` / `importer.mbt` / `file_picker.mbt`：
+  纯状态模型与编辑器。
+- `tui/screen.mbt` / `style.mbt` / `width.mbt` / `terminal.mbt` / `alt_screen.mbt` /
+  `clipboard.mbt`：终端画布、样式、显示宽度与输出。

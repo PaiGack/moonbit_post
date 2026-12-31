@@ -1,179 +1,170 @@
-# 导入：OpenAPI / Swagger 与 YAML
+# 导入与导出
 
-除了 Postman Collection v2.1，`mpost` 现在也能读 **OpenAPI / Swagger** 文档——
-JSON 和 YAML 都行，三个版本（swagger 2.0 / openapi 3.0 / 3.1）分别处理。
-产物仍是内部那一个 `collection.Collection`，下游 `tui` / `runner` / `http_client`
-一行都没改：**导入来源只是入口，模型才是公共的那一层。**
+> 支持 Postman Collection v2.1、OpenAPI / Swagger（2.0 / 3.0 / 3.1，JSON 与 YAML）与
+> curl 命令三类导入；任意请求可单向导出为 curl 文本。所有入口最终汇入同一个
+> `collection.Collection` 模型，下游 TUI / Runner / http_client 不区分来源。
 
+```text
+文本 ─┬─ looks_like_curl ─► curl/import_curl ─┐
+      └─ openapi.parse_document ─► Json       │
+                     (JSON 或 YAML)           ├─► collection.Collection
+                ├─ kind_of → OpenAPI/Swagger ► openapi/import_json
+                └─ 否则按 info + item ────────► collection.parse_collection
 ```
-文本 ──► parse_document ──► Json ──► kind_of ──┬─ swagger/openapi ─► openapi/ ─┐
-                 (JSON 或 YAML)               └─ 有 info+item ────► collection/─┤─► Collection
-                                                    都不是 ────────► 报错退 2  ┘
-```
 
-## 一、底层数据抽象：只做一层，就是 `Json`
+## 1. 入口与分发
 
-问题：「YAML 和 JSON 是不是要再抽象一层数据模型出来？」
+`cmd/mpost/import.mbt::import_text` 是唯一分发点：
 
-**结论：不需要再造一个 `Value`，`Json` 就是那一层。** 理由：
+1. 前导空白/`#` 注释后首个词为 `curl` → `@curl.import_curl`；
+2. 其余按 `openapi.parse_document` 先 JSON 后 YAML 解析成 `Json`，再由 `kind_of`
+   识别 `swagger` / `openapi` 版本（不认识的版本报 `UnsupportedDocument`）；
+3. 不是 OpenAPI 时尝试 Postman Collection v2.1（根对象含 `info` + `item`）；
+4. 都不是则报 `Unsupported`，错误信息列出支持的格式。
 
-1. YAML 只是「另一种写法的 JSON」——解析完就是同一棵树，再包一层自有类型只会多出
-   双向转换，收益为零。
-2. Postman Collection 的入口也是 `Json`（`collection.parse_collection(json)`），
-   三种来源汇到同一个类型，下游只认 `Json` 就够。
-3. 真要抽象的是**「文本 → Json」这一步**，而不是再发明一种中间表示。
+入口：
 
-所以抽象落在 `openapi/doc.mbt` 的三件事上，每件只在一处做：
+- `mpost <file>`：只读打开文档进入 TUI，不创建/修改工作区；
+- `mpost -`：从标准输入读取文本（文档或 curl 命令）；
+- `mpost run <file|->`：批量执行文档中的请求；
+- TUI `o`：文件/目录选择器导入落盘，或直接粘贴 curl 命令（不写导入源快照，直接生成
+  原生请求）；
+- 导入文件读取前检查体积上限 **32MB**。
 
-| 函数 | 做什么 |
+## 2. 底层抽象：文本 → Json
+
+不另造 `Value` 类型，`Json` 就是统一中间层。`openapi/doc.mbt` 提供：
+
+| 函数 | 作用 |
 |---|---|
-| `parse_document(text) -> Json` | 先按 JSON 解，不行再当 YAML 解；两边都失败才报 `InvalidDocument` |
-| `kind_of(json) -> DocKind?` | 看 `swagger` / `openapi` 字段认版本；认识的返回三种之一，不认识的抛 `UnsupportedDocument`，不是接口文档（比如 Postman collection）返回 `None` |
-| `version_text(json) -> String` | 原文版本号，报错和 UI 用 |
+| `parse_document(text) -> Json` | 先按 JSON 解析，失败再按 YAML；都失败报 `InvalidDocument` |
+| `kind_of(json) -> DocKind?` | 按 `swagger` / `openapi` 字段识别 swagger 2.0、openapi 3.0、3.1；不是接口文档返回 `None` |
+| `version_text(json) -> String` | 原文版本号（报错/UI 展示） |
 
-**为什么 `kind_of` / `parse_document` 在 `openapi` 而不是 `collection`**：
-依赖方向是单向的（`openapi` → `collection`），让 `collection` 反过来认 OpenAPI 会成环。
-`openapi` 包是「另一种文档格式的适配器」，`collection` 是「公共模型」——
+### YAML 处理
 
-```
-collection/  公共模型（集合 / 请求 / URL / 变量 / 断言子集）
-   ▲
-   ├── openapi/   OpenAPI / Swagger（含 YAML 载入）→ Collection
-   └── ……其它导入来源，各一个包，都只依赖 collection
-cmd/mpost/    只有这里知道「文本进来要先认格式」（import.mbt）
-```
+使用 `moonbit-community/yaml@0.0.10`，但**只用事件流**（`Parser` + `MarkedEventReceiver`）
+自行拼 `Json`，不调用 `Yaml::to_json()`（非字符串键会整份报错、`BadValue` 会 panic）。
 
-`cmd/mpost/import.mbt` 的 `import_text(text)` 就是分发点：
+- 标量仅 `Plain` 风格按 core schema 猜 null/bool/数字/浮点；引号与块标量一律字符串；
+- 映射键非字符串也能转成字符串键（OpenAPI 的 `responses: { 200: ... }` 常见）；
+- 锚点/别名可用，不存在的别名给 `null` 不 panic；多文档只取第一份；
+- 嵌套深度 ≤128，展开节点数 ≤200 000，防别名指数膨胀。
 
-- `openapi` / `swagger` 字段 → `@openapi.import_document`
-- 有 `info` + `item` → `@collection.parse_collection_json`（Postman v2.1）
-- 都不是 → `not a supported document (…)`，**一句话列出支持哪几种**
+## 3. OpenAPI / Swagger → Collection
 
-TUI 入口和 `mpost run` 子命令都走 `import_text`，所以 `mpost run petstore.yaml`
-直接就能批量跑。
-
-导入之后，**导入源进工作区缓存**：在 TUI 里按 `o` 导入（唯一的导入落盘入口）
-会在 `.mpost/` 下留三样东西——`imports/<sha256>.json`（原文快照 + 规范化后的
-collection）、按 collection 重建的 `requests/<id>.json`、`workspace.json` 里
-`sources[]` 的缓存引用（源路径、原文 hash、导入时间、请求 id 列表与目录树 `tree`；
-多级文件夹和空文件夹在侧栏按 `tree` 还原）。
-之后启动时按 hash 对账：原文没变直接信快照（不重解析）、变了重导、源文件没了
-走快照继续。`mpost <file>` 只读打开，不碰工作区。布局与对账细节见
-[design.md](design.md) §4.7。
-
-## 二、为什么引 `moonbit-community/yaml`、以及怎么用
-
-原先的约束是「除 `moonbit-community/tty` 与 `moonbitlang/async` 外不引第三方」。
-这次为了 YAML 加了一行依赖：**`moonbit-community/yaml@0.0.10`**（MIT）。
-理由：真实项目里的 OpenAPI 绝大多数是 `.yaml`，自己手写 YAML 子集解析器
-（块映射 / 块序列 / 引号串 / `|` `>` 多行 / 注释 / 流式集合 / 锚点）要 600~800 行
-外加一堆边界 case，不值得；而 YAML 只是「读成 Json」的前置步骤，接上之后
-`openapi/` 的逻辑一行都不用改。
-
-**依赖边界因此更新为**：`moonbit-community/tty`、`moonbitlang/async`、
-**只用于「YAML → Json」的 `moonbit-community/yaml`**，以及**只给 pty 界面单测用的
-`moonbit-community/pty`**。仍然不引
-`moonfetch` / `moonpostman` / `rabbita_tui` / `mizchi/tui`。版本在 `moon.mod` 里钉死。
-
-### 不走 `@yaml.Yaml::to_json()`，直接吃事件流
-
-`moonbit-community/yaml` 有两个行为会直接把人劝退：
-
-1. **映射键不是字符串就整份文档报错**——错误信息写着
-   `yaml.mbt doesn't support non-string key`。而 OpenAPI 里
-   `responses: { 200: ... }`（没给 `200` 加引号）非常常见，
-   一份文档会因为这个直接读不进来。
-2. **`BadValue` 会 panic**（比如 `*alias` 指向不存在的锚点），
-   调用方连 catch 的机会都没有。
-
-但它的**事件流是稳定的公开接口**（`@yaml.Parser::Parser` + `MarkedEventReceiver`
-的 `on_event(Event, Marker)`），于是 `openapi/yaml.mbt` 自己维护一个容器栈，
-把事件拼成 `Json`：
-
-| 事件 | 处理 |
-|---|---|
-| `MappingStart(id~)` / `MappingEnd` | 压 / 弹一层 `Json::object`，键不是字符串也能当键（统一成字符串） |
-| `SequenceStart(id~)` / `SequenceEnd` | 压 / 弹一层 `Json::array` |
-| `Scalar(value~, style~, id~)` | 纯量（`Plain`）才按 core schema 猜类型（null / bool / 整数 / 浮点），引号与块标量一律字符串 |
-| `Alias(id~)` | 查锚点表；找不到给 `null`，**不 panic** |
-
-顺带的好处：锚点 / 别名（`&anchor` / `*alias`）是**能用的**，不是退化成 null；
-多文档（`---`）也能读，`parse_document` 只取第一份。
-
-## 三、三个版本怎么分别处理
+三个版本差异在 `openapi/to_collection.mbt` 抹平，`schema.mbt`（示例生成）与 `ref.mbt`
+（`$ref`）共用：
 
 | | Swagger 2.0 | OpenAPI 3.0 | OpenAPI 3.1 |
 |---|---|---|---|
 | 判据 | `swagger: "2.0"` | `openapi: "3.0.x"` | `openapi: "3.1.x"` |
-| 服务地址 | `schemes[0]` + `host` + `basePath` | `servers[0].url`（`{var}` 用 `variables.var.default` 替换） | 同 3.0 |
-| 请求体 | `parameters[in=body].schema` | `requestBody.content[media].schema` | 同 3.0，`examples` 是**数组**或对象 |
+| 服务地址 | `schemes[0]` + `host` + `basePath` | `servers[0].url`（替换 `{var}` 默认值） | 同 3.0 |
+| 请求体 | `parameters[in=body].schema` | `requestBody.content[media].schema` | 同 3.0，`examples` 可为数组 |
 | 表单 | `parameters[in=formData]` + `consumes` | `content[application/x-www-form-urlencoded\|multipart/form-data]` | 同 3.0 |
-| 参数类型 | `type` 直接挂在参数对象上 | 在 `schema` 里 | 3.1 允许用 `content` 代替 `schema` |
-| 类型可以是数组 | ✗ | ✗ | ✓（`type: ["string","null"]`，取非 `null` 的那个） |
+| 参数类型 | 直接挂在参数对象上 | 在 `schema` 里 | 可用 `content` 代替 `schema` |
+| 类型数组 | ✗ | ✗ | ✓（`type: ["string","null"]` 取非 `null`） |
 | 认证定义 | `securityDefinitions` | `components.securitySchemes` | 同 3.0 |
-| 响应媒体类型 | `produces` | 第一个 2xx 响应的 `content` 里第一个 media | 同 3.0 |
+| 响应媒体类型 | `produces` | 第一个 2xx 响应的 `content` | 同 3.0 |
 
-版本差异全部在 `openapi/to_collection.mbt` 的 `param_of` / `body_of_*` /
-`base_url_of` / `accept_of` / `scheme_of` 里抹平；`schema.mbt`（示例生成）
-与 `ref.mbt`（`$ref`）三代共用。
+转换口径：
 
-## 四、转换口径
+- **地址**：服务器地址进入 collection 变量 `baseUrl`，`url.raw` 写成
+  `{{baseUrl}}/pets/{{petId}}`，切换环境只改一个变量。
+- **路径参数**：`{petId}` → `{{petId}}`，默认值按 `example` → `default` → `enum[0]` →
+  类型占位，同时写入 collection 变量。
+- **分组/命名**：`tags[0]` → 文件夹，按出现顺序，无 tag 归 `default`；请求名按
+  `summary` → `operationId` → `METHOD /path`。
+- **参数**：query / header 按 `in` 落 `url.query` / `headers`；非必填项标
+  `disabled=true`；`Authorization`、`Content-Type`、`Accept` 等系统头不重复添加。
+- **请求体**：JSON 媒体类型落 `raw + raw_language: json`，内容按 schema 生成示例
+  （`example` → `examples` → `default` → `enum[0]` → 类型占位；`allOf` 合并、
+  `oneOf`/`anyOf` 取第一支、数组给一个元素、环检测与深度上限 8）；`urlencoded` /
+  `formdata` 分别落对应 Body 数组；`text/*` 原样文本。
+- **认证**：`bearer` / `oauth2` / `openIdConnect` → bearer；`basic` / `http+basic` →
+  basic；`apiKey` header → apikey，query → apikey + URL 占位参数。全局 `security` 打底，
+  operation 级覆盖，`security: []` 表示不带认证；认不出的方案当没有认证。密钥写成
+  未定义变量（`{{token}}` / `{{apiKey}}` / `{{username}}` / `{{password}}`）。
+- **`$ref`**：支持 `#/components/...`、`#/definitions/...`、path item 级 `$ref`；指针
+  `~0` / `~1` 反转义、`%XX` 解码、环检测、深度 ≤32；外部文件引用不跟进。
+- **响应定义**：只把状态码与说明写进请求 `description` 备注，不生成断言。
 
-- **地址**：服务器地址进 collection 变量 `baseUrl`（展开后），
-  `url.raw` 写成 `{{baseUrl}}/pets/{{petId}}`——换环境只要改一个变量。
-- **路径参数**：`{petId}` → `{{petId}}`，默认值（`example` → `default` →
-  `enum[0]` → 类型占位）同时写进 collection 变量。
-- **分组**：`tags[0]` → 文件夹，按出现顺序；无 tag 归 `default`。
-- **请求名**：`summary` → `operationId` → `METHOD /path`。
-- **参数**：`query` / `header` 按 `in` 落 `url.query` / `headers`；
-  非 `required` 的标 `disabled=true`（留着可改）。
-  `Authorization` / `Content-Type` / `Accept` 这类系统头不从 `header` 参数里重复加。
-- **`Accept`**：2.0 看 `produces`；3.x 看第一个 2xx 响应的 `content`。
-- **请求体**：`application/*json` → `mode: raw` + `raw_language: json`，
-  内容是按 schema 生成的示例（`example` → `examples` → `default` → `enum[0]`
-  → 按类型占位：`allOf` 合并、`oneOf`/`anyOf` 取第一支、数组给一个元素、
-  环检测 + 深度上限 8）；`urlencoded` / `formdata` 分别落
-  `Body::urlencoded` / `Body::formdata`（**两个不同的数组**，放错等于丢字段）；
-  `text/*` 这类给原样文本。
-- **认证**：`bearer` / `oauth2` / `openIdConnect` → bearer；`basic` → basic；
-  `apiKey` 在 header → apikey；`apiKey` 在 **query** → 往 query 里塞一个占位参数
-  （`apply_auth` 不支持 query 位置）。全局 `security` 打底，operation 级覆盖，
-  `security: []` 表示不带认证。**认不出的方案（mutualTLS 等）当没有认证，不猜。**
-  **密钥一律写成 `{{token}}` / `{{apiKey}}` / `{{username}}` 这类未定义变量**，
-  在 UI 里是红色的「待填」——不编一个看起来像真的值。
-- **`$ref`**：`#/components/schemas/X`、`#/definitions/X`、`#/components/parameters/X`、
-  path item 级 `$ref` 都解；指针 `~0` / `~1` 反转义、`%XX` 解码；`$ref` 链带环检测；
-  `./other.yaml#/...` 这类**外部引用不跟进**，当缺省（不中断整份导入）。
-- **响应定义**：只把「状态码 + 说明」写进请求的 `description` 备注，
-  **不生成断言**——OpenAPI 的响应 schema 与断言子集的语义对不上，硬凑会造出误报。
+## 4. curl 导入与导出
 
-## 五、文件
+### 导入（`curl/parser.mbt` + `lexer.mbt`）
 
+词法支持单引号、双引号转义、`$'...'` ANSI-C 引号、`\` 续行、`#` 注释、无引号转义，
+以及按未引号换行/`;`/`&&` 切分多条命令（每条生成一个请求）。
+
+| curl 参数 | 映射 |
+|---|---|
+| 位置参数 / `--url` | URL；缺 scheme 补 `http://`（`{{var}}` 开头不补）；query 拆进 `url.query`，`raw` 不带 query |
+| `-X` / `--request` | 方法（统一大写）；未指定时 `-I/--head` → HEAD，有 body → POST，否则 GET |
+| `-H` / `--header` | 请求头（按首个 `:` 拆分） |
+| `-b` / `--cookie` | 合并/追加为 `Cookie` 请求头 |
+| `-u` / `--user` | basic auth（值无 `:` 时密码为空） |
+| `-d` / `--data*` / `--json` | raw body；同一命令多次 `-d` 用 `&` 拼接；按 `Content-Type`/内容推断 `raw_language` |
+| `--data-urlencode` | urlencoded body |
+| `-F` / `--form` / `--form-string` | formdata（支持 `name=@path`） |
+| `-G` / `--get` | `-d`/`--data*` 合并进 query，方法固定 GET，不生成 body |
+| `-A` / `-e` | `User-Agent` / `Referer` 请求头 |
+| 无害 flag（`-s -v -k -L --compressed -i --http1.1 --http2` 等） | 忽略 |
+| 带参忽略 flag（`-o --max-time --connect-timeout --resolve --aws-sigv4` 等） | 消费参数后忽略 |
+
+请求命名沿用 `<METHOD> /path`（无路径用 host）。错误类型 `CurlError`
+（`Empty` / `Syntax` / `MissingArgument` / `MissingUrl`）。
+
+### 导出（`curl/emit.mbt`）
+
+`curl_of(request)` 从**未插值**请求生成命令，`{{var}}` 原样保留便于复制修改：
+
+- `GET` 不写 `-X`，其它方法写 `-X`；内置头（Host / Accept / Accept-Encoding /
+  Content-Length / Connection / User-Agent）不输出；
+- auth：basic → `-u`，bearer → `-H 'Authorization: Bearer …'`，apikey header → `-H`，
+  query 已并入 URL；
+- body：raw → `-d`（json 补 `Content-Type: application/json`，良构 xml 补
+  `application/xml`）；urlencoded → 多个 `--data-urlencode`；formdata → `-F 'k=v'` /
+  `-F 'k=@path'`；file → `--data-binary '@path'`；graphql → `-d '{"query":…}'` 并补
+  `Content-Type: application/json`；
+- 所有参数值单引号包裹并转义内部单引号；
+- 默认导出脱敏版本（见 `docs/security.md`）：普通 `{{var}}` 保留，Secret 变量转
+  `${VAR}`，认证/敏感头字面量转 `<REDACTED>`；cURL 预览浮层切到显式明文或命令面板
+  可复制含密钥版本。
+
+## 5. Postman Collection v2.1
+
+- 解析到 `collection.Collection`（嵌套文件夹、request/url/header/body/auth/variable、
+  `event[listen=test].script.exec` 的断言子集）；
+- 每层结构带 `extra` 保存未知字段，写回时不丢数据；`Collection` 保留原始 `raw` 文档；
+- `request` 支持 `none/raw/json/xml/urlencoded/formdata/file/graphql` 等 Body 形态与
+  `none/bearer/basic/apikey` 认证；不支持的 auth/body 仍原样保留字段，发送时显式报错
+  而不是静默忽略；
+- 文件夹级认证未建模，不继承；字段随 `Item.extra` 保留。
+
+## 6. 工作区导入落盘
+
+在 TUI 中按 `o` 导入文件（唯一的导入落盘入口）会写入三样东西：
+
+```text
+.mpost/imports/<sha256>.json   原文快照 + 规范化后的 collection
+.mpost/requests/<id>.json      按 collection 重建的原生请求（记录 source）
+.mpost/workspace.json          sources[]：source / hash / imported_at / ids / tree
 ```
-openapi/
-  doc.mbt           parse_document / kind_of / version_text / DocumentError
-  yaml.mbt          @yaml 事件流 → Json（绕开非字符串键报错与 BadValue panic）
-  json_util.mbt     读 Json 的薄访问器（尽力而为，不抛错）
-  ref.mbt           JSON 指针 + $ref 解析 + {var} → {{var}}
-  schema.mbt        schema → 示例值（example/default/enum/allOf/oneOf/环检测）
-  to_collection.mbt 三代版本 → collection.Collection
-  fixtures/         swagger2.yaml / openapi30.yaml / openapi31.yaml
-collection/build.mbt  给其它包用的构造器（字段对外只读）
-cmd/mpost/import.mbt   文本 → Collection 的分发（JSON/YAML × Postman/OpenAPI）
-```
 
-## 六、测试
+- `source` 为源路径、`hash` 为原文 sha256、`tree` 保留多级文件夹与空文件夹；
+- 启动时按 hash 对账：未变直接信快照（不重解析 YAML/OpenAPI）、变了重导并换快照、源
+  文件缺失只报 warning 并走快照；同源同 hash 且快照存在时幂等；
+- 重导时删除旧请求 id 对应文件，不留孤儿；原生请求与导入请求合并为同一棵工作区树
+  （同名文件夹递归合并）；
+- TUI 粘贴 curl 命令直接落成原生请求，不写 `imports/` 快照与 `sources[]`；
+- 导入完成后展示 `Import Completed` 摘要（请求数/文件夹数/环境数/断言数/警告明细）。
 
-- `openapi/openapi_test.mbt`：三份 fixture 各一组断言
-  （地址 / 分组 / 路径参数 / query / header / body / auth / 版本差异），
-  外加 `kind_of` 与 `parse_document` 的边界（不认识的版本、坏文本、空文档）。
-- `openapi/yaml_wbtest.mbt`：白盒测 `yaml_to_json`——未加引号的数字键、
-  标量推断（引号 / 块标量不猜）、注释、多文档、锚点别名、语法错误。
-- `tests/runner_cli_test.mbt`：端到端两条——**YAML 的 OpenAPI 文档能 `run` 出报告**，
-  认不出的文档 stderr 一句话 + 退出码 2。
+## 7. 主要文件
 
-```bash
-moon check --deny-warn
-moon test --target all
-moon run cmd/mpost -- run openapi/fixtures/openapi30.yaml
+```text
+openapi/doc.mbt / yaml.mbt / ref.mbt / schema.mbt / json_util.mbt / to_collection.mbt
+curl/lexer.mbt / parser.mbt / emit.mbt / error.mbt
+collection/parse.mbt / emit.mbt / build.mbt / types.mbt
+cmd/mpost/import.mbt / backend.mbt
+workspace/import.mbt
 ```

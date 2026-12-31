@@ -1,13 +1,13 @@
 ///|
-/// 环境 / 工作区变量编辑器：`v` 编辑工作区变量，`V` 管理器里 `e` 编辑环境文件。
-/// 一段 `KEY=VALUE` 多行文本，`Ctrl+S` 写回；`tui` 包不碰磁盘，只挂
-/// `Effect::SaveVariables(pairs, baseline)` 或 `Effect::SaveEnv(name, pairs, baseline)`。
+/// 环境 / 工作区变量编辑器（`v` 管理器里按 `e` 进入）：结构化 `Key / Value / [secret]`
+/// 表格（支持粘贴多行 `KEY=VALUE`）。
+/// `tui` 包不碰磁盘，只挂 `Effect::SaveVariableEntries` / `Effect::SaveEnvEntries`。
 ///
 /// `baseline` 是打开编辑器时实际展示的启用变量 key：后端只删除“基线里有、本次
 /// 提交里没有”的变量，避免磁盘新增或未展示的变量被误删。
 ///
-/// 文本格式：值含换行 / 制表符 / 首尾空白或以引号开头时写成带转义的双引号形式，
-/// 保证 `parse_env_lines(format_env_lines(pairs)) == pairs`（对可表示的 key）。
+/// 文本格式（兼容旧文本解析/粘贴）：值含换行 / 制表符 / 首尾空白或以引号开头时写成带转义
+/// 的双引号形式，保证 `parse_env_lines(format_env_lines(pairs)) == pairs`（对可表示的 key）。
 
 ///|
 #derive(Eq, Debug)

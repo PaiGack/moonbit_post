@@ -1,5 +1,5 @@
 ///|
-/// workspace 设置浮层（`S` / 点 workspace 面板底部 `[settings]`）：改整个 workspace 的
+/// workspace 设置浮层（`s` / 顶栏 `[Settings]` / 点路径区）：改整个 workspace 的
 /// 默认限制与安全选项（总超时 / 连接超时 / 响应体上限 / 是否校验 TLS 证书 / 是否跟随重定向）。
 /// 单请求设置改在 req 页 `settings` 标签里**就地编辑**（见 `editor.mbt` / `editor_view.mbt`），
 /// 不弹这个浮层。

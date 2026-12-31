@@ -230,7 +230,7 @@ fn is_focused_pane(frame : Frame, id : PaneId) -> Bool {
 }
 
 ///|
-/// 命令带（行 0）：左为 `mpost v0.1.0` + 用 `│` 分段的 `workspace:` / `env:` 路径，
+/// 命令带（行 0）：左为 `mpost v<version>` + 用 `│` 分段的 `workspace:` / `env:` 路径，
 /// 编辑态右端额外显示小写 `[edit]`；`[SEND]` 在请求顶线末尾（见
 /// `draw_request_pane`）。`workspace:` 走 `display_path`（auto/cwd/home/abs，
 /// 默认最短优先）；`env:` 只显示激活名。标签青色 / 蓝色、路径默认色、分隔符暗色，

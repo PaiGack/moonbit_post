@@ -38,7 +38,7 @@ moon add PaiGack/post
 
 ## 核心功能
 
-- **全屏 TUI 与工作区**：支持键盘与鼠标操作；本地 `.mpost/` 目录一请求一文件管理，支持工作区变量与环境文件管理（`v` / `V` 环境管理器、激活环境即时覆盖插值）、就地请求编辑（JSON/XML 语法树节点编辑）与历史导入对账；req 页 `settings` 标签内联编辑（按 `s` 直达）配置当前请求的超时、是否校验 TLS 证书与是否跟随重定向（随请求文件落盘），左侧 workspace 底部横线下的 `[settings]` 入口 / `S` 配置整个 workspace 的默认值。
+- **全屏 TUI 与工作区**：支持键盘与鼠标操作；本地 `.mpost/` 目录一请求一文件管理，支持工作区变量与环境文件管理（`v` 环境与全局变量管理器、结构化 Secret 编辑、激活环境即时覆盖插值）、就地请求编辑（JSON/XML 语法树节点编辑、8 种 Body 模式、自定义 HTTP 方法、4 种 Auth）与导入源对账；req 页 `Settings` 标签内联编辑单请求超时、TLS 校验与重定向设置（随请求文件落盘），顶栏 `[Settings]` / `s` 配置整个 workspace 的默认值与路径显示；提供 `Ctrl+P` 命令面板、主题切换、无障碍光标、cURL 预览与默认脱敏复制、导入摘要浮层。
 - **多格式导入与导出**：支持 Postman Collection v2.1、OpenAPI / Swagger（2.0 / 3.0 / 3.1，JSON 与 YAML）以及 `curl` 命令导入；任意请求可单向导出为 `curl`。
 - **变量插值**：支持 `{{var}}` 展开（环境 > 集合 > 内置动态变量 `{{$guid}}` / `{{$timestamp}}` / `{{$randomInt}}`），未定义变量保留原样并显式报错。
 - **纯 MoonBit 传输层**：基于 `@socket.Tcp` 与 `@tls.Tls` 自研 HTTP/1.1 客户端，支持 chunked、gzip/deflate 解压、重定向跟随、SSE 增量流与 `ws://` / `wss://` WebSocket 收发。
@@ -58,7 +58,7 @@ mpost openapi/fixtures/openapi30.yaml
 cat request.curl | mpost -
 ```
 
-常用操作：`↑↓`/`j k` 移动、`Enter` 发送、`i`/`a`/`d` 编辑/新建/删除、`o`/`v`/`V` 导入/工作区变量/环境管理器、`r`/`c`/`y` 切换响应视图/查看或复制 curl、`?` 帮助、`q` 退出（完整键位见 [docs/keymap.md](docs/keymap.md)）。
+常用操作：`↑↓`/`j k` 移动、`Enter` 发送、`/` 搜索、`i`/`a`/`d` 编辑/新建/删除、`o` 导入、`v` 环境与全局变量管理器、`s` Workspace Settings、`r`/`c`/`y` 切换响应视图/预览或复制 curl、`ctrl+p` 命令面板、`?` 帮助、`q` 退出（完整键位见 [docs/keymap.md](docs/keymap.md)，界面说明见 [docs/tui.md](docs/tui.md)）。
 
 ### 2. 最小可运行示例（CLI Runner）
 
@@ -138,7 +138,7 @@ moon test --target all --release
 moon fmt
 ```
 
-CI 配置见 [.github/workflows/stable_check.yml](.github/workflows/stable_check.yml)（Ubuntu / macOS / Windows）与 [.cnb.yml](.cnb.yml)。更多设计说明与安全限制见 [docs/README.md](docs/README.md) 与 [docs/security.md](docs/security.md)。
+CI 配置见 [.github/workflows/stable_check.yml](.github/workflows/stable_check.yml)（Ubuntu / macOS / Windows）与 [.cnb.yml](.cnb.yml)。更多文档见 [docs/README.md](docs/README.md)：[架构设计](docs/architecture.md)、[TUI 设计](docs/tui.md)、[键位表](docs/keymap.md)、[路线图](docs/roadmap.md)，以及[安全限制](docs/security.md)。
 
 ## 开源许可
 

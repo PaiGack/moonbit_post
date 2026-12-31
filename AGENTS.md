@@ -24,6 +24,15 @@ You can browse and install extra skills here:
 - Try to keep deprecated blocks in file called `deprecated.mbt` in each
   directory.
 
+## 文档约定
+
+- 详细文档编写与维护约束见 `docs/AGENTS.md`；新增、修改、删除 `docs/` 文档前先阅读。
+- 同一功能只维护一份文档，索引见 `docs/README.md`；测试用例写在对应包的 `*_test.mbt` /
+  `*_wbtest.mbt` 与 `tests/` 中，不单独维护测试计划或测试结果文档。
+- 文档文件名与标题使用完整、无歧义的术语：WebSocket 文档使用 `websocket.md`（不写
+  `ws.md`）；`Workspace` 专指 `.mpost/` 工作区，`WebSocket` 专指 `ws://` / `wss://` 协议，
+  `WS` 仅作为界面标签/徽标缩写。
+
 ## Tooling
 
 - `moon fmt` is used to format your code properly.

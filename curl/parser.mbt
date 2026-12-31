@@ -1,7 +1,7 @@
 ///|
 /// curl 参数 → `@collection.Collection`。
 ///
-/// 映射口径（对应 `docs/curl-import.md` 那张表）：
+/// 映射口径（对应 `docs/import.md` 的 curl 映射表）：
 ///
 /// - 位置参数 / `--url` → URL；缺 scheme 补 `http://`；query 拆进 `url.query`
 /// - `-X` / `--request` 显式优先；否则有 `-I`/`--head` → HEAD，有 body → POST，否则 GET

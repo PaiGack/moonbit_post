@@ -1,5 +1,5 @@
 ///|
-/// TUI 测试计划补充 PTY 端到端用例（对应 `docs/tui-test-plan/` 场景 01～04）。
+/// TUI 的 PTY 端到端用例（启动/布局、请求发送/响应流、编辑与工作区模态）。
 
 ///|
 async fn fresh_ws_dir(name : String) -> String {
