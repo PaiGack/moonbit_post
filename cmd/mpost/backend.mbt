@@ -208,6 +208,7 @@ fn build_request(
         query~,
         body~,
         auth=draft.auth.to_collection_auth(),
+        header_baseline=draft.header_baseline,
       )
     None => {
       let request = @collection.Request::new(

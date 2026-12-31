@@ -461,6 +461,8 @@ pub(all) struct EditorState {
   mut tab : RequestTab?
   /// 结构化 k/v 表；key/value 各自独立缓冲
   headers : Array[HeaderRow]
+  /// 打开编辑器时已加载的自定义 header key（含禁用项，用于删除防复活）
+  initial_header_keys : Array[String]
   /// 当前选中的 header 行下标
   mut header_index : Int32
   /// 是否展开显示内置请求头（默认隐藏）
@@ -556,10 +558,14 @@ pub fn EditorState::from_prepared(
     request.request_settings,
   )
   let headers : Array[HeaderRow] = []
+  let initial_header_keys : Array[String] = []
   for item in request.custom_header_items() {
     headers.push(
       HeaderRow::from_pair(item.key, item.value, enabled=item.enabled),
     )
+    if !initial_header_keys.contains(item.key) {
+      initial_header_keys.push(item.key)
+    }
   }
   let disabled_builtins = request.disabled_builtins.map(fn(s) { s.to_lower() })
   let raw_params = if request.query_params.is_empty() {
@@ -624,6 +630,7 @@ pub fn EditorState::from_prepared(
     url: TextBuffer::from_string(request.url),
     tab,
     headers,
+    initial_header_keys,
     header_index: 0,
     show_builtin_headers: false,
     builtin_index: 0,
@@ -700,6 +707,7 @@ pub fn EditorState::blank(
     url: TextBuffer::from_string("https://"),
     tab: Some(Body),
     headers: [],
+    initial_header_keys: [],
     header_index: 0,
     show_builtin_headers: false,
     builtin_index: 0,
@@ -2355,6 +2363,7 @@ pub fn EditorState::to_request_draft(self : EditorState) -> RequestDraft {
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
     header_items: self.header_items(),
+    header_baseline: self.initial_header_keys.copy(),
     disabled_builtins: self.disabled_builtins.copy(),
     body: body_cfg.summary_text(),
     body_config: body_cfg,

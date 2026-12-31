@@ -106,7 +106,7 @@ pub fn cookie_jar_from_json(json : Json) -> (CookieJar, Array[String]) {
         }
         let same_site = match entry.get("same_site") {
           Some(Null) | None => None
-          Some(String(s)) if s != "" => Some(s)
+          Some(String(s)) => normalize_same_site(s)
           _ => None
         }
         if !valid_cookie_name(name) ||

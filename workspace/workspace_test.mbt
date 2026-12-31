@@ -289,3 +289,35 @@ test "settings: verify_tls 与 follow_redirects 只认布尔值并往返保留�
   assert_eq(bm.get("verify_tls"), Some(Json::boolean(false)))
   assert_eq(bm.get("follow_redirects"), Some(Json::boolean(false)))
 }
+
+///|
+async test "save_workspace: 加载后 workspace.json 被删除或替换成非常规文件时报 Conflict" {
+  let root = temp_dir("wconflict")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let ws = @workspace.ensure_workspace(root, name="orig") catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let path = @workspace.workspace_json_path(root)
+  // 1) 加载后被外部删除 → Conflict，不静默跳过冲突检测
+  @fs.remove(path) catch {
+    err => fail(err.to_string())
+  }
+  let removed_err = try {
+    @workspace.save_workspace(root, ws)
+    "none"
+  } catch {
+    Conflict(message~, ..) => "Conflict:" + message
+    err => @workspace.error_text(err)
+  }
+  assert_true(removed_err.has_prefix("Conflict:"))
+  // 2) 加载后被替换成目录（非常规文件）→ Conflict
+  touch_dir(path)
+  let dir_err = try {
+    @workspace.save_workspace(root, ws)
+    "none"
+  } catch {
+    Conflict(message~, ..) => "Conflict:" + message
+    err => @workspace.error_text(err)
+  }
+  assert_true(dir_err.has_prefix("Conflict:"))
+}

@@ -91,4 +91,16 @@ async test "run cookie jar: JSON 与 Netscape 文件往返 + --cookie 种子" {
     .unwrap()
   assert_true(header.contains("seed=1"))
   assert_true(header.contains("sid=abc"))
+  // 嵌套深度 > 128：返回 warning 而不是无限递归解析
+  let deep_path = root + "/deep.json"
+  let deep = "{\"cookies\":" + "[".repeat(150) + "]".repeat(150) + "}"
+  @async_fs.write_file(deep_path, deep) catch {
+    err => fail(err.to_string())
+  }
+  let (deep_jar, deep_warnings) = match load_cookie_jar_file(deep_path, now) {
+    Ok(pair) => pair
+    Err(message) => fail(message)
+  }
+  assert_eq(deep_jar.length(), 0)
+  assert_true(deep_warnings.any(fn(w) { w.contains("nesting depth") }))
 }

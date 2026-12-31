@@ -325,6 +325,29 @@ async fn launch_tui(
     None => (@cookie.CookieJar::new(), [])
   }
   ignore(cookie_jar.prune_expired(@async.now()))
+  // 退出（含正常退出、异常与 SIGTERM/SIGINT/SIGHUP 取消）把共享 jar 写回工作区；
+  // 一次性入口 workspace_root=None 不落盘。
+  // 注：moonbitlang/async 默认已将 SIGINT/SIGTERM/SIGHUP/SIGBREAK 注册为全局取消信号；
+  // 放到 defer + protect_from_cancel 中才能在外部信号取消时同样落盘。
+  defer @async.protect_from_cancel(() => {
+    match workspace_root {
+      Some(root) => {
+        let saved : Result[Unit, String] = try {
+          @workspace.save_cookie_jar(root, cookie_jar)
+          Ok(())
+        } catch {
+          err => Err(err.to_string())
+        } noraise {
+          value => value
+        }
+        match saved {
+          Ok(_) => ()
+          Err(message) => eprintln("cannot save cookies: " + message)
+        }
+      }
+      None => ()
+    }
+  })
   // 浮层里改的字段也走同一个 `limits` 参数（每次发送现取），保存后当次会话内生效。
   let state = @tui.AppState::new(
     collection,
@@ -384,28 +407,6 @@ async fn launch_tui(
       eprintln("cannot run the interactive browser: " + err.to_string())
       exit_config_error
     }
-  }
-  // 退出（含异常路径）把共享 jar 写回工作区；一次性入口 workspace_root=None 不落盘。
-  match workspace_root {
-    Some(root) => {
-      let saved : Result[Unit, String] = try {
-        ignore(
-          @async.protect_from_cancel(() => {
-            @workspace.save_cookie_jar(root, cookie_jar)
-          }),
-        )
-        Ok(())
-      } catch {
-        err => Err(err.to_string())
-      } noraise {
-        value => value
-      }
-      match saved {
-        Ok(_) => ()
-        Err(message) => eprintln("cannot save cookies: " + message)
-      }
-    }
-    None => ()
   }
   code
 }

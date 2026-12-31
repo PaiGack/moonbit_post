@@ -555,6 +555,11 @@ pub async fn send(
                   )
                 err => raise err
               }
+              if next_url.is_ws() {
+                raise UnsupportedScheme(
+                  "redirect to unsupported scheme: " + next_url.scheme,
+                )
+              }
               let (next_req, mode_label) = redirect_request(
                 current_req,
                 resp.status,

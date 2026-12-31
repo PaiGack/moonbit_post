@@ -21,6 +21,8 @@ pub(all) struct RequestDraft {
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
+  /// 编辑器打开时已存在的自定义请求头 key（用于删除禁用头后防复活）
+  header_baseline : Array[String]
   /// 被用户显式禁用的内置默认请求头名称（小写，随请求文件落盘）
   disabled_builtins : Array[String]
   body : String?

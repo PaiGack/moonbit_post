@@ -320,8 +320,10 @@
 - **进入/退出**：启动时先探测控制终端；无 `/dev/tty` 不输出切屏序列，只打一行错误并退 2。
   进入 alternate screen 后成对 defer 恢复（鼠标跟踪、bracketed paste、键盘协议、raw mode、
   光标、alt screen）；正常退出、输入流断开与可捕获的抛错/取消路径都幂等还原。
-  进程级硬 panic（MoonBit panic 为 abort，不跑 defer）或 SIGKILL/SIGTERM 等外部信号
-  无法被进程内 defer 拦截，属于已声明的边界。
+  `SIGINT` / `SIGTERM` / `SIGHUP` 由 `moonbitlang/async` 默认作为全局取消信号处理，
+  会触发上述 `defer` 还原终端并在取消保护内写回 Cookie Jar 与历史队列；
+  进程级硬 panic（MoonBit panic 为 abort，不跑 defer）或 `SIGKILL` 无法被进程内
+  defer 拦截，属于已声明的边界。
 - **输入协议**：
   - 鼠标：SGR mouse tracking；滚轮只滚鼠标所在面板、不抢焦点；`Ctrl`+左/右键切换焦点。
   - 粘贴：bracketed paste 成对开关；多行粘贴进入当前输入框（单行字段换行转空格），

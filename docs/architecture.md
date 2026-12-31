@@ -30,6 +30,7 @@ HTTP/1.1 请求并查看响应/SSE/WebSocket；`mpost run` 用于批量执行与
 | `moonbit-community/tty` | 终端输入事件、SGR 鼠标、命令序列、颜色；TUI 底座 |
 | `moonbit-community/yaml` | 仅用于 YAML → `Json` 的事件流；不调用 `Yaml::to_json()` |
 | `moonbit-community/XMLParser` | XML 解析（请求体树编辑与响应预览） |
+| `moonbitlang/x` | 本地时区时间解析（`tui/` 中 `moonbitlang/x/time` 用于历史请求时间显示） |
 | `moonbit-community/pty` | 仅 `tests/` 的 PTY 界面端到端测试使用 |
 
 TUI 底座沿用自有项目 `PaiGack/moonbit_dive` 的 `tui` 包（Apache-2.0），在本仓作为
@@ -202,7 +203,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   单个文件（启动不扫描历史目录）；单条 64 KB、单请求 50 条且 ≤1 MB、全局 500 文件且
   ≤32 MB，详见 [workspace.md](workspace.md) 与 [security.md](security.md)。
 - Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（保存
-  session cookie，损坏容错；读取前校验普通文件与 ≤16 MB；空 jar 删除前先备份）；
+  session cookie，损坏容错；读取前校验普通文件、≤16 MB 与 JSON 嵌套深度 ≤128；空 jar 删除前先备份）；
   `cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
   内存 `CookieJar`（TUI 不碰 IO），退出时在 `protect_from_cancel` 内写回；`mpost <file>`
   只用内存 jar。`mpost run` 默认本次运行独立内存 jar，`--cookie-jar` / `--cookie` /
@@ -233,7 +234,7 @@ app                                                             L4 主循环与�
 - 一条请求的响应、SSE 流、WS 连接按请求稳定键管理（工作区节点 id / 请求 id，非工作区
   退回显示路径），切换请求不丢已有响应；活动流可在后台继续并通过 `x` 明确停止。
 - 请求历史同样按请求键缓存；发送元数据按唯一发送序号隔离，结束事件只消费一次，迟到事件
-  不会覆盖新一次发送或重复记录；`Ctrl+H` 当前请求历史浮层与顶栏 `[History]` 全部历史
+  不会覆盖新一次发送或重复记录；`e` 当前请求历史浮层与顶栏 `[History]` 全部历史
   浮层只展示已存结果，不回填/重发。
 
 页面、布局、交互与终端协议细节见 [tui.md](tui.md)；完整键位与鼠标表见 [keymap.md](keymap.md)。

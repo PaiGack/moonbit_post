@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/app.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/app.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/app.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 // 改写：数据源换成 collection；主循环改成 with_task_group 里 read_event 与请求任务共存；
 //       进 alt screen 之前先探 /dev/tty，拿不到就退化成一行错误提示
@@ -166,6 +166,8 @@ pub(all) struct AppState {
   mut env_busy : Bool
   /// workspace 设置浮层（`s` 打开，含路径显示模式）
   mut settings_editor : SettingsEditorState?
+  /// `SaveSettings` 落盘失败时的回滚快照（workspace_limits, limits, path_mode）
+  priv mut settings_rollback : (RequestLimits, RequestLimits, PathDisplayMode)?
   /// 命令面板（`ctrl+p`）
   mut command_palette : CommandPaletteState?
   /// 居中 cURL 预览浮层（`c`）
@@ -346,6 +348,7 @@ pub fn AppState::new(
     env_info: EnvInfo::empty(),
     env_busy: false,
     settings_editor: None,
+    settings_rollback: None,
     command_palette: None,
     curl_preview: None,
     import_summary: None,
@@ -1672,7 +1675,24 @@ pub fn AppState::apply_effect_outcome(
   self : AppState,
   outcome : EffectOutcome,
 ) -> Unit {
+  let pending_was_save_settings = self.pending_effect is Some(SaveSettings(_))
   self.pending_effect = None
+  if pending_was_save_settings {
+    match (outcome.error, self.settings_rollback) {
+      (Some(_), Some((prev_ws, prev_limits, prev_mode))) => {
+        self.workspace_limits = prev_ws
+        self.limits = prev_limits
+        self.workspace_paths = { ..self.workspace_paths, mode: prev_mode, }
+        match self.details {
+          Some(d) =>
+            self.details = Some({ ..d, effective_limits: prev_limits, })
+          None => ()
+        }
+      }
+      _ => ()
+    }
+    self.settings_rollback = None
+  }
   let is_env = outcome.envs is Some(_)
   match outcome.envs {
     Some(result) => {
@@ -1744,10 +1764,13 @@ pub fn AppState::apply_effect_outcome(
     Some(message) => self.set_status(message, error=true)
     None => if outcome.message != "" { self.set_status_now(outcome.message) }
   }
-  // `Ctrl+Enter`：等这次落盘回执到了再发，不然发出去的是改之前的旧请求
+  // `Ctrl+Enter`：等这次落盘回执到了再发，不然发出去的是改之前的旧请求；
+  // 保存失败时取消自动发送，避免误发旧内容。
   if self.send_after_commit {
     self.send_after_commit = false
-    self.request_send()
+    if outcome.error is None {
+      self.request_send()
+    }
   }
 }
 
@@ -2514,6 +2537,11 @@ pub fn AppState::confirm_settings(self : AppState) -> Unit {
   match editor.to_draft() {
     Ok(draft) => {
       self.settings_editor = None
+      if self.backend is Some(_) {
+        self.settings_rollback = Some(
+          (self.workspace_limits, self.limits, self.workspace_paths.mode),
+        )
+      }
       // 当次会话内立刻生效（下一次发送就按新限制走）；环境变量层仍优先于
       // workspace 默认值，不能被一次保存覆盖掉
       let next_workspace = draft.to_limits()
@@ -3523,7 +3551,12 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       events.close()
     })
     // 主任务：等事件、施加动作、重画。画帧路径上没有同步等待
+    // LIFO defer：先在取消保护内把历史写盘排干，再关闭事件队列，
+    // 确保 SIGTERM / SIGINT 触发取消时也能尽量落盘历史。
     defer @async.protect_from_cancel(() => events.close())
+    defer @async.protect_from_cancel(() => {
+      drain_history_on_exit(state, state.backend, events)
+    })
     let mut quit = false
     while !quit {
       let event = events.get() catch { _ => break }
@@ -3614,8 +3647,6 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
         draw_frame(tty, painter, state)
       }
     }
-    drain_history_on_exit(state, state.backend, events)
-    events.close()
   })
 }
 
@@ -6600,12 +6631,18 @@ async fn drain_history_on_exit(
     Some(backend) => backend
     None => return
   }
-  while state.has_history_write_inflight() {
-    let event = events.get() catch { _ => break }
-    match event {
-      EffectDone(outcome) => state.apply_effect_outcome(outcome)
-      _ => ()
-    }
+  ignore(
+    @async.with_timeout_opt(2000, () => {
+      while state.has_history_write_inflight() {
+        let event = events.get() catch { _ => break }
+        match event {
+          EffectDone(outcome) => state.apply_effect_outcome(outcome)
+          _ => ()
+        }
+      }
+    }),
+  ) catch {
+    _ => ()
   }
   for ;; {
     let mut pending_history : Effect? = None

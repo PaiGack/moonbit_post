@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/tree_view.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/tree_view.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/tree_view.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 // 改写：数据源由 layer_tree 换成 collection（请求树）
 

@@ -366,3 +366,109 @@ test "persist: merge_variables disabled 未提交保留、不传 baseline 不删
   assert_eq(with_baseline[1].key, "off")
   assert_true(with_baseline[1].disabled)
 }
+
+///|
+test "persist: 禁用 header/param 保留元数据且 header_baseline 删除不复活" {
+  let json : Json = {
+    "info": { "name": "p" },
+    "item": [
+      {
+        "name": "r",
+        "request": {
+          "method": "POST",
+          "url": {
+            "raw": "http://a/b?q=1",
+            "query": [
+              {
+                "key": "q",
+                "value": "1",
+                "disabled": true,
+                "description": "q-off-desc",
+                "x_q": 1,
+              },
+            ],
+          },
+          "header": [
+            {
+              "key": "X-Off",
+              "value": "2",
+              "disabled": true,
+              "description": "h-off-desc",
+              "x_h": "keep",
+            },
+            {
+              "key": "X-Dup",
+              "value": "on",
+              "description": "on-desc",
+            },
+            {
+              "key": "X-Dup",
+              "value": "off",
+              "disabled": true,
+              "description": "off-desc",
+            },
+          ],
+        },
+      },
+    ],
+  }
+  let c = rt_collection(json)
+  let req = c.request_items()[0].request.unwrap()
+  // 1) 禁用项仍出现在新列表中（保持禁用或重新启用），metadata 不丢失
+  let kept = req.with_editor_fields(
+    http_method="POST",
+    url_raw="http://a/b?q=2",
+    headers=[
+      @collection.Header::make("X-Off", "3", disabled=true),
+      @collection.Header::make("X-Dup", "on2"),
+      @collection.Header::make("X-Dup", "off2", disabled=true),
+    ],
+    query=[@collection.Param::make("q", "2")],
+    body=None,
+    auth=None,
+    header_baseline=["X-Off", "X-Dup"],
+  )
+  assert_eq(kept.headers.length(), 3)
+  assert_eq(kept.headers[0].key, "X-Off")
+  assert_eq(kept.headers[0].value, "3")
+  assert_true(kept.headers[0].disabled)
+  assert_eq(kept.headers[0].description, Some("h-off-desc"))
+  assert_eq(kept.headers[0].extra.get("x_h"), Some(Json::string("keep")))
+  assert_eq(kept.headers[1].description, Some("on-desc"))
+  assert_eq(kept.headers[2].description, Some("off-desc"))
+  assert_eq(kept.url.query.length(), 1)
+  assert_eq(kept.url.query[0].value, "2")
+  assert_false(kept.url.query[0].disabled)
+  assert_eq(kept.url.query[0].description, Some("q-off-desc"))
+  assert_eq(kept.url.query[0].extra.get("x_q"), Some(Json::number(1.0)))
+  // 2) 带 header_baseline 删除 X-Off 和禁用的 X-Dup：不得复活
+  let deleted = req.with_editor_fields(
+    http_method="POST",
+    url_raw="http://a/b",
+    headers=[@collection.Header::make("X-Dup", "on")],
+    query=[],
+    body=None,
+    auth=None,
+    header_baseline=["X-Off", "X-Dup"],
+  )
+  assert_eq(deleted.headers.length(), 1)
+  assert_eq(deleted.headers[0].key, "X-Dup")
+  assert_false(deleted.headers[0].disabled)
+  assert_eq(deleted.headers[0].description, Some("on-desc"))
+  // 3) 不传 header_baseline 时兼容旧调用：缺失禁用头仍补回
+  let legacy = req.with_editor_fields(
+    http_method="POST",
+    url_raw="http://a/b",
+    headers=[@collection.Header::make("X-Dup", "on")],
+    query=[],
+    body=None,
+    auth=None,
+  )
+  assert_eq(legacy.headers.length(), 3)
+  assert_true(legacy.headers.any(fn(h) { h.key == "X-Off" && h.disabled }))
+  assert_true(
+    legacy.headers.any(fn(h) {
+      h.key == "X-Dup" && h.disabled && h.description == Some("off-desc")
+    }),
+  )
+}

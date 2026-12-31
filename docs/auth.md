@@ -271,6 +271,7 @@ unsupported body mode: auth:oauth2
 | `type: basic`，或 `type: http` + `scheme: basic` | `basic`（`{{username}}` / `{{password}}`） |
 | `type: bearer`，`http + bearer`，`oauth2`，`openIdConnect` | `bearer`（`{{token}}`） |
 | `type: apiKey`，`in: query` | `apikey` + URL 占位 query（`{{apiKey}}`） |
+| `type: apiKey`，`in: cookie` | 生成 `Cookie` 请求头占位值（`name={{apiKey}}`） |
 | `type: apiKey`，header（或其它 `in`） | `apikey`（`key = name`，`value = {{apiKey}}`） |
 | 其它（`mutualTLS`、自定义等） | 当作没有认证，不猜 |
 

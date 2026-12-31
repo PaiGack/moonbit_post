@@ -61,4 +61,14 @@ async test "cookie: 工作区 cookies.json 读写往返、缺失/损坏容错与
   assert_true(cookie_test_exists(backup))
   let backed = @fs.read_file(backup).text() catch { _ => "" }
   assert_true(backed.contains("not json"))
+  // 嵌套深度 > 128：空 jar + warning
+  let deep = "{\"cookies\":" + "[".repeat(150) + "]".repeat(150) + "}"
+  @fs.write_file(path, deep) catch {
+    _ => ()
+  }
+  let (deep_jar, deep_warnings) = @workspace.load_cookie_jar(root)
+  assert_eq(deep_jar.length(), 0)
+  assert_true(
+    deep_warnings.any(fn(w) { w.contains("nesting depth") }),
+  )
 }

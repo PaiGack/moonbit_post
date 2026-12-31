@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/render.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/render.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/render.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 // 改写：数据源由 @layer_tree / @image_analysis 换成 collection（请求树 + 请求/响应详情）
 
@@ -2105,7 +2105,7 @@ fn header_left_layout(
 }
 
 ///|
-/// Top Bar 左侧 spans：`mpost v0.3.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
+/// Top Bar 左侧 spans：`mpost v0.4.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
 fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
   let (spans, _) = header_left_layout(
     frame.layout.cols,

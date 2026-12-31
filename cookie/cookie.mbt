@@ -378,19 +378,11 @@ pub fn parse_expires_ms(text : String) -> Int64? {
 
 ///|
 fn normalize_same_site(val : String) -> String? {
-  let normalized = val.to_lower()
-  match normalized {
+  match val.trim().to_lower() {
     "lax" => Some("Lax")
     "strict" => Some("Strict")
     "none" => Some("None")
-    _ => {
-      let trimmed = val.trim().to_owned()
-      if trimmed == "" {
-        None
-      } else {
-        Some(trimmed)
-      }
-    }
+    _ => None
   }
 }
 

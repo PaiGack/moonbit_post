@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/keys.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/keys.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/keys.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 // 改写：动作表换成请求树语义（Enter / Space = 发送），三焦点统一
 

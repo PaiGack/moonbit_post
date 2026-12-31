@@ -406,3 +406,106 @@ test "cookie: 单值与多值 Cookie 头、同名不同 path 与含等号值" {
     Some("seed=1; seed2=2; a=1"),
   )
 }
+
+///|
+test "cookie: SameSite 白名单校验、计入 4KB 上限且 header_value 跳过超长条目继续拼接" {
+  let now = 1000L
+  let url = test_url()
+  let bad_ss = @cookie.parse_set_cookie(
+    "sid=1; SameSite=" + "x".repeat(5000),
+    url,
+    now,
+  ).unwrap()
+  assert_eq(bad_ss.same_site, None)
+  let unknown_ss = @cookie.parse_set_cookie(
+    "sid=1; SameSite=Bogus",
+    url,
+    now,
+  ).unwrap()
+  assert_eq(unknown_ss.same_site, None)
+  let lax_ss = @cookie.parse_set_cookie("sid=1; SameSite=lax", url, now).unwrap()
+  assert_eq(lax_ss.same_site, Some("Lax"))
+  // JSON 入口同样白名单过滤
+  let (loaded, _) = @cookie.cookie_jar_from_json({
+    "cookies": [
+      {
+        "name": "a",
+        "value": "1",
+        "domain": "example.com",
+        "path": "/",
+        "same_site": "strict",
+      },
+      {
+        "name": "b",
+        "value": "2",
+        "domain": "example.com",
+        "path": "/",
+        "same_site": "x".repeat(5000),
+      },
+    ],
+  })
+  let entries = loaded.cookies()
+  assert_eq(entries[0].same_site, Some("Strict"))
+  assert_eq(entries[1].same_site, None)
+  // 直接构造超长 same_site 也会被 CookieJar::store 拒绝
+  let jar = @cookie.CookieJar::new()
+  let huge_ss = @cookie.Cookie::new(
+    "h",
+    "1",
+    "example.com",
+    "/",
+    same_site=Some("x".repeat(5000)),
+    created_at=now,
+  )
+  assert_false(jar.store(huge_ss, now))
+  // header_value 跳过放不下的高优先级条目，继续拼接后面较小的 Cookie
+  let jar2 = @cookie.CookieJar::new()
+  assert_true(
+    jar2.store(
+      @cookie.Cookie::new(
+        "c1",
+        "a".repeat(3000),
+        "example.com",
+        "/api/v1",
+        created_at=1L,
+      ),
+      now,
+    ),
+  )
+  assert_true(
+    jar2.store(
+      @cookie.Cookie::new(
+        "c2",
+        "b".repeat(3000),
+        "example.com",
+        "/api/v1",
+        created_at=2L,
+      ),
+      now,
+    ),
+  )
+  assert_true(
+    jar2.store(
+      @cookie.Cookie::new(
+        "c3",
+        "c".repeat(3000),
+        "example.com",
+        "/api",
+        created_at=3L,
+      ),
+      now,
+    ),
+  )
+  assert_true(
+    jar2.store(
+      @cookie.Cookie::new("tiny", "ok", "example.com", "/", created_at=4L),
+      now,
+    ),
+  )
+  let header = jar2.header_value(test_url(path="/api/v1/x"), now).unwrap()
+  assert_true(header.contains("c1="))
+  assert_true(header.contains("c2="))
+  assert_false(header.contains("c3="))
+  assert_true(header.contains("tiny=ok"))
+  assert_true(header.length() <= @cookie.max_cookie_header_bytes)
+}

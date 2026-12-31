@@ -222,22 +222,29 @@ fn validate_workspace(
 }
 
 ///|
-async fn file_sha256_opt(path : String) -> String? noraise {
-  try {
-    let size = @fs.file_size(path)
-    if size > max_workspace_bytes {
-      // 外部把 workspace.json 换成超大文件：当作已变更（哨兵值不会等于任何 sha256），
-      // 触发 Conflict，避免把整个大文件读进内存算 hash。
-      Some("<too-large>")
-    } else {
-      let text = @fs.read_file(path).text()
-      Some(sha256_hex(@utf8.encode(text)))
-    }
-  } catch {
-    _ => None
-  } noraise {
-    hash => hash
+/// 计算现有 workspace.json 的 sha256；仅在文件确实不存在（ENOENT）时返回 `None`。
+/// 若路径被替换成符号链接 / FIFO / 目录等非常规文件，报 `Conflict`；
+/// 读取出错时向上抛出 `ReadFailed`，不静默跳过冲突检测。
+async fn file_sha256_opt(path : String) -> String? raise WorkspaceError {
+  let kind = @fs.kind(path, follow_symlink=false) catch {
+    @os_error.OSError(_) as err if err.is_ENOENT() => return None
+    err => raise ReadFailed(path~, message=err.to_string())
   }
+  if kind != Regular {
+    raise Conflict(path~, message="workspace.json is not a regular file")
+  }
+  let size = @fs.file_size(path) catch {
+    err => raise ReadFailed(path~, message=err.to_string())
+  }
+  if size > max_workspace_bytes {
+    // 外部把 workspace.json 换成超大文件：当作已变更（哨兵值不会等于任何 sha256），
+    // 触发 Conflict，避免把整个大文件读进内存算 hash。
+    return Some("<too-large>")
+  }
+  let text = @fs.read_file(path).text() catch {
+    err => raise ReadFailed(path~, message=err.to_string())
+  }
+  Some(sha256_hex(@utf8.encode(text)))
 }
 
 ///|
@@ -291,6 +298,11 @@ pub async fn save_workspace(
           raise Conflict(
             path~,
             message="workspace.json changed on disk since it was loaded",
+          )
+        None =>
+          raise Conflict(
+            path~,
+            message="workspace.json was removed on disk since it was loaded",
           )
         _ => ()
       }

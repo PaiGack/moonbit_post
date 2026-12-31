@@ -26,15 +26,9 @@ pub async fn load_cookie_jar(
   if !cookie_path_exists(path) {
     return (jar, warnings)
   }
-  let text : String = read_text_file_limited(path, max_cookie_jar_bytes) catch {
+  let json = read_json_file_limited(path, max_cookie_jar_bytes) catch {
     err => {
       warnings.push("cookies.json: " + error_text(err))
-      return (jar, warnings)
-    }
-  }
-  let json = @json.parse(text[:]) catch {
-    err => {
-      warnings.push("cookies.json: invalid JSON: " + err.to_string())
       return (jar, warnings)
     }
   }

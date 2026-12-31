@@ -24,6 +24,7 @@ pub struct SseStream {
   priv conn : Conn
   priv chunked : Bool
   priv mut off : Int32
+  priv mut consumed : Int64
   /// 定长 body 还剩多少字节没喂给解析器；`None` = 读到 EOF
   priv mut remaining : Int32?
   priv parser : SseParser
@@ -155,6 +156,12 @@ pub async fn open_stream(
                 raise err
               }
             }
+            if next_url.is_ws() {
+              conn.transport.close()
+              raise UnsupportedScheme(
+                "redirect to unsupported scheme: " + next_url.scheme,
+              )
+            }
             let (next_req, mode_label) = redirect_request(
               current_req,
               head.status,
@@ -186,6 +193,7 @@ pub async fn open_stream(
             conn,
             chunked,
             off: body_start,
+            consumed: 0L,
             remaining,
             parser: SseParser::new(),
             queue: [],
@@ -250,12 +258,20 @@ fn SseStream::step(self : SseStream) -> Unit raise HttpError {
   let data = self.conn.buf.to_bytes()
   if self.chunked {
     let decoded = @buffer.Buffer()
-    let (next, state, _) = decode_chunked_step(
+    let (next, state, truncated) = decode_chunked_step(
       data,
       self.off,
       decoded,
       max_sse_decoded_per_step,
     )
+    if truncated {
+      raise BadChunked(
+        "chunked SSE payload exceeds " +
+        max_sse_decoded_per_step.to_string() +
+        " bytes",
+      )
+    }
+    self.consumed = self.consumed + (next - self.off).to_int64()
     self.off = next
     if decoded.length() > 0 {
       for ev in self.parser.feed(decoded.to_bytes()) {
@@ -275,6 +291,7 @@ fn SseStream::step(self : SseStream) -> Unit raise HttpError {
       for ev in self.parser.feed(data[self.off:self.off + take]) {
         self.queue.push(ev)
       }
+      self.consumed = self.consumed + take.to_int64()
       self.off = self.off + take
       match self.remaining {
         Some(rem) => {
@@ -288,9 +305,13 @@ fn SseStream::step(self : SseStream) -> Unit raise HttpError {
       }
     }
   }
-  // 缓冲里已消费完的字节清掉：长连接不能一直往里堆
-  if self.off >= self.conn.buf.length() {
+  // 缓冲前缀压缩：长连接不能让已消费前缀一直堆在 `conn.buf` 里
+  if self.off >= data.length() {
     self.conn.buf.reset()
+    self.off = 0
+  } else if self.off >= 65536 || self.off * 2 >= data.length() {
+    self.conn.buf.reset()
+    self.conn.buf.write_bytesview(data[self.off:])
     self.off = 0
   }
 }
@@ -354,7 +375,9 @@ pub async fn SseStream::next_event(
     if !self.pump_more() {
       if self.chunked && !self.eof {
         raise Io(
-          "chunked body ended early: got " + self.off.to_string() + " bytes",
+          "chunked body ended early: got " +
+          self.consumed.to_string() +
+          " bytes",
         )
       }
       match self.remaining {

@@ -32,6 +32,38 @@ async fn read_text_limited(path : String) -> Result[String, String] noraise {
 }
 
 ///|
+/// 文本层面的 JSON 嵌套深度预检（与 `workspace/io.mbt` 同口径，上限 128）。
+let max_cookie_json_depth : Int32 = 128
+
+///|
+fn cookie_json_nesting_exceeded(text : StringView, limit : Int32) -> Bool {
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for ch in text {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else if ch == '\\' {
+        escaped = true
+      } else if ch == '"' {
+        in_string = false
+      }
+    } else if ch == '"' {
+      in_string = true
+    } else if ch == '{' || ch == '[' {
+      depth = depth + 1
+      if depth > limit {
+        return true
+      }
+    } else if (ch == '}' || ch == ']') && depth > 0 {
+      depth = depth - 1
+    }
+  }
+  false
+}
+
+///|
 /// 从文本加载 jar：以 `{` 开头按 cookies.json（mpost JSON）解析，否则按 Netscape
 /// cookies.txt 解析。两种格式都容错并返回 warnings。
 fn jar_from_cookie_text(
@@ -40,6 +72,14 @@ fn jar_from_cookie_text(
 ) -> (@cookie.CookieJar, Array[String]) {
   let trimmed = text.trim()
   if trimmed.has_prefix("{") {
+    if cookie_json_nesting_exceeded(trimmed, max_cookie_json_depth) {
+      let jar = @cookie.CookieJar::new()
+      let warnings : Array[String] = [
+        "cookie json: nesting depth exceeds " +
+        max_cookie_json_depth.to_string(),
+      ]
+      return (jar, warnings)
+    }
     let json = @json.parse(trimmed[:]) catch {
       err => {
         let jar = @cookie.CookieJar::new()
@@ -117,8 +157,9 @@ async fn save_cookie_jar_file(
   } else {
     @cookie.cookie_jar_to_json(jar).stringify(indent=2) + "\n"
   }
-  // 同目录临时文件 + rename 原子替换，避免写到一半中断把用户原 cookie 文件截断
-  let tmp = path + ".tmp-" + @env.now().reinterpret_as_int64().to_string()
+  // 同目录临时文件 + rename 原子替换，使用随机后缀避免并发/同毫秒冲突
+  let n : UInt64 = @random.uint64()
+  let tmp = path + ".tmp-" + n.to_string(radix=16)
   @async_fs.write_file(tmp, text) catch {
     err => {
       @async_fs.remove(tmp, allow_missing=true) catch {

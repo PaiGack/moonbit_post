@@ -538,3 +538,29 @@ async test "open_editor_on_setting focuses the clicked settings row" {
   state.open_editor_on_setting(4)
   assert_eq(state.editor.unwrap().active, SettingFollowRedirects)
 }
+
+///|
+async test "confirm_settings rolls back local state when SaveSettings fails" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details()
+  let old_timeout = state.limits.timeout_ms
+  let old_ws_timeout = state.workspace_limits.timeout_ms
+  let old_mode = state.workspace_paths.mode
+  state.open_settings_editor()
+  let editor = state.settings_editor.unwrap()
+  editor.timeout.set_text("1234")
+  editor.path_mode = Abs
+  state.confirm_settings()
+  // 乐观生效
+  assert_eq(state.limits.timeout_ms, 1234)
+  assert_eq(state.workspace_limits.timeout_ms, 1234)
+  assert_eq(state.workspace_paths.mode, Abs)
+  // 后端返回失败 → 全部回滚
+  state.apply_effect_outcome(EffectOutcome::failed("conflict"))
+  assert_eq(state.limits.timeout_ms, old_timeout)
+  assert_eq(state.workspace_limits.timeout_ms, old_ws_timeout)
+  assert_eq(state.workspace_paths.mode, old_mode)
+  assert_eq(state.details.unwrap().effective_limits.timeout_ms, old_timeout)
+  assert_true(state.status_error)
+}

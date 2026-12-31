@@ -17,6 +17,7 @@ import {
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
   "moonbitlang/core/path",
+  "moonbitlang/core/random",
   "moonbitlang/core/string",
 }
 

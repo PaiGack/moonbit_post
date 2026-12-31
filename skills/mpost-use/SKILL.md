@@ -26,7 +26,7 @@ mpost 是用 MoonBit 实现的终端 HTTP 客户端（源码仓库 `PaiGack/moon
 | `mpost [--accessible] [file]` | 打开 TUI：无参进入当前/新建工作区；给文件则只读打开 | 是 |
 | `mpost -` | 从 stdin 读文档或 curl 命令，只读进 TUI | 是 |
 | `mpost --version` / `-V` | 打印版本 | 否 |
-| `mpost recover --from-backup \| --salvage \| --reset` | 损坏工作区恢复 | 否 |
+| `mpost recover --from-backup \| --salvage \| --reset \| --cleanup-history` | 损坏工作区恢复与历史维护 | 否 |
 
 - `mpost <file>` 是**只读**入口：不创建、不修改 `.mpost/` 工作区；要把文档存进工作区只能在 TUI 里按 `o` 导入。
 - 无参数 `mpost` 找不到 `.mpost/` 时会在当前目录新建空工作区；`mpost run` 不会新建工作区。
@@ -215,7 +215,8 @@ mpost run --json
 - 损坏恢复（仅已存在工作区，成功退 0，参数/IO 错误退 2）：
   - `mpost recover --from-backup`：用最新一份有效备份原子覆盖 `workspace.json`；
   - `mpost recover --salvage`：从 `requests/*.json` 重建，文件夹层级拍平；
-  - `mpost recover --reset`：重置 `workspace.json`，请求文件保留（成为孤儿，可用 `--salvage` 找回）。
+  - `mpost recover --reset`：重置 `workspace.json`，请求文件保留（成为孤儿，可用 `--salvage` 找回）；
+  - `mpost recover --cleanup-history`：只清理 `.mpost/history/` 下的孤儿文件与超出全局预算的历史文件，不改动 `workspace.json` 与请求文件。
 - 不要手改 `imports/` 与 `backups/`。直接写 JSON 时保持 2 空格缩进并保留未知字段；写盘由 mpost 使用临时文件 + rename 原子替换，覆盖前自动轮转备份。
 
 ## 2. 配置与环境变量

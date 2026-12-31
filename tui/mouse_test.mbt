@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/mouse_test.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/mouse_test.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/mouse_test.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|

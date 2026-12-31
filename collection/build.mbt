@@ -182,20 +182,9 @@ pub fn Request::updated(
   url_raw~ : String,
   headers~ : Array[Header],
   body~ : String?,
+  header_baseline~ : Array[String] = [],
 ) -> Request {
-  let merged : Array[Header] = []
-  for header in headers {
-    merged.push(header)
-  }
-  for header in self.headers {
-    if !header.disabled {
-      continue
-    }
-    let covered = headers.any(fn(h) { h.key == header.key })
-    if !covered {
-      merged.push(header)
-    }
-  }
+  let merged = merge_headers(self.headers, headers, baseline=header_baseline)
   let next_body = match body {
     Some(text) =>
       match self.body {
@@ -445,20 +434,37 @@ fn pair_value_last(pairs : Array[(String, String)], key : String) -> String? {
 }
 
 ///|
-/// 合并参数列表（query / urlencoded / formdata）：保留匹配项的 `description` 与
-/// `extra`（`next.extra` 中的键优先），并将未出现在新列表中的旧 `disabled` 项补回末尾。
-fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {
+/// 合并参数列表（query / urlencoded / formdata）：
+/// - 两轮 1-to-1 匹配：优先同 key 且同 `disabled` 状态，其次同 key，保留匹配项的
+///   `description` 与 `extra`（`next.extra` 中的键优先），避免禁用项元数据丢失或重复匹配；
+/// - 未被匹配的旧 `disabled` 项：仅当不在 `baseline` 中时补回末尾（传 `baseline` 表示
+///   编辑器已向用户展示过这些 key，用户删掉就不再复活）。
+fn merge_params(
+  old : Array[Param],
+  next : Array[Param],
+  baseline~ : Array[String] = [],
+) -> Array[Param] {
+  let used = Array::make(old.length(), false)
   let merged : Array[Param] = []
   for q in next {
     let mut reused = -1
     for i = 0; i < old.length(); i = i + 1 {
       let prev = old[i]
-      if !prev.disabled && prev.key == q.key {
+      if !used[i] && prev.disabled == q.disabled && prev.key == q.key {
         reused = i
         break
       }
     }
+    if reused < 0 {
+      for i = 0; i < old.length(); i = i + 1 {
+        if !used[i] && old[i].key == q.key {
+          reused = i
+          break
+        }
+      }
+    }
     if reused >= 0 {
+      used[reused] = true
       let prev = old[reused]
       let extra = if q.extra.is_empty() {
         prev.extra
@@ -483,8 +489,8 @@ fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {
       merged.push(q)
     }
   }
-  for prev in old {
-    if prev.disabled && !merged.any(fn(q) { q.key == prev.key }) {
+  for i, prev in old {
+    if prev.disabled && !used[i] && !baseline.contains(prev.key) {
       merged.push(prev)
     }
   }
@@ -496,8 +502,9 @@ fn merge_params(old : Array[Param], next : Array[Param]) -> Array[Param] {
 /// `description`、请求级 `extra`、url 的其它字段与 `extra`、请求头 / query /
 /// urlencoded / formdata 的 `disabled` 与 `description` 原样带走。
 ///
-/// 编辑器只展示启用的 header / query / 表单项：老的禁用项如果不在新列表里，
-/// 补回末尾，别因为保存一次就把禁用项弄丢。
+/// 编辑器只展示启用的 query / 表单项：老的禁用项如果不在新列表里，补回末尾；
+/// 请求头编辑器会同时展示启用与禁用项，传入 `header_baseline` 时用户删掉的禁用头
+/// 不会复活，不传（默认空数组）时兼容旧调用继续保留缺失禁用头。
 pub fn Request::with_editor_fields(
   self : Request,
   http_method~ : String,
@@ -506,6 +513,7 @@ pub fn Request::with_editor_fields(
   query~ : Array[Param],
   body~ : Body?,
   auth~ : Auth?,
+  header_baseline~ : Array[String] = [],
 ) -> Request {
   {
     ..self,
@@ -515,7 +523,7 @@ pub fn Request::with_editor_fields(
       raw: url_raw,
       query: merge_params(self.url.query, query),
     },
-    headers: merge_headers(self.headers, headers),
+    headers: merge_headers(self.headers, headers, baseline=header_baseline),
     body: merge_body(self.body, body),
     auth: merge_auth(self.auth, auth),
   }
@@ -523,17 +531,32 @@ pub fn Request::with_editor_fields(
 
 ///|
 /// 新 header 列表 + 老的元数据（`description` / `extra`）、老的禁用项。
-fn merge_headers(old : Array[Header], next : Array[Header]) -> Array[Header] {
+/// 两轮 1-to-1 匹配避免禁用项元数据丢失；`baseline` 控制删除防复活。
+fn merge_headers(
+  old : Array[Header],
+  next : Array[Header],
+  baseline~ : Array[String] = [],
+) -> Array[Header] {
+  let used = Array::make(old.length(), false)
   let out : Array[Header] = []
   for h in next {
     let mut reused = -1
     for i = 0; i < old.length(); i = i + 1 {
-      if !old[i].disabled && old[i].key == h.key {
+      if !used[i] && old[i].disabled == h.disabled && old[i].key == h.key {
         reused = i
         break
       }
     }
+    if reused < 0 {
+      for i = 0; i < old.length(); i = i + 1 {
+        if !used[i] && old[i].key == h.key {
+          reused = i
+          break
+        }
+      }
+    }
     if reused >= 0 {
+      used[reused] = true
       let prev = old[reused]
       out.push({
         ..h,
@@ -557,8 +580,8 @@ fn merge_headers(old : Array[Header], next : Array[Header]) -> Array[Header] {
       out.push(h)
     }
   }
-  for prev in old {
-    if prev.disabled && !out.any(fn(h) { h.key == prev.key }) {
+  for i, prev in old {
+    if prev.disabled && !used[i] && !baseline.contains(prev.key) {
       out.push(prev)
     }
   }

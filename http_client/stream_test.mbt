@@ -331,3 +331,137 @@ async test "stream: Content-Length: 0 的 SSE 响应立即返回 None（不等�
     }
   }
 }
+
+///|
+async test "stream/send: 重定向到 ws:// 或 wss:// 报 UnsupportedScheme" {
+  let (server, port) = sse_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      for _ in 0..<2 {
+        let conn = server.accept() catch { _ => return }
+        ignore(read_request_text(conn))
+        conn.write(
+          sse_bytes(
+            "HTTP/1.1 302 Found\r\nLocation: wss://example.com/ws\r\nContent-Length: 0\r\n\r\n",
+          ),
+        ) catch {
+          _ => ()
+        }
+        conn.close()
+      }
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/redir",
+    )
+    let stream_err = try {
+      ignore(@http_client.open_stream(@http_client.HttpRequest::new("GET", url)))
+      "none"
+    } catch {
+      UnsupportedScheme(msg) => msg
+      other => other.to_string()
+    }
+    assert_true(stream_err.contains("wss"))
+    let send_err = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "none"
+    } catch {
+      UnsupportedScheme(msg) => msg
+      other => other.to_string()
+    }
+    assert_true(send_err.contains("wss"))
+  }
+}
+
+///|
+async test "stream: chunked SSE 跨多批到达时压缩前缀且不丢事件" {
+  let (server, port) = sse_server()
+  defer server.close()
+  let count = 200
+  let parts : Array[String] = []
+  let payload = "data: " + "x".repeat(400) + "\n\n"
+  let hex_len = payload.length().to_string(radix=16)
+  for _ in 0..<count {
+    let chunk = hex_len + "\r\n" + payload + "\r\n"
+    // 刻意在块边界之间拆成两段发送，确保 conn.buf 始终有未消费尾字节
+    parts.push(chunk[:chunk.length() / 2].to_owned())
+    parts.push(chunk[chunk.length() / 2:].to_owned())
+  }
+  parts.push("0\r\n\r\n")
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+      serve_sse(server, head, parts, 0)
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/many",
+    )
+    match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
+      Sse(stream) => {
+        defer stream.close()
+        let mut seen = 0
+        for ;; {
+          match stream.next_event() {
+            Some(ev) => {
+              assert_eq(ev.data.length(), 400)
+              seen = seen + 1
+            }
+            None => break
+          }
+        }
+        assert_eq(seen, count)
+      }
+      Full(_) => fail("expected sse stream")
+    }
+  }
+}
+
+///|
+async test "stream: 单个 chunked SSE 块超过 8MB 报 BadChunked 而非静默截断" {
+  let (server, port) = sse_server()
+  defer server.close()
+  let chunk_size = 8 * 1024 * 1024 + 64
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      defer conn.close()
+      ignore(read_request_text(conn))
+      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+      let prefix = head + chunk_size.to_string(radix=16) + "\r\n"
+      conn.write(sse_bytes(prefix)) catch {
+        _ => return
+      }
+      let block = Bytes::make(65536, b'a')
+      let mut left = chunk_size
+      while left > 0 {
+        let take = @cmp.minimum(left, block.length())
+        conn.write(block[:take]) catch {
+          _ => return
+        }
+        left = left - take
+      }
+      conn.write(sse_bytes("\r\n0\r\n\r\n")) catch {
+        _ => ()
+      }
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/huge-chunk",
+    )
+    match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
+      Sse(stream) => {
+        defer stream.close()
+        let outcome = try {
+          while stream.next_event() is Some(_) {
+            ()
+          }
+          "no-error"
+        } catch {
+          BadChunked(msg) => "BadChunked:" + msg
+          other => other.to_string()
+        }
+        assert_true(outcome.has_prefix("BadChunked:"))
+      }
+      Full(_) => fail("expected sse stream")
+    }
+  }
+}

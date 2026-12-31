@@ -121,7 +121,7 @@ async test "ws: 无参启动在空目录建 .mpost/ 并进 TUI" {
       extra_env={ "MPOST_WORKSPACE": "" },
       pty => {
         let first = ws_read_plain(pty, "Idle")
-        if !first.contains("mpost v0.3.0") {
+        if !first.contains("mpost v0.4.0") {
           fail("tui was not drawn: \{first}")
         }
         // 全新空工作区：显示 Welcome 引导卡与轻量提示 `o import · a new`

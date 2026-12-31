@@ -137,10 +137,15 @@ pub fn CookieJar::remove(
 
 ///|
 fn cookie_size_ok(cookie : Cookie) -> Bool {
+  let same_site_len = match cookie.same_site {
+    Some(s) => utf8_len(s)
+    None => 0
+  }
   let size = utf8_len(cookie.name) +
     utf8_len(cookie.value) +
     utf8_len(cookie.domain) +
     utf8_len(cookie.path) +
+    same_site_len +
     64
   size <= max_cookie_bytes
 }
@@ -373,7 +378,7 @@ pub fn CookieJar::header_value(
     let sep_len = if bytes == 0 { 0 } else { 2 }
     let pair_len = utf8_len(pair)
     if bytes + sep_len + pair_len > max_cookie_header_bytes {
-      break
+      continue
     }
     if sep_len > 0 {
       buf.write_string("; ")

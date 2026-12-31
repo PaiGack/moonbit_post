@@ -13,7 +13,7 @@
 | 响应体上限 `max_body_bytes` | 4 MB | 超出截断并标 `truncated`；gzip/deflate 解压后超过上限报 `Decompress(...)`（文案点明 max_body_bytes） | 同上 |
 | 响应头上限 `max_head_bytes` | 64 KB | 超了报 `BadResponse` | `http_client/request.mbt`（默认值，不单独开放配置） |
 | 重定向跳数 `max_redirects` | 10 | 超了报 `BadResponse("too many redirects")` | `http_client/request.mbt`（默认值，不单独开放配置） |
-| 单条 Cookie `max_cookie_bytes` | 4 KB | name+value+domain+path+元数据余量超限拒绝写入 | `cookie/jar.mbt` |
+| 单条 Cookie `max_cookie_bytes` | 4 KB | name+value+domain+path+`same_site`+元数据余量超限拒绝写入；`same_site` 仅接受 `Lax`/`Strict`/`None` 白名单 | `cookie/cookie.mbt` / `cookie/jar.mbt` |
 | 单域 Cookie 条数 | 50 | 超限淘汰该域最旧 `created_at` 条目 | 同上 |
 | Cookie Jar 总条数 | 3000 | 超限淘汰全局最旧条目 | 同上 |
 | 单条 `Cookie` 请求头 | 8 KB | 按长 path 优先顺序跳过放不下的条目，不截断单个 value | 同上 |
@@ -91,7 +91,7 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
 | gzip / deflate bomb | 解压输出超 `max_body_bytes` 立即报错（不 OOM、不返回半截） | `Decompress(...)` |
 | 黑洞 IP / SYN drop / 慢 DNS | 连接段单独判超时 | `ConnectTimeout(ms)` |
 | 慢 drip 响应 | 非流式请求命中整包超时；SSE/WS 每次读按空闲超时判超时 | `Timeout(ms)` |
-| 重定向到非 http(s) scheme | 拒绝跟随 | `UnsupportedScheme(...)` |
+| 重定向到非 http(s) scheme（含 `ws://` / `wss://`） | 拒绝跟随 | `UnsupportedScheme(...)` |
 | 跨源重定向 | 剥掉 `Authorization` / `Cookie` / `Proxy-Authorization` / `Host` / `Content-Length` / `Transfer-Encoding` | — |
 | 恶意 `Set-Cookie` / 超量 Cookie | 逐条解析（不合并逗号）；非法名字/值/控制字符/`;`/非法 Domain 忽略并记 timeline warning；超限淘汰最旧条目 | timeline warning |
 | `Domain` 越界 | 标签边界后缀（IP host 只接受完全相等）、拒绝裸 TLD、前导点归一；不引入 PSL | — |
@@ -127,11 +127,12 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
   `proxy-authenticate` / `x-api-key` 的值写 `<REDACTED>`。历史文件损坏/超限不影响工作区启动
   与请求发送。
 - 加载 `workspace.json` 时记录文件 sha256，保存前比对；外部修改返回 `Conflict` 不覆盖。
-- 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset`；`--from-backup`
+- 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset | --cleanup-history`；`--from-backup`
   跳过损坏备份取最新一份**有效**备份并直接原子覆盖 `workspace.json`（不把当前损坏文件
   轮转进备份链）；`salvage` 保留有效请求为顶层请求树（降级恢复，层级丢失）并按
   `source_key` 还原源绑定；`--reset` 只重置 `workspace.json`（请求文件保留为隐藏孤儿，
-  可用 `--salvage` 找回）。
+  可用 `--salvage` 找回）；`--cleanup-history` 只清理 `history/`（孤儿文件与全局预算），
+  不改动 `workspace.json` 与请求文件。
 - 保存完整性：
   - 编辑已有请求保存：`build_request` + `Request::with_editor_fields` 以原请求为基底，只覆盖
     method / url（raw + query）/ headers / body / auth；`description`、请求级 `extra`、url 的
@@ -145,8 +146,8 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
   - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
   - 写盘动作在退出时受 `protect_from_cancel` 保护，保存后马上退出不会把写盘掐断。
 - `.mpost/cookies.json`：明文落盘（同 curl/Postman）；工作区 jar 保留
-  session cookie（`expires_at: null`，用于跨重启复用登录态）；读取前校验普通文件与
-  ≤16 MB；损坏 JSON/单条畸形只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时
+  session cookie（`expires_at: null`，用于跨重启复用登录态）；读取前校验普通文件、
+  ≤16 MB 与 JSON 嵌套深度 ≤128；损坏 JSON/单条畸形只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时
   先备份现有 `cookies.json` 到 `backups/` 再删除文件，不会静默抹掉损坏内容；`.mpost/` 已在
   `.gitignore`。退出写盘受 `protect_from_cancel` 保护。
 - `mpost run --cookie-jar <file>`：保存同样走同目录临时文件 + `rename(replace)` 原子替换，

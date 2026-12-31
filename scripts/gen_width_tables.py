@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Derived from PaiGack/moonbit_dive scripts/gen_width_tables.py
-# https://github.com/PaiGack/dive/blob/main/scripts/gen_width_tables.py
+# https://github.com/PaiGack/moonbit_dive/blob/main/scripts/gen_width_tables.py
 # Apache-2.0 (见仓库根 LICENSE / NOTICE)
 """生成 tui/width_tables.mbt 的零宽码点区间表。
 

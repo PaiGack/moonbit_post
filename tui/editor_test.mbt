@@ -233,6 +233,24 @@ async test "ctrl+enter commits and sends after the save lands" {
 }
 
 ///|
+/// `Ctrl+Enter`：落盘失败时取消自动发送，避免误发旧内容。
+async test "ctrl+enter cancels send when save fails" {
+  let state = workspace_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  ignore(apply_action(Edit, state))
+  let editor = state.editor.unwrap()
+  editor.url.move_end()
+  editor.url.insert_text("/v2")
+  ignore(handle_text_mode(key(Enter, ctrl=true), state))
+  assert_true(state.send_after_commit)
+  state.apply_effect_outcome(EffectOutcome::failed("disk full"))
+  assert_false(state.send_after_commit)
+  assert_true(state.pending_request() is None)
+  assert_true(state.status_error)
+}
+
+///|
 /// `Ctrl+Enter` 在一次性入口（没有后端）上：提交完直接发。
 async test "ctrl+enter without a backend sends right away" {
   let state = plain_state()

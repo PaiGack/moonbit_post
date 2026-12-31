@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/model.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/model.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/model.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 // 改写：数据源由 image_analysis 换成 collection（请求/响应详情）
 
@@ -13,7 +13,7 @@
 
 ///|
 /// 应用版本号（与 `moon.mod` 同步，集中供顶栏、Welcome 引导卡与 `--version` 使用）。
-pub let app_version : String = "0.3.0"
+pub let app_version : String = "0.4.0"
 
 ///|
 /// 自定义请求头条目（含启用状态）。

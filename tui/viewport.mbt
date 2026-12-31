@@ -1,5 +1,5 @@
 // Derived from PaiGack/moonbit_dive tui/viewport.mbt
-// https://github.com/PaiGack/dive/blob/main/tui/viewport.mbt
+// https://github.com/PaiGack/moonbit_dive/blob/main/tui/viewport.mbt
 // Apache-2.0 (见仓库根 LICENSE / NOTICE)
 
 ///|
