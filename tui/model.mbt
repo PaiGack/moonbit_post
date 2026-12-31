@@ -1163,6 +1163,8 @@ pub fn merge_url_and_query(
 pub(all) struct PreparedRequest {
   http_method : String
   url : String
+  /// 发送时用于历史记录的脱敏 URL（含 auth 注入参数的脱敏值）
+  redacted_url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
@@ -1208,7 +1210,10 @@ pub fn detail_source_of(
                 effective_limits: RequestLimits::default(),
               })
             Some(request) => {
-              let (prepared, undefined_vars) = prepare_request(request, vars)
+              let secret_values = collection.secret_variable_values()
+              let (prepared, undefined_vars) = prepare_request(
+                request, vars, secret_values,
+              )
               let secret_keys = collection.secret_variable_keys()
               Some({
                 name: item.name,
@@ -1328,6 +1333,7 @@ fn prepared_of_item(item : @collection.Item) -> PreparedRequest? {
       Some({
         http_method: request.http_method,
         url,
+        redacted_url: url,
         query_params,
         headers,
         header_items,
@@ -1394,6 +1400,7 @@ fn find_item_under(
 fn prepare_request(
   request : @collection.Request,
   vars : @collection.VarScope,
+  secret_values : Array[String],
 ) -> (PreparedRequest, Array[String]) {
   let undefined : Array[String] = []
   let (raw_url, raw_query) = merge_url_and_query(
@@ -1432,6 +1439,7 @@ fn prepare_request(
   let auth = AuthConfig::from_collection(request.auth).interpolate(
     vars, undefined,
   )
+  let redacted_url = build_redacted_url(url, auth, secret_values)
   let ws_message = interpolate_into(request.ws_message(), vars, undefined)
   let ws_presets : Array[String] = []
   for preset in request.ws_presets() {
@@ -1441,6 +1449,7 @@ fn prepare_request(
     {
       http_method: request.http_method,
       url,
+      redacted_url,
       query_params,
       headers,
       header_items,
@@ -1455,6 +1464,28 @@ fn prepare_request(
     },
     undefined,
   )
+}
+
+///|
+/// 构造历史/展示用的脱敏 URL：先替换 Secret 变量值并脱敏 userinfo 与敏感
+/// query 参数；auth 注入的 query 参数值无论键名一律写 `<REDACTED>`。
+fn build_redacted_url(
+  url : String,
+  auth : AuthConfig,
+  secret_values : Array[String],
+) -> String {
+  let redacted = @history.redact_url(
+    @history.redact_secret_values(url, secret_values),
+  )
+  let with_auth = match auth.query_param() {
+    Some((key, _value)) => {
+      let sep = if url.contains("?") { "&" } else { "?" }
+      let safe_key = @history.redact_secret_values(key, secret_values)
+      redacted + sep + safe_key + "=" + @history.redacted_placeholder
+    }
+    None => redacted
+  }
+  @history.redact_url(with_auth)
 }
 
 ///|

@@ -170,6 +170,22 @@ pub(all) struct AppState {
   mut curl_preview : CurlPreviewState?
   /// 导入完成摘要浮层
   mut import_summary : ImportSummaryState?
+  /// 请求历史内存缓存（按请求键 `row_request_key` 索引）
+  history_cache : Map[String, Array[@history.HistoryEntry]]
+  history_loaded : Map[String, Unit]
+  history_load_inflight : Map[String, Unit]
+  history_write_queues : Map[String, Array[@history.HistoryEntry]]
+  history_write_inflight : Map[String, Unit]
+  /// 历史浮层状态
+  mut history_view : HistoryViewState?
+  /// 发送元数据：send_id -> 元数据
+  send_meta : Map[String, SendMetadata]
+  /// 请求键 -> 当前活跃 send_id
+  send_id_by_key : Map[String, String]
+  /// 待消费的下一次发送 id（request_send 生成、run_app 取走）
+  mut pending_send_id : String?
+  /// 发送序号
+  mut next_send_seq : Int64
   /// 未保存修改确认框（编辑态 `esc` / 切换请求）
   mut confirm_unsaved : UnsavedPrompt?
   /// 响应区正文搜索输入态与状态
@@ -330,6 +346,16 @@ pub fn AppState::new(
     command_palette: None,
     curl_preview: None,
     import_summary: None,
+    history_cache: Map([]),
+    history_loaded: Map([]),
+    history_load_inflight: Map([]),
+    history_write_queues: Map([]),
+    history_write_inflight: Map([]),
+    history_view: None,
+    send_meta: Map([]),
+    send_id_by_key: Map([]),
+    pending_send_id: None,
+    next_send_seq: 0L,
     confirm_unsaved: None,
     response_search_input: false,
     response_search_query: "",
@@ -430,7 +456,12 @@ fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
 pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
-  let next = apply_draft(next, self.draft, self.vars)
+  let next = apply_draft_with_secrets(
+    next,
+    self.draft,
+    self.vars,
+    self.collection.secret_variable_values(),
+  )
   let next = match next {
     Some(d) => Some({ ..d, effective_limits: self.limits, })
     None => None
@@ -1645,6 +1676,10 @@ pub fn AppState::apply_effect_outcome(
     }
     None => ()
   }
+  match outcome.history {
+    Some(result) => self.apply_history_outcome(result)
+    None => ()
+  }
   match outcome.collection {
     Some(collection) =>
       if is_env {
@@ -2187,7 +2222,8 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       | BuiltinItem
       | HeaderCheck
       | HeaderDelete
-      | HeaderAdd => ()
+      | HeaderAdd
+      | ParamAdd => ()
       other => {
         let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join(" ")
         editor.active_buffer().insert_text(flat)
@@ -2987,6 +3023,7 @@ pub fn AppState::request_send(self : AppState) -> Unit {
                   environment_id=self.active_env,
                 ),
               )
+              ignore(self.begin_send_metadata(key))
             }
             None => ()
           }
@@ -3140,6 +3177,7 @@ pub fn AppState::stop_stream(self : AppState) -> Unit {
       }
     None => ()
   }
+  self.finalize_stream_send("", key, Stopped, true)
   self.sync_response()
   self.set_status("stream stopped")
 }
@@ -3148,6 +3186,18 @@ pub fn AppState::stop_stream(self : AppState) -> Unit {
 /// 流式更新落到 `responses[request_key]`（`Opened` / `Event` / `Completed`）。
 pub fn AppState::on_stream_update(
   self : AppState,
+  path : String,
+  update : StreamUpdate,
+) -> Unit {
+  self.apply_stream_update("", path, update)
+}
+
+///|
+/// 带发送序号的流式更新处理：显式 `send_id` 避免迟到事件消费新一次发送的元数据；
+/// 公开的 `on_stream_update`（无 send_id）退回按请求键找当前活跃发送。
+fn AppState::apply_stream_update(
+  self : AppState,
+  send_id : String,
   path : String,
   update : StreamUpdate,
 ) -> Unit {
@@ -3178,8 +3228,10 @@ pub fn AppState::on_stream_update(
       )
       self.stream_follow = true
       self.sync_if_current(key)
+      self.update_send_meta_opened(send_id, key, "sse", status, reason, headers)
     }
-    Event(event) =>
+    Event(event) => {
+      self.update_send_meta_chunk(send_id, key, Some("sse"), event.data, true)
       match self.responses.get(key) {
         Some(entry) =>
           match entry.state {
@@ -3213,6 +3265,7 @@ pub fn AppState::on_stream_update(
           }
         None => ()
       }
+    }
     WsOpened(status, reason, headers, timeline) => {
       let next : ResponseState = Ws({
         status,
@@ -3237,8 +3290,28 @@ pub fn AppState::on_stream_update(
       )
       self.stream_follow = true
       self.sync_if_current(key)
+      self.update_send_meta_opened(send_id, key, "ws", status, reason, headers)
     }
-    WsFrame(frame) =>
+    WsFrame(frame) => {
+      match frame.kind {
+        InText =>
+          self.update_send_meta_chunk(
+            send_id,
+            key,
+            Some("ws"),
+            frame.data,
+            true,
+          )
+        InBinary =>
+          self.update_send_meta_chunk(
+            send_id,
+            key,
+            Some("ws"),
+            "(binary frame, \{frame.size} bytes)",
+            true,
+          )
+        OutText | Info => ()
+      }
       match self.responses.get(key) {
         Some(entry) =>
           match entry.state {
@@ -3271,6 +3344,7 @@ pub fn AppState::on_stream_update(
           }
         None => ()
       }
+    }
     Completed(outcome) => {
       self.responses.set(
         key,
@@ -3282,6 +3356,7 @@ pub fn AppState::on_stream_update(
         ),
       )
       self.sync_if_current(key)
+      self.finalize_normal_send(send_id, key, outcome)
     }
     CookiesStored(count) =>
       if count > 0 {
@@ -3297,6 +3372,17 @@ pub fn AppState::on_stream_end(
   path : String,
   end : StreamEnd,
 ) -> Unit {
+  self.apply_stream_end("", path, end)
+}
+
+///|
+/// 带发送序号的流结束处理；先消费本次发送元数据记录历史，再更新响应状态。
+fn AppState::apply_stream_end(
+  self : AppState,
+  send_id : String,
+  path : String,
+  end : StreamEnd,
+) -> Unit {
   let key = self.resolve_request_key(path)
   self.stream_tasks.remove(key)
   self.ws_outboxes.remove(key)
@@ -3304,6 +3390,7 @@ pub fn AppState::on_stream_end(
     self.stream_task = None
     self.stream_path = None
   }
+  self.finalize_stream_send(send_id, key, end, false)
   match self.responses.get(key) {
     Some(entry) =>
       match entry.state {
@@ -3491,8 +3578,10 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           let size = window_size(tty)
           state.on_resize(size.cols, size.rows)
         }
-        StreamUpdate(path, update) => state.on_stream_update(path, update)
-        StreamFinished(path, end) => state.on_stream_end(path, end)
+        StreamUpdate(send_id, path, update) =>
+          state.apply_stream_update(send_id, path, update)
+        StreamFinished(send_id, path, end) =>
+          state.apply_stream_end(send_id, path, end)
         EffectDone(outcome) => state.apply_effect_outcome(outcome)
       }
       // 动作可能改了光标（换选中项），也可能要求发请求
@@ -3501,6 +3590,7 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
         Some(request) => {
           state.pending_send = false
           let key = state.current_request_key().unwrap_or("")
+          let send_id = state.take_pending_send_id()
           let path = match state.view.cursor_path_from_visible() {
             Some(path) => path
             None => ""
@@ -3515,6 +3605,7 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
             request,
             state.limits,
             events,
+            send_id,
             key,
             outbox,
           )
@@ -3549,11 +3640,12 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       }
       if quit_now {
         quit = true
-        events.close()
       } else {
         draw_frame(tty, painter, state)
       }
     }
+    drain_history_on_exit(state, state.backend, events)
+    events.close()
   })
 }
 
@@ -3566,24 +3658,35 @@ fn spawn_send(
   request : SendRequest,
   limits : RequestLimits,
   events : @aqueue.Queue[AppEvent],
+  send_id : String,
   path : String,
   outbox : WsOutbox,
 ) -> @async.Task[Unit] {
   group.spawn(no_wait=true, allow_failure=true, () => {
     let update : (StreamUpdate) -> Unit = fn(update) {
-      ignore(events.try_put(StreamUpdate(path, update)) catch { _ => false })
+      ignore(
+        events.try_put(StreamUpdate(send_id, path, update)) catch {
+          _ => false
+        },
+      )
     }
     let end = sender(request, limits, update, outbox) catch {
       error => Failed(error.to_string())
     }
-    ignore(events.try_put(StreamFinished(path, end)) catch { _ => false })
+    ignore(
+      events.try_put(StreamFinished(send_id, path, end)) catch {
+        _ => false
+      },
+    )
   })
 }
 
 ///|
 fn is_write_effect(effect : Effect) -> Bool {
   match effect {
-    ListFiles(_) | ListBodyFiles(_) | CopyText(_) | ListEnvs => false
+    ListFiles(_) | ListBodyFiles(_) | CopyText(_) | ListEnvs | LoadHistory(_) =>
+      false
+    RecordHistory(_, _) => true
     SaveRequest(_)
     | DeleteRequest(_)
     | CreateFolder(_, _)
@@ -3635,7 +3738,12 @@ fn spawn_effect(
       error => {
         let failed = match env_op {
           Some(op) => EffectOutcome::env_failed(op, error.to_string())
-          None => EffectOutcome::failed(error.to_string())
+          None =>
+            match history_op_of(effect) {
+              Some((op, request_id)) =>
+                EffectOutcome::history_failed(op, request_id, error.to_string())
+              None => EffectOutcome::failed(error.to_string())
+            }
         }
         events.put(EffectDone(failed)) catch {
           _ => ()
@@ -3654,8 +3762,8 @@ fn spawn_effect(
 /// 普通响应也走 `StreamUpdate::Completed`，不再单独分一路。
 priv enum AppEvent {
   Terminal(@tty.Event)
-  StreamUpdate(String, StreamUpdate)
-  StreamFinished(String, StreamEnd)
+  StreamUpdate(String, String, StreamUpdate)
+  StreamFinished(String, String, StreamEnd)
   EffectDone(EffectOutcome)
 }
 
@@ -3814,6 +3922,8 @@ async fn draw_frame(
     cookie_manager: state.cookie_manager,
     command_palette: state.command_palette,
     curl_preview: state.curl_preview,
+    history_view: state.history_view,
+    history_entries: state.history_entries_for_view(),
     import_summary: state.import_summary,
     show_welcome: state.show_welcome,
     read_only: state.read_only,
@@ -3884,7 +3994,7 @@ fn handle_browse_params_click(
       let col_in_pane = request_pane_inner_col(layout, col)
       let pad_w = table_pad_width(request.query_params)
       let prefix = state.request_browse_row_prefix(content_row)
-      let field = if col_in_pane >= prefix + pad_w {
+      let field = if col_in_pane >= prefix + pad_w + 2 {
         EditField::ParamValue
       } else {
         ParamKey
@@ -3933,7 +4043,7 @@ fn handle_browse_form_body_click(
       let col_in_pane = request_pane_inner_col(layout, col)
       let pad_w = table_pad_width(rows)
       let prefix = state.request_browse_row_prefix(content_row)
-      let field = if col_in_pane >= prefix + pad_w {
+      let field = if col_in_pane >= prefix + pad_w + 2 {
         EditField::FormValue
       } else {
         FormKey
@@ -4229,6 +4339,33 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         state.resolve_delete_confirm(true)
       } else if col0 >= x + 18 && col0 < x + 28 {
         state.resolve_delete_confirm(false)
+      }
+    }
+    return false
+  }
+  // 历史浮层：模态拦截，滚轮在列表选条目，点击浮层外关闭
+  if state.history_view is Some(view) {
+    let entries = state.history_entries_for_view()
+    if action == ScrollUp {
+      view.move_selection(entries.length(), -1)
+    } else if action == ScrollDown {
+      view.move_selection(entries.length(), 1)
+    } else if action == Select || action == SetFocus || action == SetFocusBack {
+      let layout = match state.last_layout {
+        Some(l) => l
+        None => return false
+      }
+      let pane = match centered_popup_pane(layout, "Request History", 84, 18) {
+        Some(p) => p
+        None => return false
+      }
+      let col0 = event.col - 1
+      let row0 = event.row - 1
+      if col0 < pane.rect.left ||
+        col0 > pane.rect.right ||
+        row0 < pane.rect.top ||
+        row0 > pane.rect.bottom {
+        state.close_history()
       }
     }
     return false
@@ -5305,6 +5442,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     }
                     _ => ()
                   }
+                  editor.cell_editing = false
                   editor.header_index = c_idx
                   if col_in_pane >= 2 && col_in_pane < 6 {
                     editor.active = HeaderCheck
@@ -5318,15 +5456,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 None => ()
               }
             }
-            Some(Params) =>
-              if editor.params.is_empty() {
+            Some(Params) => {
+              let idx = state
+                .request_content_index_at(row_in_pane)
+                .unwrap_or(-1)
+              if idx == editor.params.length() {
                 editor.add_param()
-              } else {
-                let idx = clamp(
-                  state.request_content_index_at(row_in_pane).unwrap_or(0),
-                  0,
-                  editor.params.length() - 1,
-                )
+              } else if idx >= 0 && idx < editor.params.length() {
+                editor.cell_editing = false
                 editor.param_index = idx
                 let pad_w = kv_table_pad_width(editor.params)
                 editor.active = if col_in_pane >= 2 + pad_w + 2 {
@@ -5335,6 +5472,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   ParamKey
                 }
               }
+            }
             Some(Auth) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
@@ -5566,7 +5704,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                     state.show_builtin_headers,
                     show_secrets=state.show_auth_secrets,
                   )
-                  let field = if col_in_pane >= prefix + 4 + pad_w {
+                  let field = if col_in_pane >= prefix + 4 + pad_w + 2 {
                     EditField::HeaderValue
                   } else {
                     HeaderKey
@@ -6312,3 +6450,68 @@ pub extend WindowSize with Eq::{equal, not_equal}
 
 ///|
 pub extend WindowSize with @debug.Debug::{to_repr}
+
+///|
+fn history_op_of(effect : Effect) -> (HistoryOp, String)? {
+  match effect {
+    LoadHistory(request_id) => Some((LoadOp, request_id))
+    RecordHistory(request_id, _) => Some((RecordOp, request_id))
+    _ => None
+  }
+}
+
+///|
+/// 退出排空：先等待在途写盘回执，再把各请求队列中尚未发出的已记录条目
+/// 按序逐条尝试一次（写盘受 protect_from_cancel 保护；失败即丢弃，不无限重试）。
+async fn drain_history_on_exit(
+  state : AppState,
+  backend : Backend?,
+  events : @aqueue.Queue[AppEvent],
+) -> Unit {
+  let backend = match backend {
+    Some(backend) => backend
+    None => return
+  }
+  while state.has_history_write_inflight() {
+    let event = events.get() catch { _ => break }
+    match event {
+      EffectDone(outcome) => state.apply_effect_outcome(outcome)
+      _ => ()
+    }
+  }
+  for ;; {
+    let mut pending_history : Effect? = None
+    match state.pending_effect {
+      Some(effect) => {
+        state.pending_effect = None
+        match effect {
+          RecordHistory(request_id, entry) =>
+            pending_history = Some(RecordHistory(request_id, entry))
+          _ => ()
+        }
+      }
+      None => ()
+    }
+    let effect = match pending_history {
+      Some(effect) => Some(effect)
+      None => state.take_next_history_write_effect()
+    }
+    match effect {
+      Some(RecordHistory(request_id, entry)) => {
+        let outcome : EffectOutcome = try
+          @async.protect_from_cancel(() => {
+            backend(RecordHistory(request_id, entry))
+          })
+        catch {
+          err =>
+            EffectOutcome::history_failed(RecordOp, request_id, err.to_string())
+        } noraise {
+          result => result
+        }
+        state.apply_effect_outcome(outcome)
+      }
+      Some(_) => ()
+      None => break
+    }
+  }
+}

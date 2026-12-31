@@ -291,7 +291,8 @@ async test "request pane renders banner, single-select tabs and active content" 
   assert_eq(header_row.spans[0].text, "[*] ")
   assert_eq(header_row.spans[1].style, style_key)
   assert_eq(header_row.spans[1].text, "Content-Type  ")
-  assert_eq(header_row.spans[2].text, "application/json")
+  assert_eq(header_row.spans[2].text, ": ")
+  assert_eq(header_row.spans[3].text, "application/json")
   let disabled_row = headers_lines[5]
   assert_eq(disabled_row.spans[0].text, "[ ] ")
   assert_eq(disabled_row.spans[1].style, style_dim)
@@ -339,6 +340,8 @@ async test "headers table aligns the key column" {
   ])
   assert_eq(rows.length(), 2)
   assert_eq(rows[0].spans[0].text, "Host" + spaces(24 - 4 + 2))
+  assert_eq(rows[0].spans[1].text, ": ")
+  assert_eq(rows[0].spans[2].text, "example.com")
   assert_eq(rows[1].spans[0].text, "X-Very-Long-Header-Name…" + "  ")
   assert_false(rows[0].text().contains("\n"))
 }
@@ -518,7 +521,9 @@ async test "request pane renders params tab and non-raw body modes" {
     .join("\n")
   assert_true(params_text.contains("▸ Params (2)"))
   assert_true(params_text.contains("bucket"))
+  assert_true(params_text.contains(": img"))
   assert_true(params_text.contains("{{tag}}"))
+  assert_true(params_text.contains(": {{tag}}"))
 }
 
 ///|

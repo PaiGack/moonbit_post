@@ -94,6 +94,9 @@ pub(all) struct Frame {
   command_palette : CommandPaletteState?
   /// 只读 cURL 预览浮层（`c`）
   curl_preview : CurlPreviewState?
+  /// 当前请求的历史浮层（`Ctrl+H`）及条目
+  history_view : HistoryViewState?
+  history_entries : Array[@history.HistoryEntry]
   /// 响应区响应是否已过期（env / 请求配置变化）
   response_stale : Bool
   /// 当前激活环境名
@@ -191,6 +194,11 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
   }
   match frame.command_palette {
     Some(palette) => draw_command_palette(screen, layout, frame, palette)
+    None => ()
+  }
+  match frame.history_view {
+    Some(view) =>
+      draw_history_overlay(screen, layout, frame, view, frame.history_entries)
     None => ()
   }
   match frame.confirm_delete {
@@ -1226,10 +1234,11 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
       Some(Headers) | Some(Params) =>
         return [
           ("tab", "next"),
+          ("ctrl+n", "add"),
           ("ctrl+d", "del"),
           ("ctrl+s", "save"),
           ("ctrl+enter", "send"),
-          ("esc", "exit cell"),
+          ("esc", "exit"),
         ]
       _ =>
         return [
@@ -1248,11 +1257,20 @@ fn editor_hint_pairs(editor : EditorState) -> Array[(String, String)] {
         ("ctrl+s", "save"),
         ("esc", "exit"),
       ]
-    Some(Headers) | Some(Params) =>
+    Some(Headers) =>
       [
         ("tab", "move"),
-        ("enter", "edit/add"),
+        ("ctrl+n", "add"),
+        ("enter", "edit"),
         ("space", "toggle"),
+        ("ctrl+d", "del"),
+        ("ctrl+s", "save"),
+      ]
+    Some(Params) =>
+      [
+        ("tab", "move"),
+        ("ctrl+n", "add"),
+        ("enter", "edit/add"),
         ("ctrl+d", "del"),
         ("ctrl+s", "save"),
         ("esc", "exit"),
@@ -1286,6 +1304,14 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
     [("type", "search"), ("↑↓", "pick"), ("enter", "run"), ("esc", "close")]
   } else if frame.curl_preview is Some(_) {
     [("y", "copy"), ("m", "secrets"), ("↑↓", "scroll"), ("esc/q", "close")]
+  } else if frame.history_view is Some(_) {
+    [
+      ("↑↓", "pick"),
+      ("pgup/pgdn", "scroll"),
+      ("tab", "detail"),
+      ("y", "copy"),
+      ("esc/q", "close"),
+    ]
   } else if frame.import_summary is Some(_) {
     [("tab", "switch"), ("enter", "confirm"), ("esc/q", "close")]
   } else if frame.cookie_manager is Some(manager) {

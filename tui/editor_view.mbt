@@ -117,6 +117,12 @@ pub fn editor_caret_line(editor : EditorState) -> Int32 {
       } else {
         1
       }
+    ParamAdd =>
+      if editor.tab == Some(Params) {
+        2 + editor.params.length()
+      } else {
+        1
+      }
     AuthType => if editor.tab == Some(Auth) { 2 } else { 1 }
     AuthField1 => if editor.tab == Some(Auth) { 3 } else { 1 }
     AuthField2 => if editor.tab == Some(Auth) { 4 } else { 1 }
@@ -447,8 +453,8 @@ pub fn editor_lines(
         editor.param_index,
         editor.active == ParamKey,
         editor.active == ParamValue,
+        editor.active == ParamAdd,
         editor.active == Tab,
-        "add param",
       )
     Some(Auth) => {
       let type_active = editor.active == AuthType
@@ -887,6 +893,15 @@ pub fn kv_table_pad_width(
 }
 
 ///|
+/// 光标态文本的渲染宽度：光标在末尾时 `append_caret_spans` 会多补 1 格光标占位，
+/// 填充 key 列时扣掉它，避免激活 key 时冒号及其右侧内容整体右移。
+fn caret_render_width(text : String, caret : Int32) -> Int32 {
+  let len = text.to_array().length()
+  let extra = if clamp(caret, 0, len) >= len { 1 } else { 0 }
+  display_width(text) + extra
+}
+
+///|
 /// 渲染结构化 k/v 表（`headers` 与 `params` 共用）。
 fn emit_kv_table_lines(
   lines : Array[DetailLine],
@@ -894,8 +909,8 @@ fn emit_kv_table_lines(
   selected_index : Int32,
   key_focused : Bool,
   val_focused : Bool,
+  add_focused : Bool,
   tab_focused : Bool,
-  empty_label : String,
   min_key_width~ : Int32 = 14,
 ) -> Unit {
   let key_width = min(max(max_kv_key_width(rows), min_key_width), 24)
@@ -909,7 +924,7 @@ fn emit_kv_table_lines(
     let spans : Array[Span] = [Span::new(mark, style_title)]
     if key_active {
       append_caret_spans(spans, key, row.key.caret, style_key)
-      let pad = max(pad_width - display_width(key), 0)
+      let pad = max(pad_width - caret_render_width(key, row.key.caret), 0)
       if pad > 0 {
         spans.push(Span::new(spaces(pad), style_key))
       }
@@ -926,18 +941,21 @@ fn emit_kv_table_lines(
     }
     lines.push(DetailLine::new(spans, None))
   }
-  if rows.is_empty() {
-    lines.push(
-      DetailLine::plain(
-        if tab_focused {
-          "> " + empty_label
-        } else {
-          "  " + empty_label
-        },
-        style_dim,
-      ),
-    )
+  let add_mark = if add_focused || (rows.is_empty() && tab_focused) {
+    "> "
+  } else {
+    "  "
   }
+  lines.push(
+    DetailLine::plain(
+      add_mark + "+ Add",
+      if add_focused {
+        style_cursor
+      } else {
+        style_dim
+      },
+    ),
+  )
 }
 
 ///|
@@ -972,7 +990,7 @@ fn emit_form_table_lines(
     let spans : Array[Span] = [Span::new(mark, style_title)]
     if key_active {
       append_caret_spans(spans, key, row.key.caret, style_key)
-      let pad = max(pad_width - display_width(key), 0)
+      let pad = max(pad_width - caret_render_width(key, row.key.caret), 0)
       if pad > 0 {
         spans.push(Span::new(spaces(pad), style_key))
       }
@@ -1154,7 +1172,7 @@ fn build_editor_header_rows(
     ]
     if key_active {
       append_caret_spans(spans, key, row.key.caret, style_key)
-      let pad = max(pad_width - display_width(key), 0)
+      let pad = max(pad_width - caret_render_width(key, row.key.caret), 0)
       if pad > 0 {
         spans.push(Span::new(spaces(pad), style_key))
       }

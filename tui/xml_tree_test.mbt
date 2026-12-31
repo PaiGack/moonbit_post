@@ -37,6 +37,7 @@ async test "xml request body renders foldable tree" {
     request: Some({
       http_method: "POST",
       url: "https://example.com/orders",
+      redacted_url: "https://example.com/orders",
       query_params: [],
       headers: [],
       header_items: [],
@@ -75,6 +76,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let json_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    redacted_url: "https://example.com/items",
     query_params: [],
     headers: [],
     header_items: [],
@@ -98,6 +100,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let xml_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    redacted_url: "https://example.com/items",
     query_params: [],
     headers: [],
     header_items: [],
@@ -121,6 +124,7 @@ async test "json and xml bodies auto-configure Content-Type header" {
   let explicit_req : PreparedRequest = {
     http_method: "POST",
     url: "https://example.com/items",
+    redacted_url: "https://example.com/items",
     query_params: [],
     headers: [("content-type", "application/soap+xml")],
     header_items: [],

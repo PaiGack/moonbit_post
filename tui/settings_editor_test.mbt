@@ -242,6 +242,8 @@ async test "workspace settings overlay draws five labelled rows and the hint lin
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],

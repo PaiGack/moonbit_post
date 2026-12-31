@@ -4,10 +4,13 @@ package "PaiGack/post/workspace"
 import {
   "PaiGack/post/collection",
   "PaiGack/post/cookie",
+  "PaiGack/post/history",
   "moonbitlang/core/json",
 }
 
 // Values
+pub async fn append_history_entry(String, String, @history.HistoryEntry) -> Unit raise WorkspaceError
+
 pub let backup_keep : Int32
 
 pub fn backups_dir(String) -> String
@@ -15,6 +18,8 @@ pub fn backups_dir(String) -> String
 pub fn check_env_name(String) -> Unit raise WorkspaceError
 
 pub fn check_id(String) -> Unit raise WorkspaceError
+
+pub async fn cleanup_orphan_history(String) -> Int32 noraise
 
 pub fn collect_subtree_ids(WorkspaceNode, Array[String]) -> Unit
 
@@ -29,6 +34,10 @@ pub fn env_file_path(String, String) -> String
 pub fn error_text(WorkspaceError) -> String
 
 pub async fn find_root(String) -> String?
+
+pub fn history_dir(String) -> String
+
+pub fn history_path(String, String) -> String raise WorkspaceError
 
 pub fn import_snapshot_path(String, String) -> String
 
@@ -59,6 +68,8 @@ pub async fn load_cookie_jar(String) -> (@cookie.CookieJar, Array[String])
 pub async fn load_env(String, String) -> EnvFile raise WorkspaceError
 
 pub async fn load_env_opt(String, String) -> EnvFile? noraise
+
+pub async fn load_history(String, String) -> (Array[@history.HistoryEntry], Array[String]) noraise
 
 pub async fn load_request(String, String) -> NativeRequest raise WorkspaceError
 
@@ -99,6 +110,8 @@ pub fn new_id() -> String
 pub fn normalize_source_for_import(String, String) -> String
 
 pub async fn remove_env(String, String) -> Unit raise WorkspaceError
+
+pub async fn remove_history(String, String) -> Unit raise WorkspaceError
 
 pub async fn remove_request(String, String) -> Unit raise WorkspaceError
 

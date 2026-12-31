@@ -4,6 +4,7 @@ package "PaiGack/post/tui"
 import {
   "PaiGack/post/collection",
   "PaiGack/post/cookie",
+  "PaiGack/post/history",
   "moonbit-community/tty",
   "moonbit-community/tty/color",
   "moonbit-community/tty/input",
@@ -21,6 +22,8 @@ pub let app_version : String
 pub fn apply_action(Action, AppState) -> Bool
 
 pub fn apply_draft(DetailSource?, Draft?, @collection.VarScope) -> DetailSource?
+
+pub fn apply_draft_with_secrets(DetailSource?, Draft?, @collection.VarScope, Array[String]) -> DetailSource?
 
 pub fn auth_dropdown_rect(Layout) -> Rect?
 
@@ -476,6 +479,7 @@ pub(all) enum Action {
   RetryRequest
   StartFilter
   OpenCurlPreview
+  OpenHistory
   OpenPalette
   CopyContext
   StopStream
@@ -567,6 +571,16 @@ pub(all) struct AppState {
   mut command_palette : CommandPaletteState?
   mut curl_preview : CurlPreviewState?
   mut import_summary : ImportSummaryState?
+  history_cache : Map[String, Array[@history.HistoryEntry]]
+  history_loaded : Map[String, Unit]
+  history_load_inflight : Map[String, Unit]
+  history_write_queues : Map[String, Array[@history.HistoryEntry]]
+  history_write_inflight : Map[String, Unit]
+  mut history_view : HistoryViewState?
+  send_meta : Map[String, SendMetadata]
+  send_id_by_key : Map[String, String]
+  mut pending_send_id : String?
+  mut next_send_seq : Int64
   mut confirm_unsaved : UnsavedPrompt?
   mut response_search_input : Bool
   mut response_search_query : String
@@ -589,6 +603,7 @@ pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::bump_request_revision(Self, String) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::cancel_folder_prompt(Self) -> Unit
+pub fn AppState::close_history(Self) -> Unit
 pub fn AppState::close_paths_popup(Self) -> Unit
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
@@ -598,6 +613,7 @@ pub fn AppState::confirm_import(Self) -> Unit
 pub fn AppState::confirm_settings(Self) -> Unit
 pub fn AppState::copy_curl_include_secrets(Self) -> Unit
 pub fn AppState::copy_current_curl(Self) -> Unit
+pub fn AppState::copy_history_detail(Self) -> Unit
 pub fn AppState::copy_response_context(Self) -> Unit
 pub fn AppState::curl_preview_text(Self, Bool) -> String?
 pub fn AppState::current_request_key(Self) -> String?
@@ -615,6 +631,7 @@ pub fn AppState::fold_json_all(Self) -> Unit
 pub fn AppState::fold_request_all(Self) -> Unit
 pub fn AppState::handle_paste(Self, String) -> Unit
 pub fn AppState::has_active_stream_for_row(Self, Row) -> Bool
+pub fn AppState::history_entries_for_view(Self) -> Array[@history.HistoryEntry]
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
@@ -639,6 +656,7 @@ pub fn AppState::open_env_editor(Self) -> Unit
 pub fn AppState::open_env_manager(Self) -> Unit
 pub fn AppState::open_file_picker(Self) -> Unit
 pub fn AppState::open_globals_editor(Self) -> Unit
+pub fn AppState::open_history(Self) -> Unit
 pub fn AppState::open_importer(Self) -> Unit
 pub fn AppState::open_move_node_prompt(Self) -> Unit
 pub fn AppState::open_named_env_editor(Self, String) -> Unit
@@ -988,6 +1006,7 @@ pub(all) enum EditField {
   BuiltinItem
   ParamKey
   ParamValue
+  ParamAdd
   BodyMode
   Body
   BodyTree
@@ -1082,6 +1101,7 @@ pub(all) struct EditorState {
 pub fn EditorState::absorb_curl_in_url(Self) -> Bool
 pub fn EditorState::active_buffer(Self) -> TextBuffer
 pub fn EditorState::active_form_rows(Self) -> Array[FormRow]
+pub fn EditorState::add_current_table_row(Self) -> Unit
 pub fn EditorState::add_form_row(Self) -> Unit
 pub fn EditorState::add_header(Self) -> Unit
 pub fn EditorState::add_param(Self) -> Unit
@@ -1118,6 +1138,7 @@ pub fn EditorState::load_current_ws_preset(Self) -> Bool
 pub fn EditorState::move_auth_menu(Self, Int32) -> Unit
 pub fn EditorState::move_body_menu(Self, Int32) -> Unit
 pub fn EditorState::move_method_menu(Self, Int32) -> Unit
+pub fn EditorState::move_row_side(Self, Int32) -> Bool
 pub fn EditorState::next_field(Self) -> Unit
 pub fn EditorState::open_auth_menu(Self) -> Unit
 pub fn EditorState::open_body_menu(Self) -> Unit
@@ -1202,6 +1223,8 @@ pub(all) enum Effect {
   DeleteEnv(String)
   SaveSettings(SettingsDraft)
   CopyText(String)
+  LoadHistory(String)
+  RecordHistory(String, @history.HistoryEntry)
 }
 
 pub(all) struct EffectOutcome {
@@ -1213,10 +1236,12 @@ pub(all) struct EffectOutcome {
   focus_id : String?
   envs : EnvOutcome?
   import_summary : ImportSummary?
+  history : HistoryOutcome?
 }
-pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?, envs? : EnvOutcome?, import_summary? : ImportSummary?) -> Self
+pub fn EffectOutcome::done(collection? : @collection.Collection?, message? : String, focus_id? : String?, envs? : EnvOutcome?, import_summary? : ImportSummary?, history? : HistoryOutcome?) -> Self
 pub fn EffectOutcome::env_failed(EnvOp, String) -> Self
 pub fn EffectOutcome::failed(String) -> Self
+pub fn EffectOutcome::history_failed(HistoryOp, String, String) -> Self
 pub fn EffectOutcome::listing(Array[String]) -> Self
 pub fn EffectOutcome::listing_in(String, Array[String]) -> Self
 
@@ -1465,6 +1490,8 @@ pub(all) struct Frame {
   cookie_manager : CookieManagerState?
   command_palette : CommandPaletteState?
   curl_preview : CurlPreviewState?
+  history_view : HistoryViewState?
+  history_entries : Array[@history.HistoryEntry]
   response_stale : Bool
   active_env : String?
   active_streams : Array[String]
@@ -1513,6 +1540,35 @@ pub(all) enum HeaderSource {
   Mpost
 }
 pub fn HeaderSource::label(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HistoryOp {
+  RecordOp
+  LoadOp
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryOutcome {
+  op : HistoryOp
+  request_id : String
+  ok : Bool
+  entries : Array[@history.HistoryEntry]
+  warning : String?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryViewState {
+  request_key : String
+  request_id : String?
+  mut cursor : Int32
+  mut detail_scroll : Int32
+  mut detail_focus : Bool
+  mut loading : Bool
+  mut warning : String?
+}
+pub fn HistoryViewState::move_selection(Self, Int32, Int32) -> Unit
+pub fn HistoryViewState::new(String, String?) -> Self
+pub fn HistoryViewState::scroll_detail(Self, Int32) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ImportState {
@@ -1756,6 +1812,7 @@ pub fn PathDisplayMode::prev(Self) -> Self
 pub(all) struct PreparedRequest {
   http_method : String
   url : String
+  redacted_url : String
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
@@ -1927,6 +1984,27 @@ pub fn Screen::style_at(Self, Int32, Int32) -> Style
 pub fn Screen::to_repr(Self) -> @debug.Repr
 pub fn Screen::write_styled(Self, Int32, Int32, StringView, Style) -> Unit
 pub fn Screen::write_text(Self, Int32, Int32, StringView) -> Unit
+
+pub struct SendMetadata {
+  send_id : String
+  request_key : String
+  request_id : String?
+  request_name : String
+  http_method : String
+  redacted_url : String
+  environment : String?
+  secret_values : Array[String]
+  started_at_ms : Int64
+  mut stream : String?
+  mut status : Int32?
+  mut reason : String?
+  mut headers : Array[(String, String)]
+  mut event_count : Int32
+  mut preview_head : String
+  mut preview_tail : String
+  mut preview_truncated : Bool
+  mut head_closed : Bool
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct SendOutcome {

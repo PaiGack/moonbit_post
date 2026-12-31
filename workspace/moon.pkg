@@ -1,6 +1,7 @@
 import {
   "PaiGack/post/collection",
   "PaiGack/post/cookie",
+  "PaiGack/post/history",
   "moonbitlang/async/fs",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
@@ -10,6 +11,7 @@ import {
 }
 
 import {
+  "PaiGack/post/history",
   "moonbitlang/async",
   "moonbitlang/async/fs",
 } for "test"

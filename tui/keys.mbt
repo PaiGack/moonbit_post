@@ -64,6 +64,8 @@ pub(all) enum Action {
   StartFilter
   /// 打开只读 cURL 预览浮层（`c`）
   OpenCurlPreview
+  /// 打开当前请求的历史浮层（`Ctrl+H`）
+  OpenHistory
   /// 唤出命令面板（`Ctrl+P`）
   OpenPalette
   /// 复制当前上下文（`y`）
@@ -96,6 +98,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
       Char(' ') => ToggleCollapseAll
       Char('p') => OpenPalette
       Char('r') => RetryRequest
+      Char('h') => OpenHistory
       _ => None
     }
   }
@@ -211,6 +214,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     OpenCurlPreview => {
       state.open_curl_preview()
+      return false
+    }
+    OpenHistory => {
+      state.open_history()
       return false
     }
     OpenPalette => {
@@ -557,6 +564,29 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     match event.code {
       Char('y') if !event.modifiers.ctrl() => state.resolve_delete_confirm(true)
       Enter | Escape | Char('n') => state.resolve_delete_confirm(false)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // 历史浮层（`Ctrl+H` 打开）：模态拦截，Esc/q/Ctrl+H 关闭
+  if state.history_view is Some(view) {
+    let entries = state.history_entries_for_view()
+    if event.modifiers.ctrl() {
+      match event.code {
+        Char('h') => state.close_history()
+        _ => ()
+      }
+      return Some(false)
+    }
+    match event.code {
+      Escape | Char('q') => state.close_history()
+      Up | Char('k') => view.move_selection(entries.length(), -1)
+      Down | Char('j') => view.move_selection(entries.length(), 1)
+      PageUp => view.scroll_detail(-8)
+      PageDown => view.scroll_detail(8)
+      Tab => view.detail_focus = !view.detail_focus
+      Enter => view.detail_focus = true
+      Char('y') => state.copy_history_detail()
       _ => ()
     }
     return Some(false)
@@ -1286,6 +1316,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
+      Char('n') => {
+        match state.editor {
+          Some(editor) => editor.add_current_table_row()
+          None => ()
+        }
+        return Some(false)
+      }
       Char('d') => {
         match state.editor {
           Some(editor) =>
@@ -1333,6 +1370,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != Tab &&
               editor.active != HeaderAdd &&
               editor.active != HeaderDelete &&
+              editor.active != ParamAdd &&
               !editor.active.is_select() {
               editor.active_buffer().move_home()
             }
@@ -1346,6 +1384,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != Tab &&
               editor.active != HeaderAdd &&
               editor.active != HeaderDelete &&
+              editor.active != ParamAdd &&
               !editor.active.is_select() {
               editor.active_buffer().move_end()
             }
@@ -1359,6 +1398,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != Tab &&
               editor.active != HeaderAdd &&
               editor.active != HeaderDelete &&
+              editor.active != ParamAdd &&
               !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
               sync_editor_url_params(editor)
@@ -1373,6 +1413,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != Tab &&
               editor.active != HeaderAdd &&
               editor.active != HeaderDelete &&
+              editor.active != ParamAdd &&
               !editor.active.is_select() {
               editor.active_buffer().kill_to_end()
               sync_editor_url_params(editor)
@@ -1387,6 +1428,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             if editor.active != Tab &&
               editor.active != HeaderAdd &&
               editor.active != HeaderDelete &&
+              editor.active != ParamAdd &&
               !editor.active.is_select() {
               editor.active_buffer().delete_word_backward()
               sync_editor_url_params(editor)
@@ -1559,6 +1601,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               }
             HeaderAdd => editor.add_header()
             HeaderDelete => editor.remove_current_header()
+            ParamAdd => editor.add_param()
             HeaderKey | HeaderValue =>
               if editor.cell_editing {
                 editor.cell_editing = false
@@ -1618,9 +1661,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               }
           }
         Left =>
-          if editor.active.is_select() {
+          if !editor.cell_editing && editor.move_row_side(-1) {
+            ()
+          } else if editor.active.is_select() {
             editor.cycle_prev()
-          } else if editor.active == HeaderAdd || editor.active == HeaderDelete {
+          } else if editor.active == HeaderAdd ||
+            editor.active == HeaderDelete ||
+            editor.active == ParamAdd {
             ()
           } else if editor.active == Tab {
             editor.tab = match editor.tab {
@@ -1641,9 +1688,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             editor.active_buffer().move_left()
           }
         Right =>
-          if editor.active.is_select() {
+          if !editor.cell_editing && editor.move_row_side(1) {
+            ()
+          } else if editor.active.is_select() {
             editor.cycle_next()
-          } else if editor.active == HeaderAdd || editor.active == HeaderDelete {
+          } else if editor.active == HeaderAdd ||
+            editor.active == HeaderDelete ||
+            editor.active == ParamAdd {
             ()
           } else if editor.active == Tab {
             editor.tab = match editor.tab {
@@ -1676,6 +1727,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             ()
           } else if editor.active == HeaderAdd {
             editor.add_header()
+          } else if editor.active == ParamAdd {
+            editor.add_param()
           } else if editor.active == HeaderDelete {
             editor.remove_current_header()
           } else if editor.active == Tab {
@@ -1689,7 +1742,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             sync_editor_url_params(editor)
           }
         Backspace =>
-          if editor.active != HeaderAdd && editor.active != HeaderDelete {
+          if editor.active != HeaderAdd &&
+            editor.active != HeaderDelete &&
+            editor.active != ParamAdd {
             if editor.is_text_cell() {
               editor.cell_editing = true
             }
@@ -1697,7 +1752,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             sync_editor_url_params(editor)
           }
         Delete =>
-          if editor.active != HeaderAdd && editor.active != HeaderDelete {
+          if editor.active != HeaderAdd &&
+            editor.active != HeaderDelete &&
+            editor.active != ParamAdd {
             if editor.is_text_cell() {
               editor.cell_editing = true
             }
@@ -1705,11 +1762,15 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             sync_editor_url_params(editor)
           }
         Home =>
-          if editor.active != HeaderAdd && editor.active != HeaderDelete {
+          if editor.active != HeaderAdd &&
+            editor.active != HeaderDelete &&
+            editor.active != ParamAdd {
             editor.active_buffer().move_home()
           }
         End =>
-          if editor.active != HeaderAdd && editor.active != HeaderDelete {
+          if editor.active != HeaderAdd &&
+            editor.active != HeaderDelete &&
+            editor.active != ParamAdd {
             editor.active_buffer().move_end()
           }
         Char(ch) =>
@@ -1734,11 +1795,9 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 error=true,
               )
             }
-          } else if editor.active == HeaderAdd {
-            if ch == 'a' {
-              editor.add_header()
-            }
-          } else if editor.active == HeaderDelete {
+          } else if editor.active == HeaderAdd ||
+            editor.active == HeaderDelete ||
+            editor.active == ParamAdd {
             ()
           } else if editor.active != Tab && !editor.active.is_select() {
             let is_single_line = match editor.active {
@@ -1932,6 +1991,13 @@ fn editor_move_up(editor : EditorState) -> Unit {
       } else {
         editor.active = Tab
       }
+    ParamAdd =>
+      if !editor.params.is_empty() {
+        editor.param_index = editor.params.length() - 1
+        editor.active = ParamValue
+      } else {
+        editor.active = Tab
+      }
     ParamKey | ParamValue =>
       if editor.param_index > 0 {
         editor.param_index = editor.param_index - 1
@@ -2066,10 +2132,12 @@ fn editor_move_down(editor : EditorState) -> Unit {
       }
     HeaderAdd => ()
     ParamKey | ParamValue =>
-      editor.param_index = min(
-        editor.param_index + 1,
-        max(editor.params.length() - 1, 0),
-      )
+      if editor.param_index < editor.params.length() - 1 {
+        editor.param_index = editor.param_index + 1
+      } else {
+        editor.active = ParamAdd
+      }
+    ParamAdd => ()
     SettingTimeout => editor.active = SettingConnectTimeout
     SettingConnectTimeout => editor.active = SettingMaxBody
     SettingMaxBody => editor.active = SettingVerifyTls

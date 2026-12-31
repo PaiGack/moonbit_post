@@ -2,6 +2,7 @@ import {
   "PaiGack/post/collection",
   "PaiGack/post/cookie",
   "PaiGack/post/curl",
+  "PaiGack/post/history",
   "PaiGack/post/http_client",
   "PaiGack/post/openapi",
   "PaiGack/post/runner",

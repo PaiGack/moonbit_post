@@ -33,6 +33,7 @@ pub(all) enum EditField {
   BuiltinItem
   ParamKey
   ParamValue
+  ParamAdd
   BodyMode
   Body
   BodyTree
@@ -87,6 +88,7 @@ pub fn EditField::is_select(self : EditField) -> Bool {
     | HeaderAdd
     | ParamKey
     | ParamValue
+    | ParamAdd
     | Body
     | BodyTree
     | BodyFile
@@ -138,6 +140,7 @@ pub fn EditField::label(self : EditField) -> String {
     BuiltinItem => "builtin_item"
     ParamKey => "param_key"
     ParamValue => "param_value"
+    ParamAdd => "param_add"
     BodyMode => "body_mode"
     Body => "body"
     BodyTree => "body_tree"
@@ -1338,6 +1341,7 @@ pub fn EditorState::buffer(self : EditorState, field : EditField) -> TextBuffer 
     | HeaderCheck
     | HeaderDelete
     | HeaderAdd
+    | ParamAdd
     | SettingVerifyTls
     | SettingFollowRedirects => TextBuffer::from_string("")
     Name => self.name
@@ -1756,6 +1760,100 @@ pub fn EditorState::remove_current_form_row(self : EditorState) -> Unit {
 }
 
 ///|
+/// 在当前结构化表格（Headers / Params / urlencoded / formdata）末尾新增一行并聚焦，
+/// 供 `Ctrl+N` 等直接新增快捷键使用。
+pub fn EditorState::add_current_table_row(self : EditorState) -> Unit {
+  match self.tab {
+    Some(Headers) => self.add_header()
+    Some(Params) => self.add_param()
+    Some(Body) =>
+      match self.body_mode {
+        UrlEncoded | FormData => self.add_form_row()
+        _ => ()
+      }
+    _ => ()
+  }
+}
+
+///|
+/// 结构化 k/v 行内左右切格（`←→`，非单元格编辑态）：Headers 在勾选框 / key / value /
+/// 删除按钮之间移动，Params 在 key / value 之间移动，urlencoded / formdata 在
+/// key / (kind) / value 之间移动。返回是否已处理。
+pub fn EditorState::move_row_side(self : EditorState, delta : Int32) -> Bool {
+  match self.active {
+    HeaderCheck => {
+      if delta > 0 {
+        self.active = HeaderKey
+      }
+      true
+    }
+    HeaderKey => {
+      if delta < 0 {
+        self.active = HeaderCheck
+      } else {
+        self.active = HeaderValue
+      }
+      true
+    }
+    HeaderValue => {
+      if delta < 0 {
+        self.active = HeaderKey
+      } else {
+        self.active = HeaderDelete
+      }
+      true
+    }
+    HeaderDelete => {
+      if delta < 0 {
+        self.active = HeaderValue
+      }
+      true
+    }
+    ParamKey => {
+      if delta > 0 {
+        self.active = ParamValue
+      }
+      true
+    }
+    ParamValue => {
+      if delta < 0 {
+        self.active = ParamKey
+      }
+      true
+    }
+    FormKey => {
+      if delta > 0 {
+        self.active = if self.body_mode == FormData {
+          FormKind
+        } else {
+          FormValue
+        }
+      }
+      true
+    }
+    FormKind => {
+      if delta < 0 {
+        self.active = FormKey
+      } else {
+        self.active = FormValue
+      }
+      true
+    }
+    FormValue => {
+      if delta < 0 {
+        self.active = if self.body_mode == FormData {
+          FormKind
+        } else {
+          FormKey
+        }
+      }
+      true
+    }
+    _ => false
+  }
+}
+
+///|
 /// 在同一个 header 行内 key ↔ value 切换（`Tab` / `Alt+←→`）。
 pub fn EditorState::toggle_header_side(self : EditorState) -> Unit {
   if self.headers.is_empty() {
@@ -1819,6 +1917,8 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
         self.active = HeaderKey
       }
     ParamKey => self.active = ParamValue
+    ParamValue => self.active = ParamAdd
+    ParamAdd => self.active = Tab
     BodyMode =>
       match self.body_mode {
         None => self.active = Tab
@@ -1868,7 +1968,7 @@ pub fn EditorState::next_field(self : EditorState) -> Unit {
     SettingMaxBody => self.active = SettingVerifyTls
     SettingVerifyTls => self.active = SettingFollowRedirects
     SettingFollowRedirects => self.active = Tab
-    AuthIn | ParamValue | Body | BodyTree | BodyFile | FormValue | WsPreset =>
+    AuthIn | Body | BodyTree | BodyFile | FormValue | WsPreset =>
       self.active = Tab
   }
 }
@@ -1895,12 +1995,7 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
               }
           }
         Some(Headers) => self.active = HeaderAdd
-        Some(Params) =>
-          if self.params.is_empty() {
-            self.active = Url
-          } else {
-            self.active = ParamValue
-          }
+        Some(Params) => self.active = ParamAdd
         Some(Auth) =>
           match self.auth_type {
             NoAuth => self.active = AuthType
@@ -1953,6 +2048,13 @@ pub fn EditorState::prev_field(self : EditorState) -> Unit {
     HeaderValue => self.active = HeaderKey
     BuiltinHeaders => self.active = Url
     BuiltinItem => self.active = BuiltinHeaders
+    ParamAdd =>
+      if !self.params.is_empty() {
+        self.param_index = self.params.length() - 1
+        self.active = ParamValue
+      } else {
+        self.active = Url
+      }
     ParamKey => self.active = Url
     ParamValue => self.active = ParamKey
     AuthType => self.active = Url
@@ -2210,6 +2312,7 @@ pub fn EditorState::to_send_request(self : EditorState) -> SendRequest {
   let prepared : PreparedRequest = {
     http_method: self.verb(),
     url: self.url_text(),
+    redacted_url: self.url_text(),
     query_params: self.param_pairs(),
     headers: self.header_pairs(),
     header_items: self.header_items(),
@@ -2408,6 +2511,17 @@ pub fn apply_draft(
   draft : Draft?,
   vars : @collection.VarScope,
 ) -> DetailSource? {
+  apply_draft_with_secrets(details, draft, vars, [])
+}
+
+///|
+/// 把草稿套到详情数据源上，并同时产出按 Secret 变量值脱敏的 URL。
+pub fn apply_draft_with_secrets(
+  details : DetailSource?,
+  draft : Draft?,
+  vars : @collection.VarScope,
+  secret_values : Array[String],
+) -> DetailSource? {
   match (details, draft) {
     (Some(details), Some(draft)) =>
       if detail_key(details) != draft.path {
@@ -2445,6 +2559,7 @@ pub fn apply_draft(
         }
         let body_config = draft.body_config.interpolate(vars, undefined)
         let auth = draft.auth.interpolate(vars, undefined)
+        let redacted_url = build_redacted_url(url, auth, secret_values)
         let ws_message = interpolate_into(draft.ws_message, vars, undefined)
         let ws_presets : Array[String] = []
         for preset in draft.ws_presets {
@@ -2460,6 +2575,7 @@ pub fn apply_draft(
           request: Some({
             http_method: draft.http_method,
             url,
+            redacted_url,
             query_params,
             headers,
             header_items,

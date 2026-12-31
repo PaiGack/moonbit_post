@@ -1,0 +1,148 @@
+// Generated file, DON'T EDIT IT
+package "PaiGack/post/history"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn binary_body_preview(Int32) -> String
+
+pub fn build_history_file(String, Array[HistoryEntry], HistoryEntry?, Array[String]) -> HistoryFile
+
+pub fn format_elapsed_ms(Int32) -> String
+
+pub fn format_relative_time(Int64, Int64) -> String
+
+pub fn history_detail_lines(HistoryEntry, Int64) -> Array[String]
+
+pub fn history_detail_text(HistoryEntry, Int64) -> String
+
+pub fn history_error_text(HistoryError) -> String
+
+pub fn history_summary_line(HistoryEntry, Int64) -> String
+
+pub let history_version : Int32
+
+pub fn insert_history_entry_desc(Array[HistoryEntry], HistoryEntry) -> Array[HistoryEntry]
+
+pub let max_body_preview_bytes : Int32
+
+pub let max_ending_bytes : Int32
+
+pub let max_environment_bytes : Int32
+
+pub let max_error_bytes : Int32
+
+pub let max_headers_bytes : Int32
+
+pub let max_headers_count : Int32
+
+pub let max_history_entries : Int32
+
+pub let max_history_entry_bytes : Int32
+
+pub let max_history_file_bytes : Int64
+
+pub let max_history_files : Int32
+
+pub let max_history_read_bytes : Int64
+
+pub let max_history_total_bytes : Int64
+
+pub let max_method_bytes : Int32
+
+pub let max_reason_bytes : Int32
+
+pub let max_request_name_bytes : Int32
+
+pub let max_stream_preview_bytes : Int32
+
+pub let max_url_bytes : Int32
+
+pub fn parse_history_text(String, String) -> HistoryFile raise HistoryError
+
+pub fn redact_headers(Array[HistoryHeader]) -> Array[HistoryHeader]
+
+pub fn redact_secret_values(String, Array[String]) -> String
+
+pub fn redact_text(String, Array[String]) -> String
+
+pub fn redact_url(String) -> String
+
+pub let redacted_placeholder : String
+
+pub fn sanitize_display_line(String) -> String
+
+pub fn sanitize_display_lines(String) -> Array[String]
+
+pub fn sanitize_history_entry(HistoryEntry, Array[String]) -> HistoryEntry
+
+pub let sensitive_header_names : Array[String]
+
+pub let sensitive_query_keywords : Array[String]
+
+pub fn sort_history_entries_desc(Array[HistoryEntry]) -> Array[HistoryEntry]
+
+pub fn take_history_entries(Array[HistoryEntry]) -> Array[HistoryEntry]
+
+pub fn truncate_utf8_bytes(String, Int32) -> (String, Bool)
+
+// Errors
+pub suberror HistoryError {
+  InvalidHistory(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryEntry {
+  timestamp_ms : Int64
+  request_name : String
+  http_method : String
+  url : String
+  environment : String?
+  status : Int32?
+  reason : String?
+  elapsed_ms : Int32
+  error : String?
+  headers : Array[HistoryHeader]
+  body_preview : String?
+  body_truncated : Bool
+  stream : String?
+  event_count : Int32?
+  ending : String?
+}
+pub fn HistoryEntry::new(Int64, String, String, String, Int32) -> Self
+pub fn HistoryEntry::outcome(Self) -> HistoryResult
+pub fn HistoryEntry::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryFile {
+  request_id : String
+  entries : Array[HistoryEntry]
+}
+pub fn HistoryFile::from_entries(String, Array[HistoryEntry]) -> Self
+pub fn HistoryFile::from_json(@json.Json, String) -> Self raise HistoryError
+pub fn HistoryFile::new(String) -> Self
+pub fn HistoryFile::to_json(Self) -> @json.Json
+pub fn HistoryFile::to_text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HistoryHeader {
+  name : String
+  value : String
+}
+pub fn HistoryHeader::new(String, String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HistoryResult {
+  Ok
+  Fail
+  Err
+}
+pub fn HistoryResult::badge(Self) -> String
+
+// Type aliases
+
+// Traits

@@ -127,6 +127,7 @@ pub struct Collection {
 pub fn Collection::new(String, Array[Item], Array[Variable], @json.Json) -> Self
 pub fn Collection::request_items(Self) -> Array[Item]
 pub fn Collection::secret_variable_keys(Self) -> Array[String]
+pub fn Collection::secret_variable_values(Self) -> Array[String]
 pub fn Collection::to_json(Self) -> @json.Json
 pub fn Collection::with_env_variables(Self, Array[Variable]) -> Self
 pub fn Collection::with_info_description(Self, String) -> Self

@@ -467,6 +467,7 @@ fn build_request_header_rows(
           let s : Array[Span] = [
             Span::new(box, style_dim),
             Span::new(head, style_dim),
+            Span::new(": ", style_dim),
             Span::new(shown_value, style_dim),
           ]
           if entry.overridden {
@@ -477,6 +478,7 @@ fn build_request_header_rows(
           [
             Span::new(box, style_default),
             Span::new(head, style_default),
+            Span::new(": ", style_dim),
             Span::new(shown_value, header_style(shown_value)),
           ]
         }
@@ -503,6 +505,7 @@ fn build_request_header_rows(
           [
             Span::new(box, style_added),
             Span::new(head, style_key),
+            Span::new(": ", style_dim),
             Span::new(entry.value, header_style(entry.value)),
           ],
           None,
@@ -514,6 +517,7 @@ fn build_request_header_rows(
           [
             Span::new(box, style_dim),
             Span::new(head, style_dim),
+            Span::new(": ", style_dim),
             Span::new(entry.value, style_dim),
           ],
           None,
@@ -1254,7 +1258,11 @@ pub fn table_lines(rows : Array[(String, String)]) -> Array[DetailLine] {
     let head = pad_to_width(truncate_to_width(key, key_width), pad_width)
     out.push(
       DetailLine::new(
-        [Span::new(head, style_key), Span::new(value, header_style(value))],
+        [
+          Span::new(head, style_key),
+          Span::new(": ", style_dim),
+          Span::new(value, header_style(value)),
+        ],
         None,
       ),
     )

@@ -1,0 +1,350 @@
+///|
+fn history_begin_send(state : AppState) -> String {
+  state.request_send()
+  state.pending_send = false
+  match state.view.cursor_path_from_visible() {
+    Some(path) => path
+    None => ""
+  }
+}
+
+///|
+fn history_stream_event(data : String, at_ms : Int32) -> StreamEvent {
+  { event: "message", data, id: None, retry: None, at_ms, }
+}
+
+///|
+fn history_ws_frame(
+  kind : WsFrameKind,
+  data : String,
+  at_ms : Int32,
+) -> WsFrame {
+  { kind, data, size: data.length(), at_ms, }
+}
+
+///|
+async test "history: normal Completed records response metadata in memory" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Completed(test_outcome()))
+  state.open_history()
+  let entries = state.history_entries_for_view()
+  assert_eq(entries.length(), 1)
+  let entry = entries[0]
+  assert_eq(entry.request_name, "one")
+  assert_eq(entry.http_method, "GET")
+  assert_eq(entry.url, "http://127.0.0.1:1/one")
+  assert_eq(entry.status, Some(200))
+  assert_eq(entry.reason, Some("OK"))
+  assert_eq(entry.elapsed_ms, 12)
+  assert_true(entry.body_preview.unwrap().contains("token"))
+  assert_eq(entry.outcome(), @history.HistoryResult::Ok)
+  // 无后端的一次性/内存会话不产生写盘 effect
+  assert_true(state.pending_effect is None)
+}
+
+///|
+async test "history: binary response uses placeholder summary" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  let binary : SendOutcome = {
+    status: 200,
+    reason: "OK",
+    headers: [("Content-Type", "application/octet-stream")],
+    body: @utf8.encode("\u{0}\u{1}"),
+    body_total: Some(1234),
+    truncated: false,
+    elapsed_ms: 5,
+    timeline: [],
+  }
+  state.on_stream_update(path, Completed(binary))
+  state.open_history()
+  let entry = state.history_entries_for_view()[0]
+  assert_eq(entry.body_preview, Some("(binary response, 1234 bytes)"))
+  assert_true(entry.body_truncated)
+}
+
+///|
+async test "history: Failed records error with redaction and no response status" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_end(
+    path,
+    Failed("connect failed at https://u:p@example.com/x?token=abc"),
+  )
+  state.open_history()
+  let entries = state.history_entries_for_view()
+  assert_eq(entries.length(), 1)
+  let entry = entries[0]
+  assert_eq(entry.status, None)
+  assert_eq(entry.reason, None)
+  assert_true(entry.error.unwrap().contains("connect failed"))
+  assert_false(entry.error.unwrap().contains("token=abc"))
+  assert_true(entry.error.unwrap().contains("token=<REDACTED>"))
+  assert_eq(entry.outcome(), @history.HistoryResult::Err)
+  assert_eq(entry.stream, None)
+  assert_eq(entry.ending, None)
+}
+
+///|
+async test "history: SSE stream records header/event count/preview and ending closed" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(
+    path,
+    Opened(200, "OK", [("Content-Type", "text/event-stream")], []),
+  )
+  for i = 0; i < 100; i = i + 1 {
+    state.on_stream_update(
+      path,
+      Event(history_stream_event("event-\{i}-payload-data", i)),
+    )
+  }
+  state.on_stream_end(path, Closed)
+  state.open_history()
+  let entries = state.history_entries_for_view()
+  assert_eq(entries.length(), 1)
+  let entry = entries[0]
+  assert_eq(entry.stream, Some("sse"))
+  assert_eq(entry.status, Some(200))
+  assert_eq(entry.event_count, Some(100))
+  assert_eq(entry.ending, Some("closed"))
+  assert_eq(entry.error, None)
+  assert_eq(entry.outcome(), @history.HistoryResult::Ok)
+  let preview = entry.body_preview.unwrap()
+  assert_true(preview.contains("event-0-payload-data"))
+  assert_true(preview.contains("event-99-payload-data"))
+  assert_true(entry.body_truncated)
+}
+
+///|
+async test "history: stream mid-failure keeps handshake status and failed ending" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(
+    path,
+    Opened(200, "OK", [("Content-Type", "text/event-stream")], []),
+  )
+  state.on_stream_update(path, Event(history_stream_event("one", 1)))
+  state.on_stream_end(path, Failed("connection reset"))
+  state.open_history()
+  let entry = state.history_entries_for_view()[0]
+  assert_eq(entry.status, Some(200))
+  assert_eq(entry.error, Some("connection reset"))
+  assert_eq(entry.ending, Some("failed: connection reset"))
+  assert_eq(entry.event_count, Some(1))
+  assert_eq(entry.outcome(), @history.HistoryResult::Err)
+}
+
+///|
+async test "history: stop_stream records stopped entry once; late end ignored" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Opened(200, "OK", [], []))
+  state.on_stream_update(path, Event(history_stream_event("hello", 2)))
+  state.stream_path = Some(path)
+  ignore(apply_action(StopStream, state))
+  // 迟到的 StreamFinished 不应重复写历史
+  state.on_stream_end(path, Failed("late failure"))
+  state.open_history()
+  let entries = state.history_entries_for_view()
+  assert_eq(entries.length(), 1)
+  let entry = entries[0]
+  assert_eq(entry.stream, Some("sse"))
+  assert_eq(entry.ending, Some("stopped by user"))
+  assert_eq(entry.error, None)
+  assert_eq(entry.outcome(), @history.HistoryResult::Ok)
+  assert_eq(entry.event_count, Some(1))
+}
+
+///|
+async test "history: WebSocket summary counts inbound frames only and excludes outbound/info" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(path, WsOpened(101, "Switching Protocols", [], []))
+  state.on_stream_update(path, WsFrame(history_ws_frame(InText, "hello", 1)))
+  state.on_stream_update(
+    path,
+    WsFrame({ kind: InBinary, data: "aabbcc", size: 3, at_ms: 2, }),
+  )
+  state.on_stream_update(
+    path,
+    WsFrame(history_ws_frame(OutText, "secret-out", 3)),
+  )
+  state.on_stream_update(
+    path,
+    WsFrame(history_ws_frame(Info, "system line", 4)),
+  )
+  state.on_stream_update(path, WsFrame(history_ws_frame(InText, "bye", 5)))
+  state.on_stream_end(path, Closed)
+  state.open_history()
+  let entry = state.history_entries_for_view()[0]
+  assert_eq(entry.stream, Some("ws"))
+  assert_eq(entry.status, Some(101))
+  assert_eq(entry.event_count, Some(3))
+  assert_eq(entry.ending, Some("closed"))
+  assert_eq(entry.outcome(), @history.HistoryResult::Ok)
+  let preview = entry.body_preview.unwrap()
+  assert_true(preview.contains("hello"))
+  assert_true(preview.contains("bye"))
+  assert_true(preview.contains("(binary frame, 3 bytes)"))
+  assert_false(preview.contains("secret-out"))
+  assert_false(preview.contains("system line"))
+}
+
+///|
+async test "history: workspace session queues one RecordHistory per request and drains sequentially" {
+  let state = workspace_state()
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Completed(test_outcome()))
+  guard state.pending_effect is Some(RecordHistory("req-1", first_entry)) else {
+    fail("expected first RecordHistory effect")
+  }
+  assert_eq(first_entry.status, Some(200))
+  // 第一条在途时第二次发送：进入队列但不并发发第二个 effect
+  let path2 = history_begin_send(state)
+  let outcome2 = { ..test_outcome(), status: 201, reason: "Created", }
+  state.on_stream_update(path2, Completed(outcome2))
+  guard state.pending_effect is Some(RecordHistory("req-1", _)) else {
+    fail("first effect should remain pending")
+  }
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      history=Some({
+        op: RecordOp,
+        request_id: "req-1",
+        ok: true,
+        entries: [],
+        warning: None,
+      }),
+    ),
+  )
+  guard state.pending_effect is Some(RecordHistory("req-1", second_entry)) else {
+    fail("expected queued second RecordHistory effect")
+  }
+  assert_eq(second_entry.status, Some(201))
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      history=Some({
+        op: RecordOp,
+        request_id: "req-1",
+        ok: true,
+        entries: [],
+        warning: None,
+      }),
+    ),
+  )
+  assert_true(state.pending_effect is None)
+  state.open_history()
+  assert_eq(state.history_entries_for_view().length(), 2)
+}
+
+///|
+async test "history: workspace open loads once and merges entries with warning" {
+  let state = workspace_state()
+  state.open_history()
+  assert_true(state.history_view.unwrap().loading)
+  guard state.pending_effect is Some(LoadHistory("req-1")) else {
+    fail("expected LoadHistory effect on first open")
+  }
+  let loaded = {
+    ..@history.HistoryEntry::new(50L, "one", "GET", "http://127.0.0.1:1/one", 9),
+    status: Some(500),
+    reason: Some("Internal Server Error"),
+  }
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      history=Some({
+        op: LoadOp,
+        request_id: "req-1",
+        ok: true,
+        entries: [loaded],
+        warning: Some("stale file warning"),
+      }),
+    ),
+  )
+  let view = state.history_view.unwrap()
+  assert_false(view.loading)
+  assert_eq(view.warning, Some("stale file warning"))
+  assert_eq(state.history_entries_for_view().length(), 1)
+  assert_eq(
+    state.history_entries_for_view()[0].outcome(),
+    @history.HistoryResult::Fail,
+  )
+  // 第二次打开不再发 LoadHistory
+  state.close_history()
+  state.pending_effect = None
+  state.open_history()
+  assert_true(state.pending_effect is None)
+}
+
+///|
+async test "history: overlay renders, navigates, copies and closes" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  // 先制造两条历史
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Completed(test_outcome()))
+  let path2 = history_begin_send(state)
+  state.on_stream_end(path2, Failed("second failed"))
+  state.pending_effect = None
+  assert_eq(action_of_key(key(Char('h'), ctrl=true)), OpenHistory)
+  ignore(apply_action(OpenHistory, state))
+  assert_true(state.history_view is Some(_))
+  assert_eq(state.history_entries_for_view().length(), 2)
+  let text = draw_text_of(state)
+  assert_true(text.contains("Request History"))
+  assert_true(text.contains("ERR"))
+  assert_true(text.contains("OK"))
+  // 选中第二条（更早的成功记录）再移回最新的失败记录
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(state.history_view.unwrap().cursor, 1)
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(state.history_view.unwrap().cursor, 0)
+  ignore(handle_text_mode(key(Tab), state))
+  assert_true(state.history_view.unwrap().detail_focus)
+  ignore(handle_text_mode(key(PageDown), state))
+  assert_true(state.history_view.unwrap().detail_scroll >= 0)
+  ignore(handle_text_mode(key(Char('y')), state))
+  guard state.pending_effect is Some(CopyText(copied)) else {
+    fail("expected CopyText effect from history overlay")
+  }
+  assert_true(copied.contains("second failed"))
+  state.pending_effect = None
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.history_view is None)
+}
+
+///|
+async test "history: redacted URL replaces secret values and auth query values" {
+  let secret_var = @collection.Variable::new("secretPath", "s3cr3t-value").with_type(
+    Some("secret"),
+  )
+  let req = @collection.Request::new(
+    "GET",
+    @collection.Url::make(
+      "http://example.com/api/{{secretPath}}?token=tok&page=1",
+    ),
+  ).with_auth(
+    @collection.Auth::make(
+      "apikey",
+      Map([("key", "api_sig"), ("value", "sig-value"), ("in", "query")]),
+    ),
+  )
+  let collection = @collection.Collection::new(
+    "secret demo",
+    [@collection.Item::new("secret req", Some(req))],
+    [secret_var],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.refresh_details()
+  let details = state.details.unwrap()
+  let prepared = details.request.unwrap()
+  assert_false(prepared.url.contains("<REDACTED>"))
+  assert_false(prepared.redacted_url.contains("s3cr3t-value"))
+  assert_false(prepared.redacted_url.contains("token=tok"))
+  assert_false(prepared.redacted_url.contains("sig-value"))
+  assert_true(prepared.redacted_url.contains("/api/<REDACTED>"))
+  assert_true(prepared.redacted_url.contains("token=<REDACTED>"))
+  assert_true(prepared.redacted_url.contains("api_sig=<REDACTED>"))
+}

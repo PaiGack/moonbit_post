@@ -105,6 +105,9 @@
 | `Ctrl+S` | 保存并留在编辑态（清除 `*` 脏标记） |
 | `Ctrl+Enter` / `Ctrl+J` | 保存并立即发送 |
 | `Ctrl+D` | Headers / Params / Form / UrlEncoded / WS Presets 删除当前行；Body 树删除当前节点/属性（根不可删）；Request `Settings` 标签内将当前项**重置为 `(inherited)` 继承工作区默认值** |
+| `Ctrl+N` | Headers / Params / urlencoded / formdata 表格末尾直接新增一行并聚焦 key 格（与非编辑态 `←→` 切格配合使用） |
+| Headers / Params 的 `+ Add` 行 | 聚焦后 `Enter` / `Space` 新增一行并聚焦 key 格；编辑态鼠标左键点击该行同样新增；任意行也可用 `Ctrl+N` 直接新增（小写 `a` 不再作为新增快捷键） |
+| Headers / Params / Form 行内 `←→` | 非单元格文本编辑态下在列间左右切格：Headers 勾选框 ↔ key ↔ value ↔ `[-]`，Params key ↔ value，表单 key ↔ (kind) ↔ value |
 | `Ctrl+B` / `Ctrl+H` / `Ctrl+T` / `Ctrl+Q` | 直达 `Body` / `Headers` / `Auth` / `Params` 标签 |
 | `Ctrl+A` / `Ctrl+E` / `Ctrl+U` / `Ctrl+K` / `Ctrl+W` | 文本格行首 / 行尾 / 删至行首 / 删至行尾 / 前删一词 |
 | `Ctrl+O` / `Ctrl+R` | 打开文件选择器（`file`/`formdata [File]` 路径格可用）；JSON/XML 文本回退态重新解析回树 |
@@ -142,7 +145,7 @@
 | 左键点 Request 内行 0 末尾 `[Send]` | 发送当前请求（编辑态先保存再发送） |
 | 左键点 Request / Response 标签或 `‹` / `›` 滚动箭头 | 组内单选切换标签或滚动标签栏，不抢走当前文本焦点；点 `cURL` 标签打开预览浮层 |
 | 左键点 Response 右上 `wrap:on/off` | 切换响应区软折行 |
-| 左键点 Request Headers / Params / Settings 内容行 | 聚焦对应字段（未编辑时直接进入就地编辑态并落到对应行） |
+| 左键点 Request Headers / Params / Settings 内容行 | 聚焦对应字段（未编辑时直接进入就地编辑态并落到对应行）；编辑态点 Headers / Params 的 `+ Add` 行直接新增一行 |
 | 左键点 Response 内容行 | 落光标并聚焦 Response |
 | 滚轮 | 仅滚动鼠标所在的卡片面板（编辑态可滚轮对照 Response，不打断编辑焦点） |
 | `Ctrl` + 左键 / `Ctrl` + 右键 | 正向 / 反向切换焦点卡片 |

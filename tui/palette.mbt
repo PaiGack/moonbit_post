@@ -142,6 +142,12 @@ pub fn palette_entries_for(
     },
     {
       category: "Request",
+      label: "Request History",
+      shortcut: "ctrl+h",
+      action: RunAction(OpenHistory),
+    },
+    {
+      category: "Request",
       label: "Toggle http/https",
       shortcut: "",
       action: ToggleHttpHttps,

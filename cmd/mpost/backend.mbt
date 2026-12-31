@@ -97,6 +97,16 @@ async fn handle_effect(
       }
     // 剪贴板由 `run_app` 就地消费，不会送到后端；真到了这里当无事发生
     CopyText(_) => @tui.EffectOutcome::done()
+    LoadHistory(request_id) => load_history(root, request_id)
+    RecordHistory(request_id, entry) =>
+      record_history(root, request_id, entry) catch {
+        err =>
+          @tui.EffectOutcome::history_failed(
+            RecordOp,
+            request_id,
+            @workspace.error_text(err),
+          )
+      }
   }
 }
 
@@ -235,9 +245,15 @@ async fn delete_request(
     @workspace.remove_request(root, id) catch {
       _ => ()
     }
+    @workspace.remove_history(root, id) catch {
+      _ => ()
+    }
   } else {
     for req_id in removed_ids {
       @workspace.remove_request(root, req_id) catch {
+        _ => ()
+      }
+      @workspace.remove_history(root, req_id) catch {
         _ => ()
       }
     }
@@ -302,6 +318,9 @@ async fn delete_folder(
   @workspace.save_workspace(root, next)
   for req_id in removed_ids {
     @workspace.remove_request(root, req_id) catch {
+      _ => ()
+    }
+    @workspace.remove_history(root, req_id) catch {
       _ => ()
     }
   }
@@ -743,6 +762,39 @@ async fn list_entries_in(
     entries.push(name)
   }
   entries
+}
+
+///|
+/// `LoadHistory`：读取单个请求的历史文件；坏文件/超限返回空列表 + warning。
+async fn load_history(root : String, request_id : String) -> @tui.EffectOutcome {
+  let (entries, warnings) = @workspace.load_history(root, request_id)
+  let warning = if warnings.is_empty() {
+    None
+  } else {
+    Some(warnings.join("; "))
+  }
+  @tui.EffectOutcome::done(
+    history=Some({ op: LoadOp, request_id, ok: true, entries, warning, }),
+  )
+}
+
+///|
+/// `RecordHistory`：追加一条历史记录并原子写回。
+async fn record_history(
+  root : String,
+  request_id : String,
+  entry : @history.HistoryEntry,
+) -> @tui.EffectOutcome raise @workspace.WorkspaceError {
+  @workspace.append_history_entry(root, request_id, entry)
+  @tui.EffectOutcome::done(
+    history=Some({
+      op: RecordOp,
+      request_id,
+      ok: true,
+      entries: [],
+      warning: None,
+    }),
+  )
 }
 
 ///|

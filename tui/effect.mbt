@@ -96,6 +96,10 @@ pub(all) enum Effect {
   SaveSettings(SettingsDraft)
   /// 写剪贴板（`y` 复制 curl 命令）：`run_app` 就地消费，不落到后端
   CopyText(String)
+  /// 读取某请求的历史文件（request_id 为裸 `req-...`）
+  LoadHistory(String)
+  /// 追加一条历史记录（request_id 为裸 `req-...`）
+  RecordHistory(String, @history.HistoryEntry)
 }
 
 ///|
@@ -117,6 +121,25 @@ pub(all) struct EnvOutcome {
 }
 
 ///|
+/// 历史类 effect 的种类。
+#derive(Eq, Debug)
+pub(all) enum HistoryOp {
+  RecordOp
+  LoadOp
+}
+
+///|
+/// 历史类 effect 的回执：`request_id` 始终是裸 `req-...`。
+#derive(Eq, Debug)
+pub(all) struct HistoryOutcome {
+  op : HistoryOp
+  request_id : String
+  ok : Bool
+  entries : Array[@history.HistoryEntry]
+  warning : String?
+}
+
+///|
 /// 后端回执：能换掉数据源就把新 collection 带回来；`message` 是给状态行的一句话，
 /// 失败放 `error`（状态行标红）。
 ///
@@ -135,6 +158,8 @@ pub(all) struct EffectOutcome {
   envs : EnvOutcome?
   /// 导入完成后的结构化摘要（供导入摘要浮层展示）
   import_summary : ImportSummary?
+  /// 历史类 effect 的回执（含失败，`ok == false`）；`None` = 非历史 effect
+  history : HistoryOutcome?
 }
 
 ///|
@@ -144,6 +169,7 @@ pub fn EffectOutcome::done(
   focus_id~ : String? = None,
   envs~ : EnvOutcome? = None,
   import_summary~ : ImportSummary? = None,
+  history~ : HistoryOutcome? = None,
 ) -> EffectOutcome {
   {
     collection,
@@ -154,6 +180,7 @@ pub fn EffectOutcome::done(
     focus_id,
     envs,
     import_summary,
+    history,
   }
 }
 
@@ -168,6 +195,7 @@ pub fn EffectOutcome::failed(message : String) -> EffectOutcome {
     focus_id: None,
     envs: None,
     import_summary: None,
+    history: None,
   }
 }
 
@@ -183,6 +211,28 @@ pub fn EffectOutcome::env_failed(op : EnvOp, message : String) -> EffectOutcome 
     focus_id: None,
     envs: Some({ op, info: None, }),
     import_summary: None,
+    history: None,
+  }
+}
+
+///|
+/// 历史类 effect 的失败回执：带 `HistoryOutcome { ok: false }`，
+/// 保证异常路径也能清在途标记。
+pub fn EffectOutcome::history_failed(
+  op : HistoryOp,
+  request_id : String,
+  message : String,
+) -> EffectOutcome {
+  {
+    collection: None,
+    files: [],
+    directory: "",
+    message: "",
+    error: Some(message),
+    focus_id: None,
+    envs: None,
+    import_summary: None,
+    history: Some({ op, request_id, ok: false, entries: [], warning: None, }),
   }
 }
 
@@ -206,6 +256,7 @@ pub fn EffectOutcome::listing_in(
     focus_id: None,
     envs: None,
     import_summary: None,
+    history: None,
   }
 }
 

@@ -361,6 +361,8 @@ async test "editor is painted in place in the right pane" {
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -479,6 +481,8 @@ async test "title bar renders the name caret in place" {
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -611,6 +615,8 @@ async test "method dropdown renders and handles mouse click selection" {
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -668,6 +674,7 @@ async test "long url shows overflow indicators and maps click col to caret" {
   let editor = EditorState::from_prepared("p", {
     http_method: "GET",
     url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
+    redacted_url: "https://api.example.com/v1/organizations/123/members?page=2&limit=50",
     query_params: [],
     headers: [],
     header_items: [],
@@ -747,6 +754,8 @@ async test "in-place editor keeps the fixed response divider" {
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -1745,6 +1754,10 @@ async test "persistent + Add row and [-] delete button work by keyboard" {
   // ↓ 落到 `+ Add`，Enter 新增第 2 条
   ignore(handle_text_mode(key(Down), state))
   assert_eq(editor.active, HeaderAdd)
+  // `+ Add` 行不再把 `a` 当成新增快捷键，只响应 Enter / Space / 鼠标点击
+  ignore(handle_text_mode(key(Char('a')), state))
+  assert_eq(editor.headers.length(), 1)
+  assert_eq(editor.active, HeaderAdd)
   let lines = editor_lines(editor)
   let mut add_row : Int32 = -1
   for i, line in lines {
@@ -1782,4 +1795,235 @@ async test "persistent + Add row and [-] delete button work by keyboard" {
   assert_eq(editor.active, HeaderDelete)
   ignore(handle_text_mode(key(Enter), state))
   assert_eq(editor.headers.length(), 2)
+}
+
+///|
+/// query 参数表始终保留 `+ Add` 行：已有参数时 `↓` / `Tab` 可落到 `+ Add`，
+/// `Enter` / `Space` 继续新增并聚焦 key 格，`a` 不再触发新增。
+async test "persistent params + Add row works by keyboard" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(Char('q'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  assert_eq(editor.tab, Some(Params))
+  // 空表时也渲染 `+ Add`；焦点在标签行时 `> ` 落在该行
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(editor.active, Tab)
+  let empty_text = editor_lines(editor).map(fn(l) { l.text() }).join("\n")
+  assert_true(empty_text.contains("> + Add"))
+  // ↓ 空表直接新增第一条并进入 key 单元格
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(editor.params.length(), 1)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  for ch in "page" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamValue)
+  for ch in "1" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  // Tab 从 ParamValue 落到 + Add；光标行对齐 `> + Add`
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamAdd)
+  let lines = editor_lines(editor)
+  let mut add_row : Int32 = -1
+  for i, line in lines {
+    if line.text().contains("> + Add") {
+      add_row = i
+    }
+  }
+  assert_true(add_row >= 2)
+  assert_eq(editor_caret_line(editor), add_row)
+  // Enter 新增第二条
+  ignore(handle_text_mode(key(Enter), state))
+  assert_eq(editor.params.length(), 2)
+  assert_eq(editor.param_index, 1)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  for ch in "limit" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(Tab), state))
+  for ch in "10" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  // Tab 到 + Add，Space 新增第三条
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamAdd)
+  ignore(handle_text_mode(key(Char(' ')), state))
+  assert_eq(editor.params.length(), 3)
+  assert_eq(editor.param_index, 2)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  for ch in "tag" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(Tab), state))
+  for ch in "x" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  assert_eq(editor.url.text(), "{{baseUrl}}/auth/login?page=1&limit=10&tag=x")
+  // Tab 到 + Add 后，`a` 不再触发新增；仍可用 Enter 新增
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamAdd)
+  ignore(handle_text_mode(key(Char('a')), state))
+  assert_eq(editor.params.length(), 3)
+  assert_eq(editor.active, ParamAdd)
+  ignore(handle_text_mode(key(Enter), state))
+  assert_eq(editor.params.length(), 4)
+  assert_eq(editor.param_index, 3)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  ignore(handle_text_mode(key(Tab), state))
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamAdd)
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(editor.active, ParamValue)
+  assert_eq(editor.param_index, 3)
+  // Tab 经 `+ Add` 离开内容区，Shift+Tab 回到 `+ Add`
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, ParamAdd)
+  ignore(handle_text_mode(key(Tab), state))
+  assert_eq(editor.active, Tab)
+  ignore(handle_text_mode(key(Tab, shift=true), state))
+  assert_eq(editor.active, ParamAdd)
+}
+
+///|
+/// 激活 key 格时末尾光标占位不能挤动冒号和右侧 value（Headers / Params 对齐一致）。
+async test "active key cell keeps colon and value aligned" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  editor.active = HeaderKey
+  editor.header_index = 0
+  let row = editor_caret_line(editor)
+  let key_text = editor_lines(editor)[row].text()
+  let key_prefix = match key_text.split_once(":") {
+    Some((prefix, _)) => prefix.to_owned()
+    None => ""
+  }
+  editor.active = HeaderValue
+  let val_text = editor_lines(editor)[row].text()
+  let val_prefix = match val_text.split_once(":") {
+    Some((prefix, _)) => prefix.to_owned()
+    None => ""
+  }
+  assert_eq(key_prefix, val_prefix)
+  // Params 同样不因 key 激活而右移冒号后的 value
+  ignore(handle_text_mode(key(Char('q'), ctrl=true), state))
+  editor.add_param()
+  for ch in "page" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(Tab), state))
+  for ch in "1" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  editor.cell_editing = false
+  editor.active = ParamKey
+  editor.param_index = 0
+  let p_row = editor_caret_line(editor)
+  let p_key_text = editor_lines(editor)[p_row].text()
+  let p_key_prefix = match p_key_text.split_once(":") {
+    Some((prefix, _)) => prefix.to_owned()
+    None => ""
+  }
+  editor.active = ParamValue
+  let p_val_text = editor_lines(editor)[p_row].text()
+  let p_val_prefix = match p_val_text.split_once(":") {
+    Some((prefix, _)) => prefix.to_owned()
+    None => ""
+  }
+  assert_eq(p_key_prefix, p_val_prefix)
+}
+
+///|
+/// 结构化 k/v 行支持 `←→` 在列间切换（非单元格编辑态），单元格编辑态下仍移光标。
+async test "arrow keys move between key and value columns" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  editor.cell_editing = false
+  editor.active = HeaderKey
+  editor.header_index = 0
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.active, HeaderValue)
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.active, HeaderDelete)
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, HeaderValue)
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, HeaderKey)
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, HeaderCheck)
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.active, HeaderKey)
+  // 单元格编辑态下箭头仍移动光标，不切格
+  editor.cell_editing = true
+  editor.headers[0].key.caret = 5
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, HeaderKey)
+  assert_eq(editor.headers[0].key.caret, 4)
+  // Params：key ↔ value
+  ignore(handle_text_mode(key(Char('q'), ctrl=true), state))
+  editor.add_param()
+  for ch in "page" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  ignore(handle_text_mode(key(Tab), state))
+  for ch in "1" {
+    ignore(handle_text_mode(key(Char(ch)), state))
+  }
+  editor.cell_editing = false
+  editor.active = ParamKey
+  editor.param_index = 0
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.active, ParamValue)
+  ignore(handle_text_mode(key(Right), state))
+  assert_eq(editor.active, ParamValue)
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, ParamKey)
+  ignore(handle_text_mode(key(Left), state))
+  assert_eq(editor.active, ParamKey)
+}
+
+///|
+/// `Ctrl+N` 在 Headers / Params / 表单表格里直接新增一行并聚焦 key 格。
+async test "ctrl+n adds a new row in structured tables" {
+  let state = open_login_editor()
+  ignore(handle_text_mode(key(Char('h'), ctrl=true), state))
+  let editor = state.editor.unwrap()
+  let headers_before = editor.headers.length()
+  editor.active = HeaderKey
+  editor.cell_editing = true
+  ignore(handle_text_mode(key(Char('n'), ctrl=true), state))
+  assert_eq(editor.headers.length(), headers_before + 1)
+  assert_eq(editor.header_index, headers_before)
+  assert_eq(editor.active, HeaderKey)
+  assert_true(editor.cell_editing)
+  // Params
+  ignore(handle_text_mode(key(Char('q'), ctrl=true), state))
+  editor.add_param()
+  let params_before = editor.params.length()
+  editor.active = ParamValue
+  editor.param_index = 0
+  editor.cell_editing = true
+  ignore(handle_text_mode(key(Char('n'), ctrl=true), state))
+  assert_eq(editor.params.length(), params_before + 1)
+  assert_eq(editor.param_index, params_before)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  // urlencoded 表单
+  ignore(handle_text_mode(key(Char('b'), ctrl=true), state))
+  editor.select_body_index(body_mode_options().search("urlencoded").unwrap())
+  let form_before = editor.urlencoded.length()
+  editor.active = FormValue
+  editor.form_index = 0
+  editor.cell_editing = true
+  ignore(handle_text_mode(key(Char('n'), ctrl=true), state))
+  assert_eq(editor.urlencoded.length(), form_before + 1)
+  assert_eq(editor.active, FormKey)
+  assert_true(editor.cell_editing)
 }

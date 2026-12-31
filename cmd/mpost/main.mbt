@@ -32,7 +32,9 @@ fn usage() -> Unit {
   eprintln(
     "       (pass `-` as the file to read a document / curl command from stdin)",
   )
-  eprintln("       mpost recover --from-backup | --salvage | --reset")
+  eprintln(
+    "       mpost recover --from-backup | --salvage | --reset | --cleanup-history",
+  )
 }
 
 ///|

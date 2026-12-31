@@ -7,6 +7,7 @@
 /// <ws>/.mpost/imports/<hash>.json 导入源原文快照
 /// <ws>/.mpost/env/*.json          环境变量文件（只留目录约定）
 /// <ws>/.mpost/cookies.json        工作区 Cookie Jar（首次有 Cookie 时创建）
+/// <ws>/.mpost/history/<id>.json   单请求发送历史（首次写入时创建）
 /// ```
 ///
 /// 这里的 `<ws>` 指「含 `.mpost/` 的那一层目录」，`find_root` 返回的就是它。
@@ -54,6 +55,23 @@ pub fn backups_dir(root : String) -> String {
 /// 工作区 Cookie Jar 文件路径（不预建空文件）。
 pub fn cookies_path(root : String) -> String {
   join_path(mpost_dir(root), "cookies.json")
+}
+
+///|
+/// 请求历史目录：`<ws>/.mpost/history/`。
+pub fn history_dir(root : String) -> String {
+  join_path(mpost_dir(root), "history")
+}
+
+///|
+/// 单条请求历史文件路径：`<ws>/.mpost/history/<request_id>.json`。
+/// 文件名复用 `check_id` 校验，防止路径穿越。
+pub fn history_path(
+  root : String,
+  request_id : String,
+) -> String raise WorkspaceError {
+  check_id(request_id)
+  join_path(history_dir(root), request_id + ".json")
 }
 
 ///|
@@ -120,14 +138,15 @@ async fn is_dir(path : String) -> Bool {
 }
 
 ///|
-/// 建出 `<ws>/.mpost/` 以及 `requests/` `imports/` `env/` 三个子目录。
-/// 已存在就跳过（幂等）。
+/// 建出 `<ws>/.mpost/` 以及 `requests/` `imports/` `env/` `backups/` `history/`
+/// 子目录。已存在就跳过（幂等）。
 async fn ensure_layout(root : String) -> Unit raise WorkspaceError {
   ensure_dir(mpost_dir(root))
   ensure_dir(requests_dir(root))
   ensure_dir(imports_dir(root))
   ensure_dir(env_dir(root))
   ensure_dir(backups_dir(root))
+  ensure_dir(history_dir(root))
 }
 
 ///|

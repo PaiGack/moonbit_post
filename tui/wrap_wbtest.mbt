@@ -75,7 +75,7 @@ fn wrap_details() -> DetailSource {
   let scope = @collection.VarScope::from_collection(
     @collection.Collection::new("demo", [], [], Json::object(Map([]))),
   )
-  let (request, _) = prepare_request(raw, scope)
+  let (request, _) = prepare_request(raw, scope, [])
   {
     name: "long",
     path: "long",

@@ -180,6 +180,8 @@ async test "ws: 渲染出消息日志（收发两个方向 + 序号 + 时刻）"
     import_summary: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     response_stale: false,
     active_env: None,
     active_streams: [],

@@ -238,6 +238,30 @@ pub fn Collection::secret_variable_keys(self : Collection) -> Array[String] {
 }
 
 ///|
+/// 返回所有启用且标记为 `secret` 的变量的实际值（去重、跳过空值），
+/// 供 TUI 在插值阶段生成脱敏 URL / 脱敏错误文本时替换使用。
+pub fn Collection::secret_variable_values(self : Collection) -> Array[String] {
+  let values : Array[String] = []
+  for v in self.env_variables {
+    if !v.disabled &&
+      v.type_ == Some("secret") &&
+      v.value != "" &&
+      !values.contains(v.value) {
+      values.push(v.value)
+    }
+  }
+  for v in self.variables {
+    if !v.disabled &&
+      v.type_ == Some("secret") &&
+      v.value != "" &&
+      !values.contains(v.value) {
+      values.push(v.value)
+    }
+  }
+  values
+}
+
+///|
 /// 按顺序拍平出所有叶子请求（保持 collection 里的嵌套顺序）。
 pub fn Collection::request_items(self : Collection) -> Array[Item] {
   let out : Array[Item] = []

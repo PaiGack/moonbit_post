@@ -573,9 +573,9 @@ async test "double click params row enters edit mode on ParamKey or ParamValue" 
   state.refresh_details_after_action()
   state.last_layout = Some(Layout::compute(80, 24))
   state.request_tab = Some(Params)
-  // 第 2 条参数行（index 1）的 value 列（pad_w = max(5, 0) + 2 = 7）
+  // 第 2 条参数行（index 1）的 value 列（prefix 2 + pad_w 7 + `: ` 2 = 11）
   let row1 = req_pane.inner_top() + 3 + 1
-  let col_val = req_pane.inner_left() + 1 + 10
+  let col_val = req_pane.inner_left() + 1 + 11
   ignore(handle_mouse(mouse_event(Press(Left), row1, col_val), state))
   assert_true(state.editor is None)
   ignore(handle_mouse(mouse_event(Press(Left), row1, col_val), state))
@@ -666,7 +666,7 @@ async test "click body mode and double click body content enters edit mode" {
   form_state.request_tab = Some(Body)
   let form_req_pane = form_state.last_layout.unwrap().pane(Request).unwrap()
   let form_row0 = form_req_pane.inner_top() + 3 + 1
-  let form_val_col = form_req_pane.inner_left() + 1 + 15
+  let form_val_col = form_req_pane.inner_left() + 1 + 16
   ignore(
     handle_mouse(mouse_event(Press(Left), form_row0, form_val_col), form_state),
   )
@@ -842,6 +842,8 @@ async test "click top bar env label opens env manager" {
     cookie_manager: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1132,6 +1134,8 @@ async test "click new/edit in env manager and interact with env editor by mouse"
       cookie_manager: None,
       command_palette: None,
       curl_preview: None,
+      history_view: None,
+      history_entries: [],
       import_summary: None,
       confirm_unsaved: None,
       response_stale: false,
@@ -1347,6 +1351,8 @@ async test "browse + Add header, edit [-] delete, and ctrl+d hint" {
     cookie_manager: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1616,6 +1622,8 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     cookie_manager: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1949,6 +1957,8 @@ async test "xml tree cell hit and overlay cursor alignment" {
     cookie_manager: None,
     command_palette: None,
     curl_preview: None,
+    history_view: None,
+    history_entries: [],
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -2022,4 +2032,93 @@ async test "curl preview copy button copies what is shown" {
   }
   assert_true(plain.has_prefix("curl -X POST"))
   state.curl_preview = None
+}
+
+///|
+/// 编辑态 Params 的 `+ Add` 行常驻，点击可连续新增参数行。
+async test "click edit params + Add adds another param row" {
+  let state = click_state()
+  state.open_editor_on_param(0, ParamKey)
+  let editor = state.editor.unwrap()
+  assert_eq(editor.params.length(), 1)
+  let layout = calculate_layout(
+    80,
+    24,
+    state.focus,
+    true,
+    state.response == Idle,
+  )
+  state.last_layout = Some(layout)
+  let pane = layout.pane(Request).unwrap()
+  let before = editor.params.length()
+  let add_row = 2 + before
+  ignore(
+    handle_mouse(
+      mouse_event(
+        Press(Left),
+        pane.inner_top() + add_row + 1,
+        pane.inner_left() + 2 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.params.length(), before + 1)
+  assert_eq(editor.param_index, before)
+  assert_eq(editor.active, ParamKey)
+  assert_true(editor.cell_editing)
+  // 新增后 `+ Add` 下移一行，再次点击可继续增加
+  let add_row2 = 2 + editor.params.length()
+  ignore(
+    handle_mouse(
+      mouse_event(
+        Press(Left),
+        pane.inner_top() + add_row2 + 1,
+        pane.inner_left() + 2 + 1,
+      ),
+      state,
+    ),
+  )
+  assert_eq(editor.params.length(), before + 2)
+  assert_eq(editor.param_index, before + 1)
+}
+
+///|
+/// 编辑态 Headers 点击 key/value 列分别聚焦对应格，并退出单元格编辑态。
+async test "click edit header row key and value columns" {
+  let state = click_state()
+  state.open_editor_on_header(0, HeaderKey)
+  let editor = state.editor.unwrap()
+  let layout = calculate_layout(
+    80,
+    24,
+    state.focus,
+    true,
+    state.response == Idle,
+  )
+  state.last_layout = Some(layout)
+  let pane = layout.pane(Request).unwrap()
+  let pane_w = pane.inner_width()
+  let (_, targets, pad_w) = build_editor_header_rows(editor, max_width=pane_w)
+  let row_line = find_editor_header_line(targets, CustomRow(0)).unwrap()
+  let screen_row = pane.inner_top() + row_line + 1
+  editor.cell_editing = true
+  // key 列（冒号左边）
+  ignore(
+    handle_mouse(
+      mouse_event(Press(Left), screen_row, pane.inner_left() + 8 + 1),
+      state,
+    ),
+  )
+  assert_eq(editor.active, HeaderKey)
+  assert_false(editor.cell_editing)
+  // value 列（冒号右边）
+  editor.cell_editing = true
+  ignore(
+    handle_mouse(
+      mouse_event(Press(Left), screen_row, pane.inner_left() + 8 + pad_w + 1),
+      state,
+    ),
+  )
+  assert_eq(editor.active, HeaderValue)
+  assert_false(editor.cell_editing)
 }

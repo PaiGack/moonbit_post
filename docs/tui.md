@@ -122,7 +122,7 @@
   - `Name`（顶边框内嵌，空名在保存时从 URL 末段派生）、`Method`（可输入下拉，支持任意
     RFC 7230 tchar 方法名，≤32 位、统一大写；非法输入留在状态行红字）、`URL`
     （`Ctrl+P` 在 URL 框不再切换协议，协议切换走命令面板 `Toggle http/https`）。
-  - `Params` / `Headers` 结构化 k/v：启用勾选、删除、`+ add` 行；内置请求头可折叠查看
+  - `Params` / `Headers` 结构化 k/v：启用勾选、删除、常驻 `+ Add` 行（`Enter`/`Space` 新增，`Ctrl+N` 直接新增）、非文本编辑态 `←→` 在列间切换；内置请求头可折叠查看
     并单独禁用；`Ctrl+D` 删除当前行/重置单请求设置。
   - `Body`：8 种模式 `none / raw / json / xml / urlencoded / formdata / file / graphql`。
     `json`/`xml` 进入树节点编辑；`graphql` 分 Query 与 Variables 两块；`file` 与
