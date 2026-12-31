@@ -417,11 +417,7 @@ test "cookie: SameSite 白名单校验、计入 4KB 上限且 header_value 跳�
     now,
   ).unwrap()
   assert_eq(bad_ss.same_site, None)
-  let unknown_ss = @cookie.parse_set_cookie(
-    "sid=1; SameSite=Bogus",
-    url,
-    now,
-  ).unwrap()
+  let unknown_ss = @cookie.parse_set_cookie("sid=1; SameSite=Bogus", url, now).unwrap()
   assert_eq(unknown_ss.same_site, None)
   let lax_ss = @cookie.parse_set_cookie("sid=1; SameSite=lax", url, now).unwrap()
   assert_eq(lax_ss.same_site, Some("Lax"))

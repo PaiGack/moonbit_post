@@ -355,7 +355,9 @@ async test "stream/send: 重定向到 ws:// 或 wss:// 报 UnsupportedScheme" {
       "http://127.0.0.1:" + port.to_string() + "/redir",
     )
     let stream_err = try {
-      ignore(@http_client.open_stream(@http_client.HttpRequest::new("GET", url)))
+      ignore(
+        @http_client.open_stream(@http_client.HttpRequest::new("GET", url)),
+      )
       "none"
     } catch {
       UnsupportedScheme(msg) => msg

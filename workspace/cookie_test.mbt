@@ -68,7 +68,5 @@ async test "cookie: 工作区 cookies.json 读写往返、缺失/损坏容错与
   }
   let (deep_jar, deep_warnings) = @workspace.load_cookie_jar(root)
   assert_eq(deep_jar.length(), 0)
-  assert_true(
-    deep_warnings.any(fn(w) { w.contains("nesting depth") }),
-  )
+  assert_true(deep_warnings.any(fn(w) { w.contains("nesting depth") }))
 }

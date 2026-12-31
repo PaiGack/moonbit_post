@@ -396,11 +396,7 @@ test "persist: 禁用 header/param 保留元数据且 header_baseline 删除不�
               "description": "h-off-desc",
               "x_h": "keep",
             },
-            {
-              "key": "X-Dup",
-              "value": "on",
-              "description": "on-desc",
-            },
+            { "key": "X-Dup", "value": "on", "description": "on-desc" },
             {
               "key": "X-Dup",
               "value": "off",

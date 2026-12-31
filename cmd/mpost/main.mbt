@@ -336,7 +336,7 @@ async fn launch_tui(
           @workspace.save_cookie_jar(root, cookie_jar)
           Ok(())
         } catch {
-          err => Err(err.to_string())
+          err => Err(@workspace.error_text(err))
         } noraise {
           value => value
         }

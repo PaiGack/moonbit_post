@@ -611,6 +611,7 @@ pub(all) struct AppState {
   env_settings : @collection.RequestSettings
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
+  // private fields
 }
 pub fn AppState::activate_env_selected(Self) -> Unit
 pub fn AppState::active_stream_path(Self) -> String?
@@ -1076,6 +1077,7 @@ pub(all) struct EditorState {
   url : TextBuffer
   mut tab : RequestTab?
   headers : Array[HeaderRow]
+  initial_header_keys : Array[String]
   mut header_index : Int32
   mut show_builtin_headers : Bool
   mut builtin_index : Int32
@@ -1892,6 +1894,7 @@ pub(all) struct RequestDraft {
   query_params : Array[(String, String)]
   headers : Array[(String, String)]
   header_items : Array[HeaderItem]
+  header_baseline : Array[String]
   disabled_builtins : Array[String]
   body : String?
   body_config : BodyConfig

@@ -549,13 +549,13 @@ async test "confirm_settings rolls back local state when SaveSettings fails" {
   let old_mode = state.workspace_paths.mode
   state.open_settings_editor()
   let editor = state.settings_editor.unwrap()
-  editor.timeout.set_text("1234")
-  editor.path_mode = Abs
+  editor.fields[0].set_text("1234")
+  editor.path_mode = Absolute
   state.confirm_settings()
   // 乐观生效
   assert_eq(state.limits.timeout_ms, 1234)
   assert_eq(state.workspace_limits.timeout_ms, 1234)
-  assert_eq(state.workspace_paths.mode, Abs)
+  assert_eq(state.workspace_paths.mode, Absolute)
   // 后端返回失败 → 全部回滚
   state.apply_effect_outcome(EffectOutcome::failed("conflict"))
   assert_eq(state.limits.timeout_ms, old_timeout)
