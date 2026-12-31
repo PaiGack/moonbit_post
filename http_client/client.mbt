@@ -145,7 +145,7 @@ async fn Conn::read_head(
       }
       None => ()
     }
-    if data.length() > max_head_bytes + 3 {
+    if data.length().to_int64() > max_head_bytes.to_int64() + 3L {
       raise BadResponse("response head too large")
     }
     scanned = data.length()
@@ -563,12 +563,6 @@ async fn read_response_from_head(
   timeline : Array[TimelineEntry],
   cookies_stored : Int32,
 ) -> HttpResponse raise HttpError {
-  let will_redirect = is_redirect_status(head.status) &&
-    opts.follow_redirects &&
-    header_merged(head.headers, "Location") is Some(_)
-  if will_redirect {
-    timeline.push({ kind: Info, text: "Ignoring the response body", })
-  }
   let mode = body_mode(head, Some(verb))
   let (encoded, truncated) = conn.read_body(
     body_start,
@@ -576,14 +570,10 @@ async fn read_response_from_head(
     opts.max_body_bytes,
     timeline,
   )
-  let body = if will_redirect {
-    b""
-  } else {
-    let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
-    decompress_body(encoding, encoded, opts.max_body_bytes, cancelled=fn() {
-      @async.is_being_cancelled()
-    })
-  }
+  let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
+  let body = decompress_body(encoding, encoded, opts.max_body_bytes, cancelled=fn() {
+    @async.is_being_cancelled()
+  })
   {
     status: head.status,
     reason: head.reason,
@@ -683,9 +673,35 @@ pub async fn send(
           current_req, jar, explicit_cookie, now,
         )
         let (conn, head, body_start) = open_once(hop_req, opts, timeline)
+        defer conn.transport.close()
+        rethrow_if_cancelled()
         stored_total = stored_total +
           absorb_set_cookie(head, hop_req.url, jar, timeline, now)
-        defer conn.transport.close()
+        if opts.follow_redirects && is_redirect_status(head.status) {
+          match header_merged(head.headers, "Location") {
+            Some(loc) => {
+              if hop >= opts.max_redirects {
+                raise BadResponse(
+                  "too many redirects (max \{opts.max_redirects})",
+                )
+              }
+              let next_url = resolve_redirect_url(current_req.url, loc)
+              let (next_req, mode_label) = redirect_request(
+                current_req,
+                head.status,
+                next_url,
+              )
+              timeline.push({ kind: Info, text: "Ignoring the response body", })
+              timeline.push({
+                kind: Info,
+                text: "Redirect \{head.status} -> \{next_url.to_string()} (\{mode_label})",
+              })
+              current_req = next_req
+              continue
+            }
+            None => ()
+          }
+        }
         let resp = read_response_from_head(
           conn,
           head,
@@ -697,30 +713,6 @@ pub async fn send(
           stored_total,
         )
         rethrow_if_cancelled()
-        if opts.follow_redirects && is_redirect_status(resp.status) {
-          match resp.header("Location") {
-            Some(loc) => {
-              if hop >= opts.max_redirects {
-                raise BadResponse(
-                  "too many redirects (max \{opts.max_redirects})",
-                )
-              }
-              let next_url = resolve_redirect_url(current_req.url, loc)
-              let (next_req, mode_label) = redirect_request(
-                current_req,
-                resp.status,
-                next_url,
-              )
-              timeline.push({
-                kind: Info,
-                text: "Redirect \{resp.status} -> \{next_url.to_string()} (\{mode_label})",
-              })
-              current_req = next_req
-              continue
-            }
-            None => ()
-          }
-        }
         return resp
       }
     }

@@ -2105,7 +2105,7 @@ fn header_left_layout(
 }
 
 ///|
-/// Top Bar 左侧 spans：`mpost v0.5.0   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
+/// Top Bar 左侧 spans：`mpost v0.5.1   ~/repo/.mpost   env: dev`（窄屏 <80 列省版本号）。
 fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
   let (spans, _) = header_left_layout(
     frame.layout.cols,

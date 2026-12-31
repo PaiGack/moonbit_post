@@ -277,6 +277,31 @@ test "response: 响应头超 max_head_bytes 报 BadResponse" {
 }
 
 ///|
+test "response: 响应头条数超上限报 BadResponse" {
+  let ok_buf = @buffer.Buffer()
+  ok_buf.write_string_utf8("HTTP/1.1 200 OK\r\n")
+  for _ in 0..<1024 {
+    ok_buf.write_string_utf8("X: 1\r\n")
+  }
+  ok_buf.write_string_utf8("\r\n")
+  let ok_resp = @http_client.parse_response_bytes(
+    ok_buf.to_bytes(),
+    max_head_bytes=64 * 1024,
+  )
+  assert_eq(ok_resp.headers.length(), 1024)
+  let bad_buf = @buffer.Buffer()
+  bad_buf.write_string_utf8("HTTP/1.1 200 OK\r\n")
+  for _ in 0..<1025 {
+    bad_buf.write_string_utf8("X: 1\r\n")
+  }
+  bad_buf.write_string_utf8("\r\n")
+  assert_eq(
+    err_of(bad_buf.to_bytes(), max_head_bytes=64 * 1024),
+    "bad response: too many response headers",
+  )
+}
+
+///|
 test "response: 找不到头结束且已超上限 → response head too large" {
   let buf = @buffer.Buffer()
   buf.write_string_utf8("HTTP/1.1 200 OK\r\n")

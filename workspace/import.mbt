@@ -676,10 +676,13 @@ pub async fn sync_sources(
           report.cached.push(existing.source)
         } else {
           match parser(text) {
-            Ok(collection) => {
-              ignore(import_source(root, existing.source, text, collection))
-              report.reimported.push(existing.source)
-            }
+            Ok(collection) =>
+              try {
+                ignore(import_source(root, existing.source, text, collection))
+                report.reimported.push(existing.source)
+              } catch {
+                err => report.failed.push((existing.source, error_text(err)))
+              }
             Err(message) => report.failed.push((existing.source, message))
           }
         }

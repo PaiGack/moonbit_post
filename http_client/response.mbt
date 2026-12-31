@@ -307,6 +307,10 @@ fn is_valid_header_name(name : String) -> Bool {
 }
 
 ///|
+/// 响应头最多允许多少条（防对端在 `max_head_bytes` 内塞海量短头放大内存与遍历开销）。
+let max_header_lines : Int32 = 1024
+
+///|
 /// 行 → header 数组：保留每一条原始项（同名多值不合入数组），
 /// 需要合并时由 `header_merged` 用 `", "` 连接。
 /// 拒绝裸 CR/LF/NUL、无 `:` 的非空行与空/含非法字符的 header 名（拦截响应头走私）。
@@ -320,6 +324,9 @@ fn split_header_lines(
     }
     if line == "" {
       continue
+    }
+    if out.length() >= max_header_lines {
+      raise BadResponse("too many response headers")
     }
     match line.find(":") {
       None => raise BadResponse("bad response header line: " + line)

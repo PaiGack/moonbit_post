@@ -368,3 +368,60 @@ async test "import_source: 校验失败时不留下孤儿快照与请求文件" 
     assert_eq(@fs.readdir(imports_dir).length(), 0)
   }
 }
+
+///|
+async test "sync_sources: import_source 失败写入 report.failed 且不中断其它源" {
+  let root = temp_dir("wsyncimpfail")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let src_bad = root + "/bad.json"
+  let src_ok = root + "/ok.json"
+  @fs.write_file(src_bad, "bad-v1")
+  @fs.write_file(src_ok, "ok-v1")
+  ignore(
+    @workspace.import_source(
+      root,
+      "bad.json",
+      "bad-v1",
+      sample_collection("bad-v1"),
+    ),
+  ) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  ignore(
+    @workspace.import_source(
+      root,
+      "ok.json",
+      "ok-v1",
+      sample_collection("ok-v1"),
+    ),
+  ) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  @fs.write_file(src_bad, "bad-v2")
+  @fs.write_file(src_ok, "ok-v2")
+  let bad_name = "x".repeat(@workspace.max_name_bytes + 1)
+  let bad_col = sample_collection(bad_name)
+  let ok_col = sample_collection("ok-v2")
+  let parser : @workspace.ImportParser = fn(text) {
+    if text == "bad-v2" {
+      Ok(bad_col)
+    } else if text == "ok-v2" {
+      Ok(ok_col)
+    } else {
+      Err("unexpected: " + text)
+    }
+  }
+  let report = @workspace.sync_sources(root, parser) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(report.failed.length(), 1)
+  assert_eq(report.failed[0].0, "bad.json")
+  assert_true(report.failed[0].1.contains("limit exceeded"))
+  assert_eq(report.reimported, ["ok.json"])
+  assert_eq(report.warnings().length(), 1)
+  let ws = @workspace.load_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(ws.sources[0].hash, @workspace.sha256_hex(@utf8.encode("bad-v1")))
+  assert_eq(ws.sources[1].hash, @workspace.sha256_hex(@utf8.encode("ok-v2")))
+}

@@ -360,7 +360,7 @@ async test "client: 跟随 302 重定向并记录完整 timeline" {
     assert_true(lines.contains("* Sending request to server"))
     assert_true(lines.contains("< HTTP/1.1 302 Found"))
     assert_true(lines.contains("* Ignoring the response body"))
-    assert_true(lines.contains("* [9 B received]"))
+    assert_false(lines.contains("* [9 B received]"))
     assert_true(
       lines.contains(
         "* Redirect 302 -> http://127.0.0.1:" +
@@ -1295,5 +1295,79 @@ async test "client: 单个大 chunk 慢速分片发送仍完整解码" {
     assert_eq(resp.status, 200)
     assert_eq(resp.body.length(), 200000)
     assert_false(resp.truncated)
+  }
+}
+
+///|
+async test "client: 302 声明超大 Content-Length 且不发 body 时跳过读取直接重定向" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg(no_wait=true) <| async fn() {
+      let c1 = server.accept() catch { _ => return }
+      ignore(read_request_text(c1))
+      c1.write(
+        @utf8.encode(
+          "HTTP/1.1 302 Found\r\nLocation: /target\r\nContent-Length: 100000000\r\n\r\n",
+        ),
+      ) catch {
+        _ => ()
+      }
+      // 故意不发 body、保持连接，若 send() 读 body 必触发超时
+      let c2 = server.accept() catch {
+        _ => {
+          c1.close()
+          return
+        }
+      }
+      ignore(read_request_text(c2))
+      c2.write(
+        @utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+      ) catch {
+        _ => ()
+      }
+      c2.close()
+      c1.close()
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/big-redir",
+    )
+    let opts = @http_client.RequestOptions::default().with_timeout_ms(1000L)
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.status, 200)
+    assert_eq(resp.text(), "ok")
+    let lines = resp.timeline.map(fn(e) { e.to_string() }).join("\n")
+    assert_true(lines.contains("* Ignoring the response body"))
+    let before_redirect = lines.split("* Redirect 302").head().unwrap_or("")
+    assert_false(before_redirect.contains("received]"))
+  }
+}
+
+///|
+async test "client: max_head_bytes 取 Int32 最大值时不溢出" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      serve_once(
+        server,
+        @utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+      )
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/max-head",
+    )
+    let opts = @http_client.RequestOptions::default().with_max_head_bytes(
+      2147483647,
+    )
+    let resp = @http_client.send(
+      @http_client.HttpRequest::new("GET", url),
+      options=opts,
+    )
+    assert_eq(resp.status, 200)
+    assert_eq(resp.text(), "ok")
   }
 }
