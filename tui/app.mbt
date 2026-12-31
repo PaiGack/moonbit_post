@@ -5672,6 +5672,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       state.open_editor_on_setting(content_row)
       return false
     }
+    if pane_id == Response &&
+      row_in_pane == 0 &&
+      state.response_history_button_hit(layout, event.col) {
+      state.open_response_history_menu()
+      return false
+    }
     if pane_id == Response && resp_tab_row >= 0 && row_in_pane == resp_tab_row {
       if state.response_wrap_badge_hit(layout, event.col) {
         state.toggle_response_wrap()
@@ -5682,10 +5688,6 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             "response wrap: off (use ←/→ to scroll)"
           },
         )
-        return false
-      }
-      if state.response_history_button_hit(layout, event.col) {
-        state.open_response_history_menu()
         return false
       }
       ignore(state.select_response_tab_at_col(event.col))

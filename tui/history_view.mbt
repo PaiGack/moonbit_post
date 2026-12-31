@@ -986,8 +986,6 @@ pub fn AppState::current_response_history_entry(
 
 ///|
 pub fn AppState::response_history_button_visible(self : AppState) -> Bool {
-  self.response != Idle &&
-  self.response_view is Some(_) &&
   self.current_request_key() is Some(_)
 }
 
@@ -1025,10 +1023,6 @@ pub fn AppState::open_response_history_menu(self : AppState) -> Unit {
       self.set_status("no request selected for history", error=true)
       return
     }
-  }
-  if self.response == Idle {
-    self.open_history()
-    return
   }
   self.response_history_menu = true
   self.response_history_cursor = 0
@@ -1106,7 +1100,11 @@ pub fn AppState::select_response_history_menu_row(self : AppState) -> Unit {
 
 ///|
 /// Response 面板内 `History ▾` 按钮的屏幕矩形（0-based）。
-pub fn response_history_button_rect(layout : Layout, visible : Bool) -> Rect? {
+pub fn response_history_button_rect(
+  layout : Layout,
+  visible : Bool,
+  reserve_wrap~ : Bool = true,
+) -> Rect? {
   if !visible {
     return None
   }
@@ -1120,7 +1118,7 @@ pub fn response_history_button_rect(layout : Layout, visible : Bool) -> Rect? {
   if hist_w <= 0 {
     return None
   }
-  let wrap_w = wrap_badge_reserve(width)
+  let wrap_w = if reserve_wrap { wrap_badge_reserve(width) } else { 0 }
   let left = pane.inner_left() + width - wrap_w - hist_w
   let row = pane.inner_top()
   if left < pane.inner_left() || row > pane.inner_bottom() {
@@ -1301,7 +1299,8 @@ pub fn AppState::response_history_button_hit(
   if !self.response_history_button_visible() {
     return false
   }
-  match response_history_button_rect(layout, true) {
+  let reserve_wrap = self.response != Idle && self.response_view is Some(_)
+  match response_history_button_rect(layout, true, reserve_wrap~) {
     Some(rect) => {
       let col0 = col - 1
       col0 >= rect.left && col0 <= rect.right

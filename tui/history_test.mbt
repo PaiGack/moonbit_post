@@ -425,3 +425,51 @@ async test "history: overlay shows request time instead of relative age" {
   )
   assert_false(copied.contains(" ago"))
 }
+
+///|
+async test "history: Response pane shows request history while response is idle" {
+  let state = workspace_state()
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  assert_true(state.response is Idle)
+  assert_true(state.response_history_button_visible())
+  assert_true(draw_text_of(state).contains("History"))
+  let button = response_history_button_rect(layout, true, reserve_wrap=false).unwrap()
+  ignore(handle_mouse(history_mouse(button.top + 1, button.left + 1), state))
+  assert_true(state.response_history_menu)
+  guard state.pending_effect is Some(LoadHistory("req-1")) else {
+    fail("expected LoadHistory effect when opening idle response history")
+  }
+  let loaded = {
+    ..@history.HistoryEntry::new(50L, "one", "GET", "http://127.0.0.1:1/one", 9),
+    status: Some(500),
+    reason: Some("Internal Server Error"),
+  }
+  state.apply_effect_outcome(
+    EffectOutcome::done(
+      history=Some({
+        op: LoadOp,
+        request_id: "req-1",
+        ok: true,
+        entries: [loaded],
+        warning: None,
+      }),
+    ),
+  )
+  let menu_text = draw_text_of(state)
+  assert_true(menu_text.contains("Live response"))
+  assert_true(menu_text.contains("500"))
+  ignore(handle_text_mode(key(Down), state))
+  ignore(handle_text_mode(key(Enter), state))
+  assert_true(state.response is Idle)
+  let selected = state.current_response_history_entry().unwrap()
+  assert_eq(selected.status, Some(500))
+  let detail_text = draw_text_of(state)
+  assert_true(detail_text.contains("History"))
+  assert_true(detail_text.contains("Internal Server Error"))
+  // 再次打开并选 Live response 回到 Idle 视图
+  state.open_response_history_menu()
+  ignore(handle_text_mode(key(Enter), state))
+  assert_true(state.current_response_history_entry() is None)
+  assert_true(draw_text_of(state).contains("Idle"))
+}

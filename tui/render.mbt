@@ -1073,6 +1073,7 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
       None => -1
     }
   }
+  let history_btn_visible = frame.response_history is Some(_)
   let window = max(height - header_rows, 1)
   frame.response_scroll.set_content(max(lines.length() - header_rows, 0))
   frame.response_scroll.window = window
@@ -1100,8 +1101,6 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     }
     if line_index < lines.length() {
       if line_index == tab_row_index {
-        let history_btn_visible = frame.response != Idle &&
-          frame.response_view is Some(_)
         let reserve = wrap_badge_reserve(width)
         let history_reserve = if history_btn_visible {
           response_history_button_reserve(width)
@@ -1111,32 +1110,6 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         let tab_w = max(width - reserve - history_reserve, 1)
         let tab_line = response_tab_row(frame, tab_w)
         write_spans(screen, origin_col, origin_row + row, tab_w, tab_line.spans)
-        if history_btn_visible {
-          match response_history_button_rect(layout, true) {
-            Some(rect) => {
-              let (open, active) = match frame.response_history {
-                Some(history) =>
-                  (history.menu_open, history.selected is Some(_))
-                None => (false, false)
-              }
-              let label = response_history_button_label(open, frame.accessible)
-              let style = if open {
-                style_active
-              } else if active {
-                style_title
-              } else {
-                style_key
-              }
-              screen.write_styled(
-                rect.left,
-                rect.top,
-                truncate_to_width(label, rect.width(), ascii=frame.accessible),
-                style,
-              )
-            }
-            None => ()
-          }
-        }
         draw_wrap_badge(
           screen,
           origin_col,
@@ -1170,6 +1143,36 @@ fn draw_response_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
           )
         }
       }
+    }
+  }
+  if history_btn_visible {
+    match
+      response_history_button_rect(
+        layout,
+        true,
+        reserve_wrap=tab_row_index >= 0,
+      ) {
+      Some(rect) => {
+        let (open, active) = match frame.response_history {
+          Some(history) => (history.menu_open, history.selected is Some(_))
+          None => (false, false)
+        }
+        let label = response_history_button_label(open, frame.accessible)
+        let style = if open {
+          style_active
+        } else if active {
+          style_title
+        } else {
+          style_key
+        }
+        screen.write_styled(
+          rect.left,
+          rect.top,
+          truncate_to_width(label, rect.width(), ascii=frame.accessible),
+          style,
+        )
+      }
+      None => ()
     }
   }
 }

@@ -273,12 +273,13 @@
   TUI 保留按请求键索引的内存缓存，工作区请求首次打开历史时按需发 `LoadHistory`，发送完成
   后按裸 `request_id` 串行排队发 `RecordHistory`，退出时等待在途并排空队列；一次性入口
   只保留内存历史，不落盘。
-- Response 面板标签行右侧另有 `History ▾` 下拉（面板足够宽时显示）：展开后列出
-  `Live response` 与当前请求的历史条目摘要（请求时间、`OK`/`FAIL`/`ERR` 徽标、状态码、耗时、
-  `error` 或正文首行），`↑↓`/滚轮选择、`Enter` 查看；选中历史条目后 Response 面板在本面板内
-  只读展示该条详情（边框摘要显示 `History · ...`，标签行不选中 Body/Headers/Raw/Timeline），
-  选择 `Live response`、切换响应视图或重新发送即回到实时响应；`Esc`/`q` 关闭下拉，打开期间
-  模态拦截按键与鼠标；命令面板 `Response History` 也可打开。
+- Response 面板首行右侧始终提供 `History ▾` 下拉（面板足够宽时显示；响应尚为 `Idle`
+  时也可直接打开查看该请求的已存历史）：展开后列出 `Live response` 与当前请求的历史条目
+  摘要（请求时间、`OK`/`FAIL`/`ERR` 徽标、状态码、耗时、`error` 或正文首行），`↑↓`/滚轮选择、
+  `Enter` 查看；选中历史条目后 Response 面板在本面板内只读展示该条详情（边框摘要显示
+  `History · ...`，标签行不选中 Body/Headers/Raw/Timeline），选择 `Live response`、切换响应
+  视图或重新发送即回到实时响应；`Esc`/`q` 关闭下拉，打开期间模态拦截按键与鼠标；命令面板
+  `Response History` 也可打开。
 
 ## 6. 响应区与流式生命周期
 

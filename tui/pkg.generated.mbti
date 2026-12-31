@@ -281,7 +281,7 @@ pub fn response_header_rows(ResponseState, view? : ResponseView?) -> Int32
 
 pub fn response_history_button_label(Bool, Bool) -> String
 
-pub fn response_history_button_rect(Layout, Bool) -> Rect?
+pub fn response_history_button_rect(Layout, Bool, reserve_wrap? : Bool) -> Rect?
 
 pub fn response_history_button_reserve(Int32) -> Int32
 
