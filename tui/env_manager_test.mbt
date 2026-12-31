@@ -8,7 +8,7 @@ fn env_outcome(op : EnvOp, info : EnvInfo?) -> EnvOutcome {
 
 ///|
 fn list_envs_outcome(info : EnvInfo) -> EffectOutcome {
-  EffectOutcome::done(envs=Some(env_outcome(EnvOp::ListOp, Some(info))))
+  EffectOutcome::done(envs=Some(env_outcome(ListOp, Some(info))))
 }
 
 ///|
@@ -21,7 +21,7 @@ fn sample_env_info() -> EnvInfo {
 
 ///|
 fn open_manager_with(state : AppState, info : EnvInfo) -> Unit {
-  ignore(apply_action(Action::ManageEnvs, state))
+  ignore(apply_action(ManageEnvs, state))
   state.apply_effect_outcome(list_envs_outcome(info))
 }
 
@@ -29,17 +29,17 @@ fn open_manager_with(state : AppState, info : EnvInfo) -> Unit {
 /// `V` 打开管理器先发 ListEnvs；首次加载完成前显示 loading、不响应激活/编辑。
 async test "V opens env manager, blocks actions until loaded" {
   let state = workspace_state()
-  ignore(apply_action(Action::ManageEnvs, state))
+  ignore(apply_action(ManageEnvs, state))
   assert_true(state.env_busy)
-  assert_eq(state.pending_effect, Some(Effect::ListEnvs))
+  assert_eq(state.pending_effect, Some(ListEnvs))
   let manager = state.env_manager.unwrap()
   assert_false(manager.envs.loaded)
   // 模拟 run_app 消费掉 pending_effect
   state.pending_effect = None
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.pending_effect is None)
   assert_true(state.env_manager is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
   assert_true(state.env_editor is None)
   // loading 状态的渲染
   let text = draw_text_of(state)
@@ -49,7 +49,7 @@ async test "V opens env manager, blocks actions until loaded" {
   assert_false(state.env_busy)
   let loaded = state.env_manager.unwrap()
   assert_true(loaded.envs.loaded)
-  assert_eq(loaded.selected_row(), EnvRow::Env("dev"))
+  assert_eq(loaded.selected_row(), Env("dev"))
 }
 
 ///|
@@ -63,46 +63,33 @@ async test "env manager rows include missing env and move clamps to last row" {
   ])
   open_manager_with(state, info)
   let rows = state.env_manager.unwrap().rows()
-  assert_eq(rows, [
-    EnvRow::NoEnv,
-    EnvRow::MissingEnv("old"),
-    EnvRow::Env("dev"),
-    EnvRow::Env("prod"),
-  ])
+  assert_eq(rows, [NoEnv, MissingEnv("old"), Env("dev"), Env("prod")])
   // 首次加载光标落 active 行（missing）
-  assert_eq(
-    state.env_manager.unwrap().selected_row(),
-    EnvRow::MissingEnv("old"),
-  )
+  assert_eq(state.env_manager.unwrap().selected_row(), MissingEnv("old"))
   // 移到末尾再多按也停住
   for _i = 0; _i < 10; _i = _i + 1 {
-    ignore(handle_text_mode(key(@input.KeyCode::Down), state))
+    ignore(handle_text_mode(key(Down), state))
   }
-  assert_eq(state.env_manager.unwrap().selected_row(), EnvRow::Env("prod"))
+  assert_eq(state.env_manager.unwrap().selected_row(), Env("prod"))
   // 回到 missing 行
-  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(
-    state.env_manager.unwrap().selected_row(),
-    EnvRow::MissingEnv("old"),
-  )
+  ignore(handle_text_mode(key(Up), state))
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(state.env_manager.unwrap().selected_row(), MissingEnv("old"))
   state.pending_effect = None
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.pending_effect is None)
   assert_true(state.env_manager is Some(_))
   assert_true(state.status.unwrap().contains("missing"))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
   assert_true(state.env_editor is None)
   assert_true(state.env_manager is Some(_))
   // d + y 发 DeleteEnv
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
-  assert_true(
-    state.env_manager.unwrap().mode is EnvManagerMode::ConfirmDelete("old"),
-  )
-  ignore(handle_text_mode(key(@input.KeyCode::Char('y')), state))
+  ignore(handle_text_mode(key(Char('d')), state))
+  assert_true(state.env_manager.unwrap().mode is ConfirmDelete("old"))
+  ignore(handle_text_mode(key(Char('y')), state))
   assert_true(state.env_busy)
-  assert_eq(state.pending_effect, Some(Effect::DeleteEnv("old")))
-  assert_true(state.env_manager.unwrap().mode is EnvManagerMode::Browse)
+  assert_eq(state.pending_effect, Some(DeleteEnv("old")))
+  assert_true(state.env_manager.unwrap().mode is Browse)
   // render 标记 missing
   state.env_manager = Some(EnvManagerState::from_info(info))
   state.env_busy = false
@@ -118,10 +105,10 @@ async test "env manager activates selected env and clears active on (none)" {
   let state = workspace_state()
   open_manager_with(state, sample_env_info())
   // 光标在 active 的 dev 行
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.env_manager is None)
   assert_true(state.env_busy)
-  assert_eq(state.pending_effect, Some(Effect::ActivateEnv(Some("dev"))))
+  assert_eq(state.pending_effect, Some(ActivateEnv(Some("dev"))))
   // 回执（activation）
   let next = workspace_collection_after(
     [("req-1", "one", "http://127.0.0.1:1/one")],
@@ -133,7 +120,7 @@ async test "env manager activates selected env and clears active on (none)" {
   state.apply_effect_outcome(
     EffectOutcome::done(
       collection=Some(next),
-      envs=Some(env_outcome(EnvOp::ActivateOp, Some(info))),
+      envs=Some(env_outcome(ActivateOp, Some(info))),
       message="active env: dev",
     ),
   )
@@ -141,26 +128,26 @@ async test "env manager activates selected env and clears active on (none)" {
   assert_eq(state.status, Some("active env: dev"))
   assert_eq(state.env_info.active, Some("dev"))
   // 再次打开：缓存立即可见，但刷新期间 busy，Enter 被忽略并提示
-  ignore(apply_action(Action::ManageEnvs, state))
+  ignore(apply_action(ManageEnvs, state))
   state.pending_effect = None
   assert_true(state.env_manager.unwrap().envs.loaded)
   assert_true(state.env_busy)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.pending_effect is None)
   assert_true(state.env_manager is Some(_))
   assert_eq(state.status, Some("env operation in progress"))
   // ListEnvs 回执回来后才能操作；选中 (none) 发 ActivateEnv(None)
   state.apply_effect_outcome(list_envs_outcome(info))
   assert_false(state.env_busy)
-  ignore(handle_text_mode(key(@input.KeyCode::Up), state))
-  assert_eq(state.env_manager.unwrap().selected_row(), EnvRow::NoEnv)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  assert_eq(state.pending_effect, Some(Effect::ActivateEnv(None)))
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(state.env_manager.unwrap().selected_row(), NoEnv)
+  ignore(handle_text_mode(key(Enter), state))
+  assert_eq(state.pending_effect, Some(ActivateEnv(None)))
   state.apply_effect_outcome(
     EffectOutcome::done(
       envs=Some(
         env_outcome(
-          EnvOp::ActivateOp,
+          ActivateOp,
           Some(EnvInfo::new(None, [EnvEntry::new("dev", [])])),
         ),
       ),
@@ -181,27 +168,26 @@ async test "env manager e edits env file with baseline; corrupt row reports erro
     EnvEntry::new("prod", [], load_error=Some("invalid json in prod.json")),
   ])
   open_manager_with(state, info)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
   assert_true(state.env_manager is None)
   let editor = state.env_editor.unwrap()
-  assert_eq(editor.target, EnvTarget::EnvFile("dev"))
+  assert_eq(editor.target, EnvFile("dev"))
   assert_eq(editor.baseline, ["baseUrl", "token"])
   assert_true(editor.buf.text().contains("baseUrl=http://dev"))
   // 追加一行并保存
   editor.add_row()
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Tab), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('2')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('p')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
+  ignore(handle_text_mode(key(Char('g')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
+  ignore(handle_text_mode(key(Tab), state))
+  ignore(handle_text_mode(key(Enter), state))
+  ignore(handle_text_mode(key(Char('2')), state))
+  ignore(handle_text_mode(key(Enter), state))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
   assert_true(state.env_editor is None)
   assert_true(state.env_busy)
-  guard state.pending_effect
-    is Some(Effect::SaveEnvEntries(name, items, baseline)) else {
+  guard state.pending_effect is Some(SaveEnvEntries(name, items, baseline)) else {
     fail("expected SaveEnvEntries effect")
   }
   assert_eq(name, "dev")
@@ -214,9 +200,9 @@ async test "env manager e edits env file with baseline; corrupt row reports erro
   // 打开有 load_error 的行：e 报错留在管理器
   let state2 = workspace_state()
   open_manager_with(state2, info)
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state2))
-  assert_eq(state2.env_manager.unwrap().selected_row(), EnvRow::Env("prod"))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state2))
+  ignore(handle_text_mode(key(Down), state2))
+  assert_eq(state2.env_manager.unwrap().selected_row(), Env("prod"))
+  ignore(handle_text_mode(key(Char('e')), state2))
   assert_true(state2.env_editor is None)
   assert_true(state2.env_manager is Some(_))
   assert_eq(state2.status, Some("invalid json in prod.json"))
@@ -229,37 +215,37 @@ async test "env manager a validates lowercase name and opens empty editor" {
   let state = workspace_state()
   open_manager_with(state, sample_env_info())
   // 非法大写
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   for ch in ["D", "e", "v"] {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch.to_array()[0])), state))
+    ignore(handle_text_mode(key(Char(ch.to_array()[0])), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.env_manager is Some(_))
   assert_true(
     state.env_manager.unwrap().error.unwrap().contains("name must match"),
   )
   assert_true(state.env_editor is None)
   // 取消后重开，重名
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Escape), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   for ch in ["d", "e", "v"] {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch.to_array()[0])), state))
+    ignore(handle_text_mode(key(Char(ch.to_array()[0])), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.env_manager is Some(_))
   assert_true(
     state.env_manager.unwrap().error.unwrap().contains("already exists"),
   )
   // 取消后重开，合法
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Escape), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   for ch in ["s", "t", "a", "g", "e"] {
-    ignore(handle_text_mode(key(@input.KeyCode::Char(ch.to_array()[0])), state))
+    ignore(handle_text_mode(key(Char(ch.to_array()[0])), state))
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(state.env_manager is None)
   let editor = state.env_editor.unwrap()
-  assert_eq(editor.target, EnvTarget::EnvFile("stage"))
+  assert_eq(editor.target, EnvFile("stage"))
   assert_eq(editor.baseline, [])
   assert_eq(editor.buf.text(), "")
 }
@@ -270,24 +256,20 @@ async test "env manager delete confirm and refresh keeps mode" {
   let state = workspace_state()
   let info = sample_env_info()
   open_manager_with(state, info)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
-  assert_true(
-    state.env_manager.unwrap().mode is EnvManagerMode::ConfirmDelete("dev"),
-  )
+  ignore(handle_text_mode(key(Char('d')), state))
+  assert_true(state.env_manager.unwrap().mode is ConfirmDelete("dev"))
   // 刷新回执不重置确认框
   state.apply_effect_outcome(list_envs_outcome(sample_env_info()))
-  assert_true(
-    state.env_manager.unwrap().mode is EnvManagerMode::ConfirmDelete("dev"),
-  )
+  assert_true(state.env_manager.unwrap().mode is ConfirmDelete("dev"))
   // 非 y 取消
-  ignore(handle_text_mode(key(@input.KeyCode::Char('n')), state))
-  assert_true(state.env_manager.unwrap().mode is EnvManagerMode::Browse)
+  ignore(handle_text_mode(key(Char('n')), state))
+  assert_true(state.env_manager.unwrap().mode is Browse)
   assert_true(state.pending_effect is None)
   // y 确认
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('y')), state))
+  ignore(handle_text_mode(key(Char('d')), state))
+  ignore(handle_text_mode(key(Char('y')), state))
   assert_true(state.env_busy)
-  assert_eq(state.pending_effect, Some(Effect::DeleteEnv("dev")))
+  assert_eq(state.pending_effect, Some(DeleteEnv("dev")))
 }
 
 ///|
@@ -297,10 +279,8 @@ async test "env failures clear busy and keep cache" {
   open_manager_with(state, sample_env_info())
   let before = state.env_info
   // 已有缓存时 V 刷新失败：管理器保留、缓存不变、错误标红
-  ignore(apply_action(Action::ManageEnvs, state))
-  state.apply_effect_outcome(
-    EffectOutcome::env_failed(EnvOp::ListOp, "cannot list"),
-  )
+  ignore(apply_action(ManageEnvs, state))
+  state.apply_effect_outcome(EffectOutcome::env_failed(ListOp, "cannot list"))
   assert_false(state.env_busy)
   assert_true(state.env_manager is Some(_))
   assert_eq(state.env_info, before)
@@ -308,19 +288,17 @@ async test "env failures clear busy and keep cache" {
   assert_true(state.status_error)
   // 首次加载失败：关闭管理器
   let fresh = workspace_state()
-  ignore(apply_action(Action::ManageEnvs, fresh))
-  fresh.apply_effect_outcome(
-    EffectOutcome::env_failed(EnvOp::ListOp, "cannot list"),
-  )
+  ignore(apply_action(ManageEnvs, fresh))
+  fresh.apply_effect_outcome(EffectOutcome::env_failed(ListOp, "cannot list"))
   assert_false(fresh.env_busy)
   assert_true(fresh.env_manager is None)
   // SaveEnv 失败也清 busy
   let state2 = workspace_state()
   open_manager_with(state2, sample_env_info())
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state2))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state2))
+  ignore(handle_text_mode(key(Char('e')), state2))
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state2))
   assert_true(state2.env_busy)
-  state2.apply_effect_outcome(EffectOutcome::env_failed(EnvOp::SaveOp, "boom"))
+  state2.apply_effect_outcome(EffectOutcome::env_failed(SaveOp, "boom"))
   assert_false(state2.env_busy)
   assert_true(state2.status.unwrap().contains("boom"))
 }
@@ -335,17 +313,13 @@ async test "env manager swallows paste and mouse in browse mode" {
   state.handle_paste("curl http://128.0.0.1/x")
   assert_true(state.importer is None)
   assert_true(state.pending_effect is None)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   state.handle_paste("a\nb\r\nc")
   assert_eq(
     state.env_manager.unwrap().mode,
-    EnvManagerMode::NewName(TextBuffer::from_string("abc")),
+    NewName(TextBuffer::from_string("abc")),
   )
-  let click = @input.MouseEvent::MouseEvent(
-    @input.MouseEventKind::Press(@input.MouseButton::Left),
-    4,
-    4,
-  )
+  let click = @input.MouseEvent::MouseEvent(Press(Left), 4, 4)
   assert_false(handle_mouse(click, state))
 }
 
@@ -369,7 +343,7 @@ async test "env activation preserves folds and updates interpolation" {
   state.apply_effect_outcome(
     EffectOutcome::done(
       collection=Some(next),
-      envs=Some(env_outcome(EnvOp::ActivateOp, Some(info))),
+      envs=Some(env_outcome(ActivateOp, Some(info))),
     ),
   )
   assert_true(state.folds.contains("one"))
@@ -418,11 +392,10 @@ async test "v workspace variables carry baseline" {
   let state = workspace_state()
   state.open_env_editor()
   let editor = state.env_editor.unwrap()
-  assert_eq(editor.target, EnvTarget::Workspace)
+  assert_eq(editor.target, Workspace)
   assert_eq(editor.baseline, ["baseUrl", "token"])
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s'), ctrl=true), state))
-  guard state.pending_effect
-    is Some(Effect::SaveVariableEntries(items, baseline)) else {
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveVariableEntries(items, baseline)) else {
     fail("expected SaveVariableEntries effect")
   }
   assert_eq(items.map(fn(it) { (it.key, it.value) }), [
@@ -443,21 +416,21 @@ async test "env manager and editor overlays are painted" {
   assert_true(text.contains("dev"))
   assert_true(text.contains("prod"))
   assert_true(text.contains("(active)"))
-  assert_true(text.contains("enter activate"))
+  assert_true(text.contains("Enter activate"))
   // 新建名字输入
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   let new_text = draw_text_of(state)
   assert_true(new_text.contains("New env name: "))
-  assert_true(new_text.contains("enter create"))
+  assert_true(new_text.contains("Enter create"))
   // 删除确认
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d')), state))
+  ignore(handle_text_mode(key(Escape), state))
+  ignore(handle_text_mode(key(Char('d')), state))
   let del_text = draw_text_of(state)
   assert_true(del_text.contains("Delete env \"dev\"?"))
   assert_true(del_text.contains("y delete"))
   // 环境编辑器标题
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(Escape), state))
+  ignore(handle_text_mode(key(Char('e')), state))
   let ed_text = draw_text_of(state)
   assert_true(ed_text.contains("Variables · dev"))
   assert_true(ed_text.contains("baseUrl"))
@@ -487,7 +460,7 @@ async test "env outcome updates the active env config path" {
   state.apply_effect_outcome(
     EffectOutcome::done(
       envs=Some({
-        op: EnvOp::ActivateOp,
+        op: ActivateOp,
         info: Some(
           EnvInfo::new(
             Some("dev"),
@@ -503,7 +476,7 @@ async test "env outcome updates the active env config path" {
   // 清除 active env
   state.apply_effect_outcome(
     EffectOutcome::done(
-      envs=Some({ op: EnvOp::ActivateOp, info: Some(EnvInfo::new(None, [])), }),
+      envs=Some({ op: ActivateOp, info: Some(EnvInfo::new(None, [])), }),
     ),
   )
   assert_eq(state.workspace_paths.env, None)

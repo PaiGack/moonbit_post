@@ -75,18 +75,18 @@ async test "tab strip hit maps columns to tabs and arrows" {
   let strip = tab_strip(labels, 20, 0)
   assert_true(strip.right_arrow)
   // 末列是 `›`
-  assert_eq(strip.hit_at(19), TabStripHit::RightArrow)
+  assert_eq(strip.hit_at(19), RightArrow)
   // 第 0 列是第一个标签的第一个字符
-  assert_eq(strip.hit_at(0), TabStripHit::Tab(0))
-  assert_eq(strip.hit_at(14), TabStripHit::Tab(0))
+  assert_eq(strip.hit_at(0), Tab(0))
+  assert_eq(strip.hit_at(14), Tab(0))
   // gap（15、16、17 三列）不算命中
-  assert_eq(strip.hit_at(15), TabStripHit::None)
-  assert_eq(strip.hit_at(16), TabStripHit::None)
-  assert_eq(strip.hit_at(17), TabStripHit::None)
-  assert_eq(strip.hit_at(18), TabStripHit::Tab(1))
+  assert_eq(strip.hit_at(15), None)
+  assert_eq(strip.hit_at(16), None)
+  assert_eq(strip.hit_at(17), None)
+  assert_eq(strip.hit_at(18), Tab(1))
   // 滚到末尾后第 0 列是 `‹`
   let end_strip = tab_strip(labels, 20, strip.step(1))
-  assert_eq(end_strip.hit_at(0), TabStripHit::LeftArrow)
+  assert_eq(end_strip.hit_at(0), LeftArrow)
   assert_eq(end_strip.step(-1), 0)
 }
 
@@ -103,9 +103,9 @@ async test "tab strip split right-aligns Settings and cURL with adaptive gap" {
   assert_false(wide_strip.right_arrow)
   assert_eq(wide_strip.items[4], (65, 73))
   assert_eq(wide_strip.items[5], (76, 80))
-  assert_eq(wide_strip.hit_at(50), TabStripHit::None)
-  assert_eq(wide_strip.hit_at(65), TabStripHit::Tab(4))
-  assert_eq(wide_strip.hit_at(76), TabStripHit::Tab(5))
+  assert_eq(wide_strip.hit_at(50), None)
+  assert_eq(wide_strip.hit_at(65), Tab(4))
+  assert_eq(wide_strip.hit_at(76), Tab(5))
   let wide_line = tab_row_line_split(
     labels.map(fn(l) { (l, false) }),
     80,
@@ -129,9 +129,9 @@ async test "tab strip split right-aligns Settings and cURL with adaptive gap" {
     std_line.text(),
     "Params ▸ Body (raw) Auth Headers (7)     Settings cURL",
   )
-  assert_eq(std_strip.hit_at(38), TabStripHit::None)
-  assert_eq(std_strip.hit_at(std_strip.items[4].0), TabStripHit::Tab(4))
-  assert_eq(std_strip.hit_at(std_strip.items[5].0), TabStripHit::Tab(5))
+  assert_eq(std_strip.hit_at(38), None)
+  assert_eq(std_strip.hit_at(std_strip.items[4].0), Tab(4))
+  assert_eq(std_strip.hit_at(std_strip.items[5].0), Tab(5))
   // 极窄 38 列：退回水平滚动
   let narrow = tab_strip_split(labels, 38, 0, right_count=2, gap_width=3)
   assert_true(narrow.right_arrow)

@@ -71,7 +71,7 @@ async fn resolve_workspace_root() -> Result[String, String] {
           match @workspace.find_root(cwd) {
             Some(root) => Ok(root)
             // 没有就地在当前目录建（`ensure_workspace` 会把 `.mpost/` 建出来）
-            None => Ok(resolve_path(@path.Path(normalize_dir(cwd))))
+            None => Ok(resolve_path(Path(normalize_dir(cwd))))
           }
       }
   }

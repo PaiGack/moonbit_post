@@ -276,7 +276,7 @@ pub struct WsOutbox {
 
 ///|
 pub fn WsOutbox::new() -> WsOutbox {
-  { queue: @aqueue.Queue::Queue(kind=@aqueue.Kind::Unbounded), }
+  { queue: Queue(kind=Unbounded), }
 }
 
 ///|
@@ -384,7 +384,7 @@ pub(all) struct AuthConfig {
 ///|
 pub fn AuthConfig::none() -> AuthConfig {
   {
-    auth_type: AuthType::NoAuth,
+    auth_type: NoAuth,
     token: "",
     username: "",
     password: "",
@@ -595,7 +595,7 @@ pub fn displayed_header_entry(
   auth : AuthConfig,
   show_secrets : Bool,
 ) -> (String, String) {
-  if show_secrets || entry.source != HeaderSource::Auth {
+  if show_secrets || entry.source != Auth {
     (entry.key, entry.value)
   } else {
     auth_header_display_pair(entry.key, entry.value, auth.auth_type, false)
@@ -696,7 +696,7 @@ pub(all) struct BodyConfig {
 ///|
 pub fn BodyConfig::none() -> BodyConfig {
   {
-    mode: BodyMode::None,
+    mode: None,
     raw: "",
     raw_language: None,
     urlencoded: [],
@@ -732,21 +732,13 @@ pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
         "raw" =>
           match normalize_raw_language(b.raw_language) {
             Some("json") =>
-              {
-                ..BodyConfig::none(),
-                mode: BodyMode::Json,
-                raw: b.raw.unwrap_or(""),
-              }
+              { ..BodyConfig::none(), mode: Json, raw: b.raw.unwrap_or(""), }
             Some("xml") =>
-              {
-                ..BodyConfig::none(),
-                mode: BodyMode::Xml,
-                raw: b.raw.unwrap_or(""),
-              }
+              { ..BodyConfig::none(), mode: Xml, raw: b.raw.unwrap_or(""), }
             _ =>
               {
                 ..BodyConfig::none(),
-                mode: BodyMode::Raw,
+                mode: Raw,
                 raw: b.raw.unwrap_or(""),
                 raw_language: b.raw_language,
               }
@@ -758,43 +750,31 @@ pub fn BodyConfig::from_collection(body : @collection.Body?) -> BodyConfig {
               pairs.push((p.key, p.value))
             }
           }
-          {
-            ..BodyConfig::none(),
-            mode: BodyMode::UrlEncoded,
-            urlencoded: pairs,
-          }
+          { ..BodyConfig::none(), mode: UrlEncoded, urlencoded: pairs, }
         }
         "formdata" => {
           let fields : Array[FormField] = []
           for p in b.formdata {
             if !p.disabled {
               if p.is_file() {
-                fields.push({
-                  key: p.key,
-                  value: p.file_src(),
-                  kind: FormFieldKind::File,
-                })
+                fields.push({ key: p.key, value: p.file_src(), kind: File, })
               } else {
-                fields.push({
-                  key: p.key,
-                  value: p.value,
-                  kind: FormFieldKind::Text,
-                })
+                fields.push({ key: p.key, value: p.value, kind: Text, })
               }
             }
           }
-          { ..BodyConfig::none(), mode: BodyMode::FormData, formdata: fields, }
+          { ..BodyConfig::none(), mode: FormData, formdata: fields, }
         }
         "file" =>
           {
             ..BodyConfig::none(),
-            mode: BodyMode::File,
+            mode: File,
             file_src: b.file_src.unwrap_or(""),
           }
         "graphql" =>
           {
             ..BodyConfig::none(),
-            mode: BodyMode::GraphQL,
+            mode: GraphQL,
             graphql_query: b.graphql_query.unwrap_or(""),
             graphql_variables: b.graphql_variables.unwrap_or(""),
           }
@@ -1023,11 +1003,11 @@ pub fn BodyConfig::graphql_field_at_row(
   let index = content_row - 1
   if index >= 0 && index < rows.length() {
     match rows[index].0 {
-      "variables" => EditField::GraphQLVariables
-      _ => EditField::GraphQLQuery
+      "variables" => GraphQLVariables
+      _ => GraphQLQuery
     }
   } else {
-    EditField::GraphQLQuery
+    GraphQLQuery
   }
 }
 
@@ -1589,42 +1569,42 @@ pub fn resolve_effective_headers(
     out.push({ key, value, source, enabled, overridden, })
   }
   match auth.header() {
-    Some((key, value)) => push_builtin(key, value, HeaderSource::Auth)
+    Some((key, value)) => push_builtin(key, value, Auth)
     None => ()
   }
   let inferred_ct = match body_config.content_type() {
     Some(ct) => Some(ct)
     None =>
-      if body_config.mode == BodyMode::None {
+      if body_config.mode == None {
         detect_body_content_type(body_text)
       } else {
         None
       }
   }
   match inferred_ct {
-    Some(ct) => push_builtin("Content-Type", ct, HeaderSource::Body)
+    Some(ct) => push_builtin("Content-Type", ct, Body)
     None => ()
   }
   match extract_host_header(url) {
-    Some(host) => push_builtin("Host", host, HeaderSource::Mpost)
+    Some(host) => push_builtin("Host", host, Mpost)
     None => ()
   }
-  push_builtin("Connection", "close", HeaderSource::Mpost)
-  push_builtin("Accept", "*/*", HeaderSource::Mpost)
-  push_builtin("Accept-Encoding", "gzip, deflate", HeaderSource::Mpost)
-  push_builtin("User-Agent", "mpost", HeaderSource::Mpost)
+  push_builtin("Connection", "close", Mpost)
+  push_builtin("Accept", "*/*", Mpost)
+  push_builtin("Accept-Encoding", "gzip, deflate", Mpost)
+  push_builtin("User-Agent", "mpost", Mpost)
   match body_config.mode {
     Raw | Json | Xml =>
       if body_config.raw != "" {
         push_builtin(
           "Content-Length",
           @utf8.encode(body_config.raw).length().to_string(),
-          HeaderSource::Mpost,
+          Mpost,
         )
       } else {
         let m = http_method.to_upper()
         if m == "POST" || m == "PUT" || m == "PATCH" {
-          push_builtin("Content-Length", "0", HeaderSource::Mpost)
+          push_builtin("Content-Length", "0", Mpost)
         }
       }
     UrlEncoded =>
@@ -1633,12 +1613,12 @@ pub fn resolve_effective_headers(
           push_builtin(
             "Content-Length",
             @utf8.encode(b).length().to_string(),
-            HeaderSource::Mpost,
+            Mpost,
           )
         _ => {
           let m = http_method.to_upper()
           if m == "POST" || m == "PUT" || m == "PATCH" {
-            push_builtin("Content-Length", "0", HeaderSource::Mpost)
+            push_builtin("Content-Length", "0", Mpost)
           }
         }
       }
@@ -1648,12 +1628,12 @@ pub fn resolve_effective_headers(
           push_builtin(
             "Content-Length",
             @utf8.encode(b).length().to_string(),
-            HeaderSource::Mpost,
+            Mpost,
           )
         _ => {
           let m = http_method.to_upper()
           if m == "POST" || m == "PUT" || m == "PATCH" {
-            push_builtin("Content-Length", "0", HeaderSource::Mpost)
+            push_builtin("Content-Length", "0", Mpost)
           }
         }
       }
@@ -1664,12 +1644,12 @@ pub fn resolve_effective_headers(
           push_builtin(
             "Content-Length",
             @utf8.encode(b).length().to_string(),
-            HeaderSource::Mpost,
+            Mpost,
           )
         _ => {
           let m = http_method.to_upper()
           if m == "POST" || m == "PUT" || m == "PATCH" {
-            push_builtin("Content-Length", "0", HeaderSource::Mpost)
+            push_builtin("Content-Length", "0", Mpost)
           }
         }
       }
@@ -1678,7 +1658,7 @@ pub fn resolve_effective_headers(
     out.push({
       key: item.key,
       value: item.value,
-      source: HeaderSource::Explicit,
+      source: Explicit,
       enabled: item.enabled,
       overridden: false,
     })

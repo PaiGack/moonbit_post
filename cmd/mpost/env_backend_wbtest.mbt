@@ -76,9 +76,9 @@ async test "env backend: ListEnvs lists enabled pairs and load_error text" {
   @async_fs.write_file(@workspace.env_file_path(root, "prod"), "{ broken json") catch {
     err => fail(err.to_string())
   }
-  let outcome = env_test_run(root, @tui.Effect::ListEnvs)
+  let outcome = env_test_run(root, ListEnvs)
   assert_true(outcome.error is None)
-  let info = env_test_info(outcome, @tui.EnvOp::ListOp).unwrap()
+  let info = env_test_info(outcome, ListOp).unwrap()
   assert_true(info.loaded)
   assert_eq(info.active, Some("dev"))
   assert_eq(info.active_file, Some(@workspace.env_file_path(root, "dev")))
@@ -108,9 +108,9 @@ async test "env backend: ActivateEnv writes active_env and refreshes collection"
     "name": "dev",
     "values": [{ "key": "baseUrl", "value": "http://dev" }],
   })
-  let outcome = env_test_run(root, @tui.Effect::ActivateEnv(Some("dev")))
+  let outcome = env_test_run(root, ActivateEnv(Some("dev")))
   assert_true(outcome.error is None)
-  let info = env_test_info(outcome, @tui.EnvOp::ActivateOp).unwrap()
+  let info = env_test_info(outcome, ActivateOp).unwrap()
   assert_eq(info.active, Some("dev"))
   assert_eq(info.active_file, Some(@workspace.env_file_path(root, "dev")))
   assert_eq(outcome.message, "active env: dev")
@@ -122,9 +122,9 @@ async test "env backend: ActivateEnv writes active_env and refreshes collection"
   }
   assert_eq(loaded.active_env, Some("dev"))
   // 清除 active_env
-  let cleared = env_test_run(root, @tui.Effect::ActivateEnv(None))
+  let cleared = env_test_run(root, ActivateEnv(None))
   assert_true(cleared.error is None)
-  let cleared_info = env_test_info(cleared, @tui.EnvOp::ActivateOp).unwrap()
+  let cleared_info = env_test_info(cleared, ActivateOp).unwrap()
   assert_eq(cleared_info.active, None)
   assert_eq(cleared_info.active_file, None)
   assert_eq(cleared.message, "env: none")
@@ -139,12 +139,12 @@ async test "env backend: ActivateEnv writes active_env and refreshes collection"
     _ => ()
   }
   for bad in ["missing", "Bad", "broken"] {
-    let failed = env_test_run(root, @tui.Effect::ActivateEnv(Some(bad)))
+    let failed = env_test_run(root, ActivateEnv(Some(bad)))
     assert_true(failed.error is Some(_))
     guard failed.envs is Some(result) else {
       fail("failed activate should carry env outcome")
     }
-    assert_eq(result.op, @tui.EnvOp::ActivateOp)
+    assert_eq(result.op, ActivateOp)
     assert_true(result.info is None)
   }
 }
@@ -166,12 +166,12 @@ async test "env backend: SaveEnv baseline, metadata, disk-new and bad file" {
   })
   let outcome = env_test_run(
     root,
-    @tui.Effect::SaveEnv("dev", [("baseUrl", "http://new"), ("newKey", "v")], [
+    SaveEnv("dev", [("baseUrl", "http://new"), ("newKey", "v")], [
       "baseUrl", "old",
     ]),
   )
   assert_true(outcome.error is None)
-  let info = env_test_info(outcome, @tui.EnvOp::SaveOp).unwrap()
+  let info = env_test_info(outcome, SaveOp).unwrap()
   assert_eq(info.active, Some("dev"))
   let dev_entry = info.entries[0]
   assert_eq(dev_entry.name, "dev")
@@ -202,12 +202,9 @@ async test "env backend: SaveEnv baseline, metadata, disk-new and bad file" {
     }),
   )
   // 新建环境
-  let created = env_test_run(
-    root,
-    @tui.Effect::SaveEnv("stage", [("a", "1")], []),
-  )
+  let created = env_test_run(root, SaveEnv("stage", [("a", "1")], []))
   assert_true(created.error is None)
-  let created_info = env_test_info(created, @tui.EnvOp::SaveOp).unwrap()
+  let created_info = env_test_info(created, SaveOp).unwrap()
   assert_true(created_info.entries.any(fn(e) { e.name == "stage" }))
   let stage = @workspace.load_env(root, "stage") catch {
     err => fail(@workspace.error_text(err))
@@ -219,25 +216,19 @@ async test "env backend: SaveEnv baseline, metadata, disk-new and bad file" {
   @async_fs.write_file(@workspace.env_file_path(root, "bad"), "{ bad") catch {
     _ => ()
   }
-  let bad_out = env_test_run(
-    root,
-    @tui.Effect::SaveEnv("bad", [("a", "1")], []),
-  )
+  let bad_out = env_test_run(root, SaveEnv("bad", [("a", "1")], []))
   assert_true(bad_out.error is Some(_))
   guard bad_out.envs is Some(result) else {
     fail("failed save should carry env outcome")
   }
-  assert_eq(result.op, @tui.EnvOp::SaveOp)
+  assert_eq(result.op, SaveOp)
   assert_true(result.info is None)
   let bad_text = @async_fs.read_file(@workspace.env_file_path(root, "bad")).text() catch {
     _ => ""
   }
   assert_eq(bad_text, "{ bad")
   // 非法名字
-  let invalid = env_test_run(
-    root,
-    @tui.Effect::SaveEnv("Bad", [("a", "1")], []),
-  )
+  let invalid = env_test_run(root, SaveEnv("Bad", [("a", "1")], []))
   assert_true(invalid.error is Some(_))
 }
 
@@ -255,16 +246,16 @@ async test "env backend: DeleteEnv removes file and clears active_env if needed"
     "values": [{ "key": "baseUrl", "value": "http://prod" }],
   })
   // 删非 active：不影响 active
-  let del_prod = env_test_run(root, @tui.Effect::DeleteEnv("prod"))
+  let del_prod = env_test_run(root, DeleteEnv("prod"))
   assert_true(del_prod.error is None)
-  let prod_info = env_test_info(del_prod, @tui.EnvOp::DeleteOp("prod")).unwrap()
+  let prod_info = env_test_info(del_prod, DeleteOp("prod")).unwrap()
   assert_eq(prod_info.active, Some("dev"))
   assert_eq(del_prod.message, "deleted env prod")
   assert_true(!@workspace.list_env_names(root).contains("prod"))
   // 删 active：清 active_env 并刷新 collection
-  let del_dev = env_test_run(root, @tui.Effect::DeleteEnv("dev"))
+  let del_dev = env_test_run(root, DeleteEnv("dev"))
   assert_true(del_dev.error is None)
-  let dev_info = env_test_info(del_dev, @tui.EnvOp::DeleteOp("dev")).unwrap()
+  let dev_info = env_test_info(del_dev, DeleteOp("dev")).unwrap()
   assert_eq(dev_info.active, None)
   assert_true(del_dev.collection.unwrap().env_variables.is_empty())
   let ws = @workspace.load_workspace(root) catch {
@@ -272,9 +263,9 @@ async test "env backend: DeleteEnv removes file and clears active_env if needed"
   }
   assert_eq(ws.active_env, None)
   // 缺失文件不报错
-  let missing = env_test_run(root, @tui.Effect::DeleteEnv("gone"))
+  let missing = env_test_run(root, DeleteEnv("gone"))
   assert_true(missing.error is None)
-  let missing_info = env_test_info(missing, @tui.EnvOp::DeleteOp("gone")).unwrap()
+  let missing_info = env_test_info(missing, DeleteOp("gone")).unwrap()
   assert_eq(missing_info.active, None)
 }
 
@@ -304,7 +295,7 @@ async test "env backend: SaveVariables merges with baseline" {
   ignore(ws)
   let outcome = env_test_run(
     root,
-    @tui.Effect::SaveVariables([("a", "10"), ("off", "on")], ["a", "b"]),
+    SaveVariables([("a", "10"), ("off", "on")], ["a", "b"]),
   )
   assert_true(outcome.error is None)
   let saved = @workspace.load_workspace(root) catch {

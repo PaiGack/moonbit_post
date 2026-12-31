@@ -45,8 +45,8 @@ pub(all) struct Style {
 
 ///|
 pub fn Style::make(
-  fg~ : @tty_color.Color = @tty_color.Default,
-  bg~ : @tty_color.Color = @tty_color.Default,
+  fg~ : @tty_color.Color = Default,
+  bg~ : @tty_color.Color = Default,
   bold~ : Bool = false,
   dim~ : Bool = false,
   underline~ : Bool = false,
@@ -58,8 +58,8 @@ pub fn Style::make(
 ///|
 /// 终端默认样式。
 pub let style_default : Style = {
-  fg: @tty_color.Default,
-  bg: @tty_color.Default,
+  fg: Default,
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -69,8 +69,8 @@ pub let style_default : Style = {
 ///|
 /// 主焦点 / 自定义覆盖 / WS 徽标：亮青（≤4 语义强调色之一）。
 pub let style_focus : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightCyan),
-  bg: @tty_color.Default,
+  fg: Basic(BrightCyan),
+  bg: Default,
   bold: true,
   dim: false,
   underline: false,
@@ -80,8 +80,8 @@ pub let style_focus : Style = {
 ///|
 /// 本层新增 / 成功 / 安全方法（2xx / ✓ / GET·HEAD·OPTIONS）：亮绿。
 pub let style_added : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightGreen),
-  bg: @tty_color.Default,
+  fg: Basic(BrightGreen),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -91,8 +91,8 @@ pub let style_added : Style = {
 ///|
 /// 本层改写 / 编辑态 / 警告 / 写入方法（3xx / 流式 / POST·PUT·PATCH）：亮黄。
 pub let style_modified : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightYellow),
-  bg: @tty_color.Default,
+  fg: Basic(BrightYellow),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -102,8 +102,8 @@ pub let style_modified : Style = {
 ///|
 /// 未变 / 次要元信息：真实 ANSI dim（`\e[2m`），适配深浅终端且无色时仍有效。
 pub let style_dim : Style = {
-  fg: @tty_color.Default,
-  bg: @tty_color.Default,
+  fg: Default,
+  bg: Default,
   bold: false,
   dim: true,
   underline: false,
@@ -113,8 +113,8 @@ pub let style_dim : Style = {
 ///|
 /// 亮红：响应失败 / 4xx·5xx 状态码 / 未定义变量 / DELETE 方法。
 pub let style_removed : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightRed),
-  bg: @tty_color.Default,
+  fg: Basic(BrightRed),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -124,8 +124,8 @@ pub let style_removed : Style = {
 ///|
 /// 面板标题：加粗，不换色。
 pub let style_title : Style = {
-  fg: @tty_color.Default,
-  bg: @tty_color.Default,
+  fg: Default,
+  bg: Default,
   bold: true,
   dim: false,
   underline: false,
@@ -135,8 +135,8 @@ pub let style_title : Style = {
 ///|
 /// 激活 Tab：亮青 + 加粗 + 下划线（无颜色冗余表达）。
 pub let style_tab_active : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightCyan),
-  bg: @tty_color.Default,
+  fg: Basic(BrightCyan),
+  bg: Default,
   bold: true,
   dim: false,
   underline: true,
@@ -146,8 +146,8 @@ pub let style_tab_active : Style = {
 ///|
 /// 选中行反显高亮（无颜色终端仍清晰）。
 pub let style_selected : Style = {
-  fg: @tty_color.Default,
-  bg: @tty_color.Default,
+  fg: Default,
+  bg: Default,
   bold: true,
   dim: false,
   underline: false,
@@ -167,41 +167,30 @@ pub fn Style::is_default(self : Style) -> Bool {
 /// - `Light` 将亮青/亮黄调为在浅底更易读的常规 Cyan / Yellow（不改变语义色槽）
 pub fn Style::resolved(
   self : Style,
-  theme~ : ThemeMode = ThemeMode::Dark,
+  theme~ : ThemeMode = Dark,
   no_color~ : Bool = false,
 ) -> Style {
   if no_color {
-    return { ..self, fg: @tty_color.Default, bg: @tty_color.Default, }
+    return { ..self, fg: Default, bg: Default, }
   }
   match theme {
     Dark => self
     Light => {
       let fg = match self.fg {
-        @tty_color.Basic(@tty_color.BrightCyan) =>
-          @tty_color.Basic(@tty_color.Cyan)
-        @tty_color.Basic(@tty_color.BrightYellow) =>
-          @tty_color.Basic(@tty_color.Yellow)
-        @tty_color.Basic(@tty_color.BrightGreen) =>
-          @tty_color.Basic(@tty_color.Green)
-        @tty_color.Basic(@tty_color.BrightRed) =>
-          @tty_color.Basic(@tty_color.Red)
+        Basic(BrightCyan) => @tty_color.Basic(Cyan)
+        Basic(BrightYellow) => Basic(Yellow)
+        Basic(BrightGreen) => Basic(Green)
+        Basic(BrightRed) => Basic(Red)
         other => other
       }
       { ..self, fg, }
     }
     HighContrast => {
       let fg = match self.fg {
-        @tty_color.Basic(@tty_color.Magenta)
-        | @tty_color.Basic(@tty_color.BrightBlue) =>
-          @tty_color.Basic(@tty_color.BrightCyan)
+        Basic(Magenta) | Basic(BrightBlue) => @tty_color.Basic(BrightCyan)
         other => other
       }
-      {
-        ..self,
-        fg,
-        bold: self.bold || self.fg != @tty_color.Default,
-        dim: false,
-      }
+      { ..self, fg, bold: self.bold || self.fg != Default, dim: false, }
     }
   }
 }
@@ -214,23 +203,23 @@ pub fn Style::commands(
 ) -> Array[@tty.Command] {
   let effective = if no_color { self.resolved(no_color=true) } else { self }
   let commands : Array[@tty.Command] = []
-  if effective.fg != @tty_color.Default {
-    commands.push(@tty.Command::SetForeground(effective.fg))
+  if effective.fg != Default {
+    commands.push(SetForeground(effective.fg))
   }
-  if effective.bg != @tty_color.Default {
-    commands.push(@tty.Command::SetBackground(effective.bg))
+  if effective.bg != Default {
+    commands.push(SetBackground(effective.bg))
   }
   if effective.bold {
-    commands.push(@tty.Command::SetBold)
+    commands.push(SetBold)
   }
   if effective.dim {
-    commands.push(@tty.Command::Print("\u{1b}[2m"))
+    commands.push(Print("\u{1b}[2m"))
   }
   if effective.underline {
-    commands.push(@tty.Command::SetUnderline)
+    commands.push(SetUnderline)
   }
   if effective.reverse {
-    commands.push(@tty.Command::SetReverse)
+    commands.push(SetReverse)
   }
   commands
 }
@@ -242,10 +231,10 @@ pub fn Style::commands(
 pub fn Style::sgr(self : Style, no_color~ : Bool = false) -> String {
   let effective = if no_color { self.resolved(no_color=true) } else { self }
   let builder = StringBuilder()
-  if effective.fg != @tty_color.Default {
+  if effective.fg != Default {
     builder.write_string(color_sgr(effective.fg, false))
   }
-  if effective.bg != @tty_color.Default {
+  if effective.bg != Default {
     builder.write_string(color_sgr(effective.bg, true))
   }
   if effective.bold {
@@ -279,20 +268,20 @@ pub fn sgr_reset() -> String {
 /// 本轮不用，真要用时在这里补，别让调用方各自拼字节。
 fn color_sgr(color : @tty_color.Color, background : Bool) -> String {
   match color {
-    @tty_color.Default => if background { "\u{1b}[49m" } else { "\u{1b}[39m" }
-    @tty_color.Basic(basic) => {
+    Default => if background { "\u{1b}[49m" } else { "\u{1b}[39m" }
+    Basic(basic) => {
       let code = basic_color_code(basic)
       // 背景 = 前景码 + 10（ECMA-48 的老规矩，90+ 那组同样成立）
       let shifted = if background { code + 10 } else { code }
       "\u{1b}[\{shifted}m"
     }
-    @tty_color.Indexed(index) =>
+    Indexed(index) =>
       if background {
         "\u{1b}[48;5;\{index}m"
       } else {
         "\u{1b}[38;5;\{index}m"
       }
-    @tty_color.Rgb(red, green, blue) =>
+    Rgb(red, green, blue) =>
       if background {
         "\u{1b}[48;2;\{red};\{green};\{blue}m"
       } else {
@@ -305,22 +294,22 @@ fn color_sgr(color : @tty_color.Color, background : Bool) -> String {
 /// 16 色槽的 SGR 参数，对齐 ECMA-48 / tty 的 `basic_foreground_code`。
 fn basic_color_code(color : @tty_color.BasicColor) -> Int32 {
   match color {
-    @tty_color.Black => 30
-    @tty_color.Red => 31
-    @tty_color.Green => 32
-    @tty_color.Yellow => 33
-    @tty_color.Blue => 34
-    @tty_color.Magenta => 35
-    @tty_color.Cyan => 36
-    @tty_color.White => 37
-    @tty_color.BrightBlack => 90
-    @tty_color.BrightRed => 91
-    @tty_color.BrightGreen => 92
-    @tty_color.BrightYellow => 93
-    @tty_color.BrightBlue => 94
-    @tty_color.BrightMagenta => 95
-    @tty_color.BrightCyan => 96
-    @tty_color.BrightWhite => 97
+    Black => 30
+    Red => 31
+    Green => 32
+    Yellow => 33
+    Blue => 34
+    Magenta => 35
+    Cyan => 36
+    White => 37
+    BrightBlack => 90
+    BrightRed => 91
+    BrightGreen => 92
+    BrightYellow => 93
+    BrightBlue => 94
+    BrightMagenta => 95
+    BrightCyan => 96
+    BrightWhite => 97
   }
 }
 
@@ -333,8 +322,8 @@ pub extend Style with @debug.Debug::{to_repr}
 ///|
 /// 未定义变量的提示色：亮红 + 下划线（用于「`{{token}}` 未定义」逐段标红）。
 pub let style_warn : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightRed),
-  bg: @tty_color.Default,
+  fg: Basic(BrightRed),
+  bg: Default,
   bold: true,
   dim: false,
   underline: true,
@@ -344,8 +333,8 @@ pub let style_warn : Style = {
 ///|
 /// JSON/XML 语法着色与编辑光标。
 pub let style_key : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightCyan),
-  bg: @tty_color.Default,
+  fg: Basic(BrightCyan),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -354,8 +343,8 @@ pub let style_key : Style = {
 
 ///|
 pub let style_string : Style = {
-  fg: @tty_color.Basic(@tty_color.Green),
-  bg: @tty_color.Default,
+  fg: Basic(Green),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -364,8 +353,8 @@ pub let style_string : Style = {
 
 ///|
 pub let style_number : Style = {
-  fg: @tty_color.Basic(@tty_color.Yellow),
-  bg: @tty_color.Default,
+  fg: Basic(Yellow),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -374,8 +363,8 @@ pub let style_number : Style = {
 
 ///|
 pub let style_bool : Style = {
-  fg: @tty_color.Basic(@tty_color.Magenta),
-  bg: @tty_color.Default,
+  fg: Basic(Magenta),
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -385,8 +374,8 @@ pub let style_bool : Style = {
 ///|
 /// 编辑光标（反白一格）。
 pub let style_cursor : Style = {
-  fg: @tty_color.Default,
-  bg: @tty_color.Default,
+  fg: Default,
+  bg: Default,
   bold: false,
   dim: false,
   underline: false,
@@ -396,8 +385,8 @@ pub let style_cursor : Style = {
 ///|
 /// 发送按钮可用态：亮绿加粗（发送中退回 `style_dim` 表示不可点击）。
 pub let style_send : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightGreen),
-  bg: @tty_color.Default,
+  fg: Basic(BrightGreen),
+  bg: Default,
   bold: true,
   dim: false,
   underline: false,
@@ -407,8 +396,8 @@ pub let style_send : Style = {
 ///|
 /// 当前编辑字段 / 当前项 / 主焦点的标记色（亮青加粗，≤4 强调色之一）。
 pub let style_active : Style = {
-  fg: @tty_color.Basic(@tty_color.BrightCyan),
-  bg: @tty_color.Default,
+  fg: Basic(BrightCyan),
+  bg: Default,
   bold: true,
   dim: false,
   underline: false,

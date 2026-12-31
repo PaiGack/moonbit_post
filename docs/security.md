@@ -107,7 +107,7 @@ workspace 级默认值与 `Path Display` 模式由 Top Bar 右侧 `[Settings]`�
 |---|---|---|
 | 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 做同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
 | auth 与 env Secret 遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 env 管理器/编辑器默认以 `*` 遮蔽标记为 Secret（env 中的 `type: "secret"`）及凭证字段；点/按 `m` 在 env 管理器与 cURL 预览浮层切换显隐，`Space` 在结构化 env 编辑器中切换变量 `secret` 标记 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/env_editor.mbt` / `tui/overlay.mbt` |
-| cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用 `curl_of_redacted`：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}` 占位，Auth 与 `Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 打开预览浮层支持 `m` 切换明文预览并显式复制，或通过 `ctrl+p` 命令面板显式执行明文复制 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` |
+| cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用 `curl_of_redacted`：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}` 占位，Auth 与 `Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 或点击 req 标签行的 `cURL` 标签打开预览浮层，支持 `m` / 点 `[show secrets]` 切换明文预览并显式复制（`y` / 点 `[copy]`），或通过 `ctrl+p` 命令面板显式执行明文复制。复制先走系统剪贴板命令（`pbcopy` / `clip` / `wl-copy` / `xclip` / `xsel`，文本走子进程 stdin），命令不可用时回落 OSC 52 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` / `tui/clipboard.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超了报 `BadResponse` | `http_client/sse.mbt`（`max_sse_line_bytes` / `max_sse_event_bytes`） |
 | WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/ws.mbt` |
 | URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |

@@ -127,7 +127,7 @@ pub(all) struct SettingsEditorState {
 /// 从当前生效的限制铺出 workspace 设置浮层：打开就能看见「现在生效的是多少」。
 pub fn SettingsEditorState::from_limits(
   limits : RequestLimits,
-  path_mode~ : PathDisplayMode = PathDisplayMode::Auto,
+  path_mode~ : PathDisplayMode = Auto,
 ) -> SettingsEditorState {
   let fields = [
     TextBuffer::from_string(limits.timeout_ms.to_string()),

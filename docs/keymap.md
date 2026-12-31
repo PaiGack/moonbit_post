@@ -46,12 +46,12 @@
 | `o` | 打开文件/目录选择器（导入 Postman v2.1 / OpenAPI / cURL 命令，导入后展示 `Import Summary` 弹窗含环境变量/断言/告警明细） |
 | `v` | 打开分栏环境与变量管理器（左侧环境列表 + 右侧实时预览环境变量、Workspace Globals 与动态变量；`e` 进入结构化 `Key / Value / [secret]` 编辑器，无 active env 按 `e` 编辑 Globals） |
 | `s` | 打开 `Workspace Settings` 居中浮层（总超时 / 连接超时 / 响应体上限 / `verify_tls` / `follow_redirects` / `Path Display` 模式 + 完整路径）；单请求设置则按 `i` 编辑 Request 的 `Settings` 标签 |
-| `c` | 打开居中 `cURL` 预览浮层（默认对 Secret 与敏感头字面量脱敏，按 `m` 在预览浮层内切换明文/脱敏，按 `y` 复制当前脱敏版 cURL） |
+| `c` | 打开居中 `cURL` 预览浮层（等同点击 req 标签行的 `cURL` 标签；默认对 Secret 与敏感头字面量脱敏，按 `m` 或点右上角 `[show secrets]` 切换明文/脱敏，按 `y` 或点左上角 `[copy]` 复制当前所见版本） |
 | `y` | Response 焦点复制当前响应视图内容（脱敏后）；其余焦点复制当前请求的**脱敏 cURL**（Secret 变量转为 `${VAR}`，敏感头字面量转为 `<REDACTED>`，保留普通 `{{var}}`） |
 | `r` | Response 处于 `Failed` 时直接重试发送；其余响应状态按 `Body → Headers → Raw → Timeline` 循环切换视图 |
 | `ctrl+r` | 任何焦点下重试/重发当前请求（发送中 / 流式进行中不重复发送） |
 | `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道） |
-| `w` | Response 响应体软折行开关（状态栏显示 `wrap:on`） |
+| `w` | 当前焦点面板的软折行开关：Response 焦点折响应区、其余焦点折请求区；也可直接点击面板右上角的 `wrap:on` / `wrap:off` 徽标切换 |
 | `m` | 响应正文超过 64KB 预览窗口时再加载 +64KB |
 | `x` | 停止当前选中的后台 SSE 流 / 断开当前选中的 WS 连接（支持多请求并发运行，不互相覆盖） |
 | `/` | 树焦点或 Request 焦点进入树过滤；Response 焦点进入响应内容搜索 |

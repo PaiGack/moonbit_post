@@ -49,7 +49,7 @@ fn tree_editor_state_with_body(
   let state = AppState::new(collection, start=StartConfig::new())
   state.view.move_to(0)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   ignore(mode)
   state
 }
@@ -168,45 +168,45 @@ async test "body tree editor edits json nodes and persists raw+json" {
     "{\n  \"id\": {{id}},\n  \"name\": \"alice\"\n}", "json", "",
   )
   let editor = state.editor.unwrap()
-  assert_eq(editor.body_mode, BodyMode::Json)
-  assert_eq(editor.tab, Some(RequestTab::Body))
+  assert_eq(editor.body_mode, Json)
+  assert_eq(editor.tab, Some(Body))
   assert_true(editor.body_tree is Some(_))
   // 打开不重排原文
   assert_true(editor.body.text().contains("\"id\": {{id}}"))
   assert_false(editor.is_dirty())
-  editor.active = EditField::BodyTree
+  editor.active = BodyTree
   // 选中第 2 个成员（name）的 value 格并编辑
   editor.tree_set_selected(JsonNodeRow("$/1"))
   let tree = editor.body_tree.unwrap()
   assert_eq(tree.cell, ValueCell)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(editor.tree_editing_active())
   let buf = editor.tree_editing_buffer().unwrap()
   buf.set_text("bob")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_false(editor.tree_editing_active())
   assert_true(editor.body.text().contains("\"name\": \"bob\""))
   assert_true(editor.is_dirty())
   // 在根对象上按 a 加成员：自动 new_key，随后 Ctrl+D 删除
   editor.tree_set_selected(JsonNodeRow("$"))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a')), state))
+  ignore(handle_text_mode(key(Char('a')), state))
   assert_true(editor.body.text().contains("\"new_key\": \"\""))
   editor.tree_set_selected(JsonNodeRow("$/2"))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('d'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('d'), ctrl=true), state))
   assert_false(editor.body.text().contains("\"new_key\""))
   // kind 菜单：把 name 改成 number（默认 0）
   editor.tree_set_selected(JsonNodeRow("$/1"))
   editor.body_tree.unwrap().set_cell(KindCell)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(editor.body_tree.unwrap().kind_menu_open)
-  ignore(handle_text_mode(key(@input.KeyCode::Down), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Down), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_false(editor.body_tree.unwrap().kind_menu_open)
   assert_true(editor.body.text().contains("\"name\": 0"))
   // `t` 快捷键直接打开类型菜单（无需先手动切到 type 格）
-  ignore(handle_text_mode(key(@input.KeyCode::Char('t')), state))
+  ignore(handle_text_mode(key(Char('t')), state))
   assert_true(editor.body_tree.unwrap().kind_menu_open)
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(editor.body_tree.unwrap().kind_menu_open)
   // 鼠标点击类型徽标列 → 落到 KindCell
   let kind_cell = editor_tree_cell_at_col(editor, JsonNodeRow("$/1"), 17)
@@ -214,11 +214,11 @@ async test "body tree editor edits json nodes and persists raw+json" {
   // 点 value 直接进入值编辑（不再切类型菜单）
   state.last_layout = Some(Layout::compute(80, 24, editing=true))
   let layout = state.last_layout.unwrap()
-  let pane = layout.pane(PaneId::Request).unwrap()
+  let pane = layout.pane(Request).unwrap()
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
+      MouseEvent(
+        Press(Left),
         pane.inner_top() + 5 + 1,
         1 + pane.inner_left() + 24,
       ),
@@ -228,13 +228,13 @@ async test "body tree editor edits json nodes and persists raw+json" {
   assert_true(editor.tree_editing_active())
   let value_buf = editor.tree_editing_buffer().unwrap()
   assert_eq(value_buf.text(), "0")
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(editor.tree_editing_active())
   // 点 type 徽标（同 auth 类型）：开类型菜单
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
+      MouseEvent(
+        Press(Left),
         pane.inner_top() + 5 + 1,
         1 + pane.inner_left() + 17,
       ),
@@ -253,7 +253,7 @@ async test "body tree editor edits json nodes and persists raw+json" {
     title: state.title,
     details: state.details,
     response: state.response,
-    focus: Focus::Request,
+    focus: Request,
     request_scroll: state.request_scroll,
     request_tab: state.request_tab,
     show_builtin_headers: state.show_builtin_headers,
@@ -274,8 +274,8 @@ async test "body tree editor edits json nodes and persists raw+json" {
   }
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
+      MouseEvent(
+        Press(Left),
         kind_rect.top + 1 + string_index + 1,
         kind_rect.left + 3,
       ),
@@ -288,15 +288,15 @@ async test "body tree editor edits json nodes and persists raw+json" {
   let send = editor.to_send_request()
   assert_true(send.headers.contains(("Content-Type", "application/json")))
   let draft = editor.to_request_draft()
-  assert_eq(draft.body_config.mode, BodyMode::Json)
+  assert_eq(draft.body_config.mode, Json)
   assert_eq(draft.body_config.raw_language, Some("json"))
   let coll_body = draft.body_config.to_collection_body().unwrap()
   assert_eq(coll_body.mode, "raw")
   assert_eq(coll_body.raw_language, Some("json"))
   // Esc 触发 UnsavedPrompt，按 s 保存并退出编辑
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_true(state.confirm_unsaved is Some(_))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
+  ignore(handle_text_mode(key(Char('s')), state))
   assert_true(state.editor is None)
 }
 
@@ -307,27 +307,27 @@ async test "body tree editor edits xml tag and falls back on invalid xml" {
     "<user><name>alice</name></user>", "xml", "",
   )
   let editor = state.editor.unwrap()
-  assert_eq(editor.body_mode, BodyMode::Xml)
-  editor.active = EditField::BodyTree
+  assert_eq(editor.body_mode, Xml)
+  editor.active = BodyTree
   editor.tree_set_selected(XmlElementRow("$/0"))
   let tree = editor.body_tree.unwrap()
   assert_eq(tree.cell, TagCell)
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   let buf = editor.tree_editing_buffer().unwrap()
   buf.set_text("person")
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_true(editor.body.text().contains("<person>"))
   assert_true(editor.body.text().contains("</person>"))
   // 非法文本回退到 Body 文本编辑，修好后 Ctrl+R 回树
   editor.body.set_text("<broken")
-  editor.body_mode = BodyMode::Xml
+  editor.body_mode = Xml
   editor.body_tree = None
   editor.body_tree_error = Some("invalid XML")
-  editor.active = EditField::Body
+  editor.active = Body
   assert_false(editor.tree_reparse())
   editor.body.set_text("<fixed/>")
   assert_true(editor.tree_reparse())
-  assert_eq(editor.active, EditField::BodyTree)
+  assert_eq(editor.active, BodyTree)
   assert_true(editor.body_tree is Some(_))
 }
 
@@ -340,21 +340,21 @@ async test "body config maps json/xml raw languages to explicit modes" {
     raw_language="JSON",
   )
   let json_cfg = BodyConfig::from_collection(Some(json_body))
-  assert_eq(json_cfg.mode, BodyMode::Json)
+  assert_eq(json_cfg.mode, Json)
   assert_eq(json_cfg.content_type(), Some("application/json"))
   assert_eq(json_cfg.to_collection_body().unwrap().raw_language, Some("json"))
   let xml_cfg = BodyConfig::from_collection(
     Some(@collection.Body::make("raw", raw="<a/>", raw_language="xml")),
   )
-  assert_eq(xml_cfg.mode, BodyMode::Xml)
+  assert_eq(xml_cfg.mode, Xml)
   assert_eq(xml_cfg.content_type(), Some("application/xml"))
   let html_cfg = BodyConfig::from_collection(
     Some(@collection.Body::make("raw", raw="<p>", raw_language="html")),
   )
-  assert_eq(html_cfg.mode, BodyMode::Raw)
+  assert_eq(html_cfg.mode, Raw)
   assert_eq(html_cfg.content_type(), Some("text/html"))
   let empty_json = BodyConfig::none()
-  let explicit = { ..empty_json, mode: BodyMode::Json, }
+  let explicit = { ..empty_json, mode: Json, }
   assert_true(explicit.content_type() == Some("application/json"))
   assert_true(explicit.to_collection_body() is Some(_))
 }
@@ -364,19 +364,19 @@ async test "body config maps json/xml raw languages to explicit modes" {
 async test "browse json value click edits value and type badge opens kind menu" {
   let state = tree_editor_state_with_body("{\"name\": \"alice\"}", "json", "")
   state.editor = None
-  state.request_tab = Some(RequestTab::Body)
+  state.request_tab = Some(Body)
   let preview_layout = Layout::compute(
     80,
     24,
     request_rows_hint=Some(state.request_view_lines().length()),
   )
   state.last_layout = Some(preview_layout)
-  let pane = preview_layout.pane(PaneId::Request).unwrap()
+  let pane = preview_layout.pane(Request).unwrap()
   // 浏览态 body 内容：第 0 行 `[json]` 徽标，第 1 行根对象，第 2 行 `name` 值
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
+      MouseEvent(
+        Press(Left),
         pane.inner_top() + 2 + 2 + 1,
         1 + pane.inner_left() + 24,
       ),
@@ -384,20 +384,20 @@ async test "browse json value click edits value and type badge opens kind menu" 
     ),
   )
   let editor = state.editor.unwrap()
-  assert_eq(editor.tab, Some(RequestTab::Body))
-  assert_eq(editor.active, EditField::BodyTree)
+  assert_eq(editor.tab, Some(Body))
+  assert_eq(editor.active, BodyTree)
   assert_false(editor.body_tree.unwrap().kind_menu_open)
   assert_true(editor.body_tree.unwrap().selected == JsonNodeRow("$/0"))
   assert_true(editor.tree_editing_active())
   let value_buf = editor.tree_editing_buffer().unwrap()
   assert_eq(value_buf.text(), "alice")
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(editor.tree_editing_active())
   // 点 type 徽标 → 开类型菜单
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
+      MouseEvent(
+        Press(Left),
         pane.inner_top() + 2 + 2 + 1,
         1 + pane.inner_left() + 17,
       ),
@@ -417,11 +417,7 @@ async test "browse json value click edits value and type badge opens kind menu" 
   }
   ignore(
     handle_mouse(
-      @input.MouseEvent::MouseEvent(
-        @input.MouseEventKind::Press(@input.MouseButton::Left),
-        rect.top + 1 + number_index + 1,
-        rect.left + 3,
-      ),
+      MouseEvent(Press(Left), rect.top + 1 + number_index + 1, rect.left + 3),
       state,
     ),
   )

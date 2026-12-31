@@ -6,11 +6,11 @@
 async test "slash filters the request tree" {
   let state = test_state()
   assert_eq(state.view.visible.length(), 5)
-  ignore(apply_action(Action::StartFilter, state))
+  ignore(apply_action(StartFilter, state))
   assert_true(state.filter_input)
-  ignore(handle_text_mode(key(@input.KeyCode::Char('u')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('s')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e')), state))
+  ignore(handle_text_mode(key(Char('u')), state))
+  ignore(handle_text_mode(key(Char('s')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
   assert_eq(state.view.query, "use")
   // users 文件夹 + list users
   let names = state.view.visible.map(fn(row) { row.name })
@@ -23,18 +23,18 @@ async test "slash filters the request tree" {
 /// `Enter` 收起输入框但保留过滤；`Esc` 退出并清空。
 async test "enter keeps the filter and esc clears it" {
   let state = test_state()
-  ignore(apply_action(Action::StartFilter, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('l')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('o')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('g')), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Enter), state))
+  ignore(apply_action(StartFilter, state))
+  ignore(handle_text_mode(key(Char('l')), state))
+  ignore(handle_text_mode(key(Char('o')), state))
+  ignore(handle_text_mode(key(Char('g')), state))
+  ignore(handle_text_mode(key(Enter), state))
   assert_false(state.filter_input)
   assert_eq(state.view.query, "log")
   let names = state.view.visible.map(fn(row) { row.name })
   assert_eq(names, ["auth", "login"])
   // 再按 `/` 继续改，`Esc` 清空
-  ignore(apply_action(Action::StartFilter, state))
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(apply_action(StartFilter, state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(state.filter_input)
   assert_eq(state.view.query, "")
   assert_eq(state.view.visible.length(), 5)
@@ -73,16 +73,16 @@ async test "filter with no match leaves an empty list" {
 /// `j / k / h / l / i / o / r / a / /` 这些键都进动作表。
 async test "key table covers p3 keys" {
   // `i` 进编辑模式（#53），导入挪到 `o`
-  assert_eq(action_of_key(key(@input.KeyCode::Char('i'))), Action::Edit)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('o'))), Action::ImportFile)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('e'))), Action::None)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('a'))), Action::NewRequest)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('r'))), Action::SwitchView)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('/'))), Action::StartFilter)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('j'))), Action::MoveDown)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('k'))), Action::MoveUp)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('h'))), Action::Collapse)
-  assert_eq(action_of_key(key(@input.KeyCode::Char('l'))), Action::Expand)
+  assert_eq(action_of_key(key(Char('i'))), Edit)
+  assert_eq(action_of_key(key(Char('o'))), ImportFile)
+  assert_eq(action_of_key(key(Char('e'))), None)
+  assert_eq(action_of_key(key(Char('a'))), NewRequest)
+  assert_eq(action_of_key(key(Char('r'))), SwitchView)
+  assert_eq(action_of_key(key(Char('/'))), StartFilter)
+  assert_eq(action_of_key(key(Char('j'))), MoveDown)
+  assert_eq(action_of_key(key(Char('k'))), MoveUp)
+  assert_eq(action_of_key(key(Char('h'))), Collapse)
+  assert_eq(action_of_key(key(Char('l'))), Expand)
 }
 
 ///|
@@ -92,7 +92,7 @@ async test "send after filtering uses the selected row" {
   state.view.set_query("health")
   state.refresh_details_after_action()
   assert_eq(state.view.visible.map(fn(row) { row.name }), ["health"])
-  ignore(apply_action(Action::Send, state))
+  ignore(apply_action(Send, state))
   let request = state.pending_request().unwrap()
   assert_eq(request.url, "http://127.0.0.1:8080/health")
   assert_eq(request.http_method, "GET")
@@ -102,13 +102,10 @@ async test "send after filtering uses the selected row" {
 /// 过滤态下 `q` 是过滤串里的字符，不是退出。
 async test "q in filter mode edits the query instead of quitting" {
   let state = test_state()
-  ignore(apply_action(Action::StartFilter, state))
-  let quit = handle_text_mode(key(@input.KeyCode::Char('q')), state)
+  ignore(apply_action(StartFilter, state))
+  let quit = handle_text_mode(key(Char('q')), state)
   assert_eq(quit, Some(false))
   assert_eq(state.view.query, "q")
   // 过滤输入态下 Ctrl+C 仍退出
-  assert_eq(
-    handle_text_mode(key(@input.KeyCode::Char('c'), ctrl=true), state),
-    Some(true),
-  )
+  assert_eq(handle_text_mode(key(Char('c'), ctrl=true), state), Some(true))
 }

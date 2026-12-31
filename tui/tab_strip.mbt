@@ -61,22 +61,22 @@ pub fn tab_strip(
 /// 面板内列坐标 → 命中结果（箭头优先，其次按 `内容列 = 列 - 左箭头 + 偏移` 反查标签）。
 pub fn TabStrip::hit_at(self : TabStrip, col : Int32) -> TabStripHit {
   if col < 0 || col >= self.width {
-    return TabStripHit::None
+    return None
   }
   if self.left_arrow && col == 0 {
-    return TabStripHit::LeftArrow
+    return LeftArrow
   }
   if self.right_arrow && col == self.width - 1 {
-    return TabStripHit::RightArrow
+    return RightArrow
   }
   let lead = if self.left_arrow { 1 } else { 0 }
   let content_col = col - lead + self.hscroll
   for i, item in self.items {
     if content_col >= item.0 && content_col < item.1 {
-      return TabStripHit::Tab(i)
+      return Tab(i)
     }
   }
-  TabStripHit::None
+  None
 }
 
 ///|

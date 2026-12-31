@@ -27,14 +27,14 @@ pub(all) enum Focus {
 /// 窄屏下右栏没了，焦点仍可以停在 `Request` / `Response` 上（有数据就画，
 /// 没地方画就不画），这样 resize 变窄再变宽时焦点不会莫名跳走。
 pub fn focus_order() -> Array[Focus] {
-  [Focus::List, Focus::Request, Focus::Response]
+  [List, Request, Response]
 }
 
 ///|
 /// 归一到三格之一（`Detail` 视作 `Request`）。
 pub fn Focus::canonical(self : Focus) -> Focus {
   match self {
-    Focus::Detail => Focus::Request
+    Detail => Request
     other => other
   }
 }
@@ -80,9 +80,9 @@ pub fn focus_is_visible(focus : Focus, layout : Layout) -> Bool {
 /// 焦点对应的面板 id。
 pub fn focus_pane_id(focus : Focus) -> PaneId {
   match focus {
-    Focus::List => PaneId::List
-    Focus::Request | Focus::Detail => PaneId::Request
-    Focus::Response => PaneId::Response
+    List => List
+    Request | Detail => Request
+    Response => Response
   }
 }
 

@@ -79,60 +79,60 @@ pub(all) enum Action {
 /// 把一次按键翻成动作（§6.2 统一全小写快捷键）。
 pub fn action_of_key(event : @input.KeyEvent) -> Action {
   match event.kind {
-    @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
-    @input.KeyEventKind::Release => return Action::None
+    Press | Repeat => ()
+    Release => return None
   }
-  if event.code == @input.KeyCode::Tab {
+  if event.code == Tab {
     if event.modifiers.shift() {
-      return Action::PrevFocus
+      return PrevFocus
     }
-    return Action::NextFocus
+    return NextFocus
   }
   if event.modifiers.ctrl() {
     return match event.code {
-      @input.KeyCode::Char('c') => Action::Quit
-      @input.KeyCode::Char(' ') => Action::ToggleCollapseAll
-      @input.KeyCode::Char('p') => Action::OpenPalette
-      @input.KeyCode::Char('r') => Action::RetryRequest
-      _ => Action::None
+      Char('c') => Quit
+      Char(' ') => ToggleCollapseAll
+      Char('p') => OpenPalette
+      Char('r') => RetryRequest
+      _ => None
     }
   }
   match event.code {
-    @input.KeyCode::Up => Action::MoveUp
-    @input.KeyCode::Down => Action::MoveDown
-    @input.KeyCode::PageUp => Action::PageUp
-    @input.KeyCode::PageDown => Action::PageDown
-    @input.KeyCode::Home => Action::Home
-    @input.KeyCode::End => Action::End
-    @input.KeyCode::Left => Action::Collapse
-    @input.KeyCode::Right => Action::Expand
-    @input.KeyCode::Enter => Action::Send
-    @input.KeyCode::Char(' ') => Action::Toggle
-    @input.KeyCode::Escape => Action::ConfirmQuit
-    @input.KeyCode::Char('q') => Action::Quit
-    @input.KeyCode::Char('j') => Action::MoveDown
-    @input.KeyCode::Char('k') => Action::MoveUp
-    @input.KeyCode::Char('h') => Action::Collapse
-    @input.KeyCode::Char('l') => Action::Expand
-    @input.KeyCode::Char('g') => Action::Home
-    @input.KeyCode::Char('?') => Action::ToggleHelp
-    @input.KeyCode::Char('a') => Action::NewRequest
-    @input.KeyCode::Char('d') => Action::DeleteRequest
-    @input.KeyCode::Char('i') => Action::Edit
-    @input.KeyCode::Char('o') => Action::ImportFile
-    @input.KeyCode::Char('v') => Action::ManageEnvs
-    @input.KeyCode::Char('s') => Action::EditWorkspaceSettings
-    @input.KeyCode::Char('r') => Action::SwitchView
-    @input.KeyCode::Char('w') => Action::ToggleWrap
-    @input.KeyCode::Char('m') => Action::LoadMoreResponse
-    @input.KeyCode::Char('[') => Action::PrevTab
-    @input.KeyCode::Char(']') => Action::NextTab
-    @input.KeyCode::Char('c') => Action::OpenCurlPreview
-    @input.KeyCode::Char('y') => Action::CopyContext
-    @input.KeyCode::Char('x') => Action::StopStream
-    @input.KeyCode::Char('z') => Action::ToggleCollapseAll
-    @input.KeyCode::Char('/') => Action::StartFilter
-    _ => Action::None
+    Up => MoveUp
+    Down => MoveDown
+    PageUp => PageUp
+    PageDown => PageDown
+    Home => Home
+    End => End
+    Left => Collapse
+    Right => Expand
+    Enter => Send
+    Char(' ') => Toggle
+    Escape => ConfirmQuit
+    Char('q') => Quit
+    Char('j') => MoveDown
+    Char('k') => MoveUp
+    Char('h') => Collapse
+    Char('l') => Expand
+    Char('g') => Home
+    Char('?') => ToggleHelp
+    Char('a') => NewRequest
+    Char('d') => DeleteRequest
+    Char('i') => Edit
+    Char('o') => ImportFile
+    Char('v') => ManageEnvs
+    Char('s') => EditWorkspaceSettings
+    Char('r') => SwitchView
+    Char('w') => ToggleWrap
+    Char('m') => LoadMoreResponse
+    Char('[') => PrevTab
+    Char(']') => NextTab
+    Char('c') => OpenCurlPreview
+    Char('y') => CopyContext
+    Char('x') => StopStream
+    Char('z') => ToggleCollapseAll
+    Char('/') => StartFilter
+    _ => None
   }
 }
 
@@ -146,15 +146,15 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
   state.last_header_click_index = None
   if state.help_visible {
     match action {
-      Action::Quit | Action::ConfirmQuit | Action::ToggleHelp => {
+      Quit | ConfirmQuit | ToggleHelp => {
         state.help_visible = false
         return false
       }
-      Action::NextFocus => {
+      NextFocus => {
         state.focus = state.focus.next()
         return false
       }
-      Action::PrevFocus => {
+      PrevFocus => {
         state.focus = state.focus.prev()
         return false
       }
@@ -162,63 +162,62 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
   }
   match action {
-    Action::Quit => return true
-    Action::ConfirmQuit => {
+    Quit => return true
+    ConfirmQuit => {
       if state.last_layout is Some(layout) &&
         layout.single_column &&
-        state.focus != Focus::List {
-        state.focus = Focus::List
+        state.focus != List {
+        state.focus = List
       } else {
         state.confirm_quit = true
         state.confirm_quit_yes = false
       }
       return false
     }
-    Action::ToggleHelp => {
+    ToggleHelp => {
       state.help_visible = !state.help_visible
       return false
     }
-    Action::Edit => {
+    Edit => {
       state.open_editor()
       return false
     }
-    Action::NewRequest => {
+    NewRequest => {
       state.open_new_editor()
       return false
     }
-    Action::DeleteRequest => {
+    DeleteRequest => {
       state.request_delete()
       return false
     }
-    Action::ImportFile => {
+    ImportFile => {
       state.open_importer()
       return false
     }
-    Action::ManageEnvs => {
+    ManageEnvs => {
       state.open_env_manager()
       return false
     }
-    Action::EditWorkspaceSettings => {
+    EditWorkspaceSettings => {
       state.open_settings_editor()
       return false
     }
-    Action::OpenCurlPreview => {
+    OpenCurlPreview => {
       state.open_curl_preview()
       return false
     }
-    Action::OpenPalette => {
+    OpenPalette => {
       state.open_command_palette()
       return false
     }
-    Action::SwitchView => {
-      if state.focus.canonical() == Focus::Response &&
-        state.response is ResponseState::Failed(_) {
+    SwitchView => {
+      if state.focus.canonical() == Response && state.response is Failed(_) {
         state.retry_request()
         return false
       }
       state.response_view = match state.response_view {
         Some(view) => Some(view.next())
-        None => Some(ResponseView::Body)
+        None => Some(Body)
       }
       state.folds.clear()
       state.folds_version = state.folds_version + 1
@@ -227,44 +226,53 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.response_scroll.to_top()
       return false
     }
-    Action::RetryRequest => {
+    RetryRequest => {
       state.retry_request()
       return false
     }
-    Action::ToggleWrap => {
-      state.toggle_response_wrap()
-      state.set_status(
-        if state.response_wrap {
-          "response wrap: on"
-        } else {
-          "response wrap: off (use ←/→ to scroll)"
-        },
-      )
+    ToggleWrap => {
+      if state.toggle_active_wrap() {
+        state.set_status(
+          if state.response_wrap {
+            "response wrap: on"
+          } else {
+            "response wrap: off (use ←/→ to scroll)"
+          },
+        )
+      } else {
+        state.set_status(
+          if state.request_wrap {
+            "request wrap: on"
+          } else {
+            "request wrap: off"
+          },
+        )
+      }
       return false
     }
-    Action::LoadMoreResponse => {
+    LoadMoreResponse => {
       if !state.load_more_response_bytes() {
         state.set_status("already showing full response")
       }
       return false
     }
-    Action::PrevTab => {
+    PrevTab => {
       state.step_active_panel_tab(-1)
       return false
     }
-    Action::NextTab => {
+    NextTab => {
       state.step_active_panel_tab(1)
       return false
     }
-    Action::CopyContext => {
-      if state.focus.canonical() == Focus::Response {
+    CopyContext => {
+      if state.focus.canonical() == Response {
         state.copy_response_context()
       } else {
         state.copy_current_curl()
       }
       return false
     }
-    Action::StopStream => {
+    StopStream => {
       if state.stream_is_running() {
         state.stop_stream()
       } else {
@@ -272,29 +280,29 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       return false
     }
-    Action::StartFilter => {
-      if state.focus.canonical() == Focus::Response {
+    StartFilter => {
+      if state.focus.canonical() == Response {
         state.response_search_input = true
       } else {
         state.filter_input = true
-        state.focus = Focus::List
+        state.focus = List
       }
       return false
     }
-    Action::NextFocus => {
+    NextFocus => {
       state.focus = state.focus.next()
       state.single_view = single_view_of_focus(state.focus)
       state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
-    Action::PrevFocus => {
+    PrevFocus => {
       state.focus = state.focus.prev()
       state.single_view = single_view_of_focus(state.focus)
       state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
-    Action::Send => {
-      if state.focus.canonical() == Focus::List {
+    Send => {
+      if state.focus.canonical() == List {
         match state.view.cursor_row() {
           Some(row) if row.is_folder => state.view.toggle()
           _ => state.request_send()
@@ -304,37 +312,37 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
       return false
     }
-    Action::Toggle =>
-      if state.focus.canonical() == Focus::List {
+    Toggle =>
+      if state.focus.canonical() == List {
         match state.view.cursor_row() {
           Some(row) if row.is_folder => state.view.toggle()
           _ => state.request_send()
         }
         return false
-      } else if state.focus.canonical() == Focus::Response {
+      } else if state.focus.canonical() == Response {
         if state.response_cursor_has_fold() {
           state.toggle_fold_at_cursor()
-          state.ensure_pane_cursor_visible(PaneId::Response)
+          state.ensure_pane_cursor_visible(Response)
         } else {
           state.request_send()
         }
         return false
-      } else if state.focus.canonical() == Focus::Request {
-        if state.request_tab == Some(RequestTab::Headers) {
+      } else if state.focus.canonical() == Request {
+        if state.request_tab == Some(Headers) {
           match state.request_header_target_at_cursor() {
-            Some(RequestHeaderRowTarget::BuiltinToggle) => {
+            Some(BuiltinToggle) => {
               state.toggle_builtin_headers()
               return false
             }
-            Some(RequestHeaderRowTarget::BuiltinRow(key)) => {
+            Some(BuiltinRow(key)) => {
               state.toggle_builtin_header_by_name(key)
               return false
             }
-            Some(RequestHeaderRowTarget::CustomRow(idx)) => {
+            Some(CustomRow(idx)) => {
               state.toggle_custom_header_enabled(idx)
               return false
             }
-            Some(RequestHeaderRowTarget::AddHeader) => {
+            Some(AddHeader) => {
               state.open_editor_on_new_header()
               return false
             }
@@ -343,7 +351,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
         }
         if state.request_cursor_has_fold() {
           ignore(state.toggle_request_fold_at_cursor())
-          state.ensure_pane_cursor_visible(PaneId::Request)
+          state.ensure_pane_cursor_visible(Request)
         } else {
           state.request_send()
         }
@@ -351,101 +359,94 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       }
     _ => ()
   }
-  if state.focus.canonical() == Focus::Response {
+  if state.focus.canonical() == Response {
     // 响应焦点：↑↓ 移响应区光标，←→ 折叠响应区 JSON/XML 节点或水平滚
     let pane = PaneId::Response
     match action {
-      Action::MoveUp
-      | Action::MoveDown
-      | Action::PageUp
-      | Action::PageDown
-      | Action::Home => state.stream_follow = false
+      MoveUp | MoveDown | PageUp | PageDown | Home =>
+        state.stream_follow = false
       _ => ()
     }
     match action {
-      Action::MoveUp => state.move_pane_cursor(pane, -1)
-      Action::MoveDown => state.move_pane_cursor(pane, 1)
-      Action::PageUp =>
+      MoveUp => state.move_pane_cursor(pane, -1)
+      MoveDown => state.move_pane_cursor(pane, 1)
+      PageUp =>
         state.move_pane_cursor(
           pane,
           -max(state.pane_viewport(pane).window - 1, 1),
         )
-      Action::PageDown =>
+      PageDown =>
         state.move_pane_cursor(
           pane,
           max(state.pane_viewport(pane).window - 1, 1),
         )
-      Action::Home => state.set_pane_cursor(pane, 0)
-      Action::End =>
+      Home => state.set_pane_cursor(pane, 0)
+      End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
-      Action::Collapse =>
+      Collapse =>
         if state.response_cursor_has_fold() {
           state.toggle_fold_at_cursor()
         } else {
           state.scroll_response_horizontal(-8)
         }
-      Action::Expand =>
+      Expand =>
         if state.response_cursor_has_fold() {
           state.toggle_fold_at_cursor()
         } else {
           state.scroll_response_horizontal(8)
         }
-      Action::ToggleCollapseAll =>
+      ToggleCollapseAll =>
         if state.folds.is_empty() {
           state.fold_json_all()
         } else {
           state.unfold_json_all()
         }
-      Action::FoldAll => state.fold_json_all()
-      Action::UnfoldAll => state.unfold_json_all()
+      FoldAll => state.fold_json_all()
+      UnfoldAll => state.unfold_json_all()
       _ => ()
     }
     state.ensure_pane_cursor_visible(pane)
     return false
   }
-  if state.focus.canonical() == Focus::Request {
+  if state.focus.canonical() == Request {
     // 请求焦点：↑↓ 逐行读请求内容，←→ 折叠正文节点或 builtin 分组
     let pane = PaneId::Request
     match action {
-      Action::MoveUp => state.move_pane_cursor(pane, -1)
-      Action::MoveDown => state.move_pane_cursor(pane, 1)
-      Action::PageUp =>
+      MoveUp => state.move_pane_cursor(pane, -1)
+      MoveDown => state.move_pane_cursor(pane, 1)
+      PageUp =>
         state.move_pane_cursor(
           pane,
           -max(state.pane_viewport(pane).window - 1, 1),
         )
-      Action::PageDown =>
+      PageDown =>
         state.move_pane_cursor(
           pane,
           max(state.pane_viewport(pane).window - 1, 1),
         )
-      Action::Home => state.set_pane_cursor(pane, 0)
-      Action::End =>
+      Home => state.set_pane_cursor(pane, 0)
+      End =>
         state.set_pane_cursor(pane, max(state.pane_content_length(pane) - 1, 0))
-      Action::Collapse | Action::Expand =>
-        if state.request_tab == Some(RequestTab::Headers) {
+      Collapse | Expand =>
+        if state.request_tab == Some(Headers) {
           match state.request_header_target_at_cursor() {
-            Some(RequestHeaderRowTarget::BuiltinToggle) =>
-              state.toggle_builtin_headers()
-            Some(RequestHeaderRowTarget::BuiltinRow(key)) =>
-              state.toggle_builtin_header_by_name(key)
-            Some(RequestHeaderRowTarget::CustomRow(idx)) =>
-              state.toggle_custom_header_enabled(idx)
-            Some(RequestHeaderRowTarget::AddHeader) =>
-              state.open_editor_on_new_header()
+            Some(BuiltinToggle) => state.toggle_builtin_headers()
+            Some(BuiltinRow(key)) => state.toggle_builtin_header_by_name(key)
+            Some(CustomRow(idx)) => state.toggle_custom_header_enabled(idx)
+            Some(AddHeader) => state.open_editor_on_new_header()
             None => ()
           }
         } else if state.request_cursor_has_fold() {
           ignore(state.toggle_request_fold_at_cursor())
         }
-      Action::ToggleCollapseAll =>
+      ToggleCollapseAll =>
         if state.folds.is_empty() {
           state.fold_request_all()
         } else {
           state.unfold_request_all()
         }
-      Action::FoldAll => state.fold_request_all()
-      Action::UnfoldAll => state.unfold_request_all()
+      FoldAll => state.fold_request_all()
+      UnfoldAll => state.unfold_request_all()
       _ => ()
     }
     state.ensure_pane_cursor_visible(pane)
@@ -454,17 +455,17 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
   let view = state.view
   let page = max(view.page_size(), 1)
   match action {
-    Action::MoveUp => view.move_up()
-    Action::MoveDown => view.move_down()
-    Action::PageUp => view.page_up(page)
-    Action::PageDown => view.page_down(page)
-    Action::Home => view.move_to_home()
-    Action::End => view.move_to_end()
-    Action::Expand => view.expand()
-    Action::Collapse => view.collapse()
-    Action::Toggle => view.toggle()
-    Action::ToggleCollapseAll | Action::FoldAll => view.toggle_collapse_all()
-    Action::UnfoldAll => {
+    MoveUp => view.move_up()
+    MoveDown => view.move_down()
+    PageUp => view.page_up(page)
+    PageDown => view.page_down(page)
+    Home => view.move_to_home()
+    End => view.move_to_end()
+    Expand => view.expand()
+    Collapse => view.collapse()
+    Toggle => view.toggle()
+    ToggleCollapseAll | FoldAll => view.toggle_collapse_all()
+    UnfoldAll => {
       view.collapsed = Map([])
       view.refresh()
     }
@@ -489,37 +490,34 @@ pub extend Action with @debug.Debug::{to_repr}
 /// `action_of_key(Escape) = ConfirmQuit` 弹确认框。
 pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   match event.kind {
-    @input.KeyEventKind::Press | @input.KeyEventKind::Repeat => ()
-    @input.KeyEventKind::Release => return Some(false)
+    Press | Repeat => ()
+    Release => return Some(false)
   }
   state.last_header_click_index = None
   if event.modifiers.ctrl() {
     match event.code {
-      @input.KeyCode::Char('c') => return Some(true)
+      Char('c') => return Some(true)
       _ => ()
     }
   }
   // 退出确认：`Cancel` 是默认高亮，第 1 层全权截获，禁止穿透到全局快捷键
   if state.confirm_quit {
     match event.code {
-      @input.KeyCode::Left | @input.KeyCode::Char('h') =>
-        state.confirm_quit_yes = false
-      @input.KeyCode::Right | @input.KeyCode::Char('l') =>
-        state.confirm_quit_yes = true
-      @input.KeyCode::Up | @input.KeyCode::Down | @input.KeyCode::Tab =>
-        state.confirm_quit_yes = !state.confirm_quit_yes
-      @input.KeyCode::Enter => {
+      Left | Char('h') => state.confirm_quit_yes = false
+      Right | Char('l') => state.confirm_quit_yes = true
+      Up | Down | Tab => state.confirm_quit_yes = !state.confirm_quit_yes
+      Enter => {
         let confirmed = state.confirm_quit_yes
         state.confirm_quit = false
         state.confirm_quit_yes = false
         return Some(confirmed)
       }
-      @input.KeyCode::Char('y') | @input.KeyCode::Char('q') if !event.modifiers.ctrl() => {
+      Char('y') | Char('q') if !event.modifiers.ctrl() => {
         state.confirm_quit = false
         state.confirm_quit_yes = false
         return Some(true)
       }
-      @input.KeyCode::Char('n') | @input.KeyCode::Escape if !event.modifiers.ctrl() => {
+      Char('n') | Escape if !event.modifiers.ctrl() => {
         state.confirm_quit = false
         state.confirm_quit_yes = false
       }
@@ -530,21 +528,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 未保存确认框（`44×6`）：默认焦点 `[ Cancel ]`（2），禁止穿透到全局 `s`/`d`/`y`
   if state.confirm_unsaved is Some(prompt) {
     match event.code {
-      @input.KeyCode::Left | @input.KeyCode::Char('h') => prompt.move_focus(-1)
-      @input.KeyCode::Right | @input.KeyCode::Char('l') => prompt.move_focus(1)
-      @input.KeyCode::Tab =>
+      Left | Char('h') => prompt.move_focus(-1)
+      Right | Char('l') => prompt.move_focus(1)
+      Tab =>
         if event.modifiers.shift() {
           prompt.move_focus(-1)
         } else {
           prompt.move_focus(1)
         }
-      @input.KeyCode::Char('s') if !event.modifiers.ctrl() =>
-        state.resolve_unsaved_confirm(0)
-      @input.KeyCode::Char('d') if !event.modifiers.ctrl() =>
-        state.resolve_unsaved_confirm(1)
-      @input.KeyCode::Char('n') | @input.KeyCode::Escape if !event.modifiers.ctrl() =>
+      Char('s') if !event.modifiers.ctrl() => state.resolve_unsaved_confirm(0)
+      Char('d') if !event.modifiers.ctrl() => state.resolve_unsaved_confirm(1)
+      Char('n') | Escape if !event.modifiers.ctrl() =>
         state.resolve_unsaved_confirm(2)
-      @input.KeyCode::Enter => state.resolve_unsaved_confirm(prompt.focus)
+      Enter => state.resolve_unsaved_confirm(prompt.focus)
       _ => ()
     }
     return Some(false)
@@ -552,11 +548,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 删除确认：`[ Cancel ]` 是默认高亮，`y` 确认，`Enter` / `Esc` / `n` 取消，其余全吞
   if state.confirm_delete is Some(_) {
     match event.code {
-      @input.KeyCode::Char('y') if !event.modifiers.ctrl() =>
-        state.resolve_delete_confirm(true)
-      @input.KeyCode::Enter
-      | @input.KeyCode::Escape
-      | @input.KeyCode::Char('n') => state.resolve_delete_confirm(false)
+      Char('y') if !event.modifiers.ctrl() => state.resolve_delete_confirm(true)
+      Enter | Escape | Char('n') => state.resolve_delete_confirm(false)
       _ => ()
     }
     return Some(false)
@@ -564,19 +557,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 导入完成摘要浮层（`46×9`）：只读浮层，`Esc` / `q` 关闭，`Tab`/`←→` 切按钮，`Enter` 激活
   if state.import_summary is Some(summary) {
     match event.code {
-      @input.KeyCode::Escape | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
+      Escape | Char('q') if !event.modifiers.ctrl() =>
         state.import_summary = None
-      @input.KeyCode::Tab
-      | @input.KeyCode::Left
-      | @input.KeyCode::Right
-      | @input.KeyCode::Char('h')
-      | @input.KeyCode::Char('l') =>
+      Tab | Left | Right | Char('h') | Char('l') =>
         summary.focus_details = !summary.focus_details
-      @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-        summary.scroll = max(summary.scroll - 1, 0)
-      @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-        summary.scroll = summary.scroll + 1
-      @input.KeyCode::Enter =>
+      Up | Char('k') => summary.scroll = max(summary.scroll - 1, 0)
+      Down | Char('j') => summary.scroll = summary.scroll + 1
+      Enter =>
         if summary.focus_details {
           summary.show_details = !summary.show_details
         } else {
@@ -589,24 +576,20 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // cURL 预览浮层（`c` 打开）：`Esc` / `q` 关闭，`m` 显隐密钥，`y` 所见即所得复制
   if state.curl_preview is Some(preview) {
     match event.code {
-      @input.KeyCode::Escape
-      | @input.KeyCode::Char('q')
-      | @input.KeyCode::Char('c') if !event.modifiers.ctrl() =>
+      Escape | Char('q') | Char('c') if !event.modifiers.ctrl() =>
         state.curl_preview = None
-      @input.KeyCode::Char('m') if !event.modifiers.ctrl() =>
+      Char('m') if !event.modifiers.ctrl() =>
         preview.show_secrets = !preview.show_secrets
-      @input.KeyCode::Char('y') if !event.modifiers.ctrl() =>
+      Char('y') if !event.modifiers.ctrl() =>
         if preview.show_secrets {
           state.copy_curl_include_secrets()
         } else {
           state.copy_current_curl()
         }
-      @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-        preview.scroll = max(preview.scroll - 1, 0)
-      @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-        preview.scroll = preview.scroll + 1
-      @input.KeyCode::PageUp => preview.scroll = max(preview.scroll - 8, 0)
-      @input.KeyCode::PageDown => preview.scroll = preview.scroll + 8
+      Up | Char('k') => preview.scroll = max(preview.scroll - 1, 0)
+      Down | Char('j') => preview.scroll = preview.scroll + 1
+      PageUp => preview.scroll = max(preview.scroll - 8, 0)
+      PageDown => preview.scroll = preview.scroll + 8
       _ => ()
     }
     return Some(false)
@@ -616,22 +599,22 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     let entries = palette_entries_for(state, palette.query.text())
     if event.modifiers.ctrl() {
       match event.code {
-        @input.KeyCode::Char('p') | @input.KeyCode::Char('k') =>
+        Char('p') | Char('k') =>
           if !entries.is_empty() {
             palette.cursor = max(palette.cursor - 1, 0)
           }
-        @input.KeyCode::Char('n') | @input.KeyCode::Char('j') =>
+        Char('n') | Char('j') =>
           if !entries.is_empty() {
             palette.cursor = min(palette.cursor + 1, entries.length() - 1)
           }
-        @input.KeyCode::Char('a') => palette.query.move_home()
-        @input.KeyCode::Char('e') => palette.query.move_end()
-        @input.KeyCode::Char('u') => {
+        Char('a') => palette.query.move_home()
+        Char('e') => palette.query.move_end()
+        Char('u') => {
           palette.query.kill_to_start()
           palette.cursor = 0
           palette.offset = 0
         }
-        @input.KeyCode::Char('w') => {
+        Char('w') => {
           palette.query.delete_word_backward()
           palette.cursor = 0
           palette.offset = 0
@@ -641,16 +624,16 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Escape => state.command_palette = None
-      @input.KeyCode::Up =>
+      Escape => state.command_palette = None
+      Up =>
         if !entries.is_empty() {
           palette.cursor = max(palette.cursor - 1, 0)
         }
-      @input.KeyCode::Down =>
+      Down =>
         if !entries.is_empty() {
           palette.cursor = min(palette.cursor + 1, entries.length() - 1)
         }
-      @input.KeyCode::Enter =>
+      Enter =>
         if !entries.is_empty() {
           let idx = clamp(palette.cursor, 0, entries.length() - 1)
           let entry = entries[idx]
@@ -659,21 +642,21 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         } else {
           state.command_palette = None
         }
-      @input.KeyCode::Backspace => {
+      Backspace => {
         palette.query.backspace()
         palette.cursor = 0
         palette.offset = 0
       }
-      @input.KeyCode::Delete => {
+      Delete => {
         palette.query.delete()
         palette.cursor = 0
         palette.offset = 0
       }
-      @input.KeyCode::Left => palette.query.move_left()
-      @input.KeyCode::Right => palette.query.move_right()
-      @input.KeyCode::Home => palette.query.move_home()
-      @input.KeyCode::End => palette.query.move_end()
-      @input.KeyCode::Char(ch) => {
+      Left => palette.query.move_left()
+      Right => palette.query.move_right()
+      Home => palette.query.move_home()
+      End => palette.query.move_end()
+      Char(ch) => {
         palette.query.insert(ch)
         palette.cursor = 0
         palette.offset = 0
@@ -685,18 +668,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 路径浮层（若由命令面板等内部入口打开）：`Esc` 关闭
   if state.workspace_paths.show_paths {
     match event.code {
-      @input.KeyCode::Escape => state.close_paths_popup()
-      @input.KeyCode::Left
-      | @input.KeyCode::Char('h')
-      | @input.KeyCode::Up
-      | @input.KeyCode::Char('k') => state.cycle_path_mode(-1)
-      @input.KeyCode::Right
-      | @input.KeyCode::Char('l')
-      | @input.KeyCode::Down
-      | @input.KeyCode::Char('j')
-      | @input.KeyCode::Enter
-      | @input.KeyCode::Char(' ')
-      | @input.KeyCode::Tab => state.cycle_path_mode(1)
+      Escape => state.close_paths_popup()
+      Left | Char('h') | Up | Char('k') => state.cycle_path_mode(-1)
+      Right | Char('l') | Down | Char('j') | Enter | Char(' ') | Tab =>
+        state.cycle_path_mode(1)
       _ => ()
     }
     return Some(false)
@@ -704,13 +679,13 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // 环境管理器（`v`）：带选择/输入语义，统一用 `Esc` 关闭；在 env 编辑器之前处理
   if state.env_manager is Some(manager) {
     match manager.mode {
-      EnvManagerMode::NewName(buf) => {
+      NewName(buf) => {
         if event.modifiers.ctrl() {
           return Some(false)
         }
         match event.code {
-          @input.KeyCode::Escape => manager.cancel_mode()
-          @input.KeyCode::Enter =>
+          Escape => manager.cancel_mode()
+          Enter =>
             if state.env_busy {
               state.set_status_now("env operation in progress")
             } else {
@@ -720,42 +695,40 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 None => state.new_env_editor(name)
               }
             }
-          @input.KeyCode::Backspace => {
+          Backspace => {
             buf.backspace()
             manager.error = None
           }
-          @input.KeyCode::Delete => buf.delete()
-          @input.KeyCode::Left => buf.move_left()
-          @input.KeyCode::Right => buf.move_right()
-          @input.KeyCode::Home => buf.move_home()
-          @input.KeyCode::End => buf.move_end()
-          @input.KeyCode::Char(ch) => {
+          Delete => buf.delete()
+          Left => buf.move_left()
+          Right => buf.move_right()
+          Home => buf.move_home()
+          End => buf.move_end()
+          Char(ch) => {
             buf.insert(ch)
             manager.error = None
           }
           _ => ()
         }
       }
-      EnvManagerMode::ConfirmDelete(name) => {
-        let confirmed = event.code == @input.KeyCode::Char('y') &&
-          !event.modifiers.ctrl()
+      ConfirmDelete(name) => {
+        let confirmed = event.code == Char('y') && !event.modifiers.ctrl()
         if confirmed {
           state.confirm_env_delete(name)
         } else {
           manager.cancel_mode()
         }
       }
-      EnvManagerMode::Browse => {
+      Browse => {
         let loaded = manager.envs.loaded
         match event.code {
-          @input.KeyCode::Escape => {
+          Escape => {
             manager.show_secrets = false
             state.env_manager = None
           }
-          @input.KeyCode::Tab => if loaded { manager.toggle_focus_pane() }
-          @input.KeyCode::Char('m') if !event.modifiers.ctrl() =>
-            manager.toggle_secrets()
-          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
+          Tab => if loaded { manager.toggle_focus_pane() }
+          Char('m') if !event.modifiers.ctrl() => manager.toggle_secrets()
+          Up | Char('k') =>
             if loaded {
               if manager.focus_globals {
                 manager.globals_cursor = max(manager.globals_cursor - 1, 0)
@@ -763,7 +736,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 manager.move_by(-1)
               }
             }
-          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
+          Down | Char('j') =>
             if loaded {
               if manager.focus_globals {
                 manager.globals_cursor = manager.globals_cursor + 1
@@ -771,11 +744,11 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 manager.move_by(1)
               }
             }
-          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+          Enter | Char(' ') =>
             if !manager.focus_globals {
               state.activate_env_selected()
             }
-          @input.KeyCode::Char('e') =>
+          Char('e') =>
             if state.env_busy {
               state.set_status_now("env operation in progress")
             } else if loaded {
@@ -783,27 +756,26 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
                 state.open_globals_editor()
               } else {
                 match manager.selected_row() {
-                  EnvRow::Env(name) => state.open_named_env_editor(name)
-                  EnvRow::MissingEnv(name) =>
+                  Env(name) => state.open_named_env_editor(name)
+                  MissingEnv(name) =>
                     state.set_status("env \{name} is missing", error=true)
-                  EnvRow::NoEnv => ()
+                  NoEnv => ()
                 }
               }
             }
-          @input.KeyCode::Char('a') =>
+          Char('a') =>
             if state.env_busy {
               state.set_status_now("env operation in progress")
             } else if loaded {
               manager.begin_new()
             }
-          @input.KeyCode::Char('d') =>
+          Char('d') =>
             if state.env_busy {
               state.set_status_now("env operation in progress")
             } else if loaded {
               match manager.selected_row() {
-                EnvRow::Env(name) | EnvRow::MissingEnv(name) =>
-                  manager.begin_delete(name)
-                EnvRow::NoEnv => ()
+                Env(name) | MissingEnv(name) => manager.begin_delete(name)
+                NoEnv => ()
               }
             }
           _ => ()
@@ -816,58 +788,58 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   if state.env_editor is Some(editor) {
     if event.modifiers.ctrl() {
       match event.code {
-        @input.KeyCode::Char('s') => state.confirm_env()
-        @input.KeyCode::Char('d') => editor.delete_current_row()
+        Char('s') => state.confirm_env()
+        Char('d') => editor.delete_current_row()
         _ => ()
       }
       return Some(false)
     }
     if editor.editing_cell {
       match event.code {
-        @input.KeyCode::Escape | @input.KeyCode::Enter => {
+        Escape | Enter => {
           editor.editing_cell = false
           editor.sync_buf_from_rows()
         }
-        @input.KeyCode::Tab => {
+        Tab => {
           editor.editing_cell = false
           editor.sync_buf_from_rows()
           editor.cycle_col(if event.modifiers.shift() { -1 } else { 1 })
         }
-        @input.KeyCode::Backspace => {
+        Backspace => {
           match editor.active_cell_buffer() {
             Some(buf) => buf.backspace()
             None => ()
           }
           editor.sync_buf_from_rows()
         }
-        @input.KeyCode::Delete => {
+        Delete => {
           match editor.active_cell_buffer() {
             Some(buf) => buf.delete()
             None => ()
           }
           editor.sync_buf_from_rows()
         }
-        @input.KeyCode::Left =>
+        Left =>
           match editor.active_cell_buffer() {
             Some(buf) => buf.move_left()
             None => ()
           }
-        @input.KeyCode::Right =>
+        Right =>
           match editor.active_cell_buffer() {
             Some(buf) => buf.move_right()
             None => ()
           }
-        @input.KeyCode::Home =>
+        Home =>
           match editor.active_cell_buffer() {
             Some(buf) => buf.move_home()
             None => ()
           }
-        @input.KeyCode::End =>
+        End =>
           match editor.active_cell_buffer() {
             Some(buf) => buf.move_end()
             None => ()
           }
-        @input.KeyCode::Char(ch) => {
+        Char(ch) => {
           if ch == '\n' {
             editor.editing_cell = false
           } else {
@@ -883,22 +855,21 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Escape => state.env_editor = None
-      @input.KeyCode::Tab =>
-        editor.cycle_col(if event.modifiers.shift() { -1 } else { 1 })
-      @input.KeyCode::Up | @input.KeyCode::Char('k') => editor.move_row(-1)
-      @input.KeyCode::Down | @input.KeyCode::Char('j') => editor.move_row(1)
-      @input.KeyCode::Left | @input.KeyCode::Char('h') => editor.cycle_col(-1)
-      @input.KeyCode::Right | @input.KeyCode::Char('l') => editor.cycle_col(1)
-      @input.KeyCode::Char('m') => editor.show_secrets = !editor.show_secrets
-      @input.KeyCode::Char('a') => editor.add_row()
-      @input.KeyCode::Char(' ') =>
+      Escape => state.env_editor = None
+      Tab => editor.cycle_col(if event.modifiers.shift() { -1 } else { 1 })
+      Up | Char('k') => editor.move_row(-1)
+      Down | Char('j') => editor.move_row(1)
+      Left | Char('h') => editor.cycle_col(-1)
+      Right | Char('l') => editor.cycle_col(1)
+      Char('m') => editor.show_secrets = !editor.show_secrets
+      Char('a') => editor.add_row()
+      Char(' ') =>
         if editor.cursor < editor.rows.length() && editor.col == 3 {
           editor.delete_current_row()
         } else {
           editor.toggle_current_secret()
         }
-      @input.KeyCode::Enter =>
+      Enter =>
         if editor.cursor >= editor.rows.length() {
           editor.add_row()
         } else if editor.col == 2 {
@@ -915,58 +886,57 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // workspace 设置浮层（含 Path Display）：`↑↓` / `Tab` 换字段，数值吃数字、
   // 布尔/路径模式 `Space` / `Enter` / `←→` 切换，`Ctrl+S` 保存，`Esc` 取消
   if state.settings_editor is Some(editor) {
-    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('s') {
+    if event.modifiers.ctrl() && event.code == Char('s') {
       state.confirm_settings()
       return Some(false)
     }
-    if event.code == @input.KeyCode::Tab && event.modifiers.shift() {
+    if event.code == Tab && event.modifiers.shift() {
       editor.move_field(-1)
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Escape => state.settings_editor = None
-      @input.KeyCode::Up | @input.KeyCode::Char('k') => editor.move_field(-1)
-      @input.KeyCode::Down | @input.KeyCode::Char('j') | @input.KeyCode::Tab =>
-        editor.move_field(1)
-      @input.KeyCode::Enter =>
+      Escape => state.settings_editor = None
+      Up | Char('k') => editor.move_field(-1)
+      Down | Char('j') | Tab => editor.move_field(1)
+      Enter =>
         if editor.active_is_path_mode() {
           editor.cycle_path_mode(1)
         } else {
           editor.toggle_active()
         }
-      @input.KeyCode::Backspace =>
+      Backspace =>
         if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().backspace()
         }
-      @input.KeyCode::Delete =>
+      Delete =>
         if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().delete()
         }
-      @input.KeyCode::Left | @input.KeyCode::Char('h') =>
+      Left | Char('h') =>
         if editor.active_is_path_mode() {
           editor.cycle_path_mode(-1)
         } else if editor.active_is_bool() {
           editor.toggle_active()
-        } else if event.code == @input.KeyCode::Left {
+        } else if event.code == Left {
           editor.active_buffer().move_left()
         }
-      @input.KeyCode::Right | @input.KeyCode::Char('l') =>
+      Right | Char('l') =>
         if editor.active_is_path_mode() {
           editor.cycle_path_mode(1)
         } else if editor.active_is_bool() {
           editor.toggle_active()
-        } else if event.code == @input.KeyCode::Right {
+        } else if event.code == Right {
           editor.active_buffer().move_right()
         }
-      @input.KeyCode::Home =>
+      Home =>
         if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().move_home()
         }
-      @input.KeyCode::End =>
+      End =>
         if !editor.active_is_bool() && !editor.active_is_path_mode() {
           editor.active_buffer().move_end()
         }
-      @input.KeyCode::Char(ch) =>
+      Char(ch) =>
         if editor.active_is_path_mode() {
           if ch == ' ' {
             editor.cycle_path_mode(1)
@@ -989,19 +959,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   if state.file_picker is Some(picker) {
     if event.modifiers.ctrl() {
       match event.code {
-        @input.KeyCode::Char('a') => picker.query.move_home()
-        @input.KeyCode::Char('e') => picker.query.move_end()
-        @input.KeyCode::Char('u') => {
+        Char('a') => picker.query.move_home()
+        Char('e') => picker.query.move_end()
+        Char('u') => {
           picker.query.kill_to_start()
           picker.prefer_selected = false
           picker.error = None
         }
-        @input.KeyCode::Char('k') => {
+        Char('k') => {
           picker.query.kill_to_end()
           picker.prefer_selected = false
           picker.error = None
         }
-        @input.KeyCode::Char('w') => {
+        Char('w') => {
           picker.query.delete_word_backward()
           picker.prefer_selected = false
           picker.error = None
@@ -1011,17 +981,17 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Escape => state.file_picker = None
-      @input.KeyCode::Enter => state.confirm_file_picker()
-      @input.KeyCode::Up => picker.move_by(-1)
-      @input.KeyCode::Down => picker.move_by(1)
-      @input.KeyCode::Backspace => picker.backspace()
-      @input.KeyCode::Delete => picker.delete()
-      @input.KeyCode::Left => picker.query.move_left()
-      @input.KeyCode::Right => picker.query.move_right()
-      @input.KeyCode::Home => picker.query.move_home()
-      @input.KeyCode::End => picker.query.move_end()
-      @input.KeyCode::Char(ch) => picker.insert(ch)
+      Escape => state.file_picker = None
+      Enter => state.confirm_file_picker()
+      Up => picker.move_by(-1)
+      Down => picker.move_by(1)
+      Backspace => picker.backspace()
+      Delete => picker.delete()
+      Left => picker.query.move_left()
+      Right => picker.query.move_right()
+      Home => picker.query.move_home()
+      End => picker.query.move_end()
+      Char(ch) => picker.insert(ch)
       _ => ()
     }
     return Some(false)
@@ -1032,16 +1002,16 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Escape => state.importer = None
-      @input.KeyCode::Enter => state.confirm_import()
-      @input.KeyCode::Up => importer.move_by(-1)
-      @input.KeyCode::Down => importer.move_by(1)
-      @input.KeyCode::Backspace => importer.query.backspace()
-      @input.KeyCode::Left => importer.query.move_left()
-      @input.KeyCode::Right => importer.query.move_right()
-      @input.KeyCode::Home => importer.query.move_home()
-      @input.KeyCode::End => importer.query.move_end()
-      @input.KeyCode::Char(ch) => importer.query.insert(ch)
+      Escape => state.importer = None
+      Enter => state.confirm_import()
+      Up => importer.move_by(-1)
+      Down => importer.move_by(1)
+      Backspace => importer.query.backspace()
+      Left => importer.query.move_left()
+      Right => importer.query.move_right()
+      Home => importer.query.move_home()
+      End => importer.query.move_end()
+      Char(ch) => importer.query.insert(ch)
       _ => ()
     }
     return Some(false)
@@ -1049,9 +1019,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   // Help 浮层：只读浮层，`Esc` / `?` / `q` 关闭，`Tab` 不穿透
   if state.help_visible {
     match event.code {
-      @input.KeyCode::Escape
-      | @input.KeyCode::Char('?')
-      | @input.KeyCode::Char('q') if !event.modifiers.ctrl() =>
+      Escape | Char('?') | Char('q') if !event.modifiers.ctrl() =>
         state.help_visible = false
       _ => ()
     }
@@ -1059,7 +1027,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   }
   // 空工作区引导卡（Welcome 56×13）：第 1 层接管所有按键
   if state.show_welcome {
-    if event.modifiers.ctrl() && event.code == @input.KeyCode::Char('p') {
+    if event.modifiers.ctrl() && event.code == Char('p') {
       state.show_welcome = false
       state.open_command_palette()
       return Some(false)
@@ -1068,34 +1036,32 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
     match event.code {
-      @input.KeyCode::Char('o') => {
+      Char('o') => {
         state.show_welcome = false
         state.open_importer()
       }
-      @input.KeyCode::Char('a') => {
+      Char('a') => {
         state.show_welcome = false
         state.open_new_editor()
       }
-      @input.KeyCode::Char('v') => {
+      Char('v') => {
         state.show_welcome = false
         state.open_env_manager()
       }
-      @input.KeyCode::Char('s') => {
+      Char('s') => {
         state.show_welcome = false
         state.open_settings_editor()
       }
-      @input.KeyCode::Char('?') => state.help_visible = true
-      @input.KeyCode::Char('q') => return Some(true)
-      @input.KeyCode::Escape => state.show_welcome = false
+      Char('?') => state.help_visible = true
+      Char('q') => return Some(true)
+      Escape => state.show_welcome = false
       _ => ()
     }
     return Some(false)
   }
   // 兼容：部分 Windows 终端把 Ctrl+Enter 压成与普通 Enter 相同的 CR，
   // 事件里没有 ctrl 修饰位。此刻 Ctrl 物理键仍按着，用 Win32 异步键状态补判。
-  if event.code == @input.KeyCode::Enter &&
-    !event.modifiers.ctrl() &&
-    ctrl_key_held() {
+  if event.code == Enter && !event.modifiers.ctrl() && ctrl_key_held() {
     if state.editor is Some(editor) {
       state.commit_editor(editor, then_send=true)
       return Some(false)
@@ -1103,14 +1069,14 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
   }
   if event.modifiers.ctrl() {
     match event.code {
-      @input.KeyCode::Char('s') => {
+      Char('s') => {
         match state.editor {
           Some(editor) => ignore(state.save_editor_stay(editor))
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('p') => {
+      Char('p') => {
         match state.editor {
           Some(_) => state.open_command_palette()
           None => ()
@@ -1119,83 +1085,80 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       }
       // Windows Terminal 未被 win32-input-mode 覆盖时，Ctrl+Enter 发 LF，
       // 解码器把 0x0A 映射成 Ctrl+J；请求编辑态里等同 Ctrl+Enter。
-      @input.KeyCode::Enter | @input.KeyCode::Char('j') => {
+      Enter | Char('j') => {
         match state.editor {
           Some(editor) => state.commit_editor(editor, then_send=true)
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('b') => {
+      Char('b') => {
         match state.editor {
           Some(editor) => {
             editor.cell_editing = false
-            editor.toggle_tab(RequestTab::Body)
+            editor.toggle_tab(Body)
           }
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('h') => {
+      Char('h') => {
         match state.editor {
           Some(editor) => {
             editor.cell_editing = false
-            editor.toggle_tab(RequestTab::Headers)
+            editor.toggle_tab(Headers)
           }
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('t') => {
+      Char('t') => {
         match state.editor {
           Some(editor) => {
             editor.cell_editing = false
-            editor.toggle_tab(RequestTab::Auth)
+            editor.toggle_tab(Auth)
           }
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('q') => {
+      Char('q') => {
         match state.editor {
           Some(editor) => {
             editor.cell_editing = false
-            editor.toggle_tab(RequestTab::Params)
+            editor.toggle_tab(Params)
           }
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('d') => {
+      Char('d') => {
         match state.editor {
           Some(editor) =>
             match editor.active {
-              EditField::HeaderCheck
-              | EditField::HeaderKey
-              | EditField::HeaderValue
-              | EditField::HeaderDelete => {
+              HeaderCheck | HeaderKey | HeaderValue | HeaderDelete => {
                 editor.cell_editing = false
                 editor.remove_current_header()
               }
-              EditField::ParamKey | EditField::ParamValue => {
+              ParamKey | ParamValue => {
                 editor.cell_editing = false
                 editor.remove_current_param()
               }
-              EditField::FormKey | EditField::FormKind | EditField::FormValue => {
+              FormKey | FormKind | FormValue => {
                 editor.cell_editing = false
                 editor.remove_current_form_row()
               }
-              EditField::WsPreset => editor.remove_current_ws_preset()
-              EditField::SettingTimeout
-              | EditField::SettingConnectTimeout
-              | EditField::SettingMaxBody
-              | EditField::SettingVerifyTls
-              | EditField::SettingFollowRedirects =>
+              WsPreset => editor.remove_current_ws_preset()
+              SettingTimeout
+              | SettingConnectTimeout
+              | SettingMaxBody
+              | SettingVerifyTls
+              | SettingFollowRedirects =>
                 if editor.reset_current_setting() {
                   editor.cell_editing = false
                   state.set_status("reset setting to inherited")
                 }
-              EditField::BodyTree =>
+              BodyTree =>
                 if editor.tree_editing_active() {
                   match editor.tree_editing_buffer() {
                     Some(buf) => buf.delete()
@@ -1210,12 +1173,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('a') => {
+      Char('a') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab &&
-              editor.active != EditField::HeaderAdd &&
-              editor.active != EditField::HeaderDelete &&
+            if editor.active != Tab &&
+              editor.active != HeaderAdd &&
+              editor.active != HeaderDelete &&
               !editor.active.is_select() {
               editor.active_buffer().move_home()
             }
@@ -1223,12 +1186,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('e') => {
+      Char('e') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab &&
-              editor.active != EditField::HeaderAdd &&
-              editor.active != EditField::HeaderDelete &&
+            if editor.active != Tab &&
+              editor.active != HeaderAdd &&
+              editor.active != HeaderDelete &&
               !editor.active.is_select() {
               editor.active_buffer().move_end()
             }
@@ -1236,12 +1199,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('u') => {
+      Char('u') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab &&
-              editor.active != EditField::HeaderAdd &&
-              editor.active != EditField::HeaderDelete &&
+            if editor.active != Tab &&
+              editor.active != HeaderAdd &&
+              editor.active != HeaderDelete &&
               !editor.active.is_select() {
               editor.active_buffer().kill_to_start()
               sync_editor_url_params(editor)
@@ -1250,12 +1213,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('k') => {
+      Char('k') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab &&
-              editor.active != EditField::HeaderAdd &&
-              editor.active != EditField::HeaderDelete &&
+            if editor.active != Tab &&
+              editor.active != HeaderAdd &&
+              editor.active != HeaderDelete &&
               !editor.active.is_select() {
               editor.active_buffer().kill_to_end()
               sync_editor_url_params(editor)
@@ -1264,12 +1227,12 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('w') => {
+      Char('w') => {
         match state.editor {
           Some(editor) =>
-            if editor.active != EditField::Tab &&
-              editor.active != EditField::HeaderAdd &&
-              editor.active != EditField::HeaderDelete &&
+            if editor.active != Tab &&
+              editor.active != HeaderAdd &&
+              editor.active != HeaderDelete &&
               !editor.active.is_select() {
               editor.active_buffer().delete_word_backward()
               sync_editor_url_params(editor)
@@ -1278,23 +1241,20 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         return Some(false)
       }
-      @input.KeyCode::Char('o') => {
+      Char('o') => {
         match state.editor {
           Some(editor) => if editor.can_pick_file() { state.open_file_picker() }
           None => ()
         }
         return Some(false)
       }
-      @input.KeyCode::Char('r') => {
+      Char('r') => {
         match state.editor {
           Some(editor) =>
-            if editor.active == EditField::BodyTree ||
+            if editor.active == BodyTree ||
               (
-                editor.active == EditField::Body &&
-                (
-                  editor.body_mode == BodyMode::Json ||
-                  editor.body_mode == BodyMode::Xml
-                )
+                editor.active == Body &&
+                (editor.body_mode == Json || editor.body_mode == Xml)
               ) {
               ignore(editor.tree_reparse())
             }
@@ -1309,22 +1269,22 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     Some(editor) => {
       if editor.method_menu_open {
         match event.code {
-          @input.KeyCode::Escape => editor.close_method_menu()
-          @input.KeyCode::Tab => {
+          Escape => editor.close_method_menu()
+          Tab => {
             editor.close_method_menu()
-            editor.active = EditField::Url
+            editor.active = Url
           }
           // 只认 ↑↓：`j` / `k` 是方法名里的合法字母，不能当导航键抢走
-          @input.KeyCode::Up => editor.move_method_menu(-1)
-          @input.KeyCode::Down => editor.move_method_menu(1)
-          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+          Up => editor.move_method_menu(-1)
+          Down => editor.move_method_menu(1)
+          Enter | Char(' ') =>
             editor.select_method_index(editor.method_menu_index)
-          @input.KeyCode::Backspace => {
+          Backspace => {
             editor.close_method_menu()
             editor.backspace_verb()
           }
           // 菜单开着直接键入字符：关掉菜单并把字符插进方法缓冲（不再整键吞掉）
-          @input.KeyCode::Char(ch) => {
+          Char(ch) => {
             editor.close_method_menu()
             if !editor.append_verb_char(ch) {
               state.set_status(
@@ -1339,28 +1299,20 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       }
       if editor.auth_menu_open {
         match event.code {
-          @input.KeyCode::Escape | @input.KeyCode::Tab =>
-            editor.close_auth_menu()
-          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-            editor.move_auth_menu(-1)
-          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-            editor.move_auth_menu(1)
-          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
-            editor.select_auth_index(editor.auth_menu_index)
+          Escape | Tab => editor.close_auth_menu()
+          Up | Char('k') => editor.move_auth_menu(-1)
+          Down | Char('j') => editor.move_auth_menu(1)
+          Enter | Char(' ') => editor.select_auth_index(editor.auth_menu_index)
           _ => ()
         }
         return Some(false)
       }
       if editor.body_menu_open {
         match event.code {
-          @input.KeyCode::Escape | @input.KeyCode::Tab =>
-            editor.close_body_menu()
-          @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-            editor.move_body_menu(-1)
-          @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-            editor.move_body_menu(1)
-          @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
-            editor.select_body_index(editor.body_menu_index)
+          Escape | Tab => editor.close_body_menu()
+          Up | Char('k') => editor.move_body_menu(-1)
+          Down | Char('j') => editor.move_body_menu(1)
+          Enter | Char(' ') => editor.select_body_index(editor.body_menu_index)
           _ => ()
         }
         return Some(false)
@@ -1368,13 +1320,10 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       match editor.body_tree {
         Some(tree) if tree.kind_menu_open => {
           match event.code {
-            @input.KeyCode::Escape | @input.KeyCode::Tab =>
-              editor.tree_close_kind_menu()
-            @input.KeyCode::Up | @input.KeyCode::Char('k') =>
-              editor.tree_move_kind_menu(-1)
-            @input.KeyCode::Down | @input.KeyCode::Char('j') =>
-              editor.tree_move_kind_menu(1)
-            @input.KeyCode::Enter | @input.KeyCode::Char(' ') =>
+            Escape | Tab => editor.tree_close_kind_menu()
+            Up | Char('k') => editor.tree_move_kind_menu(-1)
+            Down | Char('j') => editor.tree_move_kind_menu(1)
+            Enter | Char(' ') =>
               ignore(editor.tree_select_kind_index(tree.kind_menu_index))
             _ => ()
           }
@@ -1382,101 +1331,99 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
         _ => ()
       }
-      if editor.active == EditField::BodyTree {
+      if editor.active == BodyTree {
         return handle_body_tree_key(event, state, editor)
       }
       if event.modifiers.alt() {
         match event.code {
-          @input.KeyCode::Left => editor.prev_field()
-          @input.KeyCode::Right => editor.next_field()
+          Left => editor.prev_field()
+          Right => editor.next_field()
           _ => ()
         }
         return Some(false)
       }
       match event.code {
-        @input.KeyCode::Escape =>
+        Escape =>
           if editor.cell_editing {
             editor.cell_editing = false
           } else {
             state.try_close_editor()
           }
-        @input.KeyCode::Tab =>
+        Tab =>
           if event.modifiers.shift() {
             editor.prev_field()
           } else {
             editor.next_field()
           }
         // ↑↓ 在标签行 / 请求行 / header 行之间上下移动；body 里上下移动光标行
-        @input.KeyCode::Up => {
+        Up => {
           editor.cell_editing = false
           editor_move_up(editor)
         }
-        @input.KeyCode::Down => {
+        Down => {
           editor.cell_editing = false
           editor_move_down(editor)
         }
         // Enter：标签行切换标签；文本单元格先进入第 2 层编辑（已编辑则退出格）；body 里换行
-        @input.KeyCode::Enter =>
+        Enter =>
           match editor.active {
-            EditField::Tab =>
+            Tab =>
               match editor.tab {
                 Some(_) => editor.tab = None
-                None => editor.set_tab(RequestTab::Body)
+                None => editor.set_tab(Body)
               }
-            EditField::Method => editor.open_method_menu()
-            EditField::BodyMode => editor.open_body_menu()
-            EditField::AuthType => editor.open_auth_menu()
-            EditField::AuthIn
-            | EditField::FormKind
-            | EditField::BuiltinHeaders
-            | EditField::BuiltinItem
-            | EditField::HeaderCheck
-            | EditField::SettingVerifyTls
-            | EditField::SettingFollowRedirects => editor.cycle_next()
-            EditField::SettingTimeout
-            | EditField::SettingConnectTimeout
-            | EditField::SettingMaxBody =>
+            Method => editor.open_method_menu()
+            BodyMode => editor.open_body_menu()
+            AuthType => editor.open_auth_menu()
+            AuthIn
+            | FormKind
+            | BuiltinHeaders
+            | BuiltinItem
+            | HeaderCheck
+            | SettingVerifyTls
+            | SettingFollowRedirects => editor.cycle_next()
+            SettingTimeout | SettingConnectTimeout | SettingMaxBody =>
               if editor.cell_editing {
                 editor.cell_editing = false
                 editor_move_down(editor)
               } else {
                 editor.cell_editing = true
               }
-            EditField::Name =>
+            Name =>
               if editor.cell_editing {
                 editor.cell_editing = false
-                editor.active = EditField::Method
+                editor.active = Method
               } else {
                 editor.cell_editing = true
               }
-            EditField::Url =>
+            Url =>
               if editor.cell_editing {
                 editor.cell_editing = false
-                editor.active = EditField::Tab
+                editor.active = Tab
               } else {
                 editor.cell_editing = true
               }
-            EditField::HeaderAdd => editor.add_header()
-            EditField::HeaderDelete => editor.remove_current_header()
-            EditField::HeaderKey | EditField::HeaderValue =>
-              if editor.cell_editing {
-                editor.cell_editing = false
-              } else {
-                editor.cell_editing = true
-              }
-            EditField::ParamKey | EditField::ParamValue =>
+            HeaderAdd => editor.add_header()
+            HeaderDelete => editor.remove_current_header()
+            HeaderKey | HeaderValue =>
               if editor.cell_editing {
                 editor.cell_editing = false
               } else {
                 editor.cell_editing = true
               }
-            EditField::FormKey =>
+            ParamKey | ParamValue =>
               if editor.cell_editing {
                 editor.cell_editing = false
               } else {
                 editor.cell_editing = true
               }
-            EditField::FormValue =>
+            FormKey =>
+              if editor.cell_editing {
+                editor.cell_editing = false
+              } else {
+                editor.cell_editing = true
+              }
+            FormValue =>
               if editor.can_pick_file() {
                 state.open_file_picker()
               } else if editor.cell_editing {
@@ -1484,152 +1431,141 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
               } else {
                 editor.cell_editing = true
               }
-            EditField::Body => {
+            Body => {
               editor.cell_editing = true
               editor.body.insert('\n')
             }
-            EditField::GraphQLQuery => {
+            GraphQLQuery => {
               editor.cell_editing = true
               editor.graphql_query.insert('\n')
             }
-            EditField::GraphQLVariables => {
+            GraphQLVariables => {
               editor.cell_editing = true
               editor.graphql_variables.insert('\n')
             }
-            EditField::BodyTree => ignore(editor.tree_activate())
-            EditField::BodyFile => state.open_file_picker()
-            EditField::AuthField1 | EditField::AuthField2 =>
+            BodyTree => ignore(editor.tree_activate())
+            BodyFile => state.open_file_picker()
+            AuthField1 | AuthField2 =>
               if editor.cell_editing {
                 editor.cell_editing = false
                 editor_move_down(editor)
               } else {
                 editor.cell_editing = true
               }
-            EditField::WsMessage => {
+            WsMessage => {
               editor.cell_editing = true
               editor.ws_message.insert('\n')
             }
-            EditField::WsPreset =>
+            WsPreset =>
               if editor.ws_preset_index >= editor.ws_presets.length() {
                 editor.save_ws_preset()
               } else {
                 ignore(editor.load_current_ws_preset())
               }
           }
-        @input.KeyCode::Left =>
+        Left =>
           if editor.active.is_select() {
             editor.cycle_prev()
-          } else if editor.active == EditField::HeaderAdd ||
-            editor.active == EditField::HeaderDelete {
+          } else if editor.active == HeaderAdd || editor.active == HeaderDelete {
             ()
-          } else if editor.active == EditField::Tab {
+          } else if editor.active == Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Params) => Some(RequestTab::Settings)
-              Some(RequestTab::Body) => Some(RequestTab::Params)
-              Some(RequestTab::Auth) => Some(RequestTab::Body)
-              Some(RequestTab::Headers) => Some(RequestTab::Auth)
-              Some(RequestTab::Ws) => Some(RequestTab::Headers)
-              Some(RequestTab::Settings) =>
+              Some(Params) => Some(Settings)
+              Some(Body) => Some(Params)
+              Some(Auth) => Some(Body)
+              Some(Headers) => Some(Auth)
+              Some(Ws) => Some(Headers)
+              Some(Settings) =>
                 if is_websocket_url(editor.url_text()) {
-                  Some(RequestTab::Ws)
+                  Some(Ws)
                 } else {
-                  Some(RequestTab::Headers)
+                  Some(Headers)
                 }
-              Some(RequestTab::Curl) | None => Some(RequestTab::Settings)
+              Some(Curl) | None => Some(Settings)
             }
           } else {
             editor.active_buffer().move_left()
           }
-        @input.KeyCode::Right =>
+        Right =>
           if editor.active.is_select() {
             editor.cycle_next()
-          } else if editor.active == EditField::HeaderAdd ||
-            editor.active == EditField::HeaderDelete {
+          } else if editor.active == HeaderAdd || editor.active == HeaderDelete {
             ()
-          } else if editor.active == EditField::Tab {
+          } else if editor.active == Tab {
             editor.tab = match editor.tab {
-              Some(RequestTab::Params) => Some(RequestTab::Body)
-              Some(RequestTab::Body) => Some(RequestTab::Auth)
-              Some(RequestTab::Auth) => Some(RequestTab::Headers)
-              Some(RequestTab::Headers) =>
+              Some(Params) => Some(Body)
+              Some(Body) => Some(Auth)
+              Some(Auth) => Some(Headers)
+              Some(Headers) =>
                 if is_websocket_url(editor.url_text()) {
-                  Some(RequestTab::Ws)
+                  Some(Ws)
                 } else {
-                  Some(RequestTab::Settings)
+                  Some(Settings)
                 }
-              Some(RequestTab::Ws) => Some(RequestTab::Settings)
-              Some(RequestTab::Settings) => Some(RequestTab::Params)
-              Some(RequestTab::Curl) | None => Some(RequestTab::Params)
+              Some(Ws) => Some(Settings)
+              Some(Settings) => Some(Params)
+              Some(Curl) | None => Some(Params)
             }
           } else {
             editor.active_buffer().move_right()
           }
-        @input.KeyCode::Char(' ') =>
-          if editor.active == EditField::Method {
+        Char(' ') =>
+          if editor.active == Method {
             editor.open_method_menu()
-          } else if editor.active == EditField::BodyMode {
+          } else if editor.active == BodyMode {
             editor.open_body_menu()
-          } else if editor.active == EditField::AuthType {
+          } else if editor.active == AuthType {
             editor.open_auth_menu()
           } else if editor.active.is_select() {
             editor.cycle_next()
           } else if editor.active.is_numeric_setting() {
             ()
-          } else if editor.active == EditField::HeaderAdd {
+          } else if editor.active == HeaderAdd {
             editor.add_header()
-          } else if editor.active == EditField::HeaderDelete {
+          } else if editor.active == HeaderDelete {
             editor.remove_current_header()
-          } else if editor.active == EditField::Tab {
+          } else if editor.active == Tab {
             match editor.tab {
               Some(_) => editor.tab = None
-              None => editor.set_tab(RequestTab::Body)
+              None => editor.set_tab(Body)
             }
-          } else if editor.active != EditField::Url ||
+          } else if editor.active != Url ||
             editor.url.text().trim_start().has_prefix("curl") {
             editor.active_buffer().insert(' ')
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Backspace =>
-          if editor.active != EditField::HeaderAdd &&
-            editor.active != EditField::HeaderDelete {
+        Backspace =>
+          if editor.active != HeaderAdd && editor.active != HeaderDelete {
             if editor.is_text_cell() {
               editor.cell_editing = true
             }
             editor.active_buffer().backspace()
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Delete =>
-          if editor.active != EditField::HeaderAdd &&
-            editor.active != EditField::HeaderDelete {
+        Delete =>
+          if editor.active != HeaderAdd && editor.active != HeaderDelete {
             if editor.is_text_cell() {
               editor.cell_editing = true
             }
             editor.active_buffer().delete()
             sync_editor_url_params(editor)
           }
-        @input.KeyCode::Home =>
-          if editor.active != EditField::HeaderAdd &&
-            editor.active != EditField::HeaderDelete {
+        Home =>
+          if editor.active != HeaderAdd && editor.active != HeaderDelete {
             editor.active_buffer().move_home()
           }
-        @input.KeyCode::End =>
-          if editor.active != EditField::HeaderAdd &&
-            editor.active != EditField::HeaderDelete {
+        End =>
+          if editor.active != HeaderAdd && editor.active != HeaderDelete {
             editor.active_buffer().move_end()
           }
-        @input.KeyCode::Char(ch) =>
+        Char(ch) =>
           if !editor.cell_editing && (ch == '[' || ch == ']') {
             let delta = if ch == '[' { -1 } else { 1 }
-            let tabs : Array[RequestTab] = [
-              RequestTab::Params,
-              RequestTab::Body,
-              RequestTab::Auth,
-              RequestTab::Headers,
-            ]
+            let tabs : Array[RequestTab] = [Params, Body, Auth, Headers]
             if is_websocket_url(editor.url_text()) {
-              tabs.push(RequestTab::Ws)
+              tabs.push(Ws)
             }
-            tabs.push(RequestTab::Settings)
+            tabs.push(Settings)
             let cur = match editor.tab {
               Some(t) => tabs.search_by(fn(x) { x == t }).unwrap_or(0)
               None => 0
@@ -1637,26 +1573,22 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
             let next = ((cur + delta) % tabs.length() + tabs.length()) %
               tabs.length()
             editor.tab = Some(tabs[next])
-          } else if editor.active == EditField::Method {
+          } else if editor.active == Method {
             if !editor.append_verb_char(ch) {
               state.set_status(
                 "invalid method: 只能 tchar 字符且 ≤32 位",
                 error=true,
               )
             }
-          } else if editor.active == EditField::HeaderAdd {
+          } else if editor.active == HeaderAdd {
             if ch == 'a' {
               editor.add_header()
             }
-          } else if editor.active == EditField::HeaderDelete {
+          } else if editor.active == HeaderDelete {
             ()
-          } else if editor.active != EditField::Tab &&
-            !editor.active.is_select() {
+          } else if editor.active != Tab && !editor.active.is_select() {
             let is_single_line = match editor.active {
-              EditField::Body
-              | EditField::GraphQLQuery
-              | EditField::GraphQLVariables
-              | EditField::WsMessage => false
+              Body | GraphQLQuery | GraphQLVariables | WsMessage => false
               _ => true
             }
             let allowed = if editor.active.is_numeric_setting() {
@@ -1678,19 +1610,19 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     None =>
       if state.response_search_input {
         match event.code {
-          @input.KeyCode::Escape => {
+          Escape => {
             state.response_search_input = false
             state.set_response_search("")
           }
-          @input.KeyCode::Enter => state.response_search_input = false
-          @input.KeyCode::Backspace => {
+          Enter => state.response_search_input = false
+          Backspace => {
             let chars = state.response_search_query.to_array()
             if !chars.is_empty() {
               let next = slice_chars(chars, 0, chars.length() - 1)
               state.set_response_search(next)
             }
           }
-          @input.KeyCode::Char(ch) =>
+          Char(ch) =>
             state.set_response_search(
               state.response_search_query + ch.to_string(),
             )
@@ -1699,17 +1631,17 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         Some(false)
       } else if state.filter_input {
         match event.code {
-          @input.KeyCode::Escape => {
+          Escape => {
             state.filter_input = false
             state.view.set_query("")
             state.refresh_details()
           }
-          @input.KeyCode::Enter => state.filter_input = false
-          @input.KeyCode::Backspace => {
+          Enter => state.filter_input = false
+          Backspace => {
             state.view.backspace_query()
             state.refresh_details()
           }
-          @input.KeyCode::Char(ch) => {
+          Char(ch) => {
             state.view.append_query(ch.to_string())
             state.refresh_details()
           }
@@ -1725,8 +1657,8 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
 ///|
 fn sync_editor_url_params(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Url => editor.sync_params_from_url()
-    EditField::ParamKey | EditField::ParamValue => editor.sync_url_from_params()
+    Url => editor.sync_params_from_url()
+    ParamKey | ParamValue => editor.sync_url_from_params()
     _ => ()
   }
 }
@@ -1788,92 +1720,78 @@ fn editor_move_multiline_down(
 /// headers / params / form 表内上下移动行；body 内上移光标行。
 fn editor_move_up(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Name => ()
-    EditField::WsMessage => editor.active = EditField::Tab
-    EditField::WsPreset =>
+    Name => ()
+    WsMessage => editor.active = Tab
+    WsPreset =>
       if editor.ws_preset_index > 0 {
         editor.ws_preset_index = editor.ws_preset_index - 1
       } else {
-        editor.active = EditField::WsMessage
+        editor.active = WsMessage
       }
     // 请求行（method / url 同行）↑ 回到标题行的 name
-    EditField::Method | EditField::Url => editor.active = EditField::Name
-    EditField::Tab => editor.active = EditField::Url
-    EditField::BodyMode => editor.active = EditField::Tab
-    EditField::BodyTree => editor.tree_move_row(-1)
-    EditField::BodyFile => editor.active = EditField::BodyMode
-    EditField::GraphQLQuery =>
-      editor_move_multiline_up(
-        editor.graphql_query,
-        editor,
-        EditField::BodyMode,
-      )
-    EditField::GraphQLVariables =>
-      editor_move_multiline_up(
-        editor.graphql_variables,
-        editor,
-        EditField::GraphQLQuery,
-      )
-    EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+    Method | Url => editor.active = Name
+    Tab => editor.active = Url
+    BodyMode => editor.active = Tab
+    BodyTree => editor.tree_move_row(-1)
+    BodyFile => editor.active = BodyMode
+    GraphQLQuery =>
+      editor_move_multiline_up(editor.graphql_query, editor, BodyMode)
+    GraphQLVariables =>
+      editor_move_multiline_up(editor.graphql_variables, editor, GraphQLQuery)
+    FormKey | FormKind | FormValue =>
       if editor.form_index > 0 {
         editor.form_index = editor.form_index - 1
       } else {
-        editor.active = EditField::BodyMode
+        editor.active = BodyMode
       }
-    EditField::AuthType => editor.active = EditField::Tab
-    EditField::AuthField1 => editor.active = EditField::AuthType
-    EditField::AuthField2 => editor.active = EditField::AuthField1
-    EditField::AuthIn => editor.active = EditField::AuthField2
-    EditField::BuiltinHeaders => editor.active = EditField::Tab
-    EditField::BuiltinItem =>
+    AuthType => editor.active = Tab
+    AuthField1 => editor.active = AuthType
+    AuthField2 => editor.active = AuthField1
+    AuthIn => editor.active = AuthField2
+    BuiltinHeaders => editor.active = Tab
+    BuiltinItem =>
       if editor.builtin_index > 0 {
         editor.builtin_index = editor.builtin_index - 1
       } else {
-        editor.active = EditField::BuiltinHeaders
+        editor.active = BuiltinHeaders
       }
-    EditField::HeaderAdd =>
+    HeaderAdd =>
       if !editor.headers.is_empty() {
         editor.header_index = editor.headers.length() - 1
-        editor.active = EditField::HeaderKey
+        editor.active = HeaderKey
       } else if editor.show_builtin_headers && editor.builtin_header_count() > 0 {
         editor.builtin_index = editor.builtin_header_count() - 1
-        editor.active = EditField::BuiltinItem
+        editor.active = BuiltinItem
       } else if editor.builtin_header_count() > 0 {
-        editor.active = EditField::BuiltinHeaders
+        editor.active = BuiltinHeaders
       } else {
-        editor.active = EditField::Tab
+        editor.active = Tab
       }
-    EditField::HeaderCheck
-    | EditField::HeaderKey
-    | EditField::HeaderValue
-    | EditField::HeaderDelete =>
+    HeaderCheck | HeaderKey | HeaderValue | HeaderDelete =>
       if editor.header_index > 0 {
         editor.header_index = editor.header_index - 1
       } else if editor.show_builtin_headers && editor.builtin_header_count() > 0 {
         editor.builtin_index = editor.builtin_header_count() - 1
-        editor.active = EditField::BuiltinItem
+        editor.active = BuiltinItem
       } else if editor.builtin_header_count() > 0 {
-        editor.active = EditField::BuiltinHeaders
+        editor.active = BuiltinHeaders
       } else {
-        editor.active = EditField::Tab
+        editor.active = Tab
       }
-    EditField::ParamKey | EditField::ParamValue =>
+    ParamKey | ParamValue =>
       if editor.param_index > 0 {
         editor.param_index = editor.param_index - 1
       } else {
-        editor.active = EditField::Tab
+        editor.active = Tab
       }
-    EditField::Body =>
+    Body =>
       // 在首行时往上回到 BodyMode；否则跳到上一行的行首
-      editor_move_multiline_up(editor.body, editor, EditField::BodyMode)
-    EditField::SettingTimeout => editor.active = EditField::Tab
-    EditField::SettingConnectTimeout =>
-      editor.active = EditField::SettingTimeout
-    EditField::SettingMaxBody =>
-      editor.active = EditField::SettingConnectTimeout
-    EditField::SettingVerifyTls => editor.active = EditField::SettingMaxBody
-    EditField::SettingFollowRedirects =>
-      editor.active = EditField::SettingVerifyTls
+      editor_move_multiline_up(editor.body, editor, BodyMode)
+    SettingTimeout => editor.active = Tab
+    SettingConnectTimeout => editor.active = SettingTimeout
+    SettingMaxBody => editor.active = SettingConnectTimeout
+    SettingVerifyTls => editor.active = SettingMaxBody
+    SettingFollowRedirects => editor.active = SettingVerifyTls
   }
 }
 
@@ -1882,48 +1800,47 @@ fn editor_move_up(editor : EditorState) -> Unit {
 /// headers / params / form 表内下移行；body 内下移光标行。
 fn editor_move_down(editor : EditorState) -> Unit {
   match editor.active {
-    EditField::Name => editor.active = EditField::Method
-    EditField::WsMessage => {
+    Name => editor.active = Method
+    WsMessage => {
       editor.ws_preset_index = 0
-      editor.active = EditField::WsPreset
+      editor.active = WsPreset
     }
-    EditField::WsPreset =>
+    WsPreset =>
       if editor.ws_preset_index < editor.ws_presets.length() {
         editor.ws_preset_index = editor.ws_preset_index + 1
       }
-    EditField::Method => editor.open_method_menu()
-    EditField::Url => editor.active = EditField::Tab
-    EditField::Tab =>
+    Method => editor.open_method_menu()
+    Url => editor.active = Tab
+    Tab =>
       match editor.tab {
-        Some(RequestTab::Headers) =>
+        Some(Headers) =>
           if editor.builtin_header_count() > 0 {
-            editor.active = EditField::BuiltinHeaders
+            editor.active = BuiltinHeaders
           } else if editor.headers.is_empty() {
             editor.add_header()
           } else {
-            editor.active = EditField::HeaderKey
+            editor.active = HeaderKey
           }
-        Some(RequestTab::Params) =>
+        Some(Params) =>
           if editor.params.is_empty() {
             editor.add_param()
           } else {
-            editor.active = EditField::ParamKey
+            editor.active = ParamKey
           }
-        Some(RequestTab::Body) => editor.active = EditField::BodyMode
-        Some(RequestTab::Auth) => editor.active = EditField::AuthType
-        Some(RequestTab::Ws) => editor.active = EditField::WsMessage
-        Some(RequestTab::Settings) => editor.active = EditField::SettingTimeout
-        Some(RequestTab::Curl) | None => ()
+        Some(Body) => editor.active = BodyMode
+        Some(Auth) => editor.active = AuthType
+        Some(Ws) => editor.active = WsMessage
+        Some(Settings) => editor.active = SettingTimeout
+        Some(Curl) | None => ()
       }
-    EditField::BodyMode =>
+    BodyMode =>
       match editor.body_mode {
-        BodyMode::None => ()
-        BodyMode::Raw => editor.active = EditField::Body
-        BodyMode::Json | BodyMode::Xml =>
-          editor.active = editor.body_content_field()
-        BodyMode::File => editor.active = EditField::BodyFile
-        BodyMode::GraphQL => editor.active = EditField::GraphQLQuery
-        BodyMode::UrlEncoded | BodyMode::FormData =>
+        None => ()
+        Raw => editor.active = Body
+        Json | Xml => editor.active = editor.body_content_field()
+        File => editor.active = BodyFile
+        GraphQL => editor.active = GraphQLQuery
+        UrlEncoded | FormData =>
           if editor.active_form_rows().is_empty() {
             editor.add_form_row()
           } else {
@@ -1932,90 +1849,79 @@ fn editor_move_down(editor : EditorState) -> Unit {
               0,
               editor.active_form_rows().length() - 1,
             )
-            editor.active = EditField::FormKey
+            editor.active = FormKey
           }
       }
-    EditField::GraphQLQuery =>
-      editor_move_multiline_down(
-        editor.graphql_query,
-        editor,
-        EditField::GraphQLVariables,
-      )
-    EditField::GraphQLVariables =>
+    GraphQLQuery =>
+      editor_move_multiline_down(editor.graphql_query, editor, GraphQLVariables)
+    GraphQLVariables =>
       editor_move_multiline_down(
         editor.graphql_variables,
         editor,
-        EditField::GraphQLVariables,
+        GraphQLVariables,
       )
-    EditField::BodyTree => editor.tree_move_row(1)
-    EditField::BodyFile => ()
-    EditField::FormKey | EditField::FormKind | EditField::FormValue =>
+    BodyTree => editor.tree_move_row(1)
+    BodyFile => ()
+    FormKey | FormKind | FormValue =>
       editor.form_index = min(
         editor.form_index + 1,
         max(editor.active_form_rows().length() - 1, 0),
       )
-    EditField::AuthType =>
+    AuthType =>
       match editor.auth_type {
         NoAuth => ()
-        Bearer | Basic | ApiKey => editor.active = EditField::AuthField1
+        Bearer | Basic | ApiKey => editor.active = AuthField1
       }
-    EditField::AuthField1 =>
+    AuthField1 =>
       match editor.auth_type {
-        Basic | ApiKey => editor.active = EditField::AuthField2
+        Basic | ApiKey => editor.active = AuthField2
         NoAuth | Bearer => ()
       }
-    EditField::AuthField2 =>
+    AuthField2 =>
       match editor.auth_type {
-        ApiKey => editor.active = EditField::AuthIn
+        ApiKey => editor.active = AuthIn
         NoAuth | Bearer | Basic => ()
       }
-    EditField::AuthIn => ()
-    EditField::BuiltinHeaders => {
+    AuthIn => ()
+    BuiltinHeaders => {
       let builtin_count = editor.builtin_header_count()
       if editor.show_builtin_headers && builtin_count > 0 {
         editor.builtin_index = 0
-        editor.active = EditField::BuiltinItem
+        editor.active = BuiltinItem
       } else if !editor.headers.is_empty() {
         editor.header_index = 0
-        editor.active = EditField::HeaderKey
+        editor.active = HeaderKey
       } else {
-        editor.active = EditField::HeaderAdd
+        editor.active = HeaderAdd
       }
     }
-    EditField::BuiltinItem =>
+    BuiltinItem =>
       if editor.builtin_index < editor.builtin_header_count() - 1 {
         editor.builtin_index = editor.builtin_index + 1
       } else if !editor.headers.is_empty() {
         editor.header_index = 0
-        editor.active = EditField::HeaderKey
+        editor.active = HeaderKey
       } else {
-        editor.active = EditField::HeaderAdd
+        editor.active = HeaderAdd
       }
-    EditField::HeaderCheck
-    | EditField::HeaderKey
-    | EditField::HeaderValue
-    | EditField::HeaderDelete =>
+    HeaderCheck | HeaderKey | HeaderValue | HeaderDelete =>
       if editor.header_index < editor.headers.length() - 1 {
         editor.header_index = editor.header_index + 1
       } else {
-        editor.active = EditField::HeaderAdd
+        editor.active = HeaderAdd
       }
-    EditField::HeaderAdd => ()
-    EditField::ParamKey | EditField::ParamValue =>
+    HeaderAdd => ()
+    ParamKey | ParamValue =>
       editor.param_index = min(
         editor.param_index + 1,
         max(editor.params.length() - 1, 0),
       )
-    EditField::SettingTimeout =>
-      editor.active = EditField::SettingConnectTimeout
-    EditField::SettingConnectTimeout =>
-      editor.active = EditField::SettingMaxBody
-    EditField::SettingMaxBody => editor.active = EditField::SettingVerifyTls
-    EditField::SettingVerifyTls =>
-      editor.active = EditField::SettingFollowRedirects
-    EditField::SettingFollowRedirects => ()
-    EditField::Body =>
-      editor_move_multiline_down(editor.body, editor, EditField::Body)
+    SettingTimeout => editor.active = SettingConnectTimeout
+    SettingConnectTimeout => editor.active = SettingMaxBody
+    SettingMaxBody => editor.active = SettingVerifyTls
+    SettingVerifyTls => editor.active = SettingFollowRedirects
+    SettingFollowRedirects => ()
+    Body => editor_move_multiline_down(editor.body, editor, Body)
   }
 }
 
@@ -2040,9 +1946,9 @@ fn handle_body_tree_key(
 ) -> Bool? {
   if editor.tree_editing_active() {
     match event.code {
-      @input.KeyCode::Escape => editor.tree_cancel_edit()
-      @input.KeyCode::Enter => ignore(editor.tree_commit_edit())
-      @input.KeyCode::Tab =>
+      Escape => editor.tree_cancel_edit()
+      Enter => ignore(editor.tree_commit_edit())
+      Tab =>
         if editor.tree_commit_edit() {
           if event.modifiers.shift() {
             editor.prev_field()
@@ -2050,45 +1956,39 @@ fn handle_body_tree_key(
             editor.next_field()
           }
         }
-      @input.KeyCode::Up =>
-        if editor.tree_commit_edit() {
-          editor.tree_move_row(-1)
-        }
-      @input.KeyCode::Down =>
-        if editor.tree_commit_edit() {
-          editor.tree_move_row(1)
-        }
-      @input.KeyCode::Left =>
+      Up => if editor.tree_commit_edit() { editor.tree_move_row(-1) }
+      Down => if editor.tree_commit_edit() { editor.tree_move_row(1) }
+      Left =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.move_left()
           None => ()
         }
-      @input.KeyCode::Right =>
+      Right =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.move_right()
           None => ()
         }
-      @input.KeyCode::Home =>
+      Home =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.move_home()
           None => ()
         }
-      @input.KeyCode::End =>
+      End =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.move_end()
           None => ()
         }
-      @input.KeyCode::Backspace =>
+      Backspace =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.backspace()
           None => ()
         }
-      @input.KeyCode::Delete =>
+      Delete =>
         match editor.tree_editing_buffer() {
           Some(buf) => buf.delete()
           None => ()
         }
-      @input.KeyCode::Char(ch) =>
+      Char(ch) =>
         if ch != '\n' && ch != '\r' && ch != '\t' {
           match editor.tree_editing_buffer() {
             Some(buf) => buf.insert(ch)
@@ -2100,19 +2000,19 @@ fn handle_body_tree_key(
     return Some(false)
   }
   match event.code {
-    @input.KeyCode::Escape => state.try_close_editor()
-    @input.KeyCode::Tab =>
+    Escape => state.try_close_editor()
+    Tab =>
       if event.modifiers.shift() {
         editor.prev_field()
       } else {
         editor.next_field()
       }
-    @input.KeyCode::Up => editor.tree_move_row(-1)
-    @input.KeyCode::Down => editor.tree_move_row(1)
-    @input.KeyCode::Left => editor.tree_cycle_cell(-1)
-    @input.KeyCode::Right => editor.tree_cycle_cell(1)
-    @input.KeyCode::Enter => ignore(editor.tree_activate())
-    @input.KeyCode::Char('t') =>
+    Up => editor.tree_move_row(-1)
+    Down => editor.tree_move_row(1)
+    Left => editor.tree_cycle_cell(-1)
+    Right => editor.tree_cycle_cell(1)
+    Enter => ignore(editor.tree_activate())
+    Char('t') =>
       match editor.body_tree {
         Some(tree) => {
           let cells = tree.cells_for(tree.selected)
@@ -2123,7 +2023,7 @@ fn handle_body_tree_key(
         }
         None => ()
       }
-    @input.KeyCode::Char(' ') => {
+    Char(' ') => {
       let foldable = match editor.body_tree {
         Some(tree) =>
           match tree.selected_row() {
@@ -2138,7 +2038,7 @@ fn handle_body_tree_key(
         ignore(editor.tree_activate())
       }
     }
-    @input.KeyCode::Char('a') => ignore(editor.tree_add())
+    Char('a') => ignore(editor.tree_add())
     _ => ()
   }
   Some(false)

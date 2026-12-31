@@ -26,7 +26,7 @@ fn centered_popup_pane(
     return None
   }
   Some({
-    id: PaneId::Popup,
+    id: Popup,
     rect: clamp_overlay_rect(layout.cols, layout.rows, pref_w, pref_h),
     bordered: true,
     title,
@@ -264,8 +264,8 @@ fn draw_env_editor(
   editor : EnvEditorState,
 ) -> Unit {
   let title = match editor.target {
-    EnvTarget::Workspace => "Workspace Globals"
-    EnvTarget::EnvFile(name) => "Variables · " + name
+    Workspace => "Workspace Globals"
+    EnvFile(name) => "Variables · " + name
   }
   let pane = match centered_popup_pane(layout, title, 70, 14) {
     Some(pane) => pane
@@ -469,7 +469,7 @@ fn env_manager_globals_edit_bounds(
 /// 当前选中的环境行是否可编辑（存在且没有加载错误）。
 fn env_manager_editable_env(manager : EnvManagerState) -> String? {
   match manager.selected_row() {
-    EnvRow::Env(name) =>
+    Env(name) =>
       match manager.envs.entry_for(name) {
         Some(entry) if entry.load_error is None => Some(name)
         _ => None
@@ -522,7 +522,7 @@ fn draw_env_manager(
   let top = pane.inner_top()
   let bottom = pane.inner_bottom()
   match manager.mode {
-    EnvManagerMode::NewName(buf) => {
+    NewName(buf) => {
       screen.write_styled(
         left,
         top,
@@ -550,7 +550,7 @@ fn draw_env_manager(
         screen.write_styled(left + 14, top + 2, "[Cancel]", style_dim)
       }
     }
-    EnvManagerMode::ConfirmDelete(name) => {
+    ConfirmDelete(name) => {
       screen.write_text(
         left,
         top,
@@ -565,7 +565,7 @@ fn draw_env_manager(
         screen.write_styled(left + 18, top + 2, "[ Cancel ]", style_selected)
       }
     }
-    EnvManagerMode::Browse =>
+    Browse =>
       if !manager.envs.loaded {
         screen.write_styled(
           left,
@@ -614,9 +614,8 @@ fn draw_env_manager(
           }
           let editable_env = env_manager_editable_env(manager)
           let preview_title = match manager.selected_row() {
-            EnvRow::Env(name) | EnvRow::MissingEnv(name) =>
-              "Variables in \{name}"
-            EnvRow::NoEnv => "Environment (none)"
+            Env(name) | MissingEnv(name) => "Variables in \{name}"
+            NoEnv => "Environment (none)"
           }
           let mask_btn = if manager.show_secrets {
             "[hide secrets]"
@@ -669,9 +668,9 @@ fn draw_env_manager(
             "  "
           }
           let (label, suffix) = match rows[index] {
-            EnvRow::NoEnv => ("(none)", "")
-            EnvRow::MissingEnv(name) => (name, " (active) [missing]")
-            EnvRow::Env(name) => {
+            NoEnv => ("(none)", "")
+            MissingEnv(name) => (name, " (active) [missing]")
+            Env(name) => {
               let active = if manager.envs.active == Some(name) {
                 " (active)"
               } else {
@@ -978,13 +977,7 @@ fn settings_path_mode_at_col(
   col_in_inner : Int32,
 ) -> PathDisplayMode? {
   let mut x : Int32 = 17
-  for
-    mode in [
-      PathDisplayMode::Auto,
-      PathDisplayMode::Cwd,
-      PathDisplayMode::Home,
-      PathDisplayMode::Absolute,
-    ] {
+  for mode in [PathDisplayMode::Auto, Cwd, Home, Absolute] {
     let tag = if mode == current {
       "[" + mode.label() + "]"
     } else {
@@ -1052,13 +1045,7 @@ fn draw_settings_editor(
             },
           ),
         ]
-        for
-          mode in [
-            PathDisplayMode::Auto,
-            PathDisplayMode::Cwd,
-            PathDisplayMode::Home,
-            PathDisplayMode::Absolute,
-          ] {
+        for mode in [PathDisplayMode::Auto, Cwd, Home, Absolute] {
           let active_mode = mode == editor.path_mode
           let tag = if active_mode {
             "[" + mode.label() + "]"
@@ -1154,7 +1141,7 @@ fn draw_welcome_card(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     ("a", "New Request"),
     ("v", "Environments & Globals"),
     ("s", "Workspace Settings"),
-    ("ctrl+p", "Command Palette"),
+    (keycap_label("ctrl+p"), "Command Palette"),
     ("?", "Help"),
     ("q", "Quit"),
   ]
@@ -1291,6 +1278,15 @@ fn draw_import_summary(
 }
 
 ///|
+/// cURL 预览顶部左侧 `[copy]` 按钮的列区间 `[start, end)`。
+fn curl_preview_copy_bounds(pane : Pane) -> (Int32, Int32) {
+  let w = pane.inner_width()
+  let label_w = display_width("[copy]")
+  let start = pane.inner_left()
+  (start, start + min(label_w, w))
+}
+
+///|
 /// cURL 预览顶部右侧单个秘密显隐按钮的列区间 `[start, end)`（与 `env_editor` / `env_manager` 对齐）。
 fn curl_preview_toggle_bounds(
   pane : Pane,
@@ -1324,6 +1320,8 @@ fn draw_curl_preview(
   let y = pane.inner_top()
   let w = pane.inner_width()
   let bottom = pane.inner_bottom()
+  let (copy_start, _) = curl_preview_copy_bounds(pane)
+  screen.write_styled(copy_start, y, "[copy]", style_key)
   let toggle_btn = auth_secrets_toggle_label(preview.show_secrets)
   let (btn_start, _) = curl_preview_toggle_bounds(pane, preview.show_secrets)
   screen.write_styled(
@@ -1452,20 +1450,20 @@ fn palette_entries_for_frame(
     {
       category: "Action",
       label: "Send Request",
-      shortcut: "enter",
-      action: RunAction(Action::Send),
+      shortcut: keycap_label("enter"),
+      action: RunAction(Send),
     },
     {
       category: "Action",
       label: "Edit Request",
       shortcut: "i",
-      action: RunAction(Action::Edit),
+      action: RunAction(Edit),
     },
     {
       category: "Action",
       label: "New Request",
       shortcut: "a",
-      action: RunAction(Action::NewRequest),
+      action: RunAction(NewRequest),
     },
     {
       category: "Action",
@@ -1483,7 +1481,7 @@ fn palette_entries_for_frame(
       category: "Action",
       label: "Copy cURL (redacted)",
       shortcut: "y",
-      action: RunAction(Action::CopyContext),
+      action: RunAction(CopyContext),
     },
     {
       category: "Action",
@@ -1495,61 +1493,61 @@ fn palette_entries_for_frame(
       category: "Action",
       label: "Open cURL Preview",
       shortcut: "c",
-      action: RunAction(Action::OpenCurlPreview),
+      action: RunAction(OpenCurlPreview),
     },
     {
       category: "View",
       label: "Switch Response View",
       shortcut: "r",
-      action: RunAction(Action::SwitchView),
+      action: RunAction(SwitchView),
     },
     {
       category: "View",
       label: "Toggle Response Wrap",
       shortcut: "w",
-      action: RunAction(Action::ToggleWrap),
+      action: RunAction(ToggleWrap),
     },
     {
       category: "Modal",
       label: "Environments & Globals",
       shortcut: "v",
-      action: RunAction(Action::ManageEnvs),
+      action: RunAction(ManageEnvs),
     },
     {
       category: "Modal",
       label: "Workspace Settings",
       shortcut: "s",
-      action: RunAction(Action::EditWorkspaceSettings),
+      action: RunAction(EditWorkspaceSettings),
     },
     {
       category: "Modal",
       label: "Import Collection / File",
       shortcut: "o",
-      action: RunAction(Action::ImportFile),
+      action: RunAction(ImportFile),
     },
     {
       category: "Modal",
       label: "Help",
       shortcut: "?",
-      action: RunAction(Action::ToggleHelp),
+      action: RunAction(ToggleHelp),
     },
     {
       category: "Theme",
       label: "Theme: Dark",
       shortcut: "",
-      action: SetTheme(ThemeMode::Dark),
+      action: SetTheme(Dark),
     },
     {
       category: "Theme",
       label: "Theme: Light",
       shortcut: "",
-      action: SetTheme(ThemeMode::Light),
+      action: SetTheme(Light),
     },
     {
       category: "Theme",
       label: "Theme: High Contrast",
       shortcut: "",
-      action: SetTheme(ThemeMode::HighContrast),
+      action: SetTheme(HighContrast),
     },
     {
       category: "Accessibility",

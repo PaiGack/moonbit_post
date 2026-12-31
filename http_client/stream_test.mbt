@@ -49,7 +49,7 @@ async test "stream: SSE 响应按事件增量读出来" {
     )
     let req = @http_client.HttpRequest::new("GET", url)
     match @http_client.open_stream(req) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_eq(stream.status(), 200)
         assert_eq(stream.header("Content-Type"), Some("text/event-stream"))
@@ -57,7 +57,7 @@ async test "stream: SSE 响应按事件增量读出来" {
         assert_eq(stream.next_event().unwrap().data, "two")
         assert_true(stream.next_event() is None)
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -83,7 +83,7 @@ async test "stream: 分块传输的 SSE 也能流式读" {
     )
     let req = @http_client.HttpRequest::new("GET", url)
     match @http_client.open_stream(req) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         let first = stream.next_event().unwrap()
         assert_eq(first.data, "one")
@@ -92,7 +92,7 @@ async test "stream: 分块传输的 SSE 也能流式读" {
         assert_eq(second.data, "2")
         assert_true(stream.next_event() is None)
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -110,7 +110,7 @@ async test "stream: 增量到达（先一条，过一会再来一条）" {
       "http://127.0.0.1:" + port.to_string() + "/events",
     )
     match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         let t0 = @async.now()
         let first = stream.next_event().unwrap()
@@ -120,7 +120,7 @@ async test "stream: 增量到达（先一条，过一会再来一条）" {
         assert_eq(second.data, "second")
         assert_true(stream.next_event() is None)
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -142,11 +142,11 @@ async test "stream: 非 event-stream 响应退回 Full" {
       "http://127.0.0.1:" + port.to_string() + "/json",
     )
     match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
-      @http_client.StreamOpen::Full(resp) => {
+      Full(resp) => {
         assert_eq(resp.status, 200)
         assert_eq(resp.text(), "{}")
       }
-      @http_client.StreamOpen::Sse(_) => fail("expected full response")
+      Sse(_) => fail("expected full response")
     }
   }
 }
@@ -178,19 +178,19 @@ async test "stream: 空闲超时抛 Timeout" {
         @http_client.HttpRequest::new("GET", url),
         options=opts,
       ) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_eq(stream.next_event().unwrap().data, "one")
         let outcome = try {
           ignore(stream.next_event())
           "no-error"
         } catch {
-          @http_client.Timeout(_) => "timeout"
+          Timeout(_) => "timeout"
           _ => "other"
         }
         assert_eq(outcome, "timeout")
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -222,13 +222,13 @@ async test "stream: 跟重定向到 SSE 端点" {
       "http://127.0.0.1:" + port.to_string() + "/start",
     )
     match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_eq(stream.next_event().unwrap().data, "after")
         let lines = stream.timeline().map(fn(e) { e.to_string() }).join("\n")
         assert_true(lines.contains("* Redirect 302 ->"))
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -246,19 +246,19 @@ async test "stream: chunked SSE 中途断流报 Io" {
       "http://127.0.0.1:" + port.to_string() + "/events",
     )
     match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_eq(stream.next_event().unwrap().data, "one")
         let outcome = try {
           ignore(stream.next_event())
           "no-error"
         } catch {
-          @http_client.Io(msg) => msg
+          Io(msg) => msg
           _ => "other"
         }
         assert_true(outcome.contains("chunked body ended early"))
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -276,19 +276,19 @@ async test "stream: 定长 Content-Length SSE 中途断流报 Io" {
       "http://127.0.0.1:" + port.to_string() + "/events",
     )
     match @http_client.open_stream(@http_client.HttpRequest::new("GET", url)) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_eq(stream.next_event().unwrap().data, "one")
         let outcome = try {
           ignore(stream.next_event())
           "no-error"
         } catch {
-          @http_client.Io(msg) => msg
+          Io(msg) => msg
           _ => "other"
         }
         assert_true(outcome.contains("body ended early"))
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }
@@ -321,11 +321,11 @@ async test "stream: Content-Length: 0 的 SSE 响应立即返回 None（不等�
         @http_client.HttpRequest::new("GET", url),
         options=opts,
       ) {
-      @http_client.StreamOpen::Sse(stream) => {
+      Sse(stream) => {
         defer stream.close()
         assert_true(stream.next_event() is None)
       }
-      @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+      Full(_) => fail("expected sse stream")
     }
   }
 }

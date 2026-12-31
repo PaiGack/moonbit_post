@@ -124,24 +124,24 @@ async test "runner: 批量跑出报告，断言失败/请求出错各自记账" 
   assert_eq(report.cases.map(fn(c) { c.name }), [
     "auth/login", "users", "broken", "badvar",
   ])
-  assert_eq(report.cases[0].outcome, @runner.Passed)
+  assert_eq(report.cases[0].outcome, Passed)
   assert_eq(report.cases[0].status, Some(200))
   assert_eq(
     report.cases[0].url,
     "http://127.0.0.1:" + port.to_string() + "/login",
   )
-  assert_eq(report.cases[1].outcome, @runner.AssertFailed(2))
+  assert_eq(report.cases[1].outcome, AssertFailed(2))
   match report.cases[1].asserts.results {
     [first, second] => {
-      assert_true(first.verdict is @collection.Fail(_))
-      assert_true(second.verdict is @collection.Fail(_))
+      assert_true(first.verdict is Fail(_))
+      assert_true(second.verdict is Fail(_))
     }
     _ => fail("users should have 2 assertions")
   }
   // 没写断言的请求：请求成功即通过
-  assert_eq(report.cases[2].outcome, @runner.Passed)
+  assert_eq(report.cases[2].outcome, Passed)
   // 变量未定义 → 请求没发出去，记 errored 且带原因
-  assert_true(report.cases[3].outcome is @runner.Errored(_))
+  assert_true(report.cases[3].outcome is Errored(_))
   assert_eq(report.cases[3].status, None)
   assert_true(report.cases[3].error.unwrap().contains("nowhere"))
   assert_false(report.passed())
@@ -221,9 +221,9 @@ async test "runner: 超时记为 errored 不中断后面的请求" {
   })
   let report = holder.val.unwrap()
   assert_eq(report.cases.length(), 2)
-  assert_true(report.cases[0].outcome is @runner.Errored(_))
+  assert_true(report.cases[0].outcome is Errored(_))
   assert_true(report.cases[0].error.unwrap().contains("timed out"))
-  assert_eq(report.cases[1].outcome, @runner.Passed)
+  assert_eq(report.cases[1].outcome, Passed)
 }
 
 ///|
@@ -239,7 +239,7 @@ async test "runner fixture: 断言脚本能被解析" {
   let parsed = @collection.parse_script(login_lines)
   assert_eq(parsed.warnings, [])
   assert_eq(parsed.assertions.length(), 5)
-  assert_eq(parsed.assertions[0].target, @collection.Status)
+  assert_eq(parsed.assertions[0].target, Status)
   let user_lines = @collection.test_script_lines(items[2].extra)
   assert_eq(@collection.parse_script(user_lines).assertions.length(), 1)
 }
@@ -285,7 +285,7 @@ async test "runner: follow_redirects=false 停在 302 不跟随后续跳转" {
   })
   let report = holder.val.unwrap()
   assert_eq(report.cases.length(), 1)
-  assert_eq(report.cases[0].outcome, @runner.Passed)
+  assert_eq(report.cases[0].outcome, Passed)
   assert_eq(report.cases[0].status, Some(302))
 }
 
@@ -330,6 +330,6 @@ async test "runner: 单请求 x-mpost-settings 覆盖 RunOptions 默认值" {
   })
   let report = holder.val.unwrap()
   assert_eq(report.cases.length(), 1)
-  assert_eq(report.cases[0].outcome, @runner.Passed)
+  assert_eq(report.cases[0].outcome, Passed)
   assert_eq(report.cases[0].status, Some(302))
 }

@@ -205,7 +205,7 @@ async test "e2e demo_server: SSE 流式接收事件" {
       )
       let req = @http_client.HttpRequest::new("GET", url)
       match @http_client.open_stream(req) {
-        @http_client.StreamOpen::Sse(stream) => {
+        Sse(stream) => {
           defer stream.close()
           assert_eq(stream.status(), 200)
           assert_eq(stream.header("Content-Type"), Some("text/event-stream"))
@@ -221,7 +221,7 @@ async test "e2e demo_server: SSE 流式接收事件" {
           }
           assert_true(stream.next_event() is None)
         }
-        @http_client.StreamOpen::Full(_) => fail("expected sse stream")
+        Full(_) => fail("expected sse stream")
       }
     })
   })
@@ -240,13 +240,13 @@ async test "e2e demo_server: WebSocket 握手与文本/二进制收发" {
       defer conn.close()
       conn.send_text("hello")
       match conn.recv() {
-        @http_client.WsMessage::Text(text) => assert_eq(text, "echo:hello")
+        Text(text) => assert_eq(text, "echo:hello")
         _ => fail("expected text echo")
       }
       let payload : Bytes = b"\x00\x01\xfe\xff"
       conn.send_binary(payload)
       match conn.recv() {
-        @http_client.WsMessage::Binary(data) => assert_eq(data, payload)
+        Binary(data) => assert_eq(data, payload)
         _ => fail("expected binary echo")
       }
     })

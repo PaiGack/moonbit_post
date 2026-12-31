@@ -220,7 +220,7 @@ async test "client: 超时抛 Timeout" {
       )
       "no-error"
     } catch {
-      @http_client.Timeout(_) => "timeout"
+      Timeout(_) => "timeout"
       _ => "other"
     }
     assert_eq(outcome, "timeout")
@@ -239,7 +239,7 @@ async test "client: 连不上的端口报 Connect" {
     ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
     "no-error"
   } catch {
-    @http_client.Connect(msg) => msg
+    Connect(msg) => msg
     _ => "other"
   }
   assert_true(message.contains("127.0.0.1:"))
@@ -264,7 +264,7 @@ async test "client: 服务端提前关连接报 Io/BadResponse" {
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.Io(_) | @http_client.BadResponse(_) => "closed"
+      Io(_) | BadResponse(_) => "closed"
       _ => "other"
     }
     assert_eq(outcome, "closed")
@@ -509,7 +509,7 @@ async test "client: 超过 max_redirects 报 BadResponse" {
       )
       "ok"
     } catch {
-      @http_client.BadResponse(msg) => msg
+      BadResponse(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("too many redirects"))
@@ -553,7 +553,7 @@ async test "client: 服务端只发头不收尾，超 max_head_bytes 报 BadResp
       )
       "no-error"
     } catch {
-      @http_client.BadResponse(msg) => msg
+      BadResponse(msg) => msg
       _ => "other"
     }
     assert_eq(outcome, "response head too large")
@@ -582,7 +582,7 @@ async test "client: Content-Length 撒谎（对端提前关）报 Io 并点明�
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.Io(msg) => msg
+      Io(msg) => msg
       _ => "other"
     }
     assert_eq(outcome, "body ended early: got 3 of 100")
@@ -609,7 +609,7 @@ async test "client: 冲突的 Content-Length 报 BadResponse" {
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.BadResponse(msg) => msg
+      BadResponse(msg) => msg
       _ => "other"
     }
     assert_eq(outcome, "conflicting content-length: 3 vs 4")
@@ -640,7 +640,7 @@ async test "client: chunked 流中途断开报 Io" {
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.Io(msg) => msg
+      Io(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("chunked body ended early"))
@@ -667,7 +667,7 @@ async test "client: 重定向到非 http scheme 报 UnsupportedScheme" {
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.UnsupportedScheme(msg) => msg
+      UnsupportedScheme(msg) => msg
       _ => "other"
     }
     assert_eq(outcome, "redirect to unsupported scheme: file")
@@ -708,9 +708,9 @@ async test "client: 慢 drip 响应命中总超时（Timeout 而非 ConnectTimeo
       )
       "no-error"
     } catch {
-      @http_client.Timeout(_) => "timeout"
-      @http_client.ConnectTimeout(_) => "connect-timeout"
-      @http_client.Io(_) => "io"
+      Timeout(_) => "timeout"
+      ConnectTimeout(_) => "connect-timeout"
+      Io(_) => "io"
       _ => "other"
     }
     assert_eq(outcome, "timeout")
@@ -875,7 +875,7 @@ async test "client: chunked 数据后缺 CRLF 经网络路径报 BadChunked" {
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.BadChunked(msg) => msg
+      BadChunked(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("missing CRLF"))
@@ -891,7 +891,7 @@ async test "client: 请求头含 CRLF 注入被拦截报 Io" {
     ignore(@http_client.send(req))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("invalid control character"))
@@ -924,8 +924,8 @@ async test "client: TLS 握手卡住命中 connect_timeout_ms 报 ConnectTimeout
       )
       "no-error"
     } catch {
-      @http_client.ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
-      @http_client.Timeout(_) => "timeout"
+      ConnectTimeout(ms) => "connect-timeout:" + ms.to_string()
+      Timeout(_) => "timeout"
       _ => "other"
     }
     assert_eq(outcome, "connect-timeout:120")
@@ -958,7 +958,7 @@ async test "client: chunked 服务端注水无 CRLF 时在 1KB 级立即拦截" 
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.BadChunked(msg) => msg
+      BadChunked(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("chunk size line too long"))
@@ -973,7 +973,7 @@ async test "client: 请求方法含空格被拦截报 InvalidMethod" {
     ignore(@http_client.send(req))
     "no-error"
   } catch {
-    @http_client.InvalidMethod(verb) => verb
+    InvalidMethod(verb) => verb
     _ => "other"
   }
   assert_eq(outcome, "GET /EVIL")
@@ -990,7 +990,7 @@ async test "client: 超长方法名被拦截报 InvalidMethod（32 位上限）"
     ignore(@http_client.send(req))
     "no-error"
   } catch {
-    @http_client.InvalidMethod(_) => "invalid-method"
+    InvalidMethod(_) => "invalid-method"
     _ => "other"
   }
   assert_eq(outcome, "invalid-method")
@@ -1062,7 +1062,7 @@ async test "client: 响应头含非法头行报 BadResponse 并带出具体原�
       ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
       "no-error"
     } catch {
-      @http_client.BadResponse(msg) => msg
+      BadResponse(msg) => msg
       _ => "other"
     }
     assert_true(outcome.contains("bad response header line"))
@@ -1108,7 +1108,7 @@ async test "client: 跨源重定向剥掉 Proxy-Authorization，请求头名非�
     ignore(@http_client.send(bad_req))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("invalid request header name"))
@@ -1210,7 +1210,7 @@ async test "client: 请求头值含 ESC 等控制字符被拦截报 Io" {
     ignore(@http_client.send(req))
     "no-error"
   } catch {
-    @http_client.Io(msg) => msg
+    Io(msg) => msg
     _ => "other"
   }
   assert_true(outcome.contains("invalid control character"))

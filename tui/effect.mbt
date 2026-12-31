@@ -227,7 +227,7 @@ pub fn WorkspacePaths::empty() -> WorkspacePaths {
     env: None,
     cwd: None,
     home: None,
-    mode: PathDisplayMode::Auto,
+    mode: Auto,
     show_paths: false,
   }
 }
@@ -238,7 +238,7 @@ pub fn WorkspacePaths::new(
   env~ : String? = None,
   cwd~ : String? = None,
   home~ : String? = None,
-  mode~ : PathDisplayMode = PathDisplayMode::Auto,
+  mode~ : PathDisplayMode = Auto,
   show_paths~ : Bool = false,
 ) -> WorkspacePaths {
   { config, env, cwd, home, mode, show_paths, }

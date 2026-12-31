@@ -93,9 +93,9 @@ pub async fn Painter::paint(
   if !changed {
     return
   }
-  let commands : Array[@tty.Command] = [@tty.Command::BeginSynchronizedUpdate]
+  let commands : Array[@tty.Command] = [BeginSynchronizedUpdate]
   if !show_cursor && (full_redraw || cursor_vis_changed) {
-    commands.push(@tty.Command::HideCursor)
+    commands.push(HideCursor)
   }
   if full_redraw {
     push_full_commands(commands, screen, no_color~)
@@ -104,18 +104,14 @@ pub async fn Painter::paint(
   }
   if show_cursor {
     match target {
-      Some((row, col)) =>
-        commands.push(@tty.Command::CursorPosition(row + 1, col + 1))
-      None =>
-        if full_redraw {
-          commands.push(@tty.Command::CursorPosition(1, 1))
-        }
+      Some((row, col)) => commands.push(CursorPosition(row + 1, col + 1))
+      None => if full_redraw { commands.push(CursorPosition(1, 1)) }
     }
     if cursor_vis_changed {
-      commands.push(@tty.Command::ShowCursor)
+      commands.push(ShowCursor)
     }
   }
-  commands.push(@tty.Command::EndSynchronizedUpdate)
+  commands.push(EndSynchronizedUpdate)
   tty.execute(commands)
   self.previous = Some(clone_screen(screen))
   self.cursor = if show_cursor { target } else { None }
@@ -135,7 +131,7 @@ fn push_full_commands(
   screen : Screen,
   no_color~ : Bool = false,
 ) -> Unit {
-  commands.push(@tty.Command::EraseDisplay)
+  commands.push(EraseDisplay)
   let buffer = StringBuilder()
   for row = 0; row < screen.rows; row = row + 1 {
     buffer.write_string(styled_row(screen, row, no_color~))
@@ -143,7 +139,7 @@ fn push_full_commands(
       buffer.write_string("\r\n")
     }
   }
-  commands.push(@tty.Command::Print(buffer.to_string()))
+  commands.push(Print(buffer.to_string()))
 }
 
 ///|
@@ -205,8 +201,8 @@ fn push_diff_commands(
       }
       let segment = segment_string(screen, start, col - 1, row, no_color~)
       // 终端坐标从 1 起
-      commands.push(@tty.Command::CursorPosition(row + 1, start + 1))
-      commands.push(@tty.Command::Print(segment))
+      commands.push(CursorPosition(row + 1, start + 1))
+      commands.push(Print(segment))
     }
   }
 }

@@ -73,11 +73,7 @@ pub async fn AltScreen::leave(self : AltScreen, tty : @tty.Tty) -> Unit {
 /// 纯函数，为的是能断言「退出一定包含这三件事」——
 /// 缺任何一件都是「退出后终端不对劲」类 issue 的根因。
 pub fn teardown_commands() -> Array[@tty.Command] {
-  [
-    @tty.Command::ResetStyle,
-    @tty.Command::ShowCursor,
-    @tty.Command::LeaveAltScreen,
-  ]
+  [ResetStyle, ShowCursor, LeaveAltScreen]
 }
 
 ///|
@@ -90,11 +86,7 @@ pub fn teardown_commands() -> Array[@tty.Command] {
 /// 鼠标跟踪同样不在这一串里（#51），它由 `run_app` 的 `enable_mouse` /
 /// `disable_mouse` 这一对管，理由见 `teardown_commands`。
 pub fn enter_commands() -> Array[@tty.Command] {
-  [
-    @tty.Command::EnterAltScreen,
-    @tty.Command::EraseDisplay,
-    @tty.Command::HideCursor,
-  ]
+  [EnterAltScreen, EraseDisplay, HideCursor]
 }
 
 ///|

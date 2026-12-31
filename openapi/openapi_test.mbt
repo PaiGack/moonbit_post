@@ -152,8 +152,8 @@ async test "三份 fixture 都能转出非空的 collection" {
   for
     (name, kind) in [
       ("swagger2.yaml", @openapi.DocKind::Swagger2),
-      ("openapi30.yaml", @openapi.DocKind::OpenApi30),
-      ("openapi31.yaml", @openapi.DocKind::OpenApi31),
+      ("openapi30.yaml", OpenApi30),
+      ("openapi31.yaml", OpenApi31),
     ] {
     let text = read_fixture(name)
     let json = @openapi.parse_document(text[:])
@@ -166,18 +166,9 @@ async test "三份 fixture 都能转出非空的 collection" {
 
 ///|
 test "kind_of：版本识别与不认识的版本" {
-  assert_eq(
-    @openapi.kind_of({ "swagger": "2.0", "paths": {} }),
-    Some(@openapi.DocKind::Swagger2),
-  )
-  assert_eq(
-    @openapi.kind_of({ "openapi": "3.0.3" }),
-    Some(@openapi.DocKind::OpenApi30),
-  )
-  assert_eq(
-    @openapi.kind_of({ "openapi": "3.1.0" }),
-    Some(@openapi.DocKind::OpenApi31),
-  )
+  assert_eq(@openapi.kind_of({ "swagger": "2.0", "paths": {} }), Some(Swagger2))
+  assert_eq(@openapi.kind_of({ "openapi": "3.0.3" }), Some(OpenApi30))
+  assert_eq(@openapi.kind_of({ "openapi": "3.1.0" }), Some(OpenApi31))
   // Postman collection：不是 OpenAPI 文档
   assert_eq(@openapi.kind_of({ "info": { "name": "x" } }), None)
   let err = try @openapi.kind_of({ "openapi": "4.0.0" }) catch {

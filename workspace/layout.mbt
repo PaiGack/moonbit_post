@@ -57,7 +57,7 @@ pub fn env_file_path(root : String, name : String) -> String {
 
 ///|
 fn join_path(a : String, b : String) -> String {
-  @path.Path::join(@path.Path(a), @path.Path(b)).to_string()
+  @path.Path::join(Path(a), Path(b)).to_string()
 }
 
 ///|
@@ -66,7 +66,7 @@ fn join_path(a : String, b : String) -> String {
 ///
 /// 相对路径先取绝对（同 git 语义：在子目录里启动也能命中上层的 `.mpost/`）。
 pub async fn find_root(start_dir : String) -> String? {
-  let mut cur : @path.Path = @path.Path(absolute_dir(start_dir))
+  let mut cur : @path.Path = Path(absolute_dir(start_dir))
   // 逐级向上最多走这么多层，防畸形路径死循环
   for _ in 0..<1024 {
     if is_dir(join_path(cur.to_string(), workspace_dir_name)) {

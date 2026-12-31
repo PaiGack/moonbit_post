@@ -1145,17 +1145,17 @@ fn xml_element_to_node(elem : @xml.XMLElement) -> XmlNode {
   let children : Array[XmlNode] = []
   for child in elem.children {
     match child {
-      @xml.XMLChildren::Element(sub) => children.push(xml_element_to_node(sub))
-      @xml.XMLChildren::Text(text) => {
+      Element(sub) => children.push(xml_element_to_node(sub))
+      Text(text) => {
         let trimmed = text.trim().to_owned()
         if trimmed != "" {
           children.push(TextNode(trimmed))
         }
       }
-      @xml.XMLChildren::Comment(comment) => children.push(CommentNode(comment))
-      @xml.XMLChildren::CDATA(cdata) => children.push(CDataNode(cdata))
-      @xml.XMLChildren::PI(pi) => children.push(PINode(pi))
-      @xml.XMLChildren::Reference(ref_name) =>
+      Comment(comment) => children.push(CommentNode(comment))
+      CDATA(cdata) => children.push(CDataNode(cdata))
+      PI(pi) => children.push(PINode(pi))
+      Reference(ref_name) =>
         children.push(
           RefNode(
             if ref_name.has_prefix("&") {
@@ -1167,7 +1167,7 @@ fn xml_element_to_node(elem : @xml.XMLElement) -> XmlNode {
             },
           ),
         )
-      @xml.XMLChildren::WhiteSpace(_) => ()
+      WhiteSpace(_) => ()
     }
   }
   ElementNode(elem.name, attrs, children)

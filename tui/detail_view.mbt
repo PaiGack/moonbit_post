@@ -96,7 +96,7 @@ pub fn curl_tab_label(shown : Bool) -> String {
 ///|
 /// Auth 标签文本：`Auth` / `▸ Auth (bearer)`。
 pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
-  let base = if auth.auth_type == AuthType::NoAuth {
+  let base = if auth.auth_type == NoAuth {
     "Auth"
   } else {
     "Auth (\{auth.auth_type.label()})"
@@ -112,14 +112,14 @@ pub fn auth_tab_label(shown : Bool, auth : AuthConfig) -> String {
 /// Body 标签文本：`Body` / `Body (json)` / `Body (raw)` 等，无外括方括号。
 pub fn body_tab_label(shown : Bool, body : BodyConfig) -> String {
   let base = match body.mode {
-    BodyMode::None => "Body"
-    BodyMode::Raw => if body.raw == "" { "Body (empty)" } else { "Body (raw)" }
-    BodyMode::Json => "Body (json)"
-    BodyMode::Xml => "Body (xml)"
-    BodyMode::UrlEncoded => "Body (urlencoded)"
-    BodyMode::FormData => "Body (formdata)"
-    BodyMode::File => "Body (file)"
-    BodyMode::GraphQL => "Body (graphql)"
+    None => "Body"
+    Raw => if body.raw == "" { "Body (empty)" } else { "Body (raw)" }
+    Json => "Body (json)"
+    Xml => "Body (xml)"
+    UrlEncoded => "Body (urlencoded)"
+    FormData => "Body (formdata)"
+    File => "Body (file)"
+    GraphQL => "Body (graphql)"
   }
   if shown {
     "▸ " + base
@@ -183,21 +183,15 @@ pub fn request_tab_labels(
   let body_cfg = request_body_config(request)
   let out : Array[(RequestTab, String)] = [
     (
-      RequestTab::Params,
-      params_tab_label(
-        tab == Some(RequestTab::Params),
-        request.query_params.length(),
-      ),
+      Params,
+      params_tab_label(tab == Some(Params), request.query_params.length()),
     ),
-    (RequestTab::Body, body_tab_label(tab == Some(RequestTab::Body), body_cfg)),
+    (Body, body_tab_label(tab == Some(Body), body_cfg)),
+    (Auth, auth_tab_label(tab == Some(Auth), request.auth)),
     (
-      RequestTab::Auth,
-      auth_tab_label(tab == Some(RequestTab::Auth), request.auth),
-    ),
-    (
-      RequestTab::Headers,
+      Headers,
       headers_tab_label(
-        tab == Some(RequestTab::Headers),
+        tab == Some(Headers),
         active_custom,
         builtin_count=active_builtin,
         has_builtin=builtin_total > 0,
@@ -208,31 +202,21 @@ pub fn request_tab_labels(
   if request.is_websocket() {
     out.push(
       (
-        RequestTab::Ws,
-        ws_tab_label(
-          tab == Some(RequestTab::Ws),
-          @utf8.encode(request.ws_message).length(),
-        ),
+        Ws,
+        ws_tab_label(tab == Some(Ws), @utf8.encode(request.ws_message).length()),
       ),
     )
   }
-  out.push(
-    (
-      RequestTab::Settings,
-      settings_tab_label(tab == Some(RequestTab::Settings)),
-    ),
-  )
-  out.push((RequestTab::Curl, curl_tab_label(tab == Some(RequestTab::Curl))))
+  out.push((Settings, settings_tab_label(tab == Some(Settings))))
+  out.push((Curl, curl_tab_label(tab == Some(Curl))))
   out
 }
 
 ///|
 /// 请求体配置：老数据只有 `body` 字符串、`body_config.mode` 还是 `none` 时补成 `raw`。
 pub fn request_body_config(request : PreparedRequest) -> BodyConfig {
-  if request.body_config.mode == BodyMode::None &&
-    request.body is Some(b) &&
-    b != "" {
-    { ..BodyConfig::none(), mode: BodyMode::Raw, raw: b, }
+  if request.body_config.mode == None && request.body is Some(b) && b != "" {
+    { ..BodyConfig::none(), mode: Raw, raw: b, }
   } else {
     request.body_config
   }
@@ -271,12 +255,7 @@ pub fn response_tab_labels(
 ///|
 /// 四个响应视图在标签行上的顺序。
 pub fn response_view_tabs() -> Array[ResponseView] {
-  [
-    ResponseView::Body,
-    ResponseView::Headers,
-    ResponseView::Raw,
-    ResponseView::Timeline,
-  ]
+  [Body, Headers, Raw, Timeline]
 }
 
 ///|
@@ -295,14 +274,58 @@ pub fn tab_label(shown : Bool, name : String, count : Int32?) -> String {
 }
 
 ///|
-/// Response 面板右上角 `wrap:on` / `w:on` 预留列宽。
-pub fn response_wrap_badge_reserve(width : Int32) -> Int32 {
+/// 标签行右上角折行徽标预留列宽（Response / Request 面板共用）。
+pub fn wrap_badge_reserve(width : Int32) -> Int32 {
   if width >= 52 {
     9
   } else if width >= 36 {
     6
   } else {
     0
+  }
+}
+
+///|
+/// Request 面板顶边右侧摘要：未定义变量告警 + 折行开关徽标（`wrap:on` / `wrap:off`）。
+/// 浏览态和编辑态都显示，点击徽标即可切换请求区折行。
+pub fn request_pane_summary(
+  undefined_count : Int32,
+  wrap_on : Bool,
+  width : Int32,
+) -> String {
+  let badge = wrap_badge_label(wrap_on, width)
+  if undefined_count > 0 {
+    "! \{undefined_count} undef · \{badge}"
+  } else {
+    badge
+  }
+}
+
+///|
+/// 摘要里折行徽标那一段的起始列偏移（相对摘要字符串），点击命中用。
+pub fn request_summary_wrap_offset(undefined_count : Int32) -> Int32 {
+  if undefined_count > 0 {
+    // `! N undef · ` = 2（`! `）+ digits + 9（` undef · `）
+    let digits = undefined_count.to_string().length()
+    2 + digits + 9
+  } else {
+    0
+  }
+}
+
+///|
+/// 折行徽标文本：`wrap:on` / `wrap:off`（窄面板简写 `w:on` / `w:off`）。
+pub fn wrap_badge_label(on : Bool, width : Int32) -> String {
+  if width >= 52 {
+    if on {
+      "wrap:on"
+    } else {
+      "wrap:off"
+    }
+  } else if on {
+    "w:on"
+  } else {
+    "w:off"
   }
 }
 
@@ -348,7 +371,7 @@ pub fn request_header_rows(tab : RequestTab?) -> Int32 {
 /// 其余状态第 0 行为标签条（展开 1 行 / 折叠 0 行）。
 pub fn response_header_rows(
   response : ResponseState,
-  view~ : ResponseView? = Some(ResponseView::Body),
+  view~ : ResponseView? = Some(Body),
 ) -> Int32 {
   match response {
     Idle => 1
@@ -398,7 +421,7 @@ fn build_request_header_rows(
   let targets : Array[RequestHeaderRowTarget?] = []
   if custom_headers.is_empty() && builtin_headers.is_empty() {
     lines.push(DetailLine::plain("  + Add", style_dim))
-    targets.push(Some(RequestHeaderRowTarget::AddHeader))
+    targets.push(Some(AddHeader))
     return (lines, targets, 2)
   }
   let mut key_width = 0
@@ -426,7 +449,7 @@ fn build_request_header_rows(
         ),
       ]),
     )
-    targets.push(Some(RequestHeaderRowTarget::BuiltinToggle))
+    targets.push(Some(BuiltinToggle))
     if show_builtin {
       for entry in builtin_headers {
         let (shown_key, shown_value) = displayed_header_entry(
@@ -458,7 +481,7 @@ fn build_request_header_rows(
           ]
         }
         lines.push(DetailLine::new(spans, None))
-        targets.push(Some(RequestHeaderRowTarget::BuiltinRow(entry.key)))
+        targets.push(Some(BuiltinRow(entry.key)))
       }
     }
   }
@@ -497,11 +520,11 @@ fn build_request_header_rows(
         ),
       )
     }
-    targets.push(Some(RequestHeaderRowTarget::CustomRow(index)))
+    targets.push(Some(CustomRow(index)))
   }
   if custom_headers.is_empty() {
     lines.push(DetailLine::plain("  + Add", style_dim))
-    targets.push(Some(RequestHeaderRowTarget::AddHeader))
+    targets.push(Some(AddHeader))
   }
   (lines, targets, pad_width)
 }
@@ -564,7 +587,10 @@ pub fn request_placeholder_lines(
     [
       DetailLine::plain("(no match)", style_dim),
       DetailLine::new(
-        [Span::new("esc", style_key), Span::new(" clear filter", style_default)],
+        [
+          Span::new(keycap_label("esc"), style_key),
+          Span::new(" clear filter", style_default),
+        ],
         None,
       ),
     ]
@@ -629,7 +655,7 @@ pub fn raw_body_badge_line(body : BodyConfig) -> DetailLine {
 /// `tab` 为 `None` 时 `body` 与 `headers` 同时折叠；`max_rows` 是请求区可视行数。
 pub fn request_lines_for(
   details : DetailSource,
-  tab~ : RequestTab? = Some(RequestTab::Body),
+  tab~ : RequestTab? = Some(Body),
   max_rows~ : Int32 = 6,
   max_width~ : Int32 = 57,
   folds~ : Map[String, Unit] = Map([]),
@@ -637,6 +663,7 @@ pub fn request_lines_for(
   show_secrets~ : Bool = false,
   tab_hscroll~ : Int32 = 0,
   send_reserve~ : Int32 = 0,
+  wrap_width~ : Int32 = 0,
 ) -> Array[DetailLine] {
   ignore(max_rows)
   let lines : Array[DetailLine] = []
@@ -665,7 +692,7 @@ pub fn request_lines_for(
       )
       // 第 2 行起：当前标签内容
       match tab {
-        Some(RequestTab::Headers) => {
+        Some(Headers) => {
           let (hdr_lines, _, _) = build_request_header_rows(
             request,
             show_builtin,
@@ -675,23 +702,18 @@ pub fn request_lines_for(
             lines.push(row)
           }
         }
-        Some(RequestTab::Body) =>
+        Some(Body) =>
           match body_cfg.mode {
-            BodyMode::None =>
-              lines.push(DetailLine::plain("- body (none)", style_dim))
-            BodyMode::Raw =>
+            None => lines.push(DetailLine::plain("- body (none)", style_dim))
+            Raw =>
               if body_cfg.raw != "" {
                 lines.push(raw_body_badge_line(body_cfg))
                 emit_structured_body_lines(lines, body_cfg.raw, "req:$", folds)
               } else {
                 lines.push(DetailLine::plain("- body (empty)", style_dim))
               }
-            BodyMode::Json | BodyMode::Xml => {
-              let label = if body_cfg.mode == BodyMode::Json {
-                "json"
-              } else {
-                "xml"
-              }
+            Json | Xml => {
+              let label = if body_cfg.mode == Json { "json" } else { "xml" }
               lines.push(
                 DetailLine::new(
                   [
@@ -705,7 +727,7 @@ pub fn request_lines_for(
               if body_cfg.raw == "" {
                 lines.push(DetailLine::plain("(empty)", style_dim))
               } else {
-                let format = if body_cfg.mode == BodyMode::Json {
+                let format = if body_cfg.mode == Json {
                   JsonFormat
                 } else {
                   XmlFormat
@@ -726,7 +748,7 @@ pub fn request_lines_for(
                 }
               }
             }
-            BodyMode::UrlEncoded => {
+            UrlEncoded => {
               lines.push(
                 DetailLine::new(
                   [
@@ -745,7 +767,7 @@ pub fn request_lines_for(
                 }
               }
             }
-            BodyMode::FormData => {
+            FormData => {
               lines.push(
                 DetailLine::new(
                   [
@@ -770,7 +792,7 @@ pub fn request_lines_for(
                 }
               }
             }
-            BodyMode::File => {
+            File => {
               lines.push(
                 DetailLine::new(
                   [
@@ -789,7 +811,7 @@ pub fn request_lines_for(
                 }
               }
             }
-            BodyMode::GraphQL => {
+            GraphQL => {
               lines.push(
                 DetailLine::new(
                   [
@@ -814,14 +836,14 @@ pub fn request_lines_for(
               }
             }
           }
-        Some(RequestTab::Auth) => {
+        Some(Auth) => {
           let auth = request.auth
           let type_spans : Array[Span] = [
             Span::new("[", style_title),
             Span::new(auth.auth_type.label(), style_active),
             Span::new("]", style_title),
           ]
-          if auth.auth_type != AuthType::NoAuth {
+          if auth.auth_type != NoAuth {
             type_spans.push(Span::new("  ", style_default))
             type_spans.push(
               Span::new(auth_secrets_toggle_label(show_secrets), style_active),
@@ -854,7 +876,7 @@ pub fn request_lines_for(
               }
           }
         }
-        Some(RequestTab::Params) =>
+        Some(Params) =>
           if request.query_params.is_empty() {
             lines.push(DetailLine::plain("(none)", style_dim))
           } else {
@@ -862,7 +884,7 @@ pub fn request_lines_for(
               lines.push(row)
             }
           }
-        Some(RequestTab::Ws) => {
+        Some(Ws) => {
           lines.push(
             DetailLine::new(
               [
@@ -900,7 +922,7 @@ pub fn request_lines_for(
             }
           }
         }
-        Some(RequestTab::Settings) => {
+        Some(Settings) => {
           let settings = request.request_settings
           let defaults = RequestLimits::default()
           let rows : Array[(String, String, Bool)] = [
@@ -956,7 +978,7 @@ pub fn request_lines_for(
             lines.push(DetailLine::new(spans, None))
           }
         }
-        Some(RequestTab::Curl) => {
+        Some(Curl) => {
           let curl_text = if show_secrets {
             details.curl_text
           } else {
@@ -994,7 +1016,25 @@ pub fn request_lines_for(
         None => lines.push(DetailLine::plain(details.name, style_title))
       }
   }
-  lines
+  wrap_request_lines(lines, wrap_width)
+}
+
+///|
+/// 请求区软折行：前两行（请求行 + 标签行）固定不动，只折其后的内容行。
+fn wrap_request_lines(
+  lines : Array[DetailLine],
+  wrap_width : Int32,
+) -> Array[DetailLine] {
+  if wrap_width <= 0 || lines.length() <= 2 {
+    return lines
+  }
+  let out : Array[DetailLine] = [lines[0], lines[1]]
+  for i = 2; i < lines.length(); i = i + 1 {
+    for wrapped in wrap_detail_line(lines[i], wrap_width) {
+      out.push(wrapped)
+    }
+  }
+  out
 }
 
 ///|
@@ -1078,24 +1118,23 @@ pub fn response_lines_for(
         Sending => [DetailLine::plain("Waiting for response...", style_dim)]
         Failed(message) =>
           match view {
-            ResponseView::Timeline =>
+            Timeline =>
               [
                 DetailLine::plain(
                   "Request failed before receiving response", style_removed,
                 ),
                 DetailLine::plain("  reason: \{message}", style_default),
               ]
-            ResponseView::Raw =>
-              [DetailLine::plain("✗ Failed: \{message}", style_removed)]
-            ResponseView::Headers =>
+            Raw => [DetailLine::plain("✗ Failed: \{message}", style_removed)]
+            Headers =>
               [DetailLine::plain("(no response headers received)", style_dim)]
-            ResponseView::Body =>
+            Body =>
               [
                 DetailLine::plain("✗ Failed: \{message}", style_removed),
                 DetailLine::empty(),
                 DetailLine::new(
                   [
-                    Span::new("  [ctrl+r]", style_key),
+                    Span::new("  [" + keycap_label("ctrl+r") + "]", style_key),
                     Span::new(" retry   ", style_default),
                     Span::new("[i]", style_key),
                     Span::new(" edit request", style_default),
@@ -1303,9 +1342,9 @@ fn stream_timeline_lines(outcome : StreamOutcome) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   for entry in outcome.timeline {
     let (prefix, style) = match entry.kind {
-      TimelineKind::Info => ("* ", style_dim)
-      TimelineKind::Request => ("> ", style_added)
-      TimelineKind::Response => ("< ", style_modified)
+      Info => ("* ", style_dim)
+      Request => ("> ", style_added)
+      Response => ("< ", style_modified)
     }
     lines.push(DetailLine::plain(prefix + entry.text, style))
   }
@@ -1440,9 +1479,9 @@ fn ws_timeline_lines(outcome : WsOutcome) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   for entry in outcome.timeline {
     let (prefix, style) = match entry.kind {
-      TimelineKind::Info => ("* ", style_dim)
-      TimelineKind::Request => ("> ", style_added)
-      TimelineKind::Response => ("< ", style_modified)
+      Info => ("* ", style_dim)
+      Request => ("> ", style_added)
+      Response => ("< ", style_modified)
     }
     lines.push(DetailLine::plain(prefix + entry.text, style))
   }
@@ -1615,9 +1654,9 @@ fn response_timeline_lines(outcome : SendOutcome) -> Array[DetailLine] {
   let lines : Array[DetailLine] = []
   for entry in outcome.timeline {
     let (prefix, style) = match entry.kind {
-      TimelineKind::Info => ("* ", style_dim)
-      TimelineKind::Request => ("> ", style_added)
-      TimelineKind::Response => ("< ", style_modified)
+      Info => ("* ", style_dim)
+      Request => ("> ", style_added)
+      Response => ("< ", style_modified)
     }
     lines.push(DetailLine::plain(prefix + entry.text, style))
   }
@@ -1680,7 +1719,7 @@ fn emit_structured_body_lines(
   folds : Map[String, Unit],
 ) -> Unit {
   let json_parsed : Json? = if should_skip_json_parse(text) {
-    Option::None
+    None
   } else {
     try_json_parse(text)
   }
@@ -1968,8 +2007,8 @@ fn emit_json_node(
   }
   // 折叠标记放在行首（缩进之后、key 之前）：`- "a": {` / `+ "a": { ... }`
   let foldable = match value {
-    @json.Object(members) => members.length() > 0
-    @json.Array(items) => items.length() > 0
+    Object(members) => members.length() > 0
+    Array(items) => items.length() > 0
     _ => false
   }
   if foldable {
@@ -1987,7 +2026,7 @@ fn emit_json_node(
   }
   let tail = if comma { "," } else { "" }
   match value {
-    @json.Object(members) =>
+    Object(members) =>
       if members.length() == 0 {
         spans.push(Span::new("{}" + tail, style_default))
         out.push(DetailLine::new(spans, None))
@@ -2013,7 +2052,7 @@ fn emit_json_node(
           DetailLine::plain(spaces(depth * 2 + 2) + "}" + tail, style_default),
         )
       }
-    @json.Array(items) =>
+    Array(items) =>
       if items.length() == 0 {
         spans.push(Span::new("[]" + tail, style_default))
         out.push(DetailLine::new(spans, None))
@@ -2038,15 +2077,15 @@ fn emit_json_node(
           DetailLine::plain(spaces(depth * 2 + 2) + "]" + tail, style_default),
         )
       }
-    @json.String(_) => {
+    String(_) => {
       spans.push(Span::new(value.stringify() + tail, style_string))
       out.push(DetailLine::new(spans, None))
     }
-    @json.Number(_, ..) => {
+    Number(_, ..) => {
       spans.push(Span::new(value.stringify() + tail, style_number))
       out.push(DetailLine::new(spans, None))
     }
-    @json.True | @json.False | @json.Null => {
+    True | False | Null => {
       spans.push(Span::new(value.stringify() + tail, style_bool))
       out.push(DetailLine::new(spans, None))
     }

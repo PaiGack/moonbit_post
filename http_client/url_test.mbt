@@ -71,8 +71,8 @@ test "url: errors" {
 ///|
 fn url_err_of(text : String) -> String {
   let _ = ignore(@http_client.HttpUrl::parse(text)) catch {
-    @http_client.InvalidUrl(_) => return "invalid-url"
-    @http_client.UnsupportedScheme(_) => return "scheme"
+    InvalidUrl(_) => return "invalid-url"
+    UnsupportedScheme(_) => return "scheme"
     _ => return "other"
   }
   "no-error"
@@ -187,7 +187,7 @@ test "url: resolve 非 http scheme 的 Location 报 UnsupportedScheme" {
     ignore(base.resolve("file:///etc/passwd"))
     "no-error"
   } catch {
-    @http_client.UnsupportedScheme(_) => "scheme"
+    UnsupportedScheme(_) => "scheme"
     _ => "other"
   }
   assert_eq(code, "scheme")
@@ -200,7 +200,7 @@ async test "url: ws 地址不能走普通 send / open_stream（报 UnsupportedSc
     ignore(@http_client.send(@http_client.HttpRequest::new("GET", ws)))
     "no-error"
   } catch {
-    @http_client.UnsupportedScheme(scheme) => scheme
+    UnsupportedScheme(scheme) => scheme
     _ => "other"
   }
   assert_eq(sent, "ws")
@@ -208,7 +208,7 @@ async test "url: ws 地址不能走普通 send / open_stream（报 UnsupportedSc
     ignore(@http_client.open_stream(@http_client.HttpRequest::new("GET", ws)))
     "no-error"
   } catch {
-    @http_client.UnsupportedScheme(scheme) => scheme
+    UnsupportedScheme(scheme) => scheme
     _ => "other"
   }
   assert_eq(opened, "ws")

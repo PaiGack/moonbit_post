@@ -79,7 +79,7 @@ pub fn parse_document(text : StringView) -> Json raise DocumentError {
 /// YAML 解析错误的可读文本（`YamlError` 没有 `Show`，只有 `Debug`）。
 fn yaml_error_text(err : @yaml.YamlError) -> String {
   match err {
-    @yaml.YamlError(info~, mark~) =>
+    YamlError(info~, mark~) =>
       info +
       " at line " +
       (mark.line + 1).to_string() +

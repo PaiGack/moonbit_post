@@ -123,7 +123,7 @@ test "解析 Postman 集合、插值变量、求值断言" {
   ])
   assert_eq(parsed.assertions.length(), 2)
   for assertion in parsed.assertions {
-    assert_true(assertion.evaluate(facts) is @collection.Verdict::Pass)
+    assert_true(assertion.evaluate(facts) is Pass)
   }
 }
 ```

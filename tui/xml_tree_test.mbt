@@ -3,9 +3,9 @@
 async test "xml response body renders foldable tree and respects folds" {
   let xml = "<?xml version=\"1.0\"?><root><user id=\"1\"><name>Alice</name><empty/></user></root>"
   let outcome = outcome_with(xml, content_type="application/xml")
-  let state = detail_state(response=ResponseState::Received(outcome))
+  let state = detail_state(response=Received(outcome))
   let lines = response_lines_for(state.details, state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   let texts = lines.map(fn(line) { line.text() })
@@ -18,7 +18,7 @@ async test "xml response body renders foldable tree and respects folds" {
   assert_true(texts.contains("  </root>"))
   state.folds.set("$/0", ())
   let folded = response_lines_for(state.details, state.response, {
-    view: Some(ResponseView::Body),
+    view: Some(Body),
     folds: state.folds,
   })
   let folded_texts = folded.map(fn(line) { line.text() })
@@ -55,12 +55,7 @@ async test "xml request body renders foldable tree" {
     masked_curl_text: None,
   }
   let folds : Map[String, Unit] = Map([])
-  let lines = request_lines_for(
-    details,
-    tab=Some(RequestTab::Body),
-    folds~,
-    max_width=80,
-  )
+  let lines = request_lines_for(details, tab=Some(Body), folds~, max_width=80)
   let texts = lines.map(fn(line) { line.text() })
   // raw body 的只读语言徽标：第 0 行 URL，第 1 行 Tab，第 2 行徽标
   assert_eq(texts[2], "[xml]")
@@ -68,12 +63,7 @@ async test "xml request body renders foldable tree" {
   assert_eq(texts[4], "    <item sku=\"A1\">book</item>")
   assert_eq(texts[5], "  </order>")
   folds.set("req:$", ())
-  let folded = request_lines_for(
-    details,
-    tab=Some(RequestTab::Body),
-    folds~,
-    max_width=80,
-  )
+  let folded = request_lines_for(details, tab=Some(Body), folds~, max_width=80)
   assert_eq(folded[3].text(), "+ <order>...</order>")
   assert_eq(folded.length(), 4)
 }

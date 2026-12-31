@@ -93,10 +93,10 @@ fn strip_context_prefix(text : String) -> String {
 ///|
 fn os_error_text(err : Error, kind : @os_error.Kind) -> String {
   match kind {
-    @os_error.Kind::ConnectionRefused => "connection refused"
-    @os_error.Kind::AccessDenied => "permission denied"
-    @os_error.Kind::NotFound => "not found"
-    @os_error.Kind::OperationNotSupported => "operation not supported"
+    ConnectionRefused => "connection refused"
+    AccessDenied => "permission denied"
+    NotFound => "not found"
+    OperationNotSupported => "operation not supported"
     _ => strip_context_prefix(Show::to_string(err))
   }
 }
@@ -165,8 +165,7 @@ fn tls_failure_text(url : HttpUrl, err : Error) -> String {
 /// 这里直接按 variant 分支拼。
 pub fn var_error_text(err : @collection.VarError) -> String {
   match err {
-    @collection.Circular(chain) =>
-      "circular variable reference: " + chain.join(" -> ")
-    @collection.Undefined(names) => "undefined variable: " + names.join(", ")
+    Circular(chain) => "circular variable reference: " + chain.join(" -> ")
+    Undefined(names) => "undefined variable: " + names.join(", ")
   }
 }

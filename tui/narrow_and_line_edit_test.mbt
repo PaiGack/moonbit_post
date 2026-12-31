@@ -12,23 +12,23 @@ async test "single column focus switching with tab and esc back to list" {
   state.last_layout = Some(layout)
   state.on_send_done(Some(test_outcome()), None)
 
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
   state.focus_detail_pane()
-  assert_eq(state.focus, Focus::Request)
+  assert_eq(state.focus, Request)
   state.focus_response_pane()
-  assert_eq(state.focus, Focus::Response)
+  assert_eq(state.focus, Response)
   state.focus_list_pane()
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, List)
 
   // 单栏下非树视图按 Esc 先回到树视图，树视图再按 Esc 弹退出确认框，再按 Esc 取消确认
   state.focus_response_pane()
-  assert_eq(state.focus, Focus::Response)
-  assert_false(apply_action(Action::ConfirmQuit, state))
-  assert_eq(state.focus, Focus::List)
+  assert_eq(state.focus, Response)
+  assert_false(apply_action(ConfirmQuit, state))
+  assert_eq(state.focus, List)
   assert_false(state.confirm_quit)
-  assert_false(apply_action(Action::ConfirmQuit, state))
+  assert_false(apply_action(ConfirmQuit, state))
   assert_true(state.confirm_quit)
-  ignore(handle_text_mode(key(@input.KeyCode::Escape), state))
+  ignore(handle_text_mode(key(Escape), state))
   assert_false(state.confirm_quit)
 }
 
@@ -72,13 +72,13 @@ async test "editor url line shortcuts command palette toggle http/https, Ctrl+A,
   let state = test_state()
   state.view.move_to(1)
   state.refresh_details_after_action()
-  ignore(apply_action(Action::Edit, state))
+  ignore(apply_action(Edit, state))
   let editor = state.editor.unwrap()
-  editor.active = EditField::Url
+  editor.active = Url
 
   // 无协议前缀 → 命令面板 / toggle_url_scheme 补 https://；再切 http://；再切回 https://
   editor.url.set_text("example.com/api/v1/users")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('p'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('p'), ctrl=true), state))
   assert_true(state.command_palette is Some(_))
   state.command_palette = None
   editor.toggle_url_scheme()
@@ -89,18 +89,18 @@ async test "editor url line shortcuts command palette toggle http/https, Ctrl+A,
   assert_eq(editor.url.text(), "https://example.com/api/v1/users")
 
   // Ctrl+E 到行尾，Ctrl+W 删掉末尾段 users
-  ignore(handle_text_mode(key(@input.KeyCode::Char('e'), ctrl=true), state))
-  ignore(handle_text_mode(key(@input.KeyCode::Char('w'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('e'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('w'), ctrl=true), state))
   assert_eq(editor.url.text(), "https://example.com/api/v1/")
 
   // Ctrl+A 到行首，右移 8 位后 Ctrl+U 删前段，Ctrl+K 删后段
-  ignore(handle_text_mode(key(@input.KeyCode::Char('a'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('a'), ctrl=true), state))
   for _i = 0; _i < 8; _i = _i + 1 {
     editor.url.move_right()
   }
-  ignore(handle_text_mode(key(@input.KeyCode::Char('u'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('u'), ctrl=true), state))
   assert_eq(editor.url.text(), "example.com/api/v1/")
-  ignore(handle_text_mode(key(@input.KeyCode::Char('k'), ctrl=true), state))
+  ignore(handle_text_mode(key(Char('k'), ctrl=true), state))
   assert_eq(editor.url.text(), "")
 }
 

@@ -32,9 +32,9 @@ async test "layout degrades to a single pane on narrow terminals" {
   assert_eq(layout.right_width(), 0)
   assert_eq(layout.single_column, true)
   assert_eq(layout.left_width(), 28)
-  assert_true(layout.pane(PaneId::Detail) is None)
-  assert_true(layout.pane(PaneId::Request) is None)
-  assert_true(layout.pane(PaneId::Response) is None)
+  assert_true(layout.pane(Detail) is None)
+  assert_true(layout.pane(Request) is None)
+  assert_true(layout.pane(Response) is None)
 }
 
 ///|
@@ -69,20 +69,20 @@ async test "layout clamps non-positive sizes" {
 /// 面板矩形：左栏、请求与响应均为独立圆角带框卡片（`bordered = true`）。
 async test "panes carry rects, borders and focus flags" {
   let layout = Layout::compute(80, 24)
-  let tree = layout.pane(PaneId::List).unwrap()
+  let tree = layout.pane(List).unwrap()
   assert_eq(tree.rect, { left: 0, top: 1, right: 23, bottom: 22, })
   assert_true(tree.bordered)
   assert_true(tree.focusable)
   assert_eq(tree.inner_width(), 22)
   assert_eq(tree.inner_height(), 20)
   assert_eq(tree.title, "Workspace")
-  let request = layout.pane(PaneId::Request).unwrap()
+  let request = layout.pane(Request).unwrap()
   assert_true(request.bordered)
   assert_true(request.focusable)
-  let response = layout.pane(PaneId::Response).unwrap()
+  let response = layout.pane(Response).unwrap()
   assert_true(response.bordered)
   assert_true(response.focusable)
-  let status = layout.pane(PaneId::Status).unwrap()
+  let status = layout.pane(Status).unwrap()
   assert_false(status.bordered)
   assert_false(status.focusable)
   assert_eq(status.rect.height(), 1)
@@ -103,11 +103,11 @@ async test "help overlay uses centered clamped rect" {
   let plain = Layout::compute(80, 24)
   let with_help = Layout::compute(80, 24, help_visible=true)
   assert_true(with_help.help_visible)
-  let help = with_help.pane(PaneId::Help).unwrap()
+  let help = with_help.pane(Help).unwrap()
   assert_true(help.bordered)
   assert_eq(help.rect.width(), 70)
   assert_eq(help.rect.height(), 15)
-  assert_true(plain.pane(PaneId::Help) is None)
+  assert_true(plain.pane(Help) is None)
   assert_false(plain.help_visible)
   assert_eq(
     with_help.help_inner_origin(),
@@ -121,7 +121,7 @@ async test "help overlay uses centered clamped rect" {
 async test "help overlay is dropped when the body is too short" {
   let layout = Layout::compute(80, 4, help_visible=true)
   assert_false(layout.help_visible)
-  assert_true(layout.pane(PaneId::Help) is None)
+  assert_true(layout.pane(Help) is None)
 }
 
 ///|
@@ -131,7 +131,7 @@ async test "borderless layout gives the whole rect to the content" {
   assert_eq(layout.left_width(), 24)
   assert_eq(layout.right_width(), 56)
   assert_eq(layout.body_height(), 22)
-  let tree = layout.pane(PaneId::List).unwrap()
+  let tree = layout.pane(List).unwrap()
   assert_false(tree.bordered)
   assert_eq(tree.inner_left(), tree.rect.left)
 }
@@ -149,21 +149,21 @@ async test "degenerate rects report zero size" {
 ///|
 /// 单栏三视图映射：树 / 请求 / 全屏响应。
 async test "single column view maps to pane and focus" {
-  assert_eq(single_view_pane_id(Tree), PaneId::List)
-  assert_eq(single_view_pane_id(Request), PaneId::Request)
-  assert_eq(single_view_pane_id(Response), PaneId::Response)
-  assert_eq(single_view_focus(Response), Focus::Response)
-  assert_eq(single_view_of_focus(Focus::Detail), Request)
+  assert_eq(single_view_pane_id(Tree), List)
+  assert_eq(single_view_pane_id(Request), Request)
+  assert_eq(single_view_pane_id(Response), Response)
+  assert_eq(single_view_focus(Response), Response)
+  assert_eq(single_view_of_focus(Detail), Request)
 }
 
 ///|
 /// 左栏框标题可自定义工作区名；默认标题为 `Workspace`。
 async test "left pane title carries the workspace name" {
   let layout = Layout::compute(80, 24, list_title="demo ws")
-  let tree = layout.pane(PaneId::List).unwrap()
+  let tree = layout.pane(List).unwrap()
   assert_eq(tree.title, "demo ws")
   let plain = Layout::compute(80, 24)
-  assert_eq(plain.pane(PaneId::List).unwrap().title, "Workspace")
+  assert_eq(plain.pane(List).unwrap().title, "Workspace")
 }
 
 ///|
@@ -172,27 +172,27 @@ async test "width breakpoints and monotonic right width across 19 to 110" {
   let tiny = Layout::compute(19, 24)
   assert_true(tiny.tiny_mode)
   assert_true(tiny.single_column)
-  assert_false(tiny.pane(PaneId::List).unwrap().bordered)
+  assert_false(tiny.pane(List).unwrap().bordered)
   let s56 = Layout::compute(56, 24)
   assert_true(s56.single_column)
   let d57 = Layout::compute(57, 24)
   assert_false(d57.single_column)
   assert_eq(d57.left_end, 17)
-  assert_eq(d57.pane(PaneId::Request).unwrap().rect.width(), 39)
+  assert_eq(d57.pane(Request).unwrap().rect.width(), 39)
   let d79 = Layout::compute(79, 24)
   assert_eq(d79.left_end, 23)
-  assert_eq(d79.pane(PaneId::Request).unwrap().rect.width(), 55)
+  assert_eq(d79.pane(Request).unwrap().rect.width(), 55)
   let d80 = Layout::compute(80, 24)
   assert_eq(d80.left_end, 23)
-  assert_eq(d80.pane(PaneId::Request).unwrap().rect.width(), 56)
+  assert_eq(d80.pane(Request).unwrap().rect.width(), 56)
   let d109 = Layout::compute(109, 24)
   let d110 = Layout::compute(110, 24)
   assert_true(
-    d110.pane(PaneId::Request).unwrap().rect.width() >=
-    d109.pane(PaneId::Request).unwrap().rect.width(),
+    d110.pane(Request).unwrap().rect.width() >=
+    d109.pane(Request).unwrap().rect.width(),
   )
   assert_eq(d110.left_end, 27)
-  assert_eq(d110.pane(PaneId::Request).unwrap().rect.width(), 81)
+  assert_eq(d110.pane(Request).unwrap().rect.width(), 81)
 }
 
 ///|
@@ -207,19 +207,19 @@ async test "height breakpoints across 3 to 26 and overlay clamping" {
   assert_true(h8.single_column)
   let h13 = Layout::compute(80, 13)
   assert_true(h13.single_column)
-  let h14 = Layout::compute(80, 14, focus=Focus::Response)
+  let h14 = Layout::compute(80, 14, focus=Response)
   assert_false(h14.single_column)
-  assert_eq(h14.pane(PaneId::Request).unwrap().rect.height(), 5)
-  assert_eq(h14.pane(PaneId::Response).unwrap().rect.height(), 7)
+  assert_eq(h14.pane(Request).unwrap().rect.height(), 5)
+  assert_eq(h14.pane(Response).unwrap().rect.height(), 7)
   let h14_edit = Layout::compute(80, 14, editing=true)
-  assert_eq(h14_edit.pane(PaneId::Request).unwrap().rect.height(), 9)
-  assert_eq(h14_edit.pane(PaneId::Response).unwrap().rect.height(), 3)
+  assert_eq(h14_edit.pane(Request).unwrap().rect.height(), 9)
+  assert_eq(h14_edit.pane(Response).unwrap().rect.height(), 3)
   let h23 = Layout::compute(80, 23)
   assert_false(h23.single_column)
-  assert_true(h23.pane(PaneId::Response).unwrap().rect.height() >= 7)
+  assert_true(h23.pane(Response).unwrap().rect.height() >= 7)
   let h26 = Layout::compute(80, 26)
-  assert_eq(h26.pane(PaneId::Request).unwrap().rect.height(), 9)
-  assert_eq(h26.pane(PaneId::Response).unwrap().rect.height(), 15)
+  assert_eq(h26.pane(Request).unwrap().rect.height(), 9)
+  assert_eq(h26.pane(Response).unwrap().rect.height(), 15)
   let clamped = clamp_overlay_rect(40, 12, 70, 15)
   assert_true(clamped.width() <= 38)
   assert_true(clamped.height() <= 10)

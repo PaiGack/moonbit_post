@@ -1,14 +1,14 @@
 ///|
 fn sample_report() -> @runner.RunReport {
   let pass_assert : @collection.Assertion = {
-    target: @collection.Status,
-    op: @collection.Equal,
+    target: Status,
+    op: Equal,
     value: Some("200"),
     source: "status == 200",
   }
   let fail_assert : @collection.Assertion = {
-    target: @collection.JsonPath("$.token"),
-    op: @collection.Exists,
+    target: JsonPath("$.token"),
+    op: Exists,
     value: None,
     source: "json_path $.token exists",
   }
@@ -17,11 +17,11 @@ fn sample_report() -> @runner.RunReport {
       "auth/login",
       "POST",
       "http://127.0.0.1:8080/auth/login",
-      @runner.Passed,
+      Passed,
       Some(200),
       12L,
       @runner.CaseAssert::new(
-        [@runner.CaseAssertion::new(pass_assert.source, @collection.Pass)],
+        [@runner.CaseAssertion::new(pass_assert.source, Pass)],
         [],
       ),
       None,
@@ -30,15 +30,15 @@ fn sample_report() -> @runner.RunReport {
       "users/list",
       "GET",
       "http://127.0.0.1:8080/users",
-      @runner.AssertFailed(1),
+      AssertFailed(1),
       Some(500),
       8L,
       @runner.CaseAssert::new(
         [
-          @runner.CaseAssertion::new(pass_assert.source, @collection.Pass),
+          @runner.CaseAssertion::new(pass_assert.source, Pass),
           @runner.CaseAssertion::new(
             fail_assert.source,
-            @collection.Fail("json_path $.token: not found"),
+            Fail("json_path $.token: not found"),
           ),
         ],
         [],
@@ -49,7 +49,7 @@ fn sample_report() -> @runner.RunReport {
       "health",
       "GET",
       "http://127.0.0.1:1/health",
-      @runner.Errored("connect failed: refused"),
+      Errored("connect failed: refused"),
       None,
       0L,
       @runner.CaseAssert::new([], []),
@@ -124,16 +124,14 @@ test "report: text 形态清洗服务端返回的 ANSI 转义与控制字符" {
       "evil",
       "GET",
       "http://127.0.0.1:1/x",
-      @runner.AssertFailed(1),
+      AssertFailed(1),
       Some(200),
       1L,
       @runner.CaseAssert::new(
         [
           @runner.CaseAssertion::new(
             "header X == ok",
-            @collection.Fail(
-              "header X: expected ok, got \u{1b}[2J\u{1b}]0;pwn\u{07}",
-            ),
+            Fail("header X: expected ok, got \u{1b}[2J\u{1b}]0;pwn\u{07}"),
           ),
         ],
         [],

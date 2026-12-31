@@ -104,6 +104,8 @@ pub(all) struct AppState {
   mut response_preview_bytes : Int32
   /// 响应区是否开启软折行
   mut response_wrap : Bool
+  /// 请求区是否开启软折行（长 body / headers 行折行显示）
+  mut request_wrap : Bool
   /// 响应区水平滚动列偏移（关闭折行或超宽行时使用）
   mut response_hscroll : Int32
   /// 请求区标签行水平滚动偏移（窄屏 / 标签多时滚动，见 `tab_strip.mbt`）
@@ -213,7 +215,7 @@ pub(all) struct StartConfig {
 pub fn StartConfig::new() -> StartConfig {
   {
     path: None,
-    focus: Focus::List,
+    focus: List,
     show_welcome: false,
     read_only: false,
     accessible: false,
@@ -246,7 +248,7 @@ pub fn AppState::new(
     workspace_paths,
     view,
     details: None,
-    response: ResponseState::Idle,
+    response: Idle,
     response_stale: false,
     responses: Map([]),
     request_revisions: Map([]),
@@ -264,8 +266,8 @@ pub fn AppState::new(
     stream_follow: true,
     ws_outbox: WsOutbox::new(),
     send_after_commit: false,
-    response_view: Some(ResponseView::Body),
-    request_tab: Some(RequestTab::Body),
+    response_view: Some(Body),
+    request_tab: Some(Body),
     show_builtin_headers: false,
     show_auth_secrets: false,
     disabled_builtins_by_path: Map([]),
@@ -278,6 +280,7 @@ pub fn AppState::new(
     folds_version: 0,
     response_preview_bytes: max_body_preview_bytes,
     response_wrap: true,
+    request_wrap: false,
     response_hscroll: 0,
     request_tab_hscroll: 0,
     response_tab_hscroll: 0,
@@ -314,7 +317,7 @@ pub fn AppState::new(
     read_only: start.read_only,
     accessible: start.accessible,
     no_color: start.no_color,
-    theme: ThemeMode::Dark,
+    theme: Dark,
     active_env,
     spinner_tick: 0,
     limits,
@@ -338,7 +341,7 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
     match self.view.index_of_path(candidate) {
       Some(index) => {
         self.view.move_to(index)
-        self.focus = Focus::List
+        self.focus = List
         return
       }
       None => ()
@@ -353,7 +356,7 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 ///|
 /// `1`：焦点直达左栏（工作区请求树）。树上光标不动。
 pub fn AppState::focus_list_pane(self : AppState) -> Unit {
-  self.focus = Focus::List
+  self.focus = List
   self.single_view = Tree
 }
 
@@ -362,13 +365,13 @@ pub fn AppState::focus_list_pane(self : AppState) -> Unit {
 ///
 /// 窄屏右栏退化时不静默：焦点不动，状态行红字说一句。还没画过一帧时按放得下算。
 pub fn AppState::focus_detail_pane(self : AppState) -> Unit {
-  self.focus_right_pane(Focus::Request)
+  self.focus_right_pane(Request)
 }
 
 ///|
 /// `3`：焦点直达右栏响应区。树上光标不动，响应区光标保留原位。
 pub fn AppState::focus_response_pane(self : AppState) -> Unit {
-  self.focus_right_pane(Focus::Response)
+  self.focus_right_pane(Response)
 }
 
 ///|
@@ -391,7 +394,7 @@ fn AppState::focus_right_pane(self : AppState, target : Focus) -> Unit {
     self.single_view = single_view_of_focus(target)
   }
   let pane = focus_pane_id(target)
-  if pane == PaneId::Response {
+  if pane == Response {
     let len = self.cached_response_lines().length()
     self.response_scroll.set_content(max(len - 4, 0))
   } else {
@@ -408,7 +411,7 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   let next = apply_draft(next, self.draft, self.vars)
   self.details = self.apply_disabled_builtins(next)
   self.sync_response()
-  self.request_tab = Some(RequestTab::Body)
+  self.request_tab = Some(Body)
   self.request_scroll.to_top()
   self.response_scroll.to_top()
   self.request_cursor = 0
@@ -516,7 +519,7 @@ pub fn AppState::sync_response(self : AppState) -> Unit {
       self.response_stale = entry.is_stale(rev, self.active_env)
     }
     None => {
-      self.response = ResponseState::Idle
+      self.response = Idle
       self.response_stale = false
     }
   }
@@ -532,9 +535,9 @@ pub fn AppState::response_wrap_width(self : AppState) -> Int32 {
   match self.last_layout {
     Some(layout) => {
       let pane = if layout.single_column {
-        layout.pane(PaneId::List)
+        layout.pane(List)
       } else {
-        layout.pane(PaneId::Response)
+        layout.pane(Response)
       }
       match pane {
         Some(pane) => max(pane.inner_width() - 2, 1)
@@ -616,6 +619,26 @@ pub fn AppState::load_more_response_bytes(self : AppState) -> Bool {
 }
 
 ///|
+/// 切换请求区软折行开关。
+pub fn AppState::toggle_request_wrap(self : AppState) -> Unit {
+  self.request_wrap = !self.request_wrap
+  self.request_cursor = 0
+  self.request_scroll.to_top()
+}
+
+///|
+/// 当前面板的软折行开关（`w` 按焦点走）：Response 折响应区，其余折请求区。
+pub fn AppState::toggle_active_wrap(self : AppState) -> Bool {
+  if self.focus.canonical() == Response {
+    self.toggle_response_wrap()
+    true
+  } else {
+    self.toggle_request_wrap()
+    false
+  }
+}
+
+///|
 /// 切换响应区软折行开关。
 pub fn AppState::toggle_response_wrap(self : AppState) -> Unit {
   self.response_wrap = !self.response_wrap
@@ -655,6 +678,20 @@ fn AppState::request_placeholder(self : AppState) -> Bool {
 }
 
 ///|
+/// 请求区内容软折行宽度：开关打开时才折行，否则给 `0`（不折）。
+fn AppState::request_wrap_content_width(self : AppState) -> Int32 {
+  if !self.request_wrap {
+    return 0
+  }
+  let width = self.request_tab_row_width()
+  if width <= 0 {
+    0
+  } else {
+    max(width - 2, 1)
+  }
+}
+
+///|
 /// 请求区当前显示的全部行（编辑态取就地表单，浏览态按标签/折叠/内置头现算）。
 pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
   match self.editor {
@@ -668,6 +705,7 @@ pub fn AppState::request_view_lines(self : AppState) -> Array[DetailLine] {
             folds=self.folds,
             show_builtin=self.show_builtin_headers,
             show_secrets=self.show_auth_secrets,
+            wrap_width=self.request_wrap_content_width(),
           )
         None =>
           request_placeholder_lines(filtered=!self.view.all_rows.is_empty())
@@ -723,13 +761,13 @@ pub fn AppState::request_scroll_window(
 /// 某个右栏面板当前的行数（按当前响应视图 + 折叠态现算，渲染与导航共用）。
 pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
   match pane {
-    PaneId::Request | PaneId::Detail =>
+    Request | Detail =>
       // 与响应区同口径：只数可滚动的正文行，固定头部（请求行 / 标签行 / 横线）不算
       max(
         self.request_view_lines().length() - self.request_header_row_count(),
         0,
       )
-    PaneId::Response => {
+    Response => {
       let total = self.cached_response_lines().length()
       let header_rows = response_header_rows(
         self.response,
@@ -744,14 +782,14 @@ pub fn AppState::pane_content_length(self : AppState, pane : PaneId) -> Int32 {
 ///|
 /// 详情面板当前的行数（兼容旧称，指向请求区）。
 pub fn AppState::detail_content_length(self : AppState) -> Int32 {
-  self.pane_content_length(PaneId::Request)
+  self.pane_content_length(Request)
 }
 
 ///|
 /// 某个右栏面板的滚动视口。
 pub fn AppState::pane_viewport(self : AppState, pane : PaneId) -> Viewport {
   match pane {
-    PaneId::Response => self.response_scroll
+    Response => self.response_scroll
     _ => self.request_scroll
   }
 }
@@ -760,7 +798,7 @@ pub fn AppState::pane_viewport(self : AppState, pane : PaneId) -> Viewport {
 /// 某个右栏面板的光标行。
 pub fn AppState::pane_cursor(self : AppState, pane : PaneId) -> Int32 {
   match pane {
-    PaneId::Response => self.response_cursor
+    Response => self.response_cursor
     _ => self.request_cursor
   }
 }
@@ -773,7 +811,7 @@ pub fn AppState::set_pane_cursor(
   value : Int32,
 ) -> Unit {
   match pane {
-    PaneId::Response => self.response_cursor = value
+    Response => self.response_cursor = value
     _ => {
       self.request_cursor = value
       self.detail_cursor = value
@@ -818,13 +856,13 @@ pub fn AppState::ensure_pane_cursor_visible(
 ///|
 /// 详情面板光标移动 `delta` 行（兼容旧称，指向请求区）。
 pub fn AppState::move_detail_cursor(self : AppState, delta : Int32) -> Unit {
-  self.move_pane_cursor(PaneId::Request, delta)
+  self.move_pane_cursor(Request, delta)
 }
 
 ///|
 /// 保证详情光标在视口内（兼容旧称）。
 pub fn AppState::ensure_detail_cursor_visible(self : AppState) -> Unit {
-  self.ensure_pane_cursor_visible(PaneId::Request)
+  self.ensure_pane_cursor_visible(Request)
 }
 
 ///|
@@ -910,13 +948,13 @@ pub fn AppState::unfold_request_all(self : AppState) -> Unit {
 ///|
 /// 浏览态 `headers` 标签下 `[+ builtin (n)]` 切换行在内容区中的相对行号（无内置头时返回 `None`）。
 pub fn AppState::request_builtin_toggle_row(self : AppState) -> Int32? {
-  guard self.editor is None && self.request_tab == Some(RequestTab::Headers) else {
+  guard self.editor is None && self.request_tab == Some(Headers) else {
     return None
   }
   match self.details {
     Some(details) =>
       match request_header_row_target(details, self.show_builtin_headers, 0) {
-        Some(RequestHeaderRowTarget::BuiltinToggle) => Some(0)
+        Some(BuiltinToggle) => Some(0)
         _ => None
       }
     None => None
@@ -928,7 +966,7 @@ pub fn AppState::request_builtin_toggle_row(self : AppState) -> Int32? {
 pub fn AppState::request_header_target_at_cursor(
   self : AppState,
 ) -> RequestHeaderRowTarget? {
-  guard self.editor is None && self.request_tab == Some(RequestTab::Headers) else {
+  guard self.editor is None && self.request_tab == Some(Headers) else {
     return None
   }
   match self.details {
@@ -956,9 +994,9 @@ pub fn AppState::request_cursor_is_builtin_toggle(self : AppState) -> Bool {
 /// 切换请求区内置请求头（mpost / auth / body）的查看与隐藏。
 pub fn AppState::toggle_builtin_headers(self : AppState) -> Unit {
   self.show_builtin_headers = !self.show_builtin_headers
-  self.request_scroll.set_content(self.pane_content_length(PaneId::Request))
+  self.request_scroll.set_content(self.pane_content_length(Request))
   self.request_scroll.clamp()
-  self.ensure_pane_cursor_visible(PaneId::Request)
+  self.ensure_pane_cursor_visible(Request)
 }
 
 ///|
@@ -1024,9 +1062,7 @@ pub fn AppState::toggle_builtin_header_by_name(
         for item in current {
           editor.disabled_builtins.push(item)
         }
-        self.pending_effect = Some(
-          Effect::SaveRequest(editor.to_request_draft()),
-        )
+        self.pending_effect = Some(SaveRequest(editor.to_request_draft()))
       }
       None => ()
     }
@@ -1069,7 +1105,7 @@ pub fn AppState::toggle_custom_header_enabled(
   self.request_scroll.offset = saved_offset
   self.request_scroll.clamp()
   if self.backend is Some(_) && details.id is Some(_) {
-    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+    self.pending_effect = Some(SaveRequest(editor.to_request_draft()))
   }
 }
 
@@ -1150,14 +1186,14 @@ pub fn AppState::select_pane_at_screen_row(
   screen_row : Int32,
 ) -> Bool {
   self.focus = match pane {
-    PaneId::Response => Focus::Response
-    _ => Focus::Request
+    Response => Response
+    _ => Request
   }
   if screen_row < 0 {
     return false
   }
   let index = match pane {
-    PaneId::Response => self.response_scroll.offset + screen_row
+    Response => self.response_scroll.offset + screen_row
     // 请求区有分组标签吸顶，行号要按同一套映射换算，否则点到的不是眼睛看到的那行
     _ =>
       match
@@ -1181,7 +1217,7 @@ pub fn AppState::select_detail_at_screen_row(
   self : AppState,
   screen_row : Int32,
 ) -> Bool {
-  self.select_pane_at_screen_row(PaneId::Request, screen_row)
+  self.select_pane_at_screen_row(Request, screen_row)
 }
 
 ///|
@@ -1194,9 +1230,9 @@ pub fn AppState::toggle_pane_fold_at_screen_row(
   if !self.select_pane_at_screen_row(pane, screen_row) {
     return false
   }
-  if pane == PaneId::Response {
+  if pane == Response {
     self.toggle_fold_at_cursor()
-  } else if pane == PaneId::Request {
+  } else if pane == Request {
     ignore(self.toggle_request_fold_at_cursor())
   }
   true
@@ -1208,7 +1244,7 @@ pub fn AppState::toggle_detail_fold_at_screen_row(
   self : AppState,
   screen_row : Int32,
 ) -> Bool {
-  self.toggle_pane_fold_at_screen_row(PaneId::Request, screen_row)
+  self.toggle_pane_fold_at_screen_row(Request, screen_row)
 }
 
 ///|
@@ -1265,7 +1301,7 @@ pub fn AppState::open_editor_on_param(
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Params)
+      editor.tab = Some(Params)
       if editor.params.is_empty() {
         editor.add_param()
       } else {
@@ -1287,12 +1323,12 @@ pub fn AppState::open_editor_on_body(
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Body)
+      editor.tab = Some(Body)
       match form_index {
         Some(idx) => {
           let rows = match editor.body_mode {
-            BodyMode::UrlEncoded => editor.urlencoded
-            BodyMode::FormData => editor.formdata
+            UrlEncoded => editor.urlencoded
+            FormData => editor.formdata
             _ => []
           }
           if rows.is_empty() {
@@ -1303,7 +1339,7 @@ pub fn AppState::open_editor_on_body(
           }
         }
         None =>
-          editor.active = if field == EditField::BodyTree {
+          editor.active = if field == BodyTree {
             editor.body_content_field()
           } else {
             field
@@ -1320,8 +1356,8 @@ pub fn AppState::open_editor_on_ws(self : AppState) -> Unit {
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Ws)
-      editor.active = EditField::WsMessage
+      editor.tab = Some(Ws)
+      editor.active = WsMessage
     }
     None => ()
   }
@@ -1333,7 +1369,7 @@ pub fn AppState::open_editor_on_new_header(self : AppState) -> Unit {
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Headers)
+      editor.tab = Some(Headers)
       editor.add_header()
     }
     None => ()
@@ -1350,7 +1386,7 @@ pub fn AppState::open_editor_on_header(
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Headers)
+      editor.tab = Some(Headers)
       if !editor.headers.is_empty() {
         editor.header_index = clamp(index, 0, editor.headers.length() - 1)
         editor.active = field
@@ -1374,7 +1410,7 @@ fn AppState::validate_editor(self : AppState, editor : EditorState) -> Bool {
   match editor.verb_error() {
     Some(message) => {
       self.set_status(message, error=true)
-      editor.active = EditField::Method
+      editor.active = Method
       return false
     }
     None => ()
@@ -1382,15 +1418,15 @@ fn AppState::validate_editor(self : AppState, editor : EditorState) -> Bool {
   match editor.settings_error() {
     Some(message) => {
       self.set_status(message, error=true)
-      editor.tab = Some(RequestTab::Settings)
+      editor.tab = Some(Settings)
       editor.active = if parse_setting_value(editor.settings_timeout.text())
         is None {
-        EditField::SettingTimeout
+        SettingTimeout
       } else if parse_setting_value(editor.settings_connect_timeout.text())
         is None {
-        EditField::SettingConnectTimeout
+        SettingConnectTimeout
       } else {
-        EditField::SettingMaxBody
+        SettingMaxBody
       }
       return false
     }
@@ -1431,7 +1467,7 @@ pub fn AppState::save_editor_stay(
   self.refresh_details()
   editor.original = editor.snapshot()
   if can_persist {
-    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+    self.pending_effect = Some(SaveRequest(editor.to_request_draft()))
     self.set_status_now("saving request...")
   } else {
     self.set_status_now("draft saved in memory only (not a workspace request)")
@@ -1443,7 +1479,7 @@ pub fn AppState::save_editor_stay(
 /// `esc` 离开编辑器根级：无未保存修改直接退出，有修改弹出确认框（默认 `[ Cancel ]`）。
 pub fn AppState::try_close_editor(
   self : AppState,
-  target~ : UnsavedTarget = UnsavedTarget::ExitEditor,
+  target~ : UnsavedTarget = ExitEditor,
 ) -> Unit {
   guard self.editor is Some(editor) else { return }
   if !editor.is_dirty() {
@@ -1536,7 +1572,7 @@ pub fn AppState::commit_editor(
   self.draft = Some(editor.to_draft())
   self.refresh_details()
   if can_persist {
-    self.pending_effect = Some(Effect::SaveRequest(editor.to_request_draft()))
+    self.pending_effect = Some(SaveRequest(editor.to_request_draft()))
     self.set_status_now("saving request...")
     if then_send {
       self.send_after_commit = true
@@ -1574,7 +1610,7 @@ pub fn AppState::apply_effect_outcome(
           }
         }
         None =>
-          if result.op is EnvOp::ListOp && !self.env_info.loaded {
+          if result.op is ListOp && !self.env_info.loaded {
             // 首次加载失败：别停在永远 loading 的界面
             self.env_manager = None
           }
@@ -1751,11 +1787,11 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     None => ()
   }
   // 单栏时若焦点停在右栏且当前无右栏（仅极限 tiny_mode 才没面板，单栏时保持 single_view）
-  if layout.tiny_mode && self.focus != Focus::List {
-    self.focus = Focus::List
+  if layout.tiny_mode && self.focus != List {
+    self.focus = List
   }
   self.single_view = single_view_of_focus(self.focus)
-  match layout.pane(PaneId::Request) {
+  match layout.pane(Request) {
     Some(pane) => {
       let height = if layout.single_column {
         layout.body_height()
@@ -1764,16 +1800,16 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
       }
       self.request_scroll.window = self.request_scroll_window(height)
       self.request_scroll.clamp()
-      self.ensure_pane_cursor_visible(PaneId::Request)
+      self.ensure_pane_cursor_visible(Request)
     }
     None => ()
   }
   let resp_hdr = response_header_rows(self.response, view=self.response_view)
-  match layout.pane(PaneId::Response) {
+  match layout.pane(Response) {
     Some(pane) => {
       self.response_scroll.window = max(pane.inner_height() - resp_hdr, 1)
       self.response_scroll.clamp()
-      self.ensure_pane_cursor_visible(PaneId::Response)
+      self.ensure_pane_cursor_visible(Response)
     }
     None => ()
   }
@@ -1782,7 +1818,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
 ///|
 /// 就地编辑要求右栏 `request` 面板在：表单画在那儿。
 fn editor_pane_fits_in(layout : Layout) -> Bool {
-  popup_fits(layout) && layout.pane(PaneId::Detail) is Some(_)
+  popup_fits(layout) && layout.pane(Detail) is Some(_)
 }
 
 ///|
@@ -1863,7 +1899,7 @@ pub fn AppState::resolve_delete_confirm(
   guard self.confirm_delete is Some(id) else { return }
   self.confirm_delete = None
   if confirmed {
-    self.pending_effect = Some(Effect::DeleteRequest(id))
+    self.pending_effect = Some(DeleteRequest(id))
     self.set_status_now("deleting...")
   }
 }
@@ -1881,7 +1917,7 @@ pub fn AppState::open_importer(self : AppState) -> Unit {
   }
   self.show_welcome = false
   self.importer = Some(ImportState::new())
-  self.pending_effect = Some(Effect::ListFiles(""))
+  self.pending_effect = Some(ListFiles(""))
 }
 
 ///|
@@ -1894,7 +1930,7 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
     if picker_is_dir_entry(entry) {
       let next = picker_navigate_dir(importer.dir, entry)
       importer.enter_dir(next)
-      self.pending_effect = Some(Effect::ListFiles(next))
+      self.pending_effect = Some(ListFiles(next))
       return
     }
   }
@@ -1911,12 +1947,12 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
   // 不当文件路径读、也不写 imports/ 快照
   if typed != "" && @curl.looks_like_curl(typed[:]) {
     self.importer = None
-    self.pending_effect = Some(Effect::ImportCurl(typed.to_owned()))
+    self.pending_effect = Some(ImportCurl(typed.to_owned()))
     self.set_status_now("importing curl command ...")
     return
   }
   self.importer = None
-  self.pending_effect = Some(Effect::ImportFile(path))
+  self.pending_effect = Some(ImportFile(path))
   self.set_status_now("importing " + path + " ...")
 }
 
@@ -1925,14 +1961,14 @@ pub fn AppState::confirm_import(self : AppState) -> Unit {
 pub fn AppState::open_file_picker(self : AppState) -> Unit {
   guard self.editor is Some(editor) else { return }
   let (target, initial) = match editor.active {
-    EditField::BodyFile => (FilePickerTarget::BodyFile, editor.body_file.text())
-    EditField::FormValue =>
-      if editor.body_mode == BodyMode::FormData &&
+    BodyFile => (FilePickerTarget::BodyFile, editor.body_file.text())
+    FormValue =>
+      if editor.body_mode == FormData &&
         editor.form_index >= 0 &&
         editor.form_index < editor.formdata.length() &&
-        editor.formdata[editor.form_index].kind == FormFieldKind::File {
+        editor.formdata[editor.form_index].kind == File {
         (
-          FilePickerTarget::FormRow(editor.form_index),
+          FormRow(editor.form_index),
           editor.formdata[editor.form_index].value.text(),
         )
       } else {
@@ -1946,7 +1982,7 @@ pub fn AppState::open_file_picker(self : AppState) -> Unit {
   }
   self.file_picker = Some(FilePickerState::new(target, initial~))
   if self.backend is Some(_) {
-    self.pending_effect = Some(Effect::ListBodyFiles(""))
+    self.pending_effect = Some(ListBodyFiles(""))
   }
 }
 
@@ -1961,7 +1997,7 @@ pub fn AppState::confirm_file_picker(self : AppState) -> Unit {
       let next = picker_navigate_dir(picker.dir, entry)
       picker.enter_dir(next)
       if self.backend is Some(_) {
-        self.pending_effect = Some(Effect::ListBodyFiles(next))
+        self.pending_effect = Some(ListBodyFiles(next))
       }
       return
     }
@@ -1974,8 +2010,8 @@ pub fn AppState::confirm_file_picker(self : AppState) -> Unit {
   match self.editor {
     Some(editor) =>
       match picker.target {
-        FilePickerTarget::BodyFile => editor.body_file.set_text(path)
-        FilePickerTarget::FormRow(idx) =>
+        BodyFile => editor.body_file.set_text(path)
+        FormRow(idx) =>
           if idx >= 0 && idx < editor.formdata.length() {
             editor.formdata[idx].value.set_text(path)
           }
@@ -2003,7 +2039,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
   match self.env_manager {
     Some(manager) =>
       match manager.mode {
-        EnvManagerMode::NewName(buf) => {
+        NewName(buf) => {
           let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join("")
           buf.insert_text(flat)
           return
@@ -2045,22 +2081,20 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
     // 编辑态 URL 框里粘一段 curl 命令（`a` 新建后在 url 输入框粘贴）：
     // 直接解析成 method / url / headers / body / auth 填进表单，
     // 不把整段命令当 URL 文本插进去
-    if editor.active == EditField::Url && @curl.looks_like_curl(text[:]) {
+    if editor.active == Url && @curl.looks_like_curl(text[:]) {
       if editor.apply_curl(text) {
         self.set_status("curl command parsed into the form")
         return
       }
     }
     match editor.active {
-      EditField::Method => editor.insert_verb_text(text)
-      EditField::Body => editor.body.insert_text(text)
-      EditField::GraphQLQuery => editor.graphql_query.insert_text(text)
-      EditField::GraphQLVariables => editor.graphql_variables.insert_text(text)
-      EditField::WsMessage => editor.ws_message.insert_text(text)
-      EditField::WsPreset => ()
-      EditField::SettingTimeout
-      | EditField::SettingConnectTimeout
-      | EditField::SettingMaxBody => {
+      Method => editor.insert_verb_text(text)
+      Body => editor.body.insert_text(text)
+      GraphQLQuery => editor.graphql_query.insert_text(text)
+      GraphQLVariables => editor.graphql_variables.insert_text(text)
+      WsMessage => editor.ws_message.insert_text(text)
+      WsPreset => ()
+      SettingTimeout | SettingConnectTimeout | SettingMaxBody => {
         let buf = editor.active_buffer()
         for ch in text {
           if ch >= '0' && ch <= '9' {
@@ -2068,8 +2102,8 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
           }
         }
       }
-      EditField::SettingVerifyTls | EditField::SettingFollowRedirects => ()
-      EditField::BodyTree =>
+      SettingVerifyTls | SettingFollowRedirects => ()
+      BodyTree =>
         match editor.tree_editing_buffer() {
           Some(buf) => {
             let flat = text
@@ -2080,16 +2114,16 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
           }
           None => ()
         }
-      EditField::Tab
-      | EditField::BodyMode
-      | EditField::AuthType
-      | EditField::AuthIn
-      | EditField::FormKind
-      | EditField::BuiltinHeaders
-      | EditField::BuiltinItem
-      | EditField::HeaderCheck
-      | EditField::HeaderDelete
-      | EditField::HeaderAdd => ()
+      Tab
+      | BodyMode
+      | AuthType
+      | AuthIn
+      | FormKind
+      | BuiltinHeaders
+      | BuiltinItem
+      | HeaderCheck
+      | HeaderDelete
+      | HeaderAdd => ()
       other => {
         let flat = text.split("\n").map(fn(line) { trim_cr(line) }).join(" ")
         editor.active_buffer().insert_text(flat)
@@ -2111,7 +2145,7 @@ pub fn AppState::handle_paste(self : AppState, text : String) -> Unit {
       Some(importer) => importer.query.insert_text(text)
       None => ()
     }
-    self.set_status_now("curl command pasted: enter to import")
+    self.set_status_now("curl command pasted: Enter to import")
   }
 }
 
@@ -2135,7 +2169,7 @@ pub fn AppState::open_env_manager(self : AppState) -> Unit {
   manager.globals = self.collection.variables.map(fn(v) { (v.key, v.value) })
   self.env_manager = Some(manager)
   self.env_busy = true
-  self.pending_effect = Some(Effect::ListEnvs)
+  self.pending_effect = Some(ListEnvs)
 }
 
 ///|
@@ -2201,23 +2235,23 @@ pub fn AppState::activate_env_selected(self : AppState) -> Unit {
     )
   }
   match manager.selected_row() {
-    EnvRow::NoEnv => {
+    NoEnv => {
       self.env_busy = true
       self.env_manager = None
-      self.pending_effect = Some(Effect::ActivateEnv(None))
+      self.pending_effect = Some(ActivateEnv(None))
       if !self.pending_send && !self.stream_is_running() {
         self.set_status_now("activating env...")
       }
     }
-    EnvRow::Env(name) => {
+    Env(name) => {
       self.env_busy = true
       self.env_manager = None
-      self.pending_effect = Some(Effect::ActivateEnv(Some(name)))
+      self.pending_effect = Some(ActivateEnv(Some(name)))
       if !self.pending_send && !self.stream_is_running() {
         self.set_status_now("activating env...")
       }
     }
-    EnvRow::MissingEnv(name) =>
+    MissingEnv(name) =>
       self.set_status(
         "env \{name} is missing; choose (none) to clear",
         error=true,
@@ -2237,7 +2271,7 @@ pub fn AppState::confirm_env_delete(self : AppState, name : String) -> Unit {
     None => ()
   }
   self.env_busy = true
-  self.pending_effect = Some(Effect::DeleteEnv(name))
+  self.pending_effect = Some(DeleteEnv(name))
   self.set_status_now("deleting env...")
 }
 
@@ -2264,17 +2298,13 @@ pub fn AppState::confirm_env(self : AppState) -> Unit {
   let items = editor.to_items()
   self.env_editor = None
   match editor.target {
-    EnvTarget::Workspace => {
-      self.pending_effect = Some(
-        Effect::SaveVariableEntries(items, editor.baseline),
-      )
+    Workspace => {
+      self.pending_effect = Some(SaveVariableEntries(items, editor.baseline))
       self.set_status_now("saving env...")
     }
-    EnvTarget::EnvFile(name) => {
+    EnvFile(name) => {
       self.env_busy = true
-      self.pending_effect = Some(
-        Effect::SaveEnvEntries(name, items, editor.baseline),
-      )
+      self.pending_effect = Some(SaveEnvEntries(name, items, editor.baseline))
       self.set_status_now("saving env...")
     }
   }
@@ -2316,8 +2346,8 @@ pub fn AppState::open_request_settings_editor(self : AppState) -> Unit {
   self.open_editor()
   match self.editor {
     Some(editor) => {
-      editor.tab = Some(RequestTab::Settings)
-      editor.active = EditField::SettingTimeout
+      editor.tab = Some(Settings)
+      editor.active = SettingTimeout
     }
     None => ()
   }
@@ -2329,10 +2359,10 @@ pub fn AppState::open_editor_on_setting(self : AppState, row : Int32) -> Unit {
   self.open_request_settings_editor()
   let field = match row {
     0 => EditField::SettingTimeout
-    1 => EditField::SettingConnectTimeout
-    2 => EditField::SettingMaxBody
-    3 => EditField::SettingVerifyTls
-    _ => EditField::SettingFollowRedirects
+    1 => SettingConnectTimeout
+    2 => SettingMaxBody
+    3 => SettingVerifyTls
+    _ => SettingFollowRedirects
   }
   match self.editor {
     Some(editor) => editor.active = field
@@ -2350,7 +2380,7 @@ pub fn AppState::confirm_settings(self : AppState) -> Unit {
       // 当次会话内立刻生效（下一次发送就按新限制走）
       self.limits = draft.to_limits()
       self.workspace_paths = { ..self.workspace_paths, mode: draft.path_mode, }
-      self.pending_effect = Some(Effect::SaveSettings(draft))
+      self.pending_effect = Some(SaveSettings(draft))
       self.set_status_now("saving settings...")
     }
     Err(message) => editor.error = Some(message)
@@ -2375,11 +2405,11 @@ pub fn AppState::retry_request(self : AppState) -> Unit {
 /// - Request 焦点：`Params` / `Body` / `Auth` / `Headers` / (`Ws`) / `Settings`
 /// - Response 焦点：`Body` / `Headers` / `Raw` / `Timeline`
 pub fn AppState::step_active_panel_tab(self : AppState, delta : Int32) -> Unit {
-  if self.focus.canonical() == Focus::Response {
+  if self.focus.canonical() == Response {
     let tabs = response_view_tabs()
     let current = match self.response_view {
       Some(v) => v
-      None => ResponseView::Body
+      None => Body
     }
     let mut idx : Int32 = 0
     for i, t in tabs {
@@ -2406,20 +2436,15 @@ pub fn AppState::step_active_panel_tab(self : AppState, delta : Int32) -> Unit {
       }
     None => false
   }
-  let tabs : Array[RequestTab] = [
-    RequestTab::Params,
-    RequestTab::Body,
-    RequestTab::Auth,
-    RequestTab::Headers,
-  ]
+  let tabs : Array[RequestTab] = [Params, Body, Auth, Headers]
   if has_ws {
-    tabs.push(RequestTab::Ws)
+    tabs.push(Ws)
   }
-  tabs.push(RequestTab::Settings)
-  tabs.push(RequestTab::Curl)
+  tabs.push(Settings)
+  tabs.push(Curl)
   let current = match self.request_tab {
     Some(t) => t
-    None => RequestTab::Body
+    None => Body
   }
   let mut idx : Int32 = 0
   for i, t in tabs {
@@ -2429,7 +2454,13 @@ pub fn AppState::step_active_panel_tab(self : AppState, delta : Int32) -> Unit {
     }
   }
   let n = tabs.length()
-  self.request_tab = Some(tabs[((idx + delta) % n + n) % n])
+  let next = tabs[((idx + delta) % n + n) % n]
+  if next == Curl {
+    // `[`/`]` 挪到 cURL 等同于点标签 / 按 `c`：弹独立预览浮层，不切内联标签
+    self.open_curl_preview()
+    return
+  }
+  self.request_tab = Some(next)
   self.request_cursor = 0
   self.request_scroll.to_top()
 }
@@ -2447,7 +2478,7 @@ pub fn AppState::set_response_search(self : AppState, query : String) -> Unit {
   for i = hdr; i < lines.length(); i = i + 1 {
     if lines[i].text().to_lower().contains(q) {
       self.response_cursor = i - hdr
-      self.ensure_pane_cursor_visible(PaneId::Response)
+      self.ensure_pane_cursor_visible(Response)
       return
     }
   }
@@ -2603,20 +2634,20 @@ pub fn AppState::execute_palette_entry(
 ) -> Bool {
   self.command_palette = None
   match entry.action {
-    PaletteAction::ToggleHttpHttps => {
+    ToggleHttpHttps => {
       self.toggle_current_http_https()
       false
     }
-    PaletteAction::CopyCurlIncludeSecrets => {
+    CopyCurlIncludeSecrets => {
       self.copy_curl_include_secrets()
       false
     }
-    PaletteAction::SetTheme(theme) => {
+    SetTheme(theme) => {
       self.theme = theme
       self.set_status_now("theme: " + theme.label())
       false
     }
-    PaletteAction::ToggleAccessibleCursor => {
+    ToggleAccessibleCursor => {
       self.accessible = !self.accessible
       self.set_status_now(
         if self.accessible {
@@ -2627,36 +2658,36 @@ pub fn AppState::execute_palette_entry(
       )
       false
     }
-    PaletteAction::RenameRequest => {
+    RenameRequest => {
       self.open_editor()
       match self.editor {
-        Some(ed) => ed.active = EditField::Name
+        Some(ed) => ed.active = Name
         None => ()
       }
       false
     }
-    PaletteAction::DuplicateRequest => {
+    DuplicateRequest => {
       self.duplicate_current_request()
       false
     }
-    PaletteAction::ActivateEnv(name) => {
+    ActivateEnv(name) => {
       if !self.has_workspace() {
         self.refuse_no_workspace("env")
         return false
       }
       self.env_busy = true
-      self.pending_effect = Some(Effect::ActivateEnv(name))
+      self.pending_effect = Some(ActivateEnv(name))
       self.set_status_now("activating env...")
       false
     }
-    PaletteAction::JumpRow(idx) => {
+    JumpRow(idx) => {
       if idx >= 0 && idx < self.view.all_rows.length() {
         let target_row = self.view.all_rows[idx]
         if self.editor is Some(ed) && ed.is_dirty() {
           match self.view.index_of_path(target_row.path) {
             Some(vis_idx) =>
               self.confirm_unsaved = Some(
-                UnsavedPrompt::new(UnsavedTarget::SwitchToRow(vis_idx)),
+                UnsavedPrompt::new(SwitchToRow(vis_idx)),
               )
             None => ()
           }
@@ -2676,13 +2707,11 @@ pub fn AppState::execute_palette_entry(
       }
       false
     }
-    PaletteAction::RunAction(action) => {
+    RunAction(action) => {
       if self.editor is Some(ed) && ed.is_dirty() {
         match action {
-          Action::NewRequest | Action::DeleteRequest | Action::Quit => {
-            self.confirm_unsaved = Some(
-              UnsavedPrompt::new(UnsavedTarget::ExitEditor),
-            )
+          NewRequest | DeleteRequest | Quit => {
+            self.confirm_unsaved = Some(UnsavedPrompt::new(ExitEditor))
             return false
           }
           _ => ()
@@ -2737,14 +2766,14 @@ pub fn AppState::duplicate_current_request(self : AppState) -> Unit {
     is_new=true,
     defaults=self.limits,
   )
-  ed.active = EditField::Name
+  ed.active = Name
   self.editor = Some(ed)
 }
 
 ///|
 /// `y`：上下文复制（Workspace/Request 复制脱敏 cURL；Response 复制当前视图内容/选中行）。
 pub fn AppState::copy_current_curl(self : AppState) -> Unit {
-  if self.focus.canonical() == Focus::Response &&
+  if self.focus.canonical() == Response &&
     self.editor is None &&
     self.curl_preview is None {
     self.copy_response_context()
@@ -2758,9 +2787,9 @@ pub fn AppState::copy_current_curl(self : AppState) -> Unit {
       }
       match text {
         Some(cmd) => {
-          self.pending_effect = Some(Effect::CopyText(cmd))
+          self.pending_effect = Some(CopyText(cmd))
           self.set_status_now(
-            "copied curl (secrets redacted · ctrl+p to include)",
+            "copied curl (secrets redacted · Ctrl+p to include)",
           )
         }
         None => self.set_status("no request to copy", error=true)
@@ -2775,7 +2804,7 @@ pub fn AppState::copy_current_curl(self : AppState) -> Unit {
 pub fn AppState::copy_curl_include_secrets(self : AppState) -> Unit {
   match self.curl_preview_text(true) {
     Some(text) => {
-      self.pending_effect = Some(Effect::CopyText(text))
+      self.pending_effect = Some(CopyText(text))
       self.set_status_now("copied curl command (secrets included)")
     }
     None => self.set_status("no request to copy", error=true)
@@ -2796,16 +2825,14 @@ pub fn AppState::copy_response_context(self : AppState) -> Unit {
     body_lines.push(lines[i].text())
   }
   let text = body_lines.join("\n")
-  self.pending_effect = Some(Effect::CopyText(text))
+  self.pending_effect = Some(CopyText(text))
   self.set_status_now("copied response view to clipboard")
 }
 
 ///|
 /// 当前请求是否处于不可重复发送的阶段（待派发、保存后待发、或等待响应中）。
 fn AppState::is_send_blocked(self : AppState) -> Bool {
-  self.pending_send ||
-  self.send_after_commit ||
-  self.response == ResponseState::Sending
+  self.pending_send || self.send_after_commit || self.response == Sending
 }
 
 ///|
@@ -2821,7 +2848,7 @@ pub fn AppState::request_send(self : AppState) -> Unit {
             return
           }
           // graphql 的 variables 不是合法 JSON：发送前拦下，给状态行提示
-          if request.body_config.mode == BodyMode::GraphQL {
+          if request.body_config.mode == GraphQL {
             match
               graphql_variables_error(request.body_config.graphql_variables) {
               Some(message) => {
@@ -2843,7 +2870,7 @@ pub fn AppState::request_send(self : AppState) -> Unit {
           }
           let outbox = WsOutbox::new()
           self.ws_outbox = outbox
-          self.response = ResponseState::Sending
+          self.response = Sending
           self.response_stale = false
           self.response_version = self.response_version + 1
           self.response_preview_bytes = max_body_preview_bytes
@@ -2857,7 +2884,7 @@ pub fn AppState::request_send(self : AppState) -> Unit {
                 key,
                 ResponseEntry::new(
                   key,
-                  ResponseState::Sending,
+                  Sending,
                   request_revision=rev,
                   environment_id=self.active_env,
                 ),
@@ -2911,8 +2938,8 @@ pub fn AppState::on_send_done(
     Some(outcome) => ResponseState::Received(outcome)
     None =>
       match error {
-        Some(message) => ResponseState::Failed(message)
-        None => ResponseState::Idle
+        Some(message) => Failed(message)
+        None => Idle
       }
   }
   self.response = state
@@ -3079,9 +3106,9 @@ pub fn AppState::on_stream_update(
               })
               self.sync_if_current(key)
               if self.stream_follow && self.current_request_key() == Some(key) {
-                let length = self.pane_content_length(PaneId::Response)
+                let length = self.pane_content_length(Response)
                 self.response_cursor = max(length - 1, 0)
-                self.ensure_pane_cursor_visible(PaneId::Response)
+                self.ensure_pane_cursor_visible(Response)
               }
             }
             _ => ()
@@ -3137,9 +3164,9 @@ pub fn AppState::on_stream_update(
               })
               self.sync_if_current(key)
               if self.stream_follow && self.current_request_key() == Some(key) {
-                let length = self.pane_content_length(PaneId::Response)
+                let length = self.pane_content_length(Response)
                 self.response_cursor = max(length - 1, 0)
-                self.ensure_pane_cursor_visible(PaneId::Response)
+                self.ensure_pane_cursor_visible(Response)
               }
             }
             _ => ()
@@ -3227,13 +3254,13 @@ pub fn AppState::on_stream_end(
               self.sync_if_current(key)
               self.set_status(text, error=true)
             }
-            Closed | Stopped if entry.state == ResponseState::Sending => {
+            Closed | Stopped if entry.state == Sending => {
               let rev = self.request_revision_for(key)
               self.responses.set(
                 key,
                 ResponseEntry::new(
                   key,
-                  ResponseState::Idle,
+                  Idle,
                   request_revision=rev,
                   environment_id=self.active_env,
                 ),
@@ -3322,15 +3349,13 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
   tty.enable_bracketed_paste()
   defer @async.protect_from_cancel(() => tty.disable_bracketed_paste())
   draw_frame(tty, painter, state)
-  let events : @aqueue.Queue[AppEvent] = @aqueue.Queue::Queue(
-    kind=@aqueue.Kind::Unbounded,
-  )
+  let events : @aqueue.Queue[AppEvent] = Queue(kind=Unbounded)
   @async.with_task_group(group => {
     // 读事件的任务：把 tty 事件翻成 `AppEvent` 放进队列
     group.spawn_bg(no_wait=true, () => {
       for ;; {
         let event = tty.read_event(esc_timeout_ms~) catch { _ => break }
-        events.put(AppEvent::Terminal(event)) catch {
+        events.put(Terminal(event)) catch {
           _ => break
         }
       }
@@ -3342,7 +3367,7 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
       let event = events.get() catch { _ => break }
       let mut quit_now = false
       match event {
-        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Key(key))) =>
+        Terminal(Input(Key(key))) =>
           match handle_text_mode(key, state) {
             Some(quit) => quit_now = quit
             None => {
@@ -3350,22 +3375,20 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
               quit_now = apply_action(action, state)
             }
           }
-        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Paste(text))) =>
-          state.handle_paste(text)
-        AppEvent::Terminal(@tty.Event::Input(@input.InputEvent::Mouse(mouse))) => {
+        Terminal(Input(Paste(text))) => state.handle_paste(text)
+        Terminal(Input(Mouse(mouse))) => {
           let size = window_size(tty)
           let mouse = resolve_mouse(mouse, size.cols, size.rows)
           quit_now = handle_mouse(mouse, state)
         }
-        AppEvent::Terminal(@tty.Event::Input(_)) => ()
-        AppEvent::Terminal(@tty.Event::Resize(_)) => {
+        Terminal(Input(_)) => ()
+        Terminal(Resize(_)) => {
           let size = window_size(tty)
           state.on_resize(size.cols, size.rows)
         }
-        AppEvent::StreamUpdate(path, update) =>
-          state.on_stream_update(path, update)
-        AppEvent::StreamFinished(path, end) => state.on_stream_end(path, end)
-        AppEvent::EffectDone(outcome) => state.apply_effect_outcome(outcome)
+        StreamUpdate(path, update) => state.on_stream_update(path, update)
+        StreamFinished(path, end) => state.on_stream_end(path, end)
+        EffectDone(outcome) => state.apply_effect_outcome(outcome)
       }
       // 动作可能改了光标（换选中项），也可能要求发请求
       state.refresh_details_after_action()
@@ -3400,10 +3423,13 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
         None => ()
       }
       match state.pending_effect {
-        Some(Effect::CopyText(text)) => {
+        Some(CopyText(text)) => {
           state.pending_effect = None
-          tty.set_clipboard(text[:]) catch {
-            _ => state.set_status("cannot copy to clipboard", error=true)
+          // 先试系统剪贴板（pbcopy / clip / wl-copy / xclip），失败再回落到 OSC 52
+          if !write_system_clipboard(text) {
+            tty.set_clipboard(text[:]) catch {
+              _ => state.set_status("cannot copy to clipboard", error=true)
+            }
           }
         }
         Some(effect) =>
@@ -3440,20 +3466,12 @@ fn spawn_send(
 ) -> @async.Task[Unit] {
   group.spawn(no_wait=true, allow_failure=true, () => {
     let update : (StreamUpdate) -> Unit = fn(update) {
-      ignore(
-        events.try_put(AppEvent::StreamUpdate(path, update)) catch {
-          _ => false
-        },
-      )
+      ignore(events.try_put(StreamUpdate(path, update)) catch { _ => false })
     }
     let end = sender(request, limits, update, outbox) catch {
-      error => StreamEnd::Failed(error.to_string())
+      error => Failed(error.to_string())
     }
-    ignore(
-      events.try_put(AppEvent::StreamFinished(path, end)) catch {
-        _ => false
-      },
-    )
+    ignore(events.try_put(StreamFinished(path, end)) catch { _ => false })
   })
 }
 
@@ -3479,10 +3497,10 @@ fn is_write_effect(effect : Effect) -> Bool {
 /// 环境类 effect 的失败回执也要带 `EnvOp`，保证异常路径也能清 `env_busy`。
 fn env_op_of(effect : Effect) -> EnvOp? {
   match effect {
-    ListEnvs => Some(EnvOp::ListOp)
-    ActivateEnv(_) => Some(EnvOp::ActivateOp)
-    SaveEnv(_, _, _) | SaveEnvEntries(_, _, _) => Some(EnvOp::SaveOp)
-    DeleteEnv(name) => Some(EnvOp::DeleteOp(name))
+    ListEnvs => Some(ListOp)
+    ActivateEnv(_) => Some(ActivateOp)
+    SaveEnv(_, _, _) | SaveEnvEntries(_, _, _) => Some(SaveOp)
+    DeleteEnv(name) => Some(DeleteOp(name))
     _ => None
   }
 }
@@ -3510,13 +3528,13 @@ fn spawn_effect(
           Some(op) => EffectOutcome::env_failed(op, error.to_string())
           None => EffectOutcome::failed(error.to_string())
         }
-        events.put(AppEvent::EffectDone(failed)) catch {
+        events.put(EffectDone(failed)) catch {
           _ => ()
         }
         return
       }
     }
-    events.put(AppEvent::EffectDone(outcome)) catch {
+    events.put(EffectDone(outcome)) catch {
       _ => ()
     }
   })
@@ -3586,7 +3604,7 @@ async fn draw_frame(
   // 鼠标的坐标反查要用「画面上那一版」布局，与渲染共用同一份
   state.last_layout = Some(layout)
   state.view.clamp_offset()
-  match layout.pane(PaneId::Request) {
+  match layout.pane(Request) {
     Some(pane) => {
       state.request_scroll.window = state.request_scroll_window(
         pane.inner_height(),
@@ -3596,7 +3614,7 @@ async fn draw_frame(
     None => ()
   }
   let resp_hdr = response_header_rows(state.response, view=state.response_view)
-  match layout.pane(PaneId::Response) {
+  match layout.pane(Response) {
     Some(pane) => {
       state.response_scroll.window = max(pane.inner_height() - resp_hdr, 1)
       state.response_scroll.clamp()
@@ -3606,7 +3624,7 @@ async fn draw_frame(
   state.detail_scroll.window = layout.request_rows
   state.detail_scroll.clamp()
   state.sync_tab_hscroll()
-  let resp_wrap_w = match layout.pane(PaneId::Response) {
+  let resp_wrap_w = match layout.pane(Response) {
     Some(pane) =>
       if state.response_wrap {
         max(pane.inner_width() - 2, 1)
@@ -3615,7 +3633,7 @@ async fn draw_frame(
       }
     None =>
       if layout.single_column {
-        match layout.pane(PaneId::List) {
+        match layout.pane(List) {
           Some(pane) =>
             if state.response_wrap {
               max(pane.inner_width() - 2, 1)
@@ -3663,6 +3681,7 @@ async fn draw_frame(
     request_tab_hscroll: state.request_tab_hscroll,
     response_tab_hscroll: state.response_tab_hscroll,
     response_wrap: state.response_wrap,
+    request_wrap: state.request_wrap,
     response_lines: Some(cached_resp_lines),
     editor: state.editor,
     filter_input: state.filter_input,
@@ -3708,7 +3727,7 @@ fn AppState::request_browse_row_prefix(
   content_row : Int32,
 ) -> Int32 {
   if self.editor is Some(_) ||
-    self.focus.canonical() != Focus::Request ||
+    self.focus.canonical() != Request ||
     content_row != self.request_cursor ||
     content_row < 0 {
     return 0
@@ -3747,13 +3766,11 @@ fn handle_browse_params_click(
     if content_row == 0 {
       if state.last_param_click_index == Some(0) {
         state.last_param_click_index = None
-        state.open_editor_on_param(0, EditField::ParamKey)
+        state.open_editor_on_param(0, ParamKey)
         return true
       }
       state.last_param_click_index = Some(0)
-      ignore(
-        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-      )
+      ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
       return true
     }
     state.last_param_click_index = None
@@ -3768,15 +3785,13 @@ fn handle_browse_params_click(
       let field = if col_in_pane >= prefix + pad_w {
         EditField::ParamValue
       } else {
-        EditField::ParamKey
+        ParamKey
       }
       state.open_editor_on_param(content_row, field)
       return true
     }
     state.last_param_click_index = Some(content_row)
-    ignore(
-      state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-    )
+    ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
     return true
   }
   state.last_param_click_index = None
@@ -3799,13 +3814,11 @@ fn handle_browse_form_body_click(
     if content_row == 1 {
       if state.last_body_click_index == Some(1) {
         state.last_body_click_index = None
-        state.open_editor_on_body(EditField::FormKey, form_index=Some(0))
+        state.open_editor_on_body(FormKey, form_index=Some(0))
         return true
       }
       state.last_body_click_index = Some(1)
-      ignore(
-        state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-      )
+      ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
       return true
     }
     state.last_body_click_index = None
@@ -3821,15 +3834,13 @@ fn handle_browse_form_body_click(
       let field = if col_in_pane >= prefix + pad_w {
         EditField::FormValue
       } else {
-        EditField::FormKey
+        FormKey
       }
       state.open_editor_on_body(field, form_index=Some(f_idx))
       return true
     }
     state.last_body_click_index = Some(content_row)
-    ignore(
-      state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-    )
+    ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
     return true
   }
   state.last_body_click_index = None
@@ -3857,9 +3868,7 @@ fn handle_browse_ws_click(
   if content_row < 0 {
     return false
   }
-  ignore(
-    state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr),
-  )
+  ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
   state.open_editor_on_ws()
   true
 }
@@ -3886,16 +3895,16 @@ fn handle_browse_body_click(
   }
   if content_row == 0 {
     state.last_body_click_index = None
-    state.open_editor_on_body(EditField::BodyMode)
+    state.open_editor_on_body(BodyMode)
     return true
   }
   let body_cfg = request_body_config(request)
   match body_cfg.mode {
-    BodyMode::None => {
+    None => {
       state.last_body_click_index = None
       false
     }
-    BodyMode::Raw => {
+    Raw => {
       if body_cfg.raw == "" {
         state.last_body_click_index = None
         return false
@@ -3909,22 +3918,17 @@ fn handle_browse_body_click(
         }
         if state.last_body_click_index == Some(content_row) {
           state.last_body_click_index = None
-          state.open_editor_on_body(EditField::Body)
+          state.open_editor_on_body(Body)
           return true
         }
         state.last_body_click_index = Some(content_row)
-        ignore(
-          state.select_pane_at_screen_row(
-            PaneId::Request,
-            row_in_pane - req_hdr,
-          ),
-        )
+        ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
         return true
       }
       state.last_body_click_index = None
       false
     }
-    BodyMode::Json | BodyMode::Xml => {
+    Json | Xml => {
       // 点 type 徽标进编辑态开类型菜单，点 value 进编辑态直接编辑值；
       // 折叠标记行仍交给通用折叠逻辑
       let view_lines = state.request_view_lines()
@@ -3935,11 +3939,7 @@ fn handle_browse_body_click(
           return false
         }
       }
-      let format = if body_cfg.mode == BodyMode::Json {
-        JsonFormat
-      } else {
-        XmlFormat
-      }
+      let format = if body_cfg.mode == Json { JsonFormat } else { XmlFormat }
       let (_, targets) = body_tree_preview_lines(
         format,
         body_cfg.raw,
@@ -3949,7 +3949,7 @@ fn handle_browse_body_click(
       if target_index >= 0 && target_index < targets.length() {
         let prefix = state.request_browse_row_prefix(content_row)
         state.last_body_click_index = None
-        state.open_editor_on_body(EditField::BodyTree)
+        state.open_editor_on_body(BodyTree)
         match state.editor {
           Some(editor) => {
             let target = targets[target_index]
@@ -3983,26 +3983,21 @@ fn handle_browse_body_click(
       state.last_body_click_index = None
       false
     }
-    BodyMode::File => {
+    File => {
       if content_row == 1 {
         if state.last_body_click_index == Some(1) {
           state.last_body_click_index = None
-          state.open_editor_on_body(EditField::BodyFile)
+          state.open_editor_on_body(BodyFile)
           return true
         }
         state.last_body_click_index = Some(1)
-        ignore(
-          state.select_pane_at_screen_row(
-            PaneId::Request,
-            row_in_pane - req_hdr,
-          ),
-        )
+        ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
         return true
       }
       state.last_body_click_index = None
       false
     }
-    BodyMode::GraphQL => {
+    GraphQL => {
       let view_lines = state.request_view_lines()
       let line_idx = req_hdr + content_row
       if line_idx >= 0 && line_idx < view_lines.length() {
@@ -4013,18 +4008,13 @@ fn handle_browse_body_click(
           return true
         }
         state.last_body_click_index = Some(content_row)
-        ignore(
-          state.select_pane_at_screen_row(
-            PaneId::Request,
-            row_in_pane - req_hdr,
-          ),
-        )
+        ignore(state.select_pane_at_screen_row(Request, row_in_pane - req_hdr))
         return true
       }
       state.last_body_click_index = None
       false
     }
-    BodyMode::UrlEncoded =>
+    UrlEncoded =>
       handle_browse_form_body_click(
         state,
         layout,
@@ -4034,7 +4024,7 @@ fn handle_browse_body_click(
         content_row,
         body_cfg.urlencoded,
       )
-    BodyMode::FormData => {
+    FormData => {
       let rows = body_cfg.formdata.map(fn(f) { (f.key, "") })
       handle_browse_form_body_click(
         state, layout, col, row_in_pane, req_hdr, content_row, rows,
@@ -4055,12 +4045,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     return false
   }
   let action = action_of_mouse(event)
-  if action == MouseAction::None {
+  if action == None {
     return false
   }
   // 退出确认框：`[ Cancel ]` / `[ Quit ]` 点击命中
   if state.confirm_quit {
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let layout = match state.last_layout {
@@ -4089,7 +4079,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   }
   // 未保存修改确认框：`[Save]` / `[Discard]` / `[ Cancel ]` 点击命中
   if state.confirm_unsaved is Some(_) {
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let layout = match state.last_layout {
@@ -4117,7 +4107,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   }
   // 删除确认框：`[y] Delete` / `[ Cancel ]` 点击命中
   if state.confirm_delete is Some(_) {
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let layout = match state.last_layout {
@@ -4152,19 +4142,19 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       None => return false
     }
     let entries = palette_entries_for(state, palette.query.text())
-    if action == MouseAction::ScrollUp {
+    if action == ScrollUp {
       if !entries.is_empty() {
         palette.cursor = max(palette.cursor - 1, 0)
       }
       return false
     }
-    if action == MouseAction::ScrollDown {
+    if action == ScrollDown {
       if !entries.is_empty() {
         palette.cursor = min(palette.cursor + 1, entries.length() - 1)
       }
       return false
     }
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let col0 = event.col - 1
@@ -4206,15 +4196,15 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       Some(p) => p
       None => return false
     }
-    if action == MouseAction::ScrollUp {
+    if action == ScrollUp {
       importer.move_by(-1)
       return false
     }
-    if action == MouseAction::ScrollDown {
+    if action == ScrollDown {
       importer.move_by(1)
       return false
     }
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let col0 = event.col - 1
@@ -4255,15 +4245,15 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       Some(p) => p
       None => return false
     }
-    if action == MouseAction::ScrollUp {
+    if action == ScrollUp {
       picker.move_by(-1)
       return false
     }
-    if action == MouseAction::ScrollDown {
+    if action == ScrollDown {
       picker.move_by(1)
       return false
     }
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let col0 = event.col - 1
@@ -4301,15 +4291,15 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         Some(l) => l
         None => return false
       }
-      if action == MouseAction::ScrollUp {
+      if action == ScrollUp {
         editor.move_field(-1)
         return false
       }
-      if action == MouseAction::ScrollDown {
+      if action == ScrollDown {
         editor.move_field(1)
         return false
       }
-      if action != MouseAction::Select {
+      if action != Select {
         return false
       }
       let pane = match
@@ -4351,22 +4341,22 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         Some(l) => l
         None => return false
       }
-      if action == MouseAction::ScrollUp {
+      if action == ScrollUp {
         editor.editing_cell = false
         editor.move_row(-1)
         return false
       }
-      if action == MouseAction::ScrollDown {
+      if action == ScrollDown {
         editor.editing_cell = false
         editor.move_row(1)
         return false
       }
-      if action != MouseAction::Select {
+      if action != Select {
         return false
       }
       let title = match editor.target {
-        EnvTarget::Workspace => "Workspace Globals"
-        EnvTarget::EnvFile(name) => "Variables · " + name
+        Workspace => "Workspace Globals"
+        EnvFile(name) => "Variables · " + name
       }
       let pane = match centered_popup_pane(layout, title, 70, 14) {
         Some(p) => p
@@ -4447,8 +4437,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         None => return false
       }
       match manager.mode {
-        EnvManagerMode::NewName(buf) => {
-          if action != MouseAction::Select {
+        NewName(buf) => {
+          if action != Select {
             return false
           }
           let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
@@ -4477,8 +4467,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
           return false
         }
-        EnvManagerMode::ConfirmDelete(name) => {
-          if action != MouseAction::Select {
+        ConfirmDelete(name) => {
+          if action != Select {
             return false
           }
           let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
@@ -4499,9 +4489,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           }
           return false
         }
-        EnvManagerMode::Browse => if !manager.envs.loaded { return false }
+        Browse => if !manager.envs.loaded { return false }
       }
-      if action == MouseAction::ScrollUp {
+      if action == ScrollUp {
         if manager.focus_globals {
           manager.globals_cursor = max(manager.globals_cursor - 1, 0)
         } else {
@@ -4509,7 +4499,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
-      if action == MouseAction::ScrollDown {
+      if action == ScrollDown {
         if manager.focus_globals {
           let max_g = max(manager.globals.length() - 1, 0)
           manager.globals_cursor = min(manager.globals_cursor + 1, max_g)
@@ -4518,7 +4508,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
-      if action != MouseAction::Select {
+      if action != Select {
         return false
       }
       let pane = match centered_popup_pane(layout, "Environments", 70, 14) {
@@ -4627,16 +4617,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   }
   // 只读浮层（Help / cURL 预览 / 导入摘要）：点击浮层外部关闭
   if state.help_visible {
-    if action == MouseAction::Select ||
-      action == MouseAction::SetFocus ||
-      action == MouseAction::SetFocusBack {
+    if action == Select || action == SetFocus || action == SetFocusBack {
       state.help_visible = false
     }
     return false
   }
   // 引导卡（Welcome）：点击选项行直接执行对应动作，点击外部关闭
   if state.show_welcome {
-    if action != MouseAction::Select {
+    if action != Select {
       return false
     }
     let layout = match state.last_layout {
@@ -4696,7 +4684,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     let col0 = event.col - 1
     let row0 = event.row - 1
-    if action == MouseAction::Select {
+    if action == Select {
       if col0 < pane.rect.left ||
         col0 > pane.rect.right ||
         row0 < pane.rect.top ||
@@ -4707,13 +4695,23 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           pane,
           preview.show_secrets,
         )
+        let (copy_start, copy_end) = curl_preview_copy_bounds(pane)
         if row0 == pane.inner_top() && col0 >= btn_start && col0 < btn_end {
           preview.show_secrets = !preview.show_secrets
+        } else if row0 == pane.inner_top() &&
+          col0 >= copy_start &&
+          col0 < copy_end {
+          // 与 `y` 一致：所见即所得复制（脱敏态复制脱敏版，明文态复制明文版）
+          if preview.show_secrets {
+            state.copy_curl_include_secrets()
+          } else {
+            state.copy_current_curl()
+          }
         }
       }
-    } else if action == MouseAction::ScrollUp {
+    } else if action == ScrollUp {
       preview.scroll = max(preview.scroll - 1, 0)
-    } else if action == MouseAction::ScrollDown {
+    } else if action == ScrollDown {
       preview.scroll = preview.scroll + 1
     }
     return false
@@ -4729,7 +4727,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     let col0 = event.col - 1
     let row0 = event.row - 1
-    if action == MouseAction::Select &&
+    if action == Select &&
       (
         col0 < pane.rect.left ||
         col0 > pane.rect.right ||
@@ -4737,7 +4735,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 > pane.rect.bottom
       ) {
       state.import_summary = None
-    } else if action == MouseAction::Select && row0 == pane.inner_bottom() {
+    } else if action == Select && row0 == pane.inner_bottom() {
       let x = pane.inner_left() + 1
       if col0 >= x + 6 && col0 < x + 20 {
         summary.show_details = !summary.show_details
@@ -4755,7 +4753,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         None => return false
       }
       if editor.method_menu_open {
-        if action == MouseAction::Select {
+        if action == Select {
           let col0 = event.col - 1
           let row0 = event.row - 1
           match method_dropdown_rect(layout) {
@@ -4777,7 +4775,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         return false
       }
       if editor.auth_menu_open {
-        if action == MouseAction::Select {
+        if action == Select {
           let col0 = event.col - 1
           let row0 = event.row - 1
           match auth_dropdown_rect(layout) {
@@ -4799,7 +4797,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         return false
       }
       if editor.body_menu_open {
-        if action == MouseAction::Select {
+        if action == Select {
           let col0 = event.col - 1
           let row0 = event.row - 1
           match body_dropdown_rect(layout) {
@@ -4825,7 +4823,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         None => false
       }
       if kind_menu_open {
-        if action == MouseAction::Select {
+        if action == Select {
           let col0 = event.col - 1
           let row0 = event.row - 1
           match
@@ -4851,7 +4849,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
-      if action == MouseAction::Select &&
+      if action == Select &&
         layout.header_row >= 0 &&
         event.row - 1 == layout.header_row {
         let col0 = event.col - 1
@@ -4864,7 +4862,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
-      if action == MouseAction::Select {
+      if action == Select {
         match send_button_rect(layout, state.focus.canonical()) {
           Some(rect) if event.row - 1 == rect.top &&
             event.col - 1 >= rect.left &&
@@ -4883,18 +4881,18 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       let req_pane_id = if layout.single_column {
         PaneId::List
       } else {
-        PaneId::Request
+        Request
       }
       let (raw_hit_pane_id, row_in_pane) = match target {
         Some(target) => target
         None => {
           // 点击 Request 顶边框可聚焦 Name 编辑
-          if action == MouseAction::Select {
+          if action == Select {
             match layout.pane(req_pane_id) {
               Some(req_pane) if event.row - 1 == req_pane.rect.top &&
                 event.col - 1 >= req_pane.rect.left &&
                 event.col - 1 <= req_pane.rect.right => {
-                editor.active = EditField::Name
+                editor.active = Name
                 editor.name.move_end()
               }
               _ => ()
@@ -4903,30 +4901,29 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           return false
         }
       }
-      let hit_pane_id = if layout.single_column &&
-        raw_hit_pane_id == PaneId::List {
+      let hit_pane_id = if layout.single_column && raw_hit_pane_id == List {
         PaneId::Request
       } else {
         raw_hit_pane_id
       }
       // 编辑态下左右三栏仍可见，允许滚轮滚动 Response 对照字段而不抢焦点
-      if hit_pane_id == PaneId::Response {
-        if action == MouseAction::ScrollUp {
+      if hit_pane_id == Response {
+        if action == ScrollUp {
           state.response_scroll.scroll_by(-scroll_step())
-        } else if action == MouseAction::ScrollDown {
+        } else if action == ScrollDown {
           state.response_scroll.scroll_by(scroll_step())
         }
         return false
       }
       // 点击 Workspace 树行切换请求前若存在未保存修改 `*` 先触发 Unsaved Changes 确认
-      if hit_pane_id == PaneId::List {
-        if action == MouseAction::Select {
+      if hit_pane_id == List {
+        if action == Select {
           let filter_rows = if state.view.has_query() { 1 } else { 0 }
           match state.view.index_at_screen_row(row_in_pane - filter_rows) {
             Some(idx) =>
               if editor.is_dirty() {
                 state.confirm_unsaved = Some(
-                  UnsavedPrompt::new(UnsavedTarget::SwitchToRow(idx)),
+                  UnsavedPrompt::new(SwitchToRow(idx)),
                 )
               } else {
                 state.editor = None
@@ -4935,43 +4932,37 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               }
             None => ()
           }
-        } else if action == MouseAction::ScrollUp {
+        } else if action == ScrollUp {
           state.view.move_to(state.view.cursor - scroll_step())
-        } else if action == MouseAction::ScrollDown {
+        } else if action == ScrollDown {
           state.view.move_to(state.view.cursor + scroll_step())
         }
         return false
       }
-      if hit_pane_id != PaneId::Request {
+      if hit_pane_id != Request {
         return false
       }
-      if action == MouseAction::ScrollUp {
+      if action == ScrollUp {
         state.request_scroll.scroll_by(-scroll_step())
-      } else if action == MouseAction::ScrollDown {
+      } else if action == ScrollDown {
         state.request_scroll.scroll_by(scroll_step())
-      } else if action == MouseAction::Select {
+      } else if action == Select {
         let pane = match
-          layout.pane(
-            if layout.single_column {
-              PaneId::List
-            } else {
-              PaneId::Request
-            },
-          ) {
+          layout.pane(if layout.single_column { List } else { Request }) {
           Some(pane) => pane
           None => return false
         }
         let col_in_pane = event.col - 1 - pane.inner_left()
         if row_in_pane == -1 {
-          editor.active = EditField::Name
+          editor.active = Name
           editor.cell_editing = true
         } else if row_in_pane == 0 {
           let method_end = 1 + editor_method_width(editor) + 2
           if col_in_pane < method_end {
-            editor.active = EditField::Method
+            editor.active = Method
             editor.toggle_method_menu()
           } else {
-            editor.active = EditField::Url
+            editor.active = Url
             let url_width = match
               send_button_rect(layout, state.focus.canonical()) {
               Some(_) => max(pane.inner_width() - 7, 1)
@@ -4992,68 +4983,62 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               col_in_pane,
               state.request_tab_hscroll,
             ) {
-            TabStripHit::Tab(i) => {
+            Tab(i) => {
               let has_ws = is_websocket_url(editor.url_text())
-              let tab_order : Array[RequestTab] = [
-                RequestTab::Params,
-                RequestTab::Body,
-                RequestTab::Auth,
-                RequestTab::Headers,
-              ]
+              let tab_order : Array[RequestTab] = [Params, Body, Auth, Headers]
               if has_ws {
-                tab_order.push(RequestTab::Ws)
+                tab_order.push(Ws)
               }
-              tab_order.push(RequestTab::Settings)
+              tab_order.push(Settings)
               if i >= 0 && i < tab_order.length() {
                 let tab = tab_order[i]
-                let was_empty_headers = tab == RequestTab::Headers &&
+                let was_empty_headers = tab == Headers &&
                   editor.headers.is_empty()
                 editor.toggle_tab(tab)
                 if editor.tab == Some(tab) {
-                  if !(was_empty_headers &&
-                    editor.active == EditField::HeaderKey) {
+                  if !(was_empty_headers && editor.active == HeaderKey) {
                     editor.cell_editing = false
                     editor.active = match tab {
-                      RequestTab::Params =>
+                      Params =>
                         if editor.params.is_empty() {
-                          EditField::Tab
+                          Tab
                         } else {
-                          EditField::ParamKey
+                          ParamKey
                         }
-                      RequestTab::Body => EditField::BodyMode
-                      RequestTab::Auth => EditField::AuthType
-                      RequestTab::Headers =>
+                      Body => BodyMode
+                      Auth => AuthType
+                      Headers =>
                         if editor.builtin_header_count() > 0 {
-                          EditField::BuiltinHeaders
+                          BuiltinHeaders
                         } else {
-                          EditField::HeaderKey
+                          HeaderKey
                         }
-                      RequestTab::Ws => EditField::WsMessage
-                      RequestTab::Settings => EditField::SettingTimeout
-                      RequestTab::Curl => EditField::Tab
+                      Ws => WsMessage
+                      Settings => SettingTimeout
+                      Curl => Tab
                     }
                   }
                 }
               }
             }
-            TabStripHit::LeftArrow => state.request_tab_hscroll = strip.step(-1)
-            TabStripHit::RightArrow => state.request_tab_hscroll = strip.step(1)
-            TabStripHit::None => ()
+            LeftArrow => state.request_tab_hscroll = strip.step(-1)
+            RightArrow => state.request_tab_hscroll = strip.step(1)
+            None => ()
           }
         } else if row_in_pane >= 2 {
           match editor.tab {
-            Some(RequestTab::Settings) => {
+            Some(Settings) => {
               let idx = state.request_content_index_at(row_in_pane).unwrap_or(0)
               editor.active = match idx {
-                0 => EditField::SettingTimeout
-                1 => EditField::SettingConnectTimeout
-                2 => EditField::SettingMaxBody
-                3 => EditField::SettingVerifyTls
-                _ => EditField::SettingFollowRedirects
+                0 => SettingTimeout
+                1 => SettingConnectTimeout
+                2 => SettingMaxBody
+                3 => SettingVerifyTls
+                _ => SettingFollowRedirects
               }
             }
-            Some(RequestTab::Curl) => ()
-            Some(RequestTab::Ws) => {
+            Some(Curl) => ()
+            Some(Ws) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
                 .unwrap_or(-1)
@@ -5063,9 +5048,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
               )
               let presets_header_idx = 1 + msg_lines
               if idx >= 0 && idx < presets_header_idx {
-                editor.active = EditField::WsMessage
+                editor.active = WsMessage
               } else if idx == presets_header_idx {
-                editor.active = EditField::WsPreset
+                editor.active = WsPreset
               } else if idx > presets_header_idx {
                 let row = clamp(
                   idx - presets_header_idx - 1,
@@ -5073,7 +5058,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   editor.ws_preset_row_count() - 1,
                 )
                 editor.ws_preset_index = row
-                editor.active = EditField::WsPreset
+                editor.active = WsPreset
                 if row == editor.ws_presets.length() {
                   editor.save_ws_preset()
                 } else {
@@ -5081,21 +5066,21 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 }
               }
             }
-            Some(RequestTab::Body) => {
+            Some(Body) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
                 .unwrap_or(-1)
               if idx == 0 {
-                editor.active = EditField::BodyMode
+                editor.active = BodyMode
                 editor.toggle_body_menu()
               } else {
                 match editor.body_mode {
-                  BodyMode::None => ()
-                  BodyMode::Raw => editor.active = EditField::Body
-                  BodyMode::Json | BodyMode::Xml =>
+                  None => ()
+                  Raw => editor.active = Body
+                  Json | Xml =>
                     match editor.body_tree {
                       Some(_) => {
-                        editor.active = EditField::BodyTree
+                        editor.active = BodyTree
                         match editor_tree_target_at_content_row(editor, idx) {
                           Some(target) => {
                             editor.tree_set_selected(target)
@@ -5146,13 +5131,13 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                           None => ()
                         }
                       }
-                      None => editor.active = EditField::Body
+                      None => editor.active = Body
                     }
-                  BodyMode::File => editor.active = EditField::BodyFile
-                  BodyMode::GraphQL =>
+                  File => editor.active = BodyFile
+                  GraphQL =>
                     // 内容行 1 = `query` 标签，接着是 query 各行，再是 `variables` 块
                     editor.active = editor.graphql_field_for_content_row(idx)
-                  BodyMode::UrlEncoded =>
+                  UrlEncoded =>
                     if editor.urlencoded.is_empty() {
                       editor.add_form_row()
                     } else {
@@ -5160,12 +5145,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                       editor.form_index = r
                       let pad_w = form_table_pad_width(editor.urlencoded)
                       editor.active = if col_in_pane >= 2 + pad_w + 2 {
-                        EditField::FormValue
+                        FormValue
                       } else {
-                        EditField::FormKey
+                        FormKey
                       }
                     }
-                  BodyMode::FormData =>
+                  FormData =>
                     if editor.formdata.is_empty() {
                       editor.add_form_row()
                     } else {
@@ -5175,18 +5160,18 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                       let kind_start = 2 + pad_w
                       let kind_end = kind_start + 7
                       if col_in_pane >= kind_start && col_in_pane < kind_end {
-                        editor.active = EditField::FormKind
+                        editor.active = FormKind
                         editor.cycle_next()
                       } else if col_in_pane >= kind_end + 2 {
-                        editor.active = EditField::FormValue
+                        editor.active = FormValue
                       } else {
-                        editor.active = EditField::FormKey
+                        editor.active = FormKey
                       }
                     }
                 }
               }
             }
-            Some(RequestTab::Headers) => {
+            Some(Headers) => {
               let idx = match state.request_content_index_at(row_in_pane) {
                 Some(idx) => idx
                 None => return false
@@ -5198,17 +5183,17 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 max_width=pane_w,
               )
               match row_target {
-                EditorHeaderRowTarget::BuiltinToggle => {
-                  editor.active = EditField::BuiltinHeaders
+                BuiltinToggle => {
+                  editor.active = BuiltinHeaders
                   editor.show_builtin_headers = !editor.show_builtin_headers
                 }
-                EditorHeaderRowTarget::BuiltinRow(b_idx) => {
+                BuiltinRow(b_idx) => {
                   editor.builtin_index = b_idx
-                  editor.active = EditField::BuiltinItem
+                  editor.active = BuiltinItem
                   editor.toggle_current_builtin()
                 }
-                EditorHeaderRowTarget::AddHeader => editor.add_header()
-                EditorHeaderRowTarget::CustomRow(c_idx) => {
+                AddHeader => editor.add_header()
+                CustomRow(c_idx) => {
                   match editor_header_delete_bounds(pane_w) {
                     Some((del_start, del_end)) if col_in_pane >= del_start &&
                       col_in_pane < del_end => {
@@ -5220,18 +5205,18 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   }
                   editor.header_index = c_idx
                   if col_in_pane >= 2 && col_in_pane < 6 {
-                    editor.active = EditField::HeaderCheck
+                    editor.active = HeaderCheck
                     editor.toggle_current_header_enabled()
                   } else if col_in_pane < 6 + pad_w {
-                    editor.active = EditField::HeaderKey
+                    editor.active = HeaderKey
                   } else {
-                    editor.active = EditField::HeaderValue
+                    editor.active = HeaderValue
                   }
                 }
-                EditorHeaderRowTarget::None => ()
+                None => ()
               }
             }
-            Some(RequestTab::Params) =>
+            Some(Params) =>
               if editor.params.is_empty() {
                 editor.add_param()
               } else {
@@ -5243,17 +5228,17 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 editor.param_index = idx
                 let pad_w = kv_table_pad_width(editor.params)
                 editor.active = if col_in_pane >= 2 + pad_w + 2 {
-                  EditField::ParamValue
+                  ParamValue
                 } else {
-                  EditField::ParamKey
+                  ParamKey
                 }
               }
-            Some(RequestTab::Auth) => {
+            Some(Auth) => {
               let idx = state
                 .request_content_index_at(row_in_pane)
                 .unwrap_or(-1)
               if idx == 0 {
-                if editor.auth_type != AuthType::NoAuth &&
+                if editor.auth_type != NoAuth &&
                   auth_reveal_button_at_col(
                     editor.auth_type.label(),
                     2,
@@ -5261,19 +5246,16 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   ) {
                   editor.toggle_auth_secrets()
                 } else {
-                  editor.active = EditField::AuthType
+                  editor.active = AuthType
                   editor.toggle_auth_menu()
                 }
-              } else if idx == 1 && editor.auth_type != AuthType::NoAuth {
-                editor.active = EditField::AuthField1
+              } else if idx == 1 && editor.auth_type != NoAuth {
+                editor.active = AuthField1
               } else if idx == 2 &&
-                (
-                  editor.auth_type == AuthType::Basic ||
-                  editor.auth_type == AuthType::ApiKey
-                ) {
-                editor.active = EditField::AuthField2
-              } else if idx == 3 && editor.auth_type == AuthType::ApiKey {
-                editor.active = EditField::AuthIn
+                (editor.auth_type == Basic || editor.auth_type == ApiKey) {
+                editor.active = AuthField2
+              } else if idx == 3 && editor.auth_type == ApiKey {
+                editor.active = AuthIn
                 match
                   auth_pill_at_col(
                     auth_in_options(),
@@ -5301,7 +5283,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   // - 点击 `[Settings]` → 打开 Workspace Settings
   // - 点击 `env: <name>` → 打开 Environments 浮层
   // - 点击路径区 → 打开 Workspace Settings（含 Path Display 模式切换）
-  if action == MouseAction::Select &&
+  if action == Select &&
     layout.header_row >= 0 &&
     event.row - 1 == layout.header_row {
     let col0 = event.col - 1
@@ -5315,7 +5297,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     return false
   }
   // 请求顶线末尾 `[SEND]` 按钮：始终显示且可点击
-  if action == MouseAction::Select {
+  if action == Select {
     match send_button_rect(layout, state.focus.canonical()) {
       Some(rect) if event.row - 1 == rect.top &&
         event.col - 1 >= rect.left &&
@@ -5326,16 +5308,29 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       _ => ()
     }
   }
+  // Request 面板顶边右侧的 `wrap:on` / `wrap:off` 徽标（边框上，hit_test 不覆盖）
+  if action == Select &&
+    state.request_wrap_badge_hit(layout, event.row, event.col) {
+    state.toggle_request_wrap()
+    state.set_status(
+      if state.request_wrap {
+        "request wrap: on"
+      } else {
+        "request wrap: off"
+      },
+    )
+    return false
+  }
   let target = hit_test(layout, event.row, event.col)
   let (hit_pane_id, row_in_pane) = match target {
     Some(target) => target
     None => return false
   }
-  let pane_id = if layout.single_column && hit_pane_id == PaneId::List {
+  let pane_id = if layout.single_column && hit_pane_id == List {
     match state.focus.canonical() {
-      Focus::Request | Focus::Detail => PaneId::Request
-      Focus::Response => PaneId::Response
-      Focus::List => PaneId::List
+      Request | Detail => PaneId::Request
+      Response => Response
+      List => List
     }
   } else {
     hit_pane_id
@@ -5347,8 +5342,8 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     Idle => -1
     Sending | Failed(_) | Received(_) | Streaming(_) | Ws(_) => 0
   }
-  if action == MouseAction::Select {
-    if pane_id == PaneId::Request &&
+  if action == Select {
+    if pane_id == Request &&
       state.details is None &&
       !state.view.has_query() &&
       row_in_pane == 0 {
@@ -5362,41 +5357,41 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         return false
       }
     }
-    if pane_id == PaneId::Request && row_in_pane == 0 {
+    if pane_id == Request && row_in_pane == 0 {
       state.open_editor()
       return false
     }
-    if pane_id == PaneId::Request &&
-      state.request_tab == Some(RequestTab::Auth) &&
+    if pane_id == Request &&
+      state.request_tab == Some(Auth) &&
       state.request_content_index_at(row_in_pane) == Some(0) {
       let auth_type = match state.details {
         Some(details) =>
           match details.request {
             Some(request) => request.auth.auth_type
-            None => AuthType::NoAuth
+            None => NoAuth
           }
-        None => AuthType::NoAuth
+        None => NoAuth
       }
       let col_in_pane = request_pane_inner_col(layout, event.col)
       let prefix = state.request_browse_row_prefix(0)
-      if auth_type != AuthType::NoAuth &&
+      if auth_type != NoAuth &&
         auth_reveal_button_at_col(auth_type.label(), prefix, col_in_pane) {
         state.toggle_auth_secrets()
         return false
       }
       state.open_editor()
       match state.editor {
-        Some(editor) => editor.active = EditField::AuthType
+        Some(editor) => editor.active = AuthType
         None => ()
       }
       return false
     }
-    if pane_id == PaneId::Request && row_in_pane == 1 {
+    if pane_id == Request && row_in_pane == 1 {
       ignore(state.select_request_tab_at_col(event.col))
       return false
     }
-    if pane_id == PaneId::Request &&
-      state.request_tab == Some(RequestTab::Settings) &&
+    if pane_id == Request &&
+      state.request_tab == Some(Settings) &&
       row_in_pane >= req_hdr {
       // req 页 settings 标签内容：点击直接就地进入编辑态并聚焦对应字段
       let content_row = match state.request_content_index_at(row_in_pane) {
@@ -5406,21 +5401,29 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       state.open_editor_on_setting(content_row)
       return false
     }
-    if pane_id == PaneId::Response &&
-      resp_tab_row >= 0 &&
-      row_in_pane == resp_tab_row {
+    if pane_id == Response && resp_tab_row >= 0 && row_in_pane == resp_tab_row {
+      if state.response_wrap_badge_hit(layout, event.col) {
+        state.toggle_response_wrap()
+        state.set_status(
+          if state.response_wrap {
+            "response wrap: on"
+          } else {
+            "response wrap: off (use ←/→ to scroll)"
+          },
+        )
+        return false
+      }
       ignore(state.select_response_tab_at_col(event.col))
       return false
     }
-    if pane_id == PaneId::List {
+    if pane_id == List {
       let filter_rows = if state.view.has_query() { 1 } else { 0 }
       if state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows) {
-        state.focus = Focus::List
+        state.focus = List
         state.single_view = Tree
       }
-    } else if pane_id == PaneId::Request {
-      if state.request_tab == Some(RequestTab::Headers) &&
-        row_in_pane >= req_hdr {
+    } else if pane_id == Request {
+      if state.request_tab == Some(Headers) && row_in_pane >= req_hdr {
         state.last_param_click_index = None
         state.last_body_click_index = None
         let content_row = match state.request_content_index_at(row_in_pane) {
@@ -5436,17 +5439,17 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 content_row,
                 show_secrets=state.show_auth_secrets,
               ) {
-              Some(RequestHeaderRowTarget::BuiltinToggle) => {
+              Some(BuiltinToggle) => {
                 state.last_header_click_index = None
                 state.toggle_builtin_headers()
                 return false
               }
-              Some(RequestHeaderRowTarget::BuiltinRow(key)) => {
+              Some(BuiltinRow(key)) => {
                 state.last_header_click_index = None
                 state.toggle_builtin_header_by_name(key)
                 return false
               }
-              Some(RequestHeaderRowTarget::CustomRow(c_idx)) => {
+              Some(CustomRow(c_idx)) => {
                 let col_in_pane = request_pane_inner_col(layout, event.col)
                 let prefix = state.request_browse_row_prefix(content_row)
                 if col_in_pane >= prefix && col_in_pane < prefix + 4 {
@@ -5464,7 +5467,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                   let field = if col_in_pane >= prefix + 4 + pad_w {
                     EditField::HeaderValue
                   } else {
-                    EditField::HeaderKey
+                    HeaderKey
                   }
                   state.open_editor_on_header(c_idx, field)
                   return false
@@ -5472,13 +5475,13 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
                 state.last_header_click_index = Some(c_idx)
                 ignore(
                   state.select_pane_at_screen_row(
-                    PaneId::Request,
+                    Request,
                     row_in_pane - req_hdr,
                   ),
                 )
                 return false
               }
-              Some(RequestHeaderRowTarget::AddHeader) => {
+              Some(AddHeader) => {
                 state.last_header_click_index = None
                 state.open_editor_on_new_header()
                 return false
@@ -5487,8 +5490,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             }
           None => state.last_header_click_index = None
         }
-      } else if state.request_tab == Some(RequestTab::Params) &&
-        row_in_pane >= req_hdr {
+      } else if state.request_tab == Some(Params) && row_in_pane >= req_hdr {
         state.last_header_click_index = None
         state.last_body_click_index = None
         if handle_browse_params_click(
@@ -5500,16 +5502,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           ) {
           return false
         }
-      } else if state.request_tab == Some(RequestTab::Ws) &&
-        row_in_pane >= req_hdr {
+      } else if state.request_tab == Some(Ws) && row_in_pane >= req_hdr {
         state.last_header_click_index = None
         state.last_param_click_index = None
         state.last_body_click_index = None
         if handle_browse_ws_click(state, row_in_pane, req_hdr) {
           return false
         }
-      } else if state.request_tab == Some(RequestTab::Body) &&
-        row_in_pane >= req_hdr {
+      } else if state.request_tab == Some(Body) && row_in_pane >= req_hdr {
         state.last_header_click_index = None
         state.last_param_click_index = None
         if handle_browse_body_click(
@@ -5526,33 +5526,26 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         state.last_param_click_index = None
         state.last_body_click_index = None
       }
-      if state.select_pane_at_screen_row(PaneId::Request, row_in_pane - req_hdr) {
+      if state.select_pane_at_screen_row(Request, row_in_pane - req_hdr) {
         ignore(state.toggle_request_fold_at_cursor())
-        state.request_scroll.set_content(
-          state.pane_content_length(PaneId::Request),
-        )
+        state.request_scroll.set_content(state.pane_content_length(Request))
       }
-    } else if pane_id == PaneId::Response {
-      if state.select_pane_at_screen_row(
-          PaneId::Response,
-          row_in_pane - resp_hdr,
-        ) {
+    } else if pane_id == Response {
+      if state.select_pane_at_screen_row(Response, row_in_pane - resp_hdr) {
         state.toggle_fold_at_cursor()
-        state.response_scroll.set_content(
-          state.pane_content_length(PaneId::Response),
-        )
+        state.response_scroll.set_content(state.pane_content_length(Response))
       }
     }
     return false
   }
   // 横向滚轮：滚指针所在面板的标签条一档（不抢焦点，不改正文偏移）
-  if action == MouseAction::ScrollLeft || action == MouseAction::ScrollRight {
-    let dir = if action == MouseAction::ScrollRight { 1 } else { -1 }
-    if pane_id == PaneId::Request {
+  if action == ScrollLeft || action == ScrollRight {
+    let dir = if action == ScrollRight { 1 } else { -1 }
+    if pane_id == Request {
       let width = state.request_tab_row_width()
       let strip = state.request_tab_strip(width)
       state.request_tab_hscroll = strip.step(dir)
-    } else if pane_id == PaneId::Response {
+    } else if pane_id == Response {
       let width = state.response_tab_row_width()
       let strip = state.response_tab_strip(width)
       state.response_tab_hscroll = strip.step(dir)
@@ -5560,62 +5553,60 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     return false
   }
   match action {
-    MouseAction::Select => ()
-    MouseAction::SetFocus =>
+    Select => ()
+    SetFocus =>
       match pane_id {
-        PaneId::List => {
-          state.focus = Focus::List
+        List => {
+          state.focus = List
           state.single_view = Tree
         }
-        PaneId::Request => {
-          state.focus = Focus::Request
+        Request => {
+          state.focus = Request
           state.single_view = Request
         }
-        PaneId::Response => {
-          state.focus = Focus::Response
+        Response => {
+          state.focus = Response
           state.single_view = Response
         }
         _ => ()
       }
-    MouseAction::SetFocusBack => {
+    SetFocusBack => {
       state.focus = state.focus.prev()
       state.single_view = single_view_of_focus(state.focus)
     }
-    MouseAction::ToggleFold =>
-      if pane_id == PaneId::List {
-        state.focus = Focus::List
+    ToggleFold =>
+      if pane_id == List {
+        state.focus = List
         state.single_view = Tree
         let filter_rows = if state.view.has_query() { 1 } else { 0 }
         ignore(state.view.toggle_fold_at_screen_row(row_in_pane - filter_rows))
-      } else if pane_id == PaneId::Response {
+      } else if pane_id == Response {
         ignore(
           state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - resp_hdr),
         )
-        state.response_scroll.set_content(
-          state.pane_content_length(PaneId::Response),
-        )
-      } else if pane_id == PaneId::Request {
+        state.response_scroll.set_content(state.pane_content_length(Response))
+      } else if pane_id == Request {
         ignore(
           state.toggle_pane_fold_at_screen_row(pane_id, row_in_pane - req_hdr),
         )
       }
-    MouseAction::ScrollUp =>
-      if pane_id == PaneId::List {
+    ScrollUp =>
+      if pane_id == List {
         state.view.move_to(state.view.cursor - scroll_step())
-      } else if pane_id == PaneId::Request {
+      } else if pane_id == Request {
         state.request_scroll.scroll_by(-scroll_step())
-      } else if pane_id == PaneId::Response {
+      } else if pane_id == Response {
         state.response_scroll.scroll_by(-scroll_step())
       }
-    MouseAction::ScrollDown =>
-      if pane_id == PaneId::List {
+    ScrollDown =>
+      if pane_id == List {
         state.view.move_to(state.view.cursor + scroll_step())
-      } else if pane_id == PaneId::Request {
+      } else if pane_id == Request {
         state.request_scroll.scroll_by(scroll_step())
-      } else if pane_id == PaneId::Response {
+      } else if pane_id == Response {
         state.response_scroll.scroll_by(scroll_step())
       }
-    MouseAction::None | MouseAction::ScrollLeft | MouseAction::ScrollRight => ()
+    None | ScrollLeft | ScrollRight => ()
   }
   false
 }
@@ -5633,35 +5624,24 @@ pub fn AppState::request_tab_strip(self : AppState, width : Int32) -> TabStrip {
   match self.editor {
     Some(editor) => {
       labels.push(
-        params_tab_label(
-          editor.tab == Some(RequestTab::Params),
-          editor.params.length(),
-        ),
+        params_tab_label(editor.tab == Some(Params), editor.params.length()),
       )
       labels.push(
-        body_tab_label(
-          editor.tab == Some(RequestTab::Body),
-          editor.body_config(),
-        ),
+        body_tab_label(editor.tab == Some(Body), editor.body_config()),
       )
       labels.push(
-        auth_tab_label(
-          editor.tab == Some(RequestTab::Auth),
-          editor.auth_config(),
-        ),
+        auth_tab_label(editor.tab == Some(Auth), editor.auth_config()),
       )
-      labels.push(
-        editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
-      )
+      labels.push(editor.headers_tab_label(editor.tab == Some(Headers)))
       if is_websocket_url(editor.url_text()) {
         labels.push(
           ws_tab_label(
-            editor.tab == Some(RequestTab::Ws),
+            editor.tab == Some(Ws),
             @utf8.encode(editor.ws_message.text()).length(),
           ),
         )
       }
-      labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
+      labels.push(settings_tab_label(editor.tab == Some(Settings)))
     }
     None =>
       match self.details {
@@ -5714,13 +5694,7 @@ pub fn AppState::request_tab_row_width(self : AppState) -> Int32 {
     None => return 0
   }
   let pane = match
-    layout.pane(
-      if layout.single_column {
-        PaneId::List
-      } else {
-        PaneId::Request
-      },
-    ) {
+    layout.pane(if layout.single_column { List } else { Request }) {
     Some(pane) => pane
     None => return 0
   }
@@ -5734,16 +5708,16 @@ pub fn AppState::request_tab_row_width(self : AppState) -> Int32 {
 ///|
 /// 是否需要显示右栏下段 `response`：有选中请求且已发过请求（非 `Idle`）时才显示。
 pub fn AppState::should_show_response(self : AppState) -> Bool {
-  self.details is Some(_) && self.response != ResponseState::Idle
+  self.details is Some(_) && self.response != Idle
 }
 
 ///|
 /// 计算 1-based 鼠标列号在请求面板内容区的 0-based 列偏移（兼容双栏与单栏模式）。
 fn request_pane_inner_col(layout : Layout, col : Int32) -> Int32 {
-  match layout.pane(PaneId::Request) {
+  match layout.pane(Request) {
     Some(p) => col - 1 - p.inner_left()
     None =>
-      match layout.pane(PaneId::List) {
+      match layout.pane(List) {
         Some(p) => col - 1 - p.inner_left()
         None => -1
       }
@@ -5758,18 +5732,12 @@ pub fn AppState::response_tab_row_width(self : AppState) -> Int32 {
     None => return 0
   }
   let pane = match
-    layout.pane(
-      if layout.single_column {
-        PaneId::List
-      } else {
-        PaneId::Response
-      },
-    ) {
+    layout.pane(if layout.single_column { List } else { Response }) {
     Some(pane) => pane
     None => return 0
   }
   let w = pane.inner_width()
-  max(w - response_wrap_badge_reserve(w), 1)
+  max(w - wrap_badge_reserve(w), 1)
 }
 
 ///|
@@ -5878,24 +5846,21 @@ fn editor_tab_strip(
   hscroll : Int32,
 ) -> TabStrip {
   let labels = [
-    params_tab_label(
-      editor.tab == Some(RequestTab::Params),
-      editor.params.length(),
-    ),
-    body_tab_label(editor.tab == Some(RequestTab::Body), editor.body_config()),
-    auth_tab_label(editor.tab == Some(RequestTab::Auth), editor.auth_config()),
-    editor.headers_tab_label(editor.tab == Some(RequestTab::Headers)),
+    params_tab_label(editor.tab == Some(Params), editor.params.length()),
+    body_tab_label(editor.tab == Some(Body), editor.body_config()),
+    auth_tab_label(editor.tab == Some(Auth), editor.auth_config()),
+    editor.headers_tab_label(editor.tab == Some(Headers)),
   ]
   // ws 请求才多出 `ws` 标签（与 `editor_lines` 同一口径）
   if is_websocket_url(editor.url_text()) {
     labels.push(
       ws_tab_label(
-        editor.tab == Some(RequestTab::Ws),
+        editor.tab == Some(Ws),
         @utf8.encode(editor.ws_message.text()).length(),
       ),
     )
   }
-  labels.push(settings_tab_label(editor.tab == Some(RequestTab::Settings)))
+  labels.push(settings_tab_label(editor.tab == Some(Settings)))
   tab_strip_split(
     labels,
     tab_row_width(pane_width, 2),
@@ -5914,9 +5879,98 @@ fn editor_tab_hit_at_col(
   hscroll : Int32,
 ) -> TabStripHit {
   if col_in_pane < 2 {
-    return TabStripHit::None
+    return None
   }
   editor_tab_strip(editor, pane_width, hscroll).hit_at(col_in_pane - 2)
+}
+
+///|
+/// 点击命中折行徽标的公用判定：面板内列落在最右侧 `wrap_badge_reserve` 列里。
+fn wrap_badge_hit_at(pane : Pane, col : Int32) -> Bool {
+  let width = pane.inner_width()
+  let reserve = wrap_badge_reserve(width)
+  if reserve <= 0 {
+    return false
+  }
+  let col0 = col - 1
+  if col0 < pane.inner_left() || col0 > pane.inner_right() {
+    return false
+  }
+  let col_in_pane = col0 - pane.inner_left()
+  col_in_pane >= width - reserve
+}
+
+///|
+/// 点击 Request 面板顶边右侧摘要里的 `wrap:on` / `wrap:off` 徽标（浏览态 / 编辑态都可点）。
+pub fn AppState::request_wrap_badge_hit(
+  self : AppState,
+  layout : Layout,
+  row : Int32,
+  col : Int32,
+) -> Bool {
+  let pane = match
+    layout.pane(if layout.single_column { List } else { Request }) {
+    Some(pane) => pane
+    None => return false
+  }
+  if !pane.bordered || pane.rect.top != row - 1 {
+    return false
+  }
+  let summary = self.request_summary_text(pane.inner_width())
+  if summary == "" || pane.rect.width() < 16 {
+    return false
+  }
+  let max_sum_w = max(pane.rect.width() - 10, 4)
+  let sum_shown = truncate_to_width(summary, max_sum_w, ascii=self.accessible)
+  let sum_start = pane.rect.right - 1 - display_width(" " + sum_shown + " ")
+  if sum_start <= pane.rect.left + 4 {
+    return false
+  }
+  let offset = request_summary_wrap_offset(self.request_undefined_count())
+  let col0 = col - 1
+  let badge_w = display_width(
+    wrap_badge_label(self.request_wrap, pane.inner_width()),
+  )
+  col0 >= sum_start + 1 + offset && col0 < sum_start + 1 + offset + badge_w
+}
+
+///|
+/// 当前请求的未定义变量个数（顶边摘要里 `! N undef` 那段用）。
+pub fn AppState::request_undefined_count(self : AppState) -> Int32 {
+  match self.details {
+    Some(details) => details.undefined_vars.length()
+    None => 0
+  }
+}
+
+///|
+/// Request 面板顶边右侧摘要文本（未定义变量告警 + 折行徽标）。
+pub fn AppState::request_summary_text(self : AppState, width : Int32) -> String {
+  let has_pane = self.editor is Some(_) ||
+    (match self.details {
+      Some(details) => details.request is Some(_)
+      None => false
+    })
+  if !has_pane {
+    return ""
+  }
+  request_pane_summary(self.request_undefined_count(), self.request_wrap, width)
+}
+
+///|
+/// 点击 Response 面板标签行右上角的 `wrap:on` / `wrap:off` 徽标。
+pub fn AppState::response_wrap_badge_hit(
+  self : AppState,
+  layout : Layout,
+  col : Int32,
+) -> Bool {
+  ignore(self)
+  let pane = match
+    layout.pane(if layout.single_column { List } else { Response }) {
+    Some(pane) => pane
+    None => return false
+  }
+  wrap_badge_hit_at(pane, col)
 }
 
 ///|
@@ -5929,11 +5983,7 @@ pub fn AppState::select_request_tab_at_col(
     Some(layout) => layout
     None => return false
   }
-  let target_pane = if layout.single_column {
-    PaneId::List
-  } else {
-    PaneId::Request
-  }
+  let target_pane = if layout.single_column { PaneId::List } else { Request }
   let pane = match layout.pane(target_pane) {
     Some(pane) => pane
     None => return false
@@ -5957,8 +6007,13 @@ pub fn AppState::select_request_tab_at_col(
     gap_width=3,
   )
   match strip.hit_at(col_in_pane) {
-    TabStripHit::Tab(i) => {
+    Tab(i) => {
       let tab = entries[i].0
+      if tab == Curl {
+        // cURL 标签是按钮：点它弹独立的 cURL 预览浮层（与 `c` 同一个窗口）
+        self.open_curl_preview()
+        return true
+      }
       self.request_tab = if self.request_tab == Some(tab) {
         None
       } else {
@@ -5968,15 +6023,15 @@ pub fn AppState::select_request_tab_at_col(
       self.request_scroll.to_top()
       true
     }
-    TabStripHit::LeftArrow => {
+    LeftArrow => {
       self.request_tab_hscroll = strip.step(-1)
       true
     }
-    TabStripHit::RightArrow => {
+    RightArrow => {
       self.request_tab_hscroll = strip.step(1)
       true
     }
-    TabStripHit::None => false
+    None => false
   }
 }
 
@@ -5990,11 +6045,7 @@ pub fn AppState::select_response_tab_at_col(
     Some(layout) => layout
     None => return false
   }
-  let target_pane = if layout.single_column {
-    PaneId::List
-  } else {
-    PaneId::Response
-  }
+  let target_pane = if layout.single_column { PaneId::List } else { Response }
   let pane = match layout.pane(target_pane) {
     Some(pane) => pane
     None => return false
@@ -6007,7 +6058,7 @@ pub fn AppState::select_response_tab_at_col(
   let entries = response_tab_labels(self.response, self.response_view)
   let labels = entries.map(fn(t) { t.1 })
   let tab_budget = max(
-    pane.inner_width() - response_wrap_badge_reserve(pane.inner_width()),
+    pane.inner_width() - wrap_badge_reserve(pane.inner_width()),
     1,
   )
   let strip = tab_strip_with_gap(
@@ -6017,7 +6068,7 @@ pub fn AppState::select_response_tab_at_col(
     gap_width=3,
   )
   match strip.hit_at(col_in_pane) {
-    TabStripHit::Tab(i) => {
+    Tab(i) => {
       let view = entries[i].0
       let shown = self.response_view == Some(view)
       self.response_view = if shown { None } else { Some(view) }
@@ -6026,15 +6077,15 @@ pub fn AppState::select_response_tab_at_col(
       self.response_scroll.to_top()
       true
     }
-    TabStripHit::LeftArrow => {
+    LeftArrow => {
       self.response_tab_hscroll = strip.step(-1)
       true
     }
-    TabStripHit::RightArrow => {
+    RightArrow => {
       self.response_tab_hscroll = strip.step(1)
       true
     }
-    TabStripHit::None => false
+    None => false
   }
 }
 
@@ -6071,7 +6122,7 @@ pub fn hit_test(layout : Layout, row : Int32, col : Int32) -> (PaneId, Int32)? {
   if row < 0 || col < 0 {
     return None
   }
-  let panes : Array[PaneId] = [PaneId::List, PaneId::Request, PaneId::Response]
+  let panes : Array[PaneId] = [List, Request, Response]
   for id in panes {
     match layout.pane(id) {
       Some(pane) => {
