@@ -17,7 +17,7 @@
    ```
 2. **启动本地演示服务端**（覆盖 HTTP 方法、status、gzip/deflate、chunked、redirect、delay 等）：
    ```bash
-   python3 examples/demo_server.py
+   python3 scripts/demo_server.py
    ```
 3. **隔离工作区**：测试时通过环境变量 `MPOST_WORKSPACE=/tmp/mpost_test_ws` 指定临时工作区，避免污染仓库根目录。
 
