@@ -341,6 +341,21 @@ test "response: gzip 解压超 max_body_bytes 报 Decompress 并点明限额" {
 }
 
 ///|
+test "response: deflate 解压超 max_body_bytes 也报 Decompress 并点明限额" {
+  let payload = "a".repeat(64 * 1024)
+  let z = @zlib.compress(@utf8.encode(payload))
+  let buf = @buffer.Buffer()
+  buf.write_string_utf8(
+    "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: " +
+    z.length().to_string() +
+    "\r\n\r\n",
+  )
+  buf.write_bytesview(z)
+  let msg = err_of(buf.to_bytes(), max_body_bytes=1024)
+  assert_true(msg.contains("max_body_bytes"))
+}
+
+///|
 fn err_of(
   raw : Bytes,
   max_body_bytes~ : Int32 = 4 * 1024 * 1024,

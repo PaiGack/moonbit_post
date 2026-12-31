@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 把当前分支同步推送到 GitHub 仓库 PaiGack/moonbit_gmsm。
-# 仓库 HTTPS 地址：https://github.com/PaiGack/moonbit_gmsm.git
-# 仓库 SSH  地址：git@github.com:PaiGack/moonbit_gmsm.git（本脚本使用 HTTPS + token）
+# 把当前分支同步推送到 GitHub 仓库 PaiGack/moonbit_post。
+# 仓库 HTTPS 地址：https://github.com/PaiGack/moonbit_post.git
+# 仓库 SSH  地址：git@github.com:PaiGack/moonbit_post.git（本脚本使用 HTTPS + token）
 # origin 仍指向 CNB，脚本不会修改任何 remote 配置。
 #
 # 用法：

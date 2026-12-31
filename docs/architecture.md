@@ -31,8 +31,8 @@ HTTP/1.1 请求并查看响应/SSE/WebSocket；`mpost run` 用于批量执行与
 | `moonbit-community/pty` | `0.5.0` | 仅 `tests/` 的 PTY 界面端到端测试使用 |
 
 TUI 底座沿用自有项目 `PaiGack/moonbit_dive` 的 `tui` 包（Apache-2.0），在本仓作为
-`tui/` 统一维护。产品代码不依赖任何外部网络服务；`http_client/live_test.mbt` 的公网
-用例除外。
+`tui/` 统一维护；原许可见 `LICENSE.dive`，派生说明与依赖归属见仓库根 `NOTICE`。
+产品代码不依赖任何外部网络服务；`http_client/live_test.mbt` 的公网用例除外。
 
 文档与命名约定：同一功能只维护一份文档；文档文件名与标题使用无歧义完整术语
 （WebSocket 文档为 `websocket.md`，不缩写为 `ws.md`）。`Workspace` 专指 `.mpost/`
@@ -57,9 +57,10 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 依赖方向：
 
 - `collection`、`cookie` 只依赖 core；`cookie` 不碰 IO，是所有 Cookie 逻辑的唯一实现。
-- `openapi` 只依赖 `collection`；`curl` 依赖 `collection` + `cookie`（`-b <文件>` 的
-  Netscape 解析），两者是并列的导入适配器。
-- `http_client` 依赖 `collection`（请求/设置类型）、`cookie` 与 core 的 socket/TLS/websocket/gzip。
+- `openapi` 只依赖 `collection` 与 `yaml`（YAML 事件流）；`curl` 依赖 `collection` +
+  `cookie`（`-b <文件>` 的 Netscape 解析），两者是并列的导入适配器。
+- `http_client` 依赖 `collection`（请求/设置类型）、`cookie`、core 的
+  socket/TLS/websocket/gzip/flate/zlib 与 `XMLParser`（请求体 XML Content-Type 嗅探）。
 - `runner` 依赖 `collection` + `http_client` + `cookie`。
 - `workspace` 依赖 `collection` + `cookie`，不识别文档格式；解析由调用方注入。
 - `tui` 依赖 `collection`、`curl`、`cookie`（共享 Cookie Jar 与管理器）与终端/XML 解析库，
@@ -175,12 +176,16 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 - 单请求扩展字段：`request.x-mpost-settings`（超时/TLS/重定向覆盖）、
   `request.x-mpost-ws`（WS 发送内容与预设）、`x-mpost-disabled-headers`（禁用内置头）。
 - 请求限制优先级：**单请求 `x-mpost-settings` > CLI flag > 环境变量 > workspace
-  `settings` > 默认值**。非法 CLI/环境变量值报错退 2；磁盘上的非法 settings 值按缺省处理。
+  `settings` > 默认值**（workspace 层在 workspace 会话与 `mpost run [file]` 定位到已有
+  工作区时只读应用；一次性文件 TUI 入口不挂工作区）。非法 CLI/环境变量值报错退 2；
+  `x-mpost-settings` 非法值按缺省处理，`workspace.json.settings` 非法值直接报 `InvalidJson`。
 - 写路径：`tui` 只产生 `Effect`（保存/删除请求、新建/重命名/移动/删除文件夹、导入、
   环境、设置、列文件、复制），由 `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；
-  失败折成状态行消息，不 panic、不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护。
+  失败折成状态行消息，不 panic、不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护；
+  覆盖前备份只读普通文件且 ≤64 MB。
 - Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（保存
-  session cookie，损坏容错）；`cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
+  session cookie，损坏容错；读取前校验普通文件与 ≤16 MB；空 jar 删除前先备份）；
+  `cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
   内存 `CookieJar`（TUI 不碰 IO），退出时在 `protect_from_cancel` 内写回；`mpost <file>`
   只用内存 jar。`mpost run` 默认本次运行独立内存 jar，`--cookie-jar` / `--cookie` /
   `--workspace-cookies` 显式加载/写入文件。

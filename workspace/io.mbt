@@ -45,6 +45,36 @@ async fn read_text_file_limited(
 }
 
 ///|
+/// 文本层面的 JSON 嵌套深度预检：只数字符串以外的 `{` / `[`，超过 `limit` 直接报错。
+/// core/json 的 `@json.parse` 不接受深度参数（默认不拦），不能把上限交给它。
+fn json_nesting_exceeded(text : String, limit : Int32) -> Bool {
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for ch in text {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else if ch == '\\' {
+        escaped = true
+      } else if ch == '"' {
+        in_string = false
+      }
+    } else if ch == '"' {
+      in_string = true
+    } else if ch == '{' || ch == '[' {
+      depth = depth + 1
+      if depth > limit {
+        return true
+      }
+    } else if (ch == '}' || ch == ']') && depth > 0 {
+      depth = depth - 1
+    }
+  }
+  false
+}
+
+///|
 /// 读一份 JSON 文件。读不了 → `ReadFailed`，超限 → `LimitExceeded`，
 /// 不是合法 JSON / 嵌套太深 → `InvalidJson`。
 async fn read_json_file_limited(
@@ -52,7 +82,12 @@ async fn read_json_file_limited(
   max_bytes : Int64,
 ) -> Json raise WorkspaceError {
   let text = read_text_file_limited(path, max_bytes)
-  // 默认嵌套深度上限即 128（与 max_json_depth 一致）
+  if json_nesting_exceeded(text, max_json_depth) {
+    raise InvalidJson(
+      path~,
+      message="json nesting depth exceeds " + max_json_depth.to_string(),
+    )
+  }
   @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
@@ -88,6 +123,9 @@ async fn backup_existing_file(
   if !path_exists(path) {
     return
   }
+  // 覆盖前备份前先校验：只读普通文件（不跟随符号链接）且不超过通用快照上限，
+  // 避免被外部替换成巨大文件 / FIFO / 符号链接时把无关数据读进内存或备份目录。
+  ignore(check_readable_file(path, max_snapshot_bytes))
   ensure_dir(backups_dir(root))
   let base = backup_name_for(path)
   let dir = backups_dir(root)
@@ -117,10 +155,13 @@ async fn write_text_file_atomic(
   root : String,
   path : String,
   text : String,
+  backup~ : Bool = true,
 ) -> Unit raise WorkspaceError {
   let parent = @path.Path::dirname(path).to_string()
   ensure_dir(parent)
-  backup_existing_file(root, path)
+  if backup {
+    backup_existing_file(root, path)
+  }
   let n : UInt64 = @random.uint64()
   let tmp = path + ".tmp-" + n.to_string(radix=16)
   @fs.write_file(tmp, text) catch {
@@ -183,8 +224,15 @@ fn validate_workspace(
 ///|
 async fn file_sha256_opt(path : String) -> String? noraise {
   try {
-    let text = @fs.read_file(path).text()
-    Some(sha256_hex(@utf8.encode(text)))
+    let size = @fs.file_size(path)
+    if size > max_workspace_bytes {
+      // 外部把 workspace.json 换成超大文件：当作已变更（哨兵值不会等于任何 sha256），
+      // 触发 Conflict，避免把整个大文件读进内存算 hash。
+      Some("<too-large>")
+    } else {
+      let text = @fs.read_file(path).text()
+      Some(sha256_hex(@utf8.encode(text)))
+    }
   } catch {
     _ => None
   } noraise {
@@ -193,16 +241,36 @@ async fn file_sha256_opt(path : String) -> String? noraise {
 }
 
 ///|
-/// 读 `<ws>/.mpost/workspace.json`：坏 JSON / 结构不对抛 `InvalidJson`。
-pub async fn load_workspace(root : String) -> Workspace raise WorkspaceError {
-  let path = workspace_json_path(root)
-  let text = read_text_file_limited(path, max_workspace_bytes)
+/// workspace.json / 备份文件文本 → Workspace（检查嵌套深度 + 严格解码）。
+fn parse_workspace_text(
+  text : String,
+  path : String,
+) -> Workspace raise WorkspaceError {
+  if json_nesting_exceeded(text, max_json_depth) {
+    raise InvalidJson(
+      path~,
+      message="json nesting depth exceeds " + max_json_depth.to_string(),
+    )
+  }
   let json = @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
-  let ws = Workspace::from_json(json, path)
+  Workspace::from_json(json, path)
+}
+
+///|
+/// 从指定路径读 workspace 文件并记录文件 hash（恢复备份也复用）。
+async fn load_workspace_file(path : String) -> Workspace raise WorkspaceError {
+  let text = read_text_file_limited(path, max_workspace_bytes)
+  let ws = parse_workspace_text(text, path)
   ws.sync_state.set("hash", sha256_hex(@utf8.encode(text)))
   ws
+}
+
+///|
+/// 读 `<ws>/.mpost/workspace.json`：坏 JSON / 结构不对抛 `InvalidJson`。
+pub async fn load_workspace(root : String) -> Workspace raise WorkspaceError {
+  load_workspace_file(workspace_json_path(root))
 }
 
 ///|

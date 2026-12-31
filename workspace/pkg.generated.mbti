@@ -66,6 +66,8 @@ pub async fn load_snapshot(String, String) -> ImportSnapshot raise WorkspaceErro
 
 pub async fn load_workspace(String) -> Workspace raise WorkspaceError
 
+pub let max_cookie_jar_bytes : Int64
+
 pub let max_env_bytes : Int64
 
 pub let max_import_source_bytes : Int64

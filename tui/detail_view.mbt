@@ -924,7 +924,7 @@ pub fn request_lines_for(
         }
         Some(Settings) => {
           let settings = request.request_settings
-          let defaults = RequestLimits::default()
+          let defaults = details.effective_limits
           let rows : Array[(String, String, Bool)] = [
             (
               "timeout_ms",

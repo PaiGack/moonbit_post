@@ -338,6 +338,8 @@ pub(all) struct DetailSource {
   curl_text : String?
   /// 遮蔽 auth 凭据后的 curl 文本（curl 标签默认展示用；`y` 复制仍用真实文本）
   masked_curl_text : String?
+  /// 当前生效的 workspace 默认限制（Settings 标签显示 `(inherited)` 值时用）
+  effective_limits : RequestLimits
 }
 
 ///|
@@ -1203,6 +1205,7 @@ pub fn detail_source_of(
                 message: Some("(folder: pick a request under it)"),
                 curl_text: None,
                 masked_curl_text: None,
+                effective_limits: RequestLimits::default(),
               })
             Some(request) => {
               let (prepared, undefined_vars) = prepare_request(request, vars)
@@ -1218,6 +1221,7 @@ pub fn detail_source_of(
                 masked_curl_text: Some(
                   @curl.curl_of_redacted(request, secret_keys~),
                 ),
+                effective_limits: RequestLimits::default(),
               })
             }
           }

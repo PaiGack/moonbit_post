@@ -88,6 +88,37 @@ pub fn check_env_name(name : String) -> Unit raise WorkspaceError {
 }
 
 ///|
+/// 严格版环境文件解码（磁盘权威文件用）：坏结构 / 非对象变量项直接报 `InvalidJson`，
+/// 不能静默丢弃或变出空变量，否则保存一次就把原文件写坏。
+fn decode_env_file_strict(
+  json : Json,
+  name : String,
+  path : String,
+) -> EnvFile raise WorkspaceError {
+  let m = strict_object(json, path)
+  let values : Array[@collection.Variable] = []
+  match strict_array_field(m, "values", path) {
+    Some(items) =>
+      for item in items {
+        match @collection.variable_from_json(item) {
+          Some(variable) => values.push(variable)
+          None =>
+            raise InvalidJson(
+              path~,
+              message="field `values` contains an invalid variable",
+            )
+        }
+      }
+    None => ()
+  }
+  let env_name = match strict_text_field(m, "name", path) {
+    Some(n) if n != "" => n
+    _ => name
+  }
+  { name: env_name, values, extra: unknown_of(m, ["name", "values"]), }
+}
+
+///|
 /// 写一份环境文件（目录按需建）。`name` 不合法抛 `InvalidId`。
 pub async fn save_env(
   root : String,
@@ -107,10 +138,8 @@ pub async fn load_env(
   check_env_name(name)
   let path = env_file_path(root, name)
   let json = read_json_file_limited(path, max_env_bytes)
-  match EnvFile::from_json(json, name) {
-    Some(env_file) => { ..env_file, name, } // 文件名是权威名字
-    None => raise InvalidJson(path~, message="not an env file")
-  }
+  let env_file = decode_env_file_strict(json, name, path)
+  { ..env_file, name, } // 文件名是权威名字
 }
 
 ///|

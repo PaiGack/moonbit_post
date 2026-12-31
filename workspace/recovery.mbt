@@ -21,36 +21,50 @@ pub async fn latest_workspace_backup(root : String) -> String? noraise {
       ok => ok
     }
     if exists {
-      return Some(candidate)
+      // 只认能完整解析的有效备份：损坏的 .1 不能挡住后面的有效 .2，
+      // 否则恢复一次后坏文件轮转到 .1，第二次恢复就失败。
+      let valid : Bool = try {
+        ignore(load_workspace_file(candidate))
+        true
+      } catch {
+        _ => false
+      }
+      if valid {
+        return Some(candidate)
+      }
     }
   }
   None
 }
 
 ///|
-/// 只读加载最新备份（不改动当前 `workspace.json`）。
+/// 只读加载最新有效备份（跳过损坏备份，不改动当前 `workspace.json`）。
 pub async fn load_backup_workspace(
   root : String,
 ) -> Workspace raise WorkspaceError {
   let path = match latest_workspace_backup(root) {
     Some(path) => path
     None =>
-      raise ReadFailed(path=backups_dir(root), message="no backup available")
+      raise ReadFailed(
+        path=backups_dir(root),
+        message="no usable backup available",
+      )
   }
-  let text = read_text_file_limited(path, max_workspace_bytes)
-  let json = @json.parse(text[:]) catch {
-    err => raise InvalidJson(path~, message=err.to_string())
-  }
-  Workspace::from_json(json, path)
+  load_workspace_file(path)
 }
 
 ///|
-/// 用最新备份覆盖恢复 `workspace.json`（当前损坏文件会先备份轮转）。
+/// 用最新有效备份覆盖恢复 `workspace.json`。直接原子写入，不再把当前损坏文件
+/// 轮转进备份链（否则会反复把损坏文件挤进 .1，几次之后把有效备份挤掉）。
 pub async fn restore_backup_workspace(
   root : String,
 ) -> Workspace raise WorkspaceError {
   let ws = load_backup_workspace(root)
-  save_workspace(root, ws)
+  let path = workspace_json_path(root)
+  validate_workspace(ws, path)
+  let text = ws.to_json().stringify(indent=2) + "\n"
+  write_text_file_atomic(root, path, text, backup=false)
+  ws.sync_state.set("hash", sha256_hex(@utf8.encode(text)))
   ws
 }
 

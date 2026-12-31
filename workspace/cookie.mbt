@@ -7,7 +7,7 @@
 ///   持久化只在 `cmd/mpost` 调用（退出时 `protect_from_cancel` 内）。
 
 ///|
-async fn cookie_path_exists(path : String) -> Bool {
+async fn cookie_path_exists(path : String) -> Bool noraise {
   try @fs.exists(path) catch {
     _ => false
   } noraise {
@@ -26,9 +26,9 @@ pub async fn load_cookie_jar(
   if !cookie_path_exists(path) {
     return (jar, warnings)
   }
-  let text = @fs.read_file(path).text() catch {
+  let text : String = read_text_file_limited(path, max_cookie_jar_bytes) catch {
     err => {
-      warnings.push("cookies.json: cannot read: " + err.to_string())
+      warnings.push("cookies.json: " + error_text(err))
       return (jar, warnings)
     }
   }
@@ -49,8 +49,12 @@ pub async fn save_cookie_jar(
 ) -> Unit raise WorkspaceError {
   let path = cookies_path(root)
   if jar.is_empty() {
-    @fs.remove(path, allow_missing=true) catch {
-      err => raise WriteFailed(path~, message=err.to_string())
+    if cookie_path_exists(path) {
+      // 空 jar 删除文件前先备份：损坏/读不了的 cookies.json 不能在退出时被静默抹掉
+      backup_existing_file(root, path)
+      @fs.remove(path, allow_missing=true) catch {
+        err => raise WriteFailed(path~, message=err.to_string())
+      }
     }
     return
   }

@@ -14,9 +14,9 @@ test "run flags: cookie 选项解析" {
   let flags2 = parse_run_flags(["--no-cookies"][:]).unwrap()
   assert_true(flags2.no_cookies)
   // 缺参数 / 未知 flag 仍按解析失败处理
-  assert_true(parse_run_flags(["--cookie-jar"][:]) is None)
-  assert_true(parse_run_flags(["--cookie"][:]) is None)
-  assert_true(parse_run_flags(["--bogus"][:]) is None)
+  assert_true(parse_run_flags(["--cookie-jar"][:]) is Err(_))
+  assert_true(parse_run_flags(["--cookie"][:]) is Err(_))
+  assert_true(parse_run_flags(["--bogus"][:]) is Err(_))
 }
 
 ///|

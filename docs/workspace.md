@@ -176,9 +176,10 @@
 { "name": "dev", "values": [{ "key": "baseUrl", "value": "http://localhost:3000" }] }
 ```
 
-- 文件名即权威环境名；`EnvFile::from_json` 要求对象，payload 里的非空 `name` 优先，否则
-  用文件名；`values` 逐项走 `collection.variable_from_json`（保留 `type_` / `disabled` /
-  `extra`），顶层未知字段进 `extra`。读取前检查 ≤ 4 MB。
+- 文件名即权威环境名；`load_env` 严格解码：根必须是对象、`values` 必须是数组、每项必须
+  能解成变量（否则 `InvalidJson`，不静默丢弃/写回空变量）；payload 里的非空 `name`
+  优先，否则用文件名；变量逐项走 `collection.variable_from_json`（保留 `type_` /
+  `disabled` / `extra`），顶层未知字段进 `extra`。读取前检查普通文件与 ≤ 4 MB。
 - 作用域优先级：**激活环境 > workspace 变量 > 导入源 collection 变量 > 内置动态变量**。
 - 写回按 key 基线与磁盘合并：编辑器删除行才删除，磁盘新增/未展示的变量保留，元数据保留。
 - 激活环境文件被删或损坏时回退空环境变量（`load_env_opt`），工作区仍可用。
@@ -190,7 +191,9 @@
 `verify_tls` / `follow_redirects`（只认布尔值，其它类型按缺省）。未知字段进 `extra`。
 工作区文件解码时已知字段类型/取值非法直接报 `InvalidJson`；`from_json` 宽容入口保留给
 单请求设置与兼容调用。限制优先级：**单请求 `x-mpost-settings` > CLI flag > 环境变量 >
-workspace `settings` > 默认值**；非法 CLI/环境变量报错退 `2`。
+workspace `settings` > 默认值**；非法 CLI/环境变量报错退 `2`。workspace `settings` 在
+workspace TUI 与 `mpost run [file]`（能定位到已有工作区时只读应用）生效；单文件 TUI
+入口不挂工作区，不应用该层。
 
 ## 4. 标识、校验与命名
 
@@ -395,7 +398,8 @@ collection_of_workspace(root, ws)
 - `mpost run` 无参：`existing_workspace_root` 必须找到已有 `.mpost/`；用
   `open_workspace_readonly`（不跑对账、不写盘；树为空且源未绑定/未 tombstone 时只读
   解析源文件兜底）重建树；`runner` 逐请求应用 `x-mpost-settings`；无法定位 / 工作区
-  读不了退 `2`。`mpost run <file>` 直接解析文档。
+  读不了退 `2`。`mpost run <file>` 直接解析文档，同时只读应用当前可定位工作区的
+  `settings` 层（不创建/不修改工作区）。
 - `mpost recover --from-backup | --salvage | --reset`：恢复损坏工作区（见 8.3）。
 
 ## 8. 错误处理、原子写与恢复
@@ -407,8 +411,9 @@ collection_of_workspace(root, ws)
   统一成一句话（含路径/字段）供 CLI 展示；`workspace` 层不 panic。
 - 坏请求文件：跳过 + stderr warning，其余照常打开；坏环境文件（非激活）在列表里标
   `load_error`，激活时拒绝；坏快照当不存在（触发重导）；源缺失/非法/解析失败保留旧缓存。
-- `workspace.json` 本身坏 json / 缺字段 / 缺文件：`open_workspace_at`
-  直接抛错，CLI 打印一句话退 `2`，可用 `mpost recover` 恢复。
+- `workspace.json` 本身坏 json / 缺字段：`open_workspace_at` 直接抛错，CLI 打印
+  一句话退 `2`，可用 `mpost recover` 恢复；已有 `.mpost/` 但缺 `workspace.json` 时
+  无参 TUI 由 `ensure_workspace` 新建空工作区（`mpost run` 只读按空工作区处理）。
 - 读取前检查：普通文件（不跟随符号链接）、体积上限、JSON 解析嵌套深度 ≤ 128；
   已知字段严格类型校验，未知字段始终进 `extra` 保留。
 
@@ -423,7 +428,9 @@ collection_of_workspace(root, ws)
 | `source_key` | ≤ 512 字节 |
 | `workspace.json` | ≤ 16 MB |
 | 请求 / 环境文件 | ≤ 4 MB |
+| `cookies.json` | ≤ 16 MB |
 | 导入快照 | ≤ 64 MB |
+| 覆盖前备份读取的旧文件 | ≤ 64 MB（且为普通文件） |
 | 自动对账源文件 | 32 MB |
 | JSON 解析嵌套深度 | ≤ 128 |
 
@@ -432,17 +439,20 @@ collection_of_workspace(root, ws)
 
 ### 8.3 原子写、备份与冲突
 
-- 写盘统一走同目录临时文件 + `rename(replace)` 原子替换；目录按需创建；覆盖前把上一份
-  有效文件备份到 `.mpost/backups/<name>.1` 并轮转为 `.1..5`（保留最近 5 份）。
+- 写盘统一走同目录临时文件 + `rename(replace)` 原子替换（不保证 fsync）；目录按需创建；
+  覆盖前校验现有文件为普通文件且 ≤ 64 MB，再备份到 `.mpost/backups/<name>.1` 并轮转为
+  `.1..5`（保留最近 5 份）。空 `cookies.json` 删除文件前同样先备份。
 - 加载 `workspace.json` 时记录文件 sha256（放在不序列化的 `sync_state`）；保存前比对
   磁盘 hash，不一致返回 `Conflict`，不覆盖外部修改；非交互命令遇到冲突/损坏只报错。
 - 多文件写入顺序：导入先写快照与请求文件再写 `workspace.json`；新建请求先写请求文件
   再插树保存；删除先保存去掉节点的 `workspace.json`（含 tombstone）再删请求文件。
   崩溃后可能留下未引用请求文件（隐藏孤儿，不丢数据）或由备份恢复。
-- 恢复入口：`mpost recover --from-backup` 加载并覆盖最新备份；`--salvage` 从
+- 恢复入口：`mpost recover --from-backup` 扫描 `.1..5` 取最新一份**能完整解析**的有效
+  备份并直接原子覆盖 `workspace.json`（不把当前损坏文件轮转进备份链）；`--salvage` 从
   `requests/*.json` 抢救重建（有效请求全部保留为顶层节点，层级与空文件夹丢失视为降级
   恢复，源绑定按 `source`/`source_key` 还原且 hash 占位触发下次重导按 key 合并）；
-  `--reset` 备份当前文件后重置为空工作区。单条坏请求保持跳过 + warning 且不删除。
+  `--reset` 备份当前文件后重置 `workspace.json`（请求文件保留为隐藏孤儿，可用 `--salvage`
+  找回）。单条坏请求保持跳过 + warning 且不删除。
 
 ## 9. 未知字段与可选字段
 

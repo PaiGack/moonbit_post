@@ -10,16 +10,16 @@
 |---|---|---|---|
 | 请求总超时 `timeout_ms` | 30 000 ms | 整条流程（连接 + 发送 + 读完响应） | `RequestOptions::default` / `cmd/mpost/limits.mbt` |
 | 连接超时 `connect_timeout_ms` | 10 000 ms | 只算 TCP + TLS 握手 | 同上 |
-| 响应体上限 `max_body_bytes` | 4 MB | 超出截断并标 `truncated`；gzip/deflate 解压后也按它截断 | 同上 |
-| 响应头上限 `max_head_bytes` | 64 KB | 超了报 `BadResponse` | 同上 |
-| 重定向跳数 `max_redirects` | 10 | 超了报 `BadResponse("too many redirects")` | 同上 |
+| 响应体上限 `max_body_bytes` | 4 MB | 超出截断并标 `truncated`；gzip/deflate 解压后超过上限报 `Decompress(...)`（文案点明 max_body_bytes） | 同上 |
+| 响应头上限 `max_head_bytes` | 64 KB | 超了报 `BadResponse` | `http_client/request.mbt`（默认值，不单独开放配置） |
+| 重定向跳数 `max_redirects` | 10 | 超了报 `BadResponse("too many redirects")` | `http_client/request.mbt`（默认值，不单独开放配置） |
 | 单条 Cookie `max_cookie_bytes` | 4 KB | name+value+domain+path+元数据余量超限拒绝写入 | `cookie/jar.mbt` |
 | 单域 Cookie 条数 | 50 | 超限淘汰该域最旧 `created_at` 条目 | 同上 |
 | Cookie Jar 总条数 | 3000 | 超限淘汰全局最旧条目 | 同上 |
 | 单条 `Cookie` 请求头 | 8 KB | 按长 path 优先顺序跳过放不下的条目，不截断单个 value | 同上 |
 | chunked size 行 | 1024 字节 | 超了报 `BadChunked` | `http_client` |
 | chunked trailer 段 | 8 KB | 超了报 `BadChunked` | `http_client` |
-| 请求体本地文件 | 8 MB | 读文件前先查大小（含 formdata 多文件累计），超了报 `Io` | `http_client/request.mbt` |
+| 请求体本地文件 | 8 MB | 只接受普通文件；读前先查类型与大小（含 formdata 多文件累计），超了报 `Io` | `http_client/request.mbt` |
 | 导入文件 | 32 MB | 读前查大小，超了直接报错 | `cmd/mpost/import.mbt` |
 | TUI 响应预览初始窗口 | 64 KB | 按 `m` 每次 +64 KB，UTF-8 边界对齐 | `tui/detail_view.mbt` / `tui/app.mbt` |
 | SSE 单行 / 单事件 | 256 KB / 4 MB | 超了报 `BadResponse` | `http_client/sse.mbt` |
@@ -31,7 +31,7 @@
 | 变量插值 | 深度 ≤ 32，结果 ≤ 4 MB | 循环/超限报 `Circular` | `collection/variable.mbt` |
 | 请求 / 环境文件名 | 请求 id / 文件夹 id `[A-Za-z0-9_-]{1,64}`（`req-` / `dir-` 前缀）；环境名 `[a-z0-9_-]{1,64}` | 其余一律 `InvalidId`，堵路径穿越与大小写冲突 | `workspace` |
 | 工作区树 / 节点 / 源 | 深度 ≤64 / 节点 ≤20000 / 源 ≤1000 / 名字 ≤1024 字节 / `source_key` ≤512 字节 | 超限报 `TooDeep` / `LimitExceeded`，不截断 | `workspace/limits.mbt` |
-| 工作区文件体积 | `workspace.json` ≤16 MB；请求 / 环境文件 ≤4 MB；导入快照 ≤64 MB；自动对账源 ≤32 MB | 读前查普通文件与大小；JSON 嵌套深度 ≤128 | `workspace/io.mbt` |
+| 工作区文件体积 | `workspace.json` ≤16 MB；请求 / 环境文件 ≤4 MB；`cookies.json` ≤16 MB；导入快照 ≤64 MB；自动对账源 ≤32 MB | 读前查普通文件与大小；JSON 嵌套深度 ≤128；覆盖前备份同样校验普通文件且 ≤64 MB | `workspace/io.mbt` / `workspace/cookie.mbt` |
 | 自动对账源路径 | 仅工作区内普通文件 | 工作区外标记外部源跳过，仅显式导入时读取 | `workspace/import.mbt` |
 | 请求方法名 | 1..=32 个 RFC 7230 tchar | 空串回退 `GET`；其它非法/超长报 `InvalidMethod`，文案 `invalid method: <值>`；TUI 编辑态在保存前拦截 | `collection/method.mbt` / `http_client` / `tui` |
 
@@ -41,11 +41,17 @@
 
 **单请求 `x-mpost-settings` > CLI flag > 环境变量 > `workspace.json` 的 `settings` 段 > 默认值**
 
+范围说明：workspace `settings` 在 workspace 会话（无参 TUI）与 `mpost run [file]` 中生效
+（后者只要能定位到已有工作区就只读应用，不创建/写入工作区）；一次性文件 TUI 入口
+（`mpost <file>` / `mpost -`）不挂工作区，因此只有环境变量、单请求设置与默认值。
+
 单请求设置存在请求文件（`.mpost/requests/<id>.json`）的 `request.x-mpost-settings` 里，
 由 TUI 的 req 页 `Settings` 标签**就地编辑**（`i` 后切到 `Settings`，`Ctrl+D` 重置为
-`(inherited)`）；workspace 级默认值与 `Path Display` 模式由顶栏 `[Settings]` 或 `s` 打开
-`Workspace Settings` 浮层编辑并写入 `workspace.json` 的 `settings` 段。`mpost run` 逐请求
-应用 `x-mpost-settings`。
+`(inherited)`），标签内 `(inherited)` 显示当前生效值（含环境变量/workspace 覆盖）；
+workspace 级默认值由顶栏 `[Settings]` 或 `s` 打开 `Workspace Settings` 浮层编辑并写入
+`workspace.json` 的 `settings` 段（浮层只预填 workspace 已存值，不把环境变量值写回磁盘；
+保存后环境变量层仍优先）；`Path Display` 模式在同一浮层切换，仅当次会话生效，
+不写入 `workspace.json`。`mpost run` 逐请求应用 `x-mpost-settings`。
 
 | 项 | 单请求字段 | CLI flag | 环境变量 | workspace `settings` |
 |---|---|---|---|---|
@@ -56,8 +62,9 @@
 | 跟随重定向 | `follow_redirects` | `--no-redirect` / `--follow-redirects` | `MPOST_FOLLOW_REDIRECTS` | `follow_redirects` |
 
 非法值（非整数、`<= 0`、超 Int32；布尔不是 true/false/1/0/yes/no/on/off）**不静默回退**：
-CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` / `x-mpost-settings` 非正值
-或非布尔值当缺省处理（宁可退回默认）。
+CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退出码 2；`x-mpost-settings`
+非正值或非布尔值按缺省处理（宁可退回 workspace 默认）；`workspace.json` 的 `settings`
+由严格解码保证非法直接报 `InvalidJson`（不静默回退）。
 
 `$MPOST_WORKSPACE` 是工作区定位的唯一旁路（给了就不再向上找 `.mpost/`）。
 
@@ -78,9 +85,9 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 | 状态行 / 头值控制字符 | 除 HTAB 外 C0 / C1 / DEL 拒绝 | `BadResponse("invalid control character ...")` |
 | 头名不是 RFC 7230 token | 拒绝 | `BadResponse("bad response header name: ...")` |
 | 请求头值控制字符 | 发送前拦截，不产出字节流 | `Io("invalid control character in request header: ...")` |
-| gzip / deflate bomb | 解压到 `max_body_bytes` 截断 | `Decompress(...)` |
+| gzip / deflate bomb | 解压输出超 `max_body_bytes` 立即报错（不 OOM、不返回半截） | `Decompress(...)` |
 | 黑洞 IP / SYN drop / 慢 DNS | 连接段单独判超时 | `ConnectTimeout(ms)` |
-| 慢 drip 响应 | 命中整包超时 | `Timeout(ms)` |
+| 慢 drip 响应 | 非流式请求命中整包超时；SSE/WS 每次读按空闲超时判超时 | `Timeout(ms)` |
 | 重定向到非 http(s) scheme | 拒绝跟随 | `UnsupportedScheme(...)` |
 | 跨源重定向 | 剥掉 `Authorization` / `Cookie` / `Proxy-Authorization` / `Host` / `Content-Length` / `Transfer-Encoding` | — |
 | 恶意 `Set-Cookie` / 超量 Cookie | 逐条解析（不合并逗号）；非法名字/值/控制字符/`;`/非法 Domain 忽略并记 timeline warning；超限淘汰最旧条目 | timeline warning |
@@ -103,11 +110,14 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
 - `imports/<hash>.json` 的 hash 同样过 id 校验，坏快照当没有（触发重导）。
 - 单个导入源出问题只记 warning（`SyncReport::warnings`），不影响其它源；源里消失的项
   转本地保留，用户删除项记入 `SourceRef.removed` tombstone，重导不复活。
-- 写盘统一同目录临时文件 + `rename(replace)` 原子替换并尽量同步落盘；覆盖前把上一份
-  有效文件备份到 `.mpost/backups/<name>.1..5` 并轮转。
+- 写盘统一同目录临时文件 + `rename(replace)` 原子替换（不保证 fsync 落盘）；覆盖前先校验
+  现有文件是普通文件且 ≤64 MB，再备份到 `.mpost/backups/<name>.1..5` 并轮转。
 - 加载 `workspace.json` 时记录文件 sha256，保存前比对；外部修改返回 `Conflict` 不覆盖。
-- 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset`；`salvage` 只
-  保留有效请求为顶层请求树（降级恢复，层级丢失）并按 `source_key` 还原源绑定。
+- 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset`；`--from-backup`
+  跳过损坏备份取最新一份**有效**备份并直接原子覆盖 `workspace.json`（不把当前损坏文件
+  轮转进备份链）；`salvage` 保留有效请求为顶层请求树（降级恢复，层级丢失）并按
+  `source_key` 还原源绑定；`--reset` 只重置 `workspace.json`（请求文件保留为隐藏孤儿，
+  可用 `--salvage` 找回）。
 - 保存完整性：
   - 编辑已有请求保存：`build_request` + `Request::with_editor_fields` 以原请求为基底，只覆盖
     method / url（raw + query）/ headers / body / auth；`description`、请求级 `extra`、url 的
@@ -121,9 +131,12 @@ CLI / 环境变量给一行明确报错、退出码 2；磁盘上的 `settings` 
   - 禁用内置头与 WebSocket 配置落在 `x-mpost-disabled-headers` / `x-mpost-ws` 里随请求文件落盘。
   - 写盘动作在退出时受 `protect_from_cancel` 保护，保存后马上退出不会把写盘掐断。
 - `.mpost/cookies.json`：明文落盘（同 curl/Postman）；工作区 jar 保留
-  session cookie（`expires_at: null`，用于跨重启复用登录态）；损坏 JSON/单条畸形
-  只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时删除文件；`.mpost/` 已在
+  session cookie（`expires_at: null`，用于跨重启复用登录态）；读取前校验普通文件与
+  ≤16 MB；损坏 JSON/单条畸形只丢弃并返回 warning，不阻止工作区启动；空 jar 保存时
+  先备份现有 `cookies.json` 到 `backups/` 再删除文件，不会静默抹掉损坏内容；`.mpost/` 已在
   `.gitignore`。退出写盘受 `protect_from_cancel` 保护。
+- `mpost run --cookie-jar <file>`：保存同样走同目录临时文件 + `rename(replace)` 原子替换，
+  并受 `protect_from_cancel` 保护；写盘失败时若断言已失败仍保留退出码 1，否则退 2。
 
 ## 五、其他已加固的边界
 

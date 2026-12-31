@@ -52,7 +52,7 @@ fn unique_source_key(base : String, used : Map[String, Int32]) -> String {
   }
   used.set(base, count + 1)
   let raw = if count == 0 { base } else { base + "@" + (count + 1).to_string() }
-  shorten_source_key(raw, if raw.has_prefix("id:") { 3 } else { 3 })
+  shorten_source_key(raw, if raw.has_prefix("id:") { 3 } else { 5 })
 }
 
 ///|

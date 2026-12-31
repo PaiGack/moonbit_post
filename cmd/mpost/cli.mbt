@@ -2,9 +2,9 @@
 /// 批量跑的子命令：`moon run cmd/mpost -- run [file] [--json] [--timeout ms]`。
 ///
 /// - `run`（无参）：跑当前工作区（`.mpost/`）的全部请求，定位规则与无参启动
-///   共用（`$MPOST_WORKSPACE` → 逐级向上找 `.mpost/` → 就地建一个），
-///   变量取 `workspace.json` 里的 collection 级变量，请求的 `assertions`
-///   照常参与断言
+///   共用（`$MPOST_WORKSPACE` → 逐级向上找 `.mpost/`），但必须已有工作区，
+///   找不到报错退 2、不就地新建；只读打开不写盘。变量取 `workspace.json`
+///   里的 collection 级变量，请求的 `assertions` 照常参与断言
 /// - `run <file>`：跑一份 Postman Collection v2.1 / OpenAPI 文档（JSON 或 YAML）
 ///
 /// 三条出口：
@@ -36,8 +36,8 @@ priv struct RunFlags {
 
 ///|
 /// 解析 `run` 之后的参数：flag 与位置参数可以任意顺序，位置参数最多一个。
-/// 认不出的 flag、限制 flag 后面不是正整数、给了两个位置参数都返回 `None`。
-fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
+/// 认不出的 flag、限制 flag 后面不是正整数、给了两个位置参数都返回 `Err(一句话)`。
+fn parse_run_flags(args : ArrayView[String]) -> Result[RunFlags, String] {
   let mut path : String? = None
   let mut json = false
   let mut timeout_ms : Int32? = None
@@ -61,11 +61,18 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
     match target {
       Some(which) => {
         if i + 1 >= args.length() {
-          return None
+          return Err("missing value for " + flag)
         }
         let parsed = match parse_positive_int(args[i + 1]) {
           Some(n) => n
-          None => return None
+          None =>
+            return Err(
+              "invalid " +
+              flag +
+              ": expected a positive integer, got \"" +
+              args[i + 1] +
+              "\"",
+            )
         }
         match which {
           0 => timeout_ms = Some(parsed)
@@ -87,13 +94,13 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
           follow_redirects = Some(false)
         } else if flag == "--cookie-jar" {
           if i + 1 >= args.length() || args[i + 1].trim() == "" {
-            return None
+            return Err("missing value for --cookie-jar")
           }
           cookie_jar = Some(args[i + 1])
           i = i + 1
         } else if flag == "--cookie" {
           if i + 1 >= args.length() || args[i + 1].trim() == "" {
-            return None
+            return Err("missing value for --cookie")
           }
           cookie_args.push(args[i + 1])
           i = i + 1
@@ -101,15 +108,17 @@ fn parse_run_flags(args : ArrayView[String]) -> RunFlags? {
           no_cookies = true
         } else if flag == "--workspace-cookies" {
           workspace_cookies = true
-        } else if (flag.has_prefix("-") && flag != "-") || path is Some(_) {
-          return None
+        } else if flag.has_prefix("-") && flag != "-" {
+          return Err("unknown option: " + flag)
+        } else if path is Some(_) {
+          return Err("unexpected argument: " + flag)
         } else {
           path = Some(flag)
         }
     }
     i = i + 1
   }
-  Some({
+  Ok({
     path,
     json,
     timeout_ms,
@@ -138,14 +147,24 @@ fn run_usage() -> Unit {
 }
 
 ///|
-/// 当前工作区的 `settings` 段（`run` 无参时用）。定位不到 / 读不了给空设置 ——
-/// 限制配不上不挡着跑请求。
+/// 当前工作区的 `settings` 段（只读）：`mpost run [file]` 都先看当前是否能定位到
+/// 已有工作区（`$MPOST_WORKSPACE` / 向上找），**不创建也不写入**任何文件；
+/// 定位不到 / 文件缺失 / 读不了给空设置——限制配不上不挡着跑请求。
 async fn workspace_settings_of_current() -> @workspace.WorkspaceSettings {
   match existing_workspace_root() {
     Err(_) => @workspace.WorkspaceSettings::empty()
     Ok(root) => {
+      let path = @workspace.workspace_json_path(root)
+      let exists = try @async_fs.exists(path) catch {
+        _ => false
+      } noraise {
+        ok => ok
+      }
+      if !exists {
+        return @workspace.WorkspaceSettings::empty()
+      }
       let loaded : Result[@workspace.Workspace, @workspace.WorkspaceError] = Ok(
-        @workspace.ensure_workspace(root),
+        @workspace.load_workspace(root),
       ) catch {
         err => Err(err)
       }
@@ -164,7 +183,10 @@ async fn collection_of_document(
 ) -> Result[@collection.Collection, String] {
   let label = if path == "-" { "<stdin>" } else { path }
   let text = if path == "-" {
-    stdin_text()
+    match stdin_text() {
+      Ok(t) => t
+      Err(msg) => return Err(msg)
+    }
   } else {
     match read_import_file(path) {
       Ok(t) => t
@@ -206,8 +228,9 @@ async fn collection_of_current_workspace() -> Result[
 /// 跑 `run` 子命令；返回退出码。
 async fn run_batch(args : ArrayView[String]) -> Int32 {
   let flags = match parse_run_flags(args) {
-    Some(f) => f
-    None => {
+    Ok(f) => f
+    Err(message) => {
+      eprintln(message)
       run_usage()
       return exit_config_error
     }
@@ -297,12 +320,9 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   let mut options = @runner.RunOptions::new(
     @collection.VarScope::from_collection(collection),
   )
-  // 限制优先级：CLI flag > 环境变量 > workspace.json 的 settings > 默认
-  let workspace_settings = if flags.path is Some(_) {
-    @workspace.WorkspaceSettings::empty()
-  } else {
-    workspace_settings_of_current()
-  }
+  // 限制优先级：CLI flag > 环境变量 > workspace.json 的 settings > 默认。
+  // 带文件入口时若当前能定位到已有工作区，同样应用其 workspace 设置（只读、不新建）
+  let workspace_settings = workspace_settings_of_current()
   let env_layer = match limits_from_env() {
     Ok(layer) => layer
     Err(message) => {
@@ -340,7 +360,9 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   if !flags.no_cookies {
     match save_cookie_file {
       Some(path) =>
-        match save_cookie_jar_file(path, jar) {
+        // 与 workspace jar 一致：写盘放在 protect_from_cancel 里，避免退出时被掐断
+        match
+          @async.protect_from_cancel(() => save_cookie_jar_file(path, jar)) {
           Ok(_) => ()
           Err(message) => save_error = Some(message)
         }
@@ -371,7 +393,12 @@ async fn run_batch(args : ArrayView[String]) -> Int32 {
   match save_error {
     Some(message) => {
       eprintln(message)
-      exit_config_error
+      // 断言失败优先保留退出码 1（CI 看测试结果），只是写 jar 失败才退 2
+      if report.passed() {
+        exit_config_error
+      } else {
+        exit_run_failed
+      }
     }
     None => if report.passed() { exit_ok } else { exit_run_failed }
   }

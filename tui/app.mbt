@@ -191,6 +191,10 @@ pub(all) struct AppState {
   mut spinner_tick : Int32
   /// 当前生效的 workspace 请求限制与安全选项（后端回执 / 浮层保存都会更新）
   mut limits : RequestLimits
+  /// workspace.json 里显式存的默认限制（设置浮层以它为初始值，避免把环境变量值写回磁盘）
+  mut workspace_limits : RequestLimits
+  /// 环境变量层覆盖（保存 workspace 设置后重新叠加，保持 环境变量 > workspace）
+  env_settings : @collection.RequestSettings
   /// collection 与插值作用域：选中项变化时重建 `details`
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
@@ -237,6 +241,8 @@ pub fn AppState::new(
   start~ : StartConfig,
   backend~ : Backend? = None,
   limits~ : RequestLimits = RequestLimits::default(),
+  workspace_limits~ : RequestLimits = RequestLimits::default(),
+  env_settings~ : @collection.RequestSettings = @collection.RequestSettings::empty(),
   workspace_paths~ : WorkspacePaths = WorkspacePaths::empty(),
   cookie_jar~ : @cookie.CookieJar? = None,
 ) -> AppState {
@@ -335,6 +341,8 @@ pub fn AppState::new(
     active_env,
     spinner_tick: 0,
     limits,
+    workspace_limits,
+    env_settings,
     collection,
     vars,
   }
@@ -423,6 +431,10 @@ pub fn AppState::refresh_details(self : AppState) -> Unit {
   let row = self.view.cursor_row()
   let next = detail_source_of(self.collection, row, self.vars)
   let next = apply_draft(next, self.draft, self.vars)
+  let next = match next {
+    Some(d) => Some({ ..d, effective_limits: self.limits, })
+    None => None
+  }
   self.details = self.apply_disabled_builtins(next)
   self.sync_response()
   self.request_tab = Some(Body)
@@ -2390,7 +2402,7 @@ pub fn AppState::open_settings_editor(self : AppState) -> Unit {
   self.show_welcome = false
   self.settings_editor = Some(
     SettingsEditorState::from_limits(
-      self.limits,
+      self.workspace_limits,
       path_mode=self.workspace_paths.mode,
     ),
   )
@@ -2442,8 +2454,15 @@ pub fn AppState::confirm_settings(self : AppState) -> Unit {
   match editor.to_draft() {
     Ok(draft) => {
       self.settings_editor = None
-      // 当次会话内立刻生效（下一次发送就按新限制走）
-      self.limits = draft.to_limits()
+      // 当次会话内立刻生效（下一次发送就按新限制走）；环境变量层仍优先于
+      // workspace 默认值，不能被一次保存覆盖掉
+      let next_workspace = draft.to_limits()
+      self.workspace_limits = next_workspace
+      self.limits = next_workspace.with_request_settings(self.env_settings)
+      match self.details {
+        Some(d) => self.details = Some({ ..d, effective_limits: self.limits, })
+        None => ()
+      }
       self.workspace_paths = { ..self.workspace_paths, mode: draft.path_mode, }
       self.pending_effect = Some(SaveSettings(draft))
       self.set_status_now("saving settings...")
@@ -3442,6 +3461,9 @@ pub async fn run_app(tty : @tty.Tty, state : AppState, sender : Sender) -> Unit 
           _ => break
         }
       }
+      // 读事件任务因 EIO / 终端消失 / 队列关闭而退出时也要关队列，
+      // 否则主循环会永远停在 events.get()，defer 的终端清理也永远不跑。
+      events.close()
     })
     // 主任务：等事件、施加动作、重画。画帧路径上没有同步等待
     defer @async.protect_from_cancel(() => events.close())

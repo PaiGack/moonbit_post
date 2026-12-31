@@ -686,12 +686,18 @@ pub fn decompress_body(
     }
   }
   if enc == "deflate" {
-    let zlib_result = Ok(@zlib.decompress(data, max_output_bytes=max)) catch {
-      _ => Err(())
+    let zlib_result : Result[Bytes, Error] = Ok(
+      @zlib.decompress(data, max_output_bytes=max),
+    ) catch {
+      e => Err(e)
     }
     match zlib_result {
       Ok(bytes) => return bytes
-      Err(_) => ()
+      Err(e) =>
+        // zlib 包装解压超过输出上限时直接报限额，不要丢弃错误再拿原数据试裸 deflate
+        if Show::to_string(e).contains("OutputLimitExceeded") {
+          raise Decompress(decompress_error_text(e, max))
+        }
     }
     return @flate.inflate_exact(data, max_output_bytes=max) catch {
       e => raise Decompress(decompress_error_text(e, max))
@@ -796,7 +802,8 @@ fn fill_partial_chunk_to_limit(
     return false
   }
   let room = limit - out.length()
-  if have < room {
+  // room 不能超过本块声明的数据长度：否则会把块尾的 CR/LF 当成正文截进来
+  if have < room || room > size {
     return false
   }
   out.write_bytesview(data[next:next + room])

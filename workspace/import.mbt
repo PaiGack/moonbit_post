@@ -109,7 +109,15 @@ pub async fn load_snapshot(
   let path = import_snapshot_path(root, hash)
   let json = read_json_file_limited(path, max_snapshot_bytes)
   match ImportSnapshot::from_json(json) {
-    Some(snap) => snap
+    Some(snap) =>
+      if snap.hash != hash {
+        raise InvalidJson(
+          path~,
+          message="snapshot hash does not match file name",
+        )
+      } else {
+        snap
+      }
     None => raise InvalidJson(path~, message="not an import snapshot")
   }
 }

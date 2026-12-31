@@ -134,6 +134,16 @@ async fn save_draft(
       let native = @workspace.NativeRequest::new(id, draft.name, request)
       @workspace.save_request(root, native)
       let next = ws.insert_request(id, draft.parent_id)
+      // workspace.json 保存失败（冲突/限额）时清掉刚写的孤立请求文件，不留垃圾
+      errdefer ignore(
+        @async.protect_from_cancel(() => {
+          @workspace.remove_request(root, id) catch {
+            _ => ()
+          }
+        }) catch {
+          _ => ()
+        },
+      )
       @workspace.save_workspace(root, next)
       (id, draft.name)
     }

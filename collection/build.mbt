@@ -543,8 +543,14 @@ fn merge_headers(old : Array[Header], next : Array[Header]) -> Array[Header] {
         },
         extra: if h.extra.is_empty() {
           prev.extra
-        } else {
+        } else if prev.extra.is_empty() {
           h.extra
+        } else {
+          let combined = prev.extra.copy()
+          for k, v in h.extra {
+            combined.set(k, v)
+          }
+          combined
         },
       })
     } else {
@@ -586,8 +592,14 @@ fn merge_body(old : Body?, next : Body?) -> Body? {
             formdata: merge_params(prev.formdata, b.formdata),
             extra: if b.extra.is_empty() {
               prev.extra
-            } else {
+            } else if prev.extra.is_empty() {
               b.extra
+            } else {
+              let combined = prev.extra.copy()
+              for k, v in b.extra {
+                combined.set(k, v)
+              }
+              combined
             },
           })
         _ => Some(b)

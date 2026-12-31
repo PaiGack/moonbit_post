@@ -30,8 +30,6 @@ moon run cmd/mpost -- [参数]
 
 ### 作为库引入
 
-模块已发布到 mooncakes.io（`0.2.0`）：
-
 ```bash
 moon add PaiGack/post
 ```
@@ -145,4 +143,4 @@ CI 配置见 [.github/workflows/stable_check.yml](.github/workflows/stable_check
 
 本项目以 Apache-2.0 协议发布，见 [LICENSE](LICENSE)。
 
-TUI 底座部分沿用自 [PaiGack/dive](https://github.com/PaiGack/moonbit_dive)（同为 Apache-2.0），原许可见 [LICENSE.dive](LICENSE.dive)。
+TUI 底座部分沿用自 [PaiGack/dive](https://github.com/PaiGack/moonbit_dive)（同为 Apache-2.0），原许可见 [LICENSE.dive](LICENSE.dive)；派生说明与第三方依赖归属见 [NOTICE](NOTICE)。

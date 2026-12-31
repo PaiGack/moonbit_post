@@ -35,6 +35,11 @@ pub let max_snapshot_bytes : Int64 = 64L * 1024L * 1024L
 pub let max_import_source_bytes : Int64 = 32L * 1024L * 1024L
 
 ///|
+/// 工作区 Cookie Jar 文件（cookies.json）读取体积上限。
+/// Cookie 条数上限 3000、单条上限 4KB，JSON 膨胀也不会超过这个量级。
+pub let max_cookie_jar_bytes : Int64 = 16L * 1024L * 1024L
+
+///|
 pub let max_json_depth : Int32 = 128
 
 ///|

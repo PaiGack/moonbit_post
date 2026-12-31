@@ -1,7 +1,7 @@
 ///|
 /// `mpost`（无参）：进工作区那棵请求树；
 /// `mpost <collection.json>`：只读打开一份文件（Postman v2.1 / OpenAPI，JSON 或 YAML），
-/// 不碰工作区（要存进工作区就在 TUI 里按 `i` 导入）。两者都落到全屏 TUI 里
+/// 不碰工作区（要存进工作区就在 TUI 里按 `o` 导入）。两者都落到全屏 TUI 里
 /// 挑一条请求、按 Enter 发出去。
 ///
 /// 另有批量跑子命令：`mpost run [file] [--json]`，跑完打印报告，断言失败退 1
@@ -162,7 +162,14 @@ async fn main {
     // `-` 表示从标准输入读（`pbpaste | mpost -`）。
     [path] => {
       let text = if path == "-" {
-        stdin_text()
+        match stdin_text() {
+          Ok(t) => t
+          Err(msg) => {
+            eprintln(msg)
+            exit_process(exit_config_error)
+            return
+          }
+        }
       } else {
         match read_import_file(path) {
           Ok(t) => t
@@ -230,9 +237,37 @@ fn home_directory() -> String? {
 
 ///|
 /// 读标准输入到 EOF（`mpost -` / `mpost run -` 用）：整段文本交给 `import_text`。
-async fn stdin_text() -> String {
-  let data = @stdio.stdin.read_all() catch { _ => b"" }
-  @utf8.decode_lossy(data.binary())
+/// 与文件入口同口径限 32MB，防止无限 stdin 把内存吃光。
+async fn stdin_text() -> Result[String, String] noraise {
+  let limit = max_import_file_bytes
+  let buf = @buffer.Buffer()
+  let mut total : Int64 = 0L
+  for ;; {
+    let next : Result[Bytes?, String] = try
+      @stdio.stdin.read_some(max_len=65536)
+    catch {
+      err => Err(err.to_string())
+    } noraise {
+      data => Ok(data)
+    }
+    match next {
+      Err(message) => return Err("cannot read stdin: " + message)
+      Ok(None) => break
+      Ok(Some(bytes)) => {
+        if bytes.is_empty() {
+          break
+        }
+        total = total + bytes.length().to_int64()
+        if total > limit {
+          return Err(
+            "stdin input too large (limit " + limit.to_string() + " bytes)",
+          )
+        }
+        buf.write_bytesview(bytes)
+      }
+    }
+  }
+  Ok(@utf8.decode_lossy(buf.to_bytes()))
 }
 
 ///|
@@ -265,16 +300,18 @@ async fn launch_tui(
       return exit_config_error
     }
   }
+  // 从打开 tty 起所有退出路径（参数/限制错误、run_app 异常、正常退出）都只关一次
+  defer tty.close()
   let backend : @tui.Backend? = match workspace_root {
     Some(root) => Some(workspace_backend(root))
     None => None
   }
   // 请求限制与 `run` 同一套优先级：环境变量 > workspace.json 的 settings > 默认
   // （TUI 没有 CLI flag，所以少最前面那一层）。
-  let limits = match tui_limits(workspace_root) {
-    Ok(limits) => limits
+  let (limits, workspace_limits, env_settings) = match
+    tui_limits(workspace_root) {
+    Ok(bundle) => bundle
     Err(message) => {
-      tty.close()
       eprintln(message)
       return exit_config_error
     }
@@ -307,6 +344,14 @@ async fn launch_tui(
       verify_tls: limits.verify_tls,
       follow_redirects: limits.follow_redirects,
     },
+    workspace_limits={
+      timeout_ms: workspace_limits.timeout_ms,
+      connect_timeout_ms: workspace_limits.connect_timeout_ms,
+      max_body_bytes: workspace_limits.max_body_bytes,
+      verify_tls: workspace_limits.verify_tls,
+      follow_redirects: workspace_limits.follow_redirects,
+    },
+    env_settings~,
   )
   // `with_raw_mode` 保证退出时把终端状态还原；alternate screen 的还原由
   // `run_app` 的 defer 管。
@@ -334,12 +379,10 @@ async fn launch_tui(
     exit_ok
   } catch {
     err => {
-      tty.close()
       eprintln("cannot run the interactive browser: " + err.to_string())
       exit_config_error
     }
   }
-  tty.close()
   // 退出（含异常路径）把共享 jar 写回工作区；一次性入口 workspace_root=None 不落盘。
   match workspace_root {
     Some(root) => {
@@ -646,9 +689,43 @@ fn timeline_of(
 }
 
 ///|
-/// TUI 会话的请求限制：环境变量 > `workspace.json` 的 `settings` 段 > 默认。
+/// 一层限制配置（环境变量层）→ `RequestSettings`（都是可选字段，供 TUI 重新叠加）。
+fn limits_layer_to_request_settings(
+  layer : LimitsLayer,
+) -> @collection.RequestSettings {
+  let mut s = @collection.RequestSettings::empty()
+  match layer.timeout_ms {
+    Some(v) => s = s.with_timeout(v)
+    None => ()
+  }
+  match layer.connect_timeout_ms {
+    Some(v) => s = s.with_connect_timeout(v)
+    None => ()
+  }
+  match layer.max_body_bytes {
+    Some(v) => s = s.with_max_body_bytes(v)
+    None => ()
+  }
+  match layer.verify_tls {
+    Some(v) => s = s.with_verify_tls(v)
+    None => ()
+  }
+  match layer.follow_redirects {
+    Some(v) => s = s.with_follow_redirects(v)
+    None => ()
+  }
+  s
+}
+
+///|
+/// TUI 会话的请求限制：返回 `(生效限制, workspace 显式默认, 环境变量层)`。
+/// 生效限制 = 环境变量 > `workspace.json` 的 `settings` 段 > 默认；
+/// workspace 显式默认用于设置浮层预填（不把环境变量值写回磁盘），
+/// 环境变量层用于保存 workspace 设置后重新叠加。
 /// 非法环境变量给一句话错误（调用方打到 stderr 退 2）。
-async fn tui_limits(workspace_root : String?) -> Result[RequestLimits, String] {
+async fn tui_limits(
+  workspace_root : String?,
+) -> Result[(RequestLimits, RequestLimits, @collection.RequestSettings), String] {
   let env_layer = match limits_from_env() {
     Ok(layer) => layer
     Err(message) => return Err(message)
@@ -667,7 +744,11 @@ async fn tui_limits(workspace_root : String?) -> Result[RequestLimits, String] {
       }
     }
   }
-  Ok(resolve_limits([env_layer, limits_from_workspace(settings)]))
+  let ws_layer = limits_from_workspace(settings)
+  let effective = resolve_limits([env_layer, ws_layer])
+  let workspace_limits = resolve_limits([ws_layer])
+  let env_settings = limits_layer_to_request_settings(env_layer)
+  Ok((effective, workspace_limits, env_settings))
 }
 
 ///|

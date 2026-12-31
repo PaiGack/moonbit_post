@@ -13,6 +13,12 @@ async fn cookie_file_exists(path : String) -> Bool noraise {
 
 ///|
 async fn read_text_limited(path : String) -> Result[String, String] noraise {
+  let kind = @async_fs.kind(path, follow_symlink=true) catch {
+    err => return Err("cannot read " + path + ": " + err.to_string())
+  }
+  if kind != @async_fs.FileKind::Regular {
+    return Err("cannot read " + path + ": not a regular file")
+  }
   let size = @async_fs.file_size(path) catch {
     err => return Err("cannot read " + path + ": " + err.to_string())
   }
@@ -111,8 +117,23 @@ async fn save_cookie_jar_file(
   } else {
     @cookie.cookie_jar_to_json(jar).stringify(indent=2) + "\n"
   }
-  @async_fs.write_file(path, text) catch {
-    err => return Err("cannot write " + path + ": " + err.to_string())
+  // 同目录临时文件 + rename 原子替换，避免写到一半中断把用户原 cookie 文件截断
+  let tmp = path + ".tmp-" + @env.now().reinterpret_as_int64().to_string()
+  @async_fs.write_file(tmp, text) catch {
+    err => {
+      @async_fs.remove(tmp, allow_missing=true) catch {
+        _ => ()
+      }
+      return Err("cannot write " + path + ": " + err.to_string())
+    }
+  }
+  @async_fs.rename(tmp, path, replace=true) catch {
+    err => {
+      @async_fs.remove(tmp, allow_missing=true) catch {
+        _ => ()
+      }
+      return Err("cannot write " + path + ": " + err.to_string())
+    }
   }
   Ok(())
 }

@@ -171,6 +171,12 @@ let max_import_file_bytes : Int64 = 32L * 1024L * 1024L
 ///|
 /// 读一份导入文档文本：读取前先检查文件体积，避免误选超大文件耗尽内存。
 async fn read_import_file(path : String) -> Result[String, String] noraise {
+  let kind = @async_fs.kind(path, follow_symlink=true) catch {
+    err => return Err("cannot read " + path + ": " + err.to_string())
+  }
+  if kind != @async_fs.FileKind::Regular {
+    return Err("cannot read " + path + ": not a regular file")
+  }
   let size = @async_fs.file_size(path) catch {
     err => return Err("cannot read " + path + ": " + err.to_string())
   }

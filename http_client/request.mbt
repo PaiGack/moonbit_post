@@ -603,7 +603,9 @@ fn graphql_body_text(
 fn sanitize_multipart_token(text : String) -> String {
   let out = StringBuilder()
   for ch in text {
-    if ch == '\r' || ch == '\n' || ch == '"' || ch == '\u{0}' {
+    let code = ch.to_int()
+    let control = code < 0x20 || code == 0x7f || (code >= 0x80 && code <= 0x9f)
+    if control || ch == '"' {
       out.write_char('_')
     } else {
       out.write_char(ch)
@@ -624,6 +626,14 @@ async fn read_body_file(
   label : String,
   limit : Int32,
 ) -> Bytes raise HttpError {
+  // 只读普通文件：FIFO / 设备文件 / 目录的 size 不可信，直接 read_file 可能挂死或 OOM
+  let kind = @async_fs.kind(path, follow_symlink=true) catch {
+    err =>
+      raise Io("cannot read " + label + " " + path + ": " + err.to_string())
+  }
+  if kind != @async_fs.FileKind::Regular {
+    raise Io("cannot read " + label + " " + path + ": not a regular file")
+  }
   let size = @async_fs.file_size(path) catch {
     err =>
       raise Io("cannot read " + label + " " + path + ": " + err.to_string())

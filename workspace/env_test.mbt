@@ -282,6 +282,42 @@ async test "env: save_env_variables 不覆盖坏文件" {
 }
 
 ///|
+async test "env: 坏结构（非数组 values / 非对象变量项）报 InvalidJson 不静默重写" {
+  let root = temp_root("wenvmal")
+  defer @async.protect_from_cancel(() => drop_dir(root))
+  @fs.mkdir(@workspace.env_dir(root), recursive=true, allow_exist=true) catch {
+    err => fail(err.to_string())
+  }
+  let path = @workspace.env_file_path(root, "dev")
+  let cases = [
+    "{\"name\":\"dev\",\"values\":123}", "{\"name\":\"dev\",\"values\":[1]}",
+  ]
+  for text in cases {
+    @fs.write_file(path, text) catch {
+      err => fail(err.to_string())
+    }
+    let got = try {
+      ignore(@workspace.load_env(root, "dev"))
+      "no error"
+    } catch {
+      InvalidJson(..) => "InvalidJson"
+      err => @workspace.error_text(err)
+    }
+    assert_eq(got, "InvalidJson")
+    let saved = try {
+      ignore(@workspace.save_env_variables(root, "dev", [("a", "1")]))
+      "no error"
+    } catch {
+      InvalidJson(..) => "InvalidJson"
+      err => @workspace.error_text(err)
+    }
+    assert_eq(saved, "InvalidJson")
+    let kept = @fs.read_file(path).text() catch { _ => "" }
+    assert_eq(kept, text)
+  }
+}
+
+///|
 async test "env: 环境名只接受小写，list / active_env 同一规则" {
   let root = temp_root("wenvname")
   defer @async.protect_from_cancel(() => drop_dir(root))

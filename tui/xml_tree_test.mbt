@@ -53,6 +53,7 @@ async test "xml request body renders foldable tree" {
     message: None,
     curl_text: None,
     masked_curl_text: None,
+    effective_limits: RequestLimits::default(),
   }
   let folds : Map[String, Unit] = Map([])
   let lines = request_lines_for(details, tab=Some(Body), folds~, max_width=80)

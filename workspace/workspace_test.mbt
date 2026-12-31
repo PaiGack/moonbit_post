@@ -167,6 +167,31 @@ async test "workspace.json: 坏 json 报 InvalidJson 不 panic" {
 }
 
 ///|
+async test "workspace.json: 嵌套超过 128 层报 InvalidJson" {
+  let root = temp_dir("wdeep")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  touch_dir(@workspace.mpost_dir(root))
+  let nested = "[".repeat(200) + "0" + "]".repeat(200)
+  @fs.write_file(
+    @workspace.workspace_json_path(root),
+    "{\"name\":\"deep\",\"tree\":[],\"extra\":" + nested + "}",
+  )
+  let got = try {
+    ignore(@workspace.load_workspace(root))
+    "no error"
+  } catch {
+    InvalidJson(path~, message~) =>
+      if message.contains("nesting depth") {
+        "deep"
+      } else {
+        path + ": " + message
+      }
+    err => @workspace.error_text(err)
+  }
+  assert_eq(got, "deep")
+}
+
+///|
 async test "workspace.json: 缺文件报 ReadFailed" {
   let root = temp_dir("wmiss")
   defer @async.protect_from_cancel(() => cleanup(root))

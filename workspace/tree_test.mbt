@@ -183,6 +183,16 @@ async test "tree: atomic save keeps backup, detects external conflict, restores"
     err => fail(@workspace.error_text(err))
   }
   assert_true(recovered.name == "first" || recovered.name == "second")
+  // 再次损坏后仍能从最新有效备份恢复（损坏文件不会把有效备份挤掉）
+  @fs.write_file(@workspace.workspace_json_path(root), "{broken again")
+  let recovered2 = @workspace.restore_backup_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(recovered2.name, recovered.name)
+  let reloaded = @workspace.load_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(reloaded.name, recovered.name)
 }
 
 ///|

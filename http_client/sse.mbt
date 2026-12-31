@@ -147,7 +147,8 @@ fn SseParser::handle_line(
     "event" => self.event = Some(value)
     "data" => {
       let sep = if self.data.is_empty() { 0 } else { 1 }
-      self.data_bytes = self.data_bytes + value.length() + sep
+      // 上限按 UTF-8 字节计（与单行上限同口径），不能用 String::length()（字符数）
+      self.data_bytes = self.data_bytes + @utf8.encode(value).length() + sep
       if self.data_bytes > max_sse_event_bytes {
         raise BadResponse(
           "sse event data too large (> \{max_sse_event_bytes} bytes)",

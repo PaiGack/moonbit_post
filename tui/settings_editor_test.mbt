@@ -399,6 +399,71 @@ async test "req settings tab renders per-request overrides and defaults" {
 }
 
 ///|
+async test "req settings tab inherited fields show effective (env/workspace) limits" {
+  let state = AppState::new(
+    workspace_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+    limits={
+      timeout_ms: 1234,
+      connect_timeout_ms: 567,
+      max_body_bytes: 4321,
+      verify_tls: false,
+      follow_redirects: false,
+    },
+  )
+  state.refresh_details()
+  let text = request_lines_for(
+      state.details.unwrap(),
+      tab=Some(Settings),
+      max_width=80,
+    )
+    .map(fn(line) { line.text() })
+    .join("\n")
+  assert_true(text.contains("timeout_ms: 1234"))
+  assert_true(text.contains("connect_timeout_ms: 567"))
+  assert_true(text.contains("max_body_bytes: 4321"))
+  assert_true(text.contains("verify_tls: false"))
+  assert_true(text.contains("follow_redirects: false"))
+  assert_true(text.contains("(inherited)"))
+}
+
+///|
+async test "workspace settings overlay prefills stored defaults, not env overrides" {
+  let state = AppState::new(
+    workspace_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+    limits={
+      timeout_ms: 1234,
+      connect_timeout_ms: 567,
+      max_body_bytes: 4321,
+      verify_tls: false,
+      follow_redirects: true,
+    },
+    workspace_limits=RequestLimits::default(),
+    env_settings=@collection.RequestSettings::empty()
+      .with_timeout(1234)
+      .with_connect_timeout(567)
+      .with_max_body_bytes(4321)
+      .with_verify_tls(false),
+  )
+  ignore(apply_action(EditWorkspaceSettings, state))
+  let editor = state.settings_editor.unwrap()
+  assert_eq(editor.fields[0].text(), "30000")
+  assert_eq(editor.fields[3].text(), "true")
+  // 保存不改字段不会把环境变量的值写进 workspace；生效限制仍保留环境变量覆盖
+  ignore(handle_text_mode(key(Char('s'), ctrl=true), state))
+  guard state.pending_effect is Some(SaveSettings(draft)) else {
+    fail("expected SaveSettings effect")
+  }
+  assert_eq(draft.timeout_ms, 30_000)
+  assert_true(draft.verify_tls)
+  assert_eq(state.limits.timeout_ms, 1234)
+  assert_false(state.limits.verify_tls)
+}
+
+///|
 async test "req settings tab i enters inline settings editor" {
   let state = workspace_state()
   state.request_tab = Some(Settings)

@@ -56,4 +56,9 @@ async test "cookie: 工作区 cookies.json 读写往返、缺失/损坏容错与
     err => fail(@workspace.error_text(err))
   }
   assert_false(cookie_test_exists(path))
+  // 删除前先备份：损坏内容不会被静默抹掉
+  let backup = @workspace.backups_dir(root) + "/cookies.json.1"
+  assert_true(cookie_test_exists(backup))
+  let backed = @fs.read_file(backup).text() catch { _ => "" }
+  assert_true(backed.contains("not json"))
 }

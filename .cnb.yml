@@ -14,7 +14,7 @@
 # MoonBit 工程 CI。
 #
 # push 与 pull_request 跑同一组检查（一条锚点复用，避免两边漂移）：类型检查、
-# 单测、公开接口无漂移、格式、对拍脚本自测、golden 固件防漂移、端到端冒烟。
+# 构建、格式、单测（debug + release），与 .github/workflows/stable_check.yml 对齐。
 #
 # 环境直接复用本仓库云原生开发环境的镜像：docker.build 指向 .ide/Dockerfile，
 # 与「云原生开发」按钮用的是同一份配方（已预装 MoonBit 工具链、Node、git）。

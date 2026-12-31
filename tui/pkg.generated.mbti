@@ -578,6 +578,8 @@ pub(all) struct AppState {
   mut active_env : String?
   mut spinner_tick : Int32
   mut limits : RequestLimits
+  mut workspace_limits : RequestLimits
+  env_settings : @collection.RequestSettings
   mut collection : @collection.Collection
   mut vars : @collection.VarScope
 }
@@ -616,7 +618,7 @@ pub fn AppState::has_active_stream_for_row(Self, Row) -> Bool
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
-pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_paths? : WorkspacePaths, cookie_jar? : @cookie.CookieJar?) -> Self
+pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_limits? : RequestLimits, env_settings? : @collection.RequestSettings, workspace_paths? : WorkspacePaths, cookie_jar? : @cookie.CookieJar?) -> Self
 pub fn AppState::new_env_editor(Self, String) -> Unit
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
 pub fn AppState::on_send_done(Self, SendOutcome?, String?) -> Unit
@@ -949,6 +951,7 @@ pub(all) struct DetailSource {
   message : String?
   curl_text : String?
   masked_curl_text : String?
+  effective_limits : RequestLimits
 }
 pub fn DetailSource::to_repr(Self) -> @debug.Repr
 
