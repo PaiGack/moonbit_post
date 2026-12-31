@@ -1321,9 +1321,7 @@ async test "client: 302 声明超大 Content-Length 且不发 body 时跳过读�
         }
       }
       ignore(read_request_text(c2))
-      c2.write(
-        @utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
-      ) catch {
+      c2.write(@utf8.encode("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")) catch {
         _ => ()
       }
       c2.close()
@@ -1332,7 +1330,7 @@ async test "client: 302 声明超大 Content-Length 且不发 body 时跳过读�
     let url = @http_client.HttpUrl::parse(
       "http://127.0.0.1:" + port.to_string() + "/big-redir",
     )
-    let opts = @http_client.RequestOptions::default().with_timeout_ms(1000L)
+    let opts = @http_client.RequestOptions::default().with_timeout(1000)
     let resp = @http_client.send(
       @http_client.HttpRequest::new("GET", url),
       options=opts,
@@ -1369,5 +1367,32 @@ async test "client: max_head_bytes 取 Int32 最大值时不溢出" {
     )
     assert_eq(resp.status, 200)
     assert_eq(resp.text(), "ok")
+  }
+}
+
+///|
+async test "client: 响应头条数超上限报 BadResponse" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let buf = @buffer.Buffer()
+      buf.write_string_utf8("HTTP/1.1 200 OK\r\n")
+      for _ in 0..<1025 {
+        buf.write_string_utf8("X: 1\r\n")
+      }
+      buf.write_string_utf8("\r\n")
+      serve_once(server, buf.to_bytes())
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/many-headers",
+    )
+    let outcome = try {
+      ignore(@http_client.send(@http_client.HttpRequest::new("GET", url)))
+      "ok"
+    } catch {
+      e => Show::to_string(e)
+    }
+    assert_eq(outcome, "bad response: too many response headers")
   }
 }

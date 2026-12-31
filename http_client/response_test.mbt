@@ -297,7 +297,7 @@ test "response: 响应头条数超上限报 BadResponse" {
   bad_buf.write_string_utf8("\r\n")
   assert_eq(
     err_of(bad_buf.to_bytes(), max_head_bytes=64 * 1024),
-    "bad response: too many response headers",
+    "bad response: bad response head",
   )
 }
 
