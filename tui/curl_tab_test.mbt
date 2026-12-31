@@ -274,3 +274,64 @@ async test "clicking curl tab opens the preview overlay instead of switching tab
     assert_false(state.request_tab == Some(Curl))
   }
 }
+
+///|
+/// cURL 预览与 Curl 标签在显式显示密钥时把 Secret 变量展开为实际值，
+/// 普通变量仍保留 `{{var}}`；隐藏时 Secret 变量脱敏为 `${VAR}`。
+async test "curl preview reveals secret variable values only when secrets are shown" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("{{baseUrl}}/auth/login"),
+  ).with_body(
+    @collection.Body::make(
+      "raw",
+      raw="{\"login_id\":\"{{login_id}}\",\"password\":\"{{password}}\"}",
+      raw_language="json",
+    ),
+  )
+  let collection = @collection.Collection::new(
+    "secret-curl",
+    [@collection.Item::new("login", Some(req))],
+    [
+      @collection.Variable::new("baseUrl", "http://127.0.0.1:8080"),
+      @collection.Variable::new("login_id", "alice"),
+      @collection.Variable::new("password", "12345678").with_type(
+        Some("secret"),
+      ),
+    ],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let details = state.details.unwrap()
+  let masked = state.curl_preview_text(false).unwrap()
+  assert_true(masked.contains("\"password\":\"${password}\""))
+  assert_false(masked.contains("12345678"))
+  let shown = state.curl_preview_text(true).unwrap()
+  assert_true(shown.contains("\"password\":\"12345678\""))
+  assert_false(shown.contains("{{password}}"))
+  assert_true(shown.contains("{{baseUrl}}/auth/login"))
+  assert_true(shown.contains("{{login_id}}"))
+  // Curl 标签与预览浮层共享同一份明文文本
+  let shown_tab = request_lines_for(
+      details,
+      tab=Some(Curl),
+      show_secrets=true,
+      max_width=80,
+    )
+    .map(fn(line) { line.text() })
+    .join("\n")
+  assert_true(shown_tab.contains("\"password\":\"12345678\""))
+  assert_false(shown_tab.contains("{{password}}"))
+  let hidden_tab = request_lines_for(
+      details,
+      tab=Some(Curl),
+      show_secrets=false,
+      max_width=80,
+    )
+    .map(fn(line) { line.text() })
+    .join("\n")
+  assert_true(hidden_tab.contains("\"password\":\"${password}\""))
+  assert_false(hidden_tab.contains("12345678"))
+}

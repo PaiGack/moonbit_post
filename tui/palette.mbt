@@ -29,7 +29,7 @@ pub fn UnsavedPrompt::move_focus(self : UnsavedPrompt, delta : Int32) -> Unit {
 }
 
 ///|
-/// 居中只读 cURL 预览浮层（`c` 打开）：默认脱敏，`m` 切换 `[show secrets]`，
+/// 居中只读 cURL 预览浮层（`c` 打开）：默认脱敏，`m` 切换 `[Show secrets]`，
 /// `y` 按当前显示内容所见即所得复制。
 #derive(Eq, Debug)
 pub(all) struct CurlPreviewState {
@@ -217,6 +217,12 @@ pub fn palette_entries_for(
       label: "Switch Response View",
       shortcut: "r",
       action: RunAction(SwitchView),
+    },
+    {
+      category: "Response",
+      label: "Response History",
+      shortcut: "",
+      action: RunAction(OpenResponseHistory),
     },
     {
       category: "Response",

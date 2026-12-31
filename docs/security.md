@@ -1,8 +1,8 @@
 # 安全与边界
 
 一份「默认值 / 上限 / 行为」对照，便于实现与验收时核对。实现位于
-`http_client/`（网络侧）、`workspace/`（磁盘侧）、`cmd/mpost/limits.mbt`（配置侧）与
-`tui/`（界面/输入清洗）。
+`http_client/`（网络侧）、`workspace/`（磁盘侧）、`history/`（历史模型/脱敏/限额）、
+`cmd/mpost/limits.mbt`（配置侧）与 `tui/`（界面/输入清洗）。
 
 ## 一、默认值与上限
 
@@ -32,6 +32,9 @@
 | 请求 / 环境文件名 | 请求 id / 文件夹 id `[A-Za-z0-9_-]{1,64}`（`req-` / `dir-` 前缀）；环境名 `[a-z0-9_-]{1,64}` | 其余一律 `InvalidId`，堵路径穿越与大小写冲突 | `workspace` |
 | 工作区树 / 节点 / 源 | 深度 ≤64 / 节点 ≤20000 / 源 ≤1000 / 名字 ≤1024 字节 / `source_key` ≤512 字节 | 超限报 `TooDeep` / `LimitExceeded`，不截断 | `workspace/limits.mbt` |
 | 工作区文件体积 | `workspace.json` ≤16 MB；请求 / 环境文件 ≤4 MB；`cookies.json` ≤16 MB；导入快照 ≤64 MB；自动对账源 ≤32 MB | 读前查普通文件与大小；JSON 嵌套深度 ≤128；覆盖前备份同样校验普通文件且 ≤64 MB | `workspace/io.mbt` / `workspace/cookie.mbt` |
+| 请求历史单条 | 字段预算见 `history/limits.mbt` | 正文 ≤8 KB（流摘要 ≤2 KB）、响应头 ≤32 条且 ≤4 KB、`error` ≤2 KB、`url` ≤4 KB、`ending`/`reason` ≤512 B、请求名/环境 ≤1 KB；单条 JSON 序列化 ≤64 KB | `history/limits.mbt` |
+| 单请求历史文件 | ≤50 条且写出 ≤1 MB | 读取 ≤2 MB、必须为普通文件；超过 50 条/顺序不对读取时规范化倒序只留最近 50 条；损坏/类型错误返回空历史 + warning，下次写入覆盖为合法内容 | `history/model.mbt` / `workspace/history.mbt` |
+| 全局 `history/` 目录 | ≤500 个合法历史文件且总大小 ≤32 MB | 只管理文件名合法且为普通文件的 `<request_id>.json`；追加后只读目录元数据扫描，超限按最新记录时间淘汰最旧并清理孤儿，不删目录/符号链接/其它文件 | `workspace/history.mbt` |
 | 自动对账源路径 | 仅工作区内普通文件 | 工作区外标记外部源跳过，仅显式导入时读取 | `workspace/import.mbt` |
 | 请求方法名 | 1..=32 个 RFC 7230 tchar | 空串回退 `GET`；其它非法/超长报 `InvalidMethod`，文案 `invalid method: <值>`；TUI 编辑态在保存前拦截 | `collection/method.mbt` / `http_client` / `tui` |
 
@@ -112,6 +115,17 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
   转本地保留，用户删除项记入 `SourceRef.removed` tombstone，重导不复活。
 - 写盘统一同目录临时文件 + `rename(replace)` 原子替换（不保证 fsync 落盘）；覆盖前先校验
   现有文件是普通文件且 ≤64 MB，再备份到 `.mpost/backups/<name>.1..5` 并轮转。
+- 历史文件例外：`.mpost/history/<request_id>.json` 写入直接原子替换（`backup=false`），不产生
+  备份轮转；写前若目标存在必须是普通文件（不跟随符号链接，目录/其它类型拒绝覆盖），
+  读取现有文件容错（缺失/坏文件/超 2 MB 当空历史），写完成后做全局预算与孤儿清理。
+- `.mpost/history/<request_id>.json`：明文本地 JSON（与 `.mpost/cookies.json` 同边界，`.mpost/`
+  已列入 `.gitignore`）；只保存发送后的方法、脱敏 URL、环境、状态/原因/耗时、脱敏响应头、
+  响应体或流摘要（明文摘录，按普通本地文件处理，不导出不联网）与失败原因。不保存请求头、
+  请求体、认证配置与 Secret 变量值；URL 先脱敏 userinfo、敏感 query 参数名、Secret 插值
+  结果与 auth 注入参数值；error/ending 同样遮蔽 Secret 值与其中 URL 的敏感部分；响应头
+  `cookie` / `set-cookie` / `authorization` / `proxy-authorization` / `www-authenticate` /
+  `proxy-authenticate` / `x-api-key` 的值写 `<REDACTED>`。历史文件损坏/超限不影响工作区启动
+  与请求发送。
 - 加载 `workspace.json` 时记录文件 sha256，保存前比对；外部修改返回 `Conflict` 不覆盖。
 - 损坏恢复入口：`mpost recover --from-backup | --salvage | --reset`；`--from-backup`
   跳过损坏备份取最新一份**有效**备份并直接原子覆盖 `workspace.json`（不把当前损坏文件
@@ -142,9 +156,9 @@ CLI / 环境变量给一行明确报错（含 flag/env 名与非法值）、退�
 
 | 项 | 行为 | 位置 |
 |---|---|---|
-| 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 同样清洗 | `tui/screen.mbt` / `runner/report.mbt` |
+| 终端转义注入 | TUI 画布 `sanitize_cluster` 把 C0（TAB 转空格）/ C1 / DEL 换成 `?`；runner 文本报告 `sanitize_report_text` 同样清洗；历史浮层展示文本同样清洗 C0/C1/DEL（含响应头/正文/错误） | `tui/screen.mbt` / `runner/report.mbt` / `history/format.mbt` |
 | auth 与 env Secret 遮蔽 | Auth 标签、编辑表单/预览、内置 `Authorization` 头与 env 管理器/编辑器默认以 `*` 遮蔽标记为 Secret（env 中 `type: "secret"`）及凭证字段；`m` 在 env 管理器与 cURL 预览浮层切换显隐，结构化 env 编辑器中 `Space` 切换变量 `secret` 标记 | `tui/model.mbt` / `tui/detail_view.mbt` / `tui/env_editor.mbt` / `tui/overlay.mbt` |
-| cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用脱敏逻辑：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}`，Auth 与 `Authorization` / `Proxy-Authorization` / `Cookie` / `X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 或点 cURL 标签打开预览，`m` / `[show secrets]` 切换明文，`y` / `[copy]` 按所见内容复制，或命令面板显式执行含密钥复制；复制先走系统剪贴板命令，不可用回落 OSC 52 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` / `tui/clipboard.mbt` |
+| cURL 预览与复制默认脱敏 | 全局 `y` 复制与 cURL 预览默认调用脱敏逻辑：普通 `{{var}}` 原样保留，Secret 变量转为 `${VAR}`，Auth 与 `Authorization` / `Proxy-Authorization` / `Cookie` / `X-API-Key` 字面量转为 `<REDACTED>`；按 `c` 或点 cURL 标签打开预览，`m` / `[Show secrets]` 切换明文（Secret 变量展开为实际值），`y` / `[Copy]` 按所见内容复制，或命令面板显式执行含密钥复制；复制先走系统剪贴板命令，不可用回落 OSC 52 | `curl/emit.mbt` / `tui/app.mbt` / `tui/overlay.mbt` / `tui/clipboard.mbt` |
 | SSE 注水 / 单事件膨胀 | 单行 256KB、单事件 `data` 4MB 上限；超限报 `BadResponse` | `http_client/sse.mbt` |
 | WebSocket 消息 / 写超时 | 单消息超 `max_body_bytes` 报 `Io`；收发空闲与写入走 `timeout_ms`；握手建连单独 `connect_timeout_ms` | `http_client/websocket.mbt` |
 | URL / Host | URL 里的 CR/LF/NUL 拒绝；path 除 `/` 与合法 `%XX` 外按 unreserved 百分号编码（不二次编码 `%20`）；query 重新编码；Host 只收可见 ASCII | `http_client/url.mbt` |

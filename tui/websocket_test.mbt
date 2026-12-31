@@ -182,6 +182,7 @@ async test "ws: 渲染出消息日志（收发两个方向 + 序号 + 时刻）"
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],

@@ -984,7 +984,10 @@ pub fn request_lines_for(
         }
         Some(Curl) => {
           let curl_text = if show_secrets {
-            details.curl_text
+            match details.revealed_curl_text {
+              Some(revealed) => Some(revealed)
+              None => details.curl_text
+            }
           } else {
             match details.masked_curl_text {
               Some(masked) => Some(masked)

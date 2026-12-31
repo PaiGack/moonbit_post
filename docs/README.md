@@ -26,6 +26,5 @@
 | [workspace.md](workspace.md) | 工作区（Workspace）设计：目录布局、显式节点树、导入与 source_key 对账、限额、原子写与恢复、TUI/后端交互 |
 | [security.md](security.md) | 安全与边界：默认值/上限、配置优先级、恶意服务端应对、磁盘边界 |
 | [templates.md](templates.md) | 内置服务模板与服务识别方案（待实现，路线图引用） |
-| [history.md](history.md) | 请求历史记录方案：按请求持久化发送记录、TUI 历史浮层、限额与清理（待实现，路线图引用） |
 | [项目申报书.md](项目申报书.md) | 项目申报材料 |
 | [验收要求.md](验收要求.md) | 验收要求与自检参照 |

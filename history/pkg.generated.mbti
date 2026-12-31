@@ -13,15 +13,13 @@ pub fn build_history_file(String, Array[HistoryEntry], HistoryEntry?, Array[Stri
 
 pub fn format_elapsed_ms(Int32) -> String
 
-pub fn format_relative_time(Int64, Int64) -> String
+pub fn history_detail_lines(HistoryEntry, String) -> Array[String]
 
-pub fn history_detail_lines(HistoryEntry, Int64) -> Array[String]
-
-pub fn history_detail_text(HistoryEntry, Int64) -> String
+pub fn history_detail_text(HistoryEntry, String) -> String
 
 pub fn history_error_text(HistoryError) -> String
 
-pub fn history_summary_line(HistoryEntry, Int64) -> String
+pub fn history_summary_line(HistoryEntry, String) -> String
 
 pub let history_version : Int32
 

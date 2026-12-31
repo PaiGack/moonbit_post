@@ -844,6 +844,7 @@ async test "click top bar env label opens env manager" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1136,6 +1137,7 @@ async test "click new/edit in env manager and interact with env editor by mouse"
       curl_preview: None,
       history_view: None,
       history_entries: [],
+      response_history: None,
       import_summary: None,
       confirm_unsaved: None,
       response_stale: false,
@@ -1353,6 +1355,7 @@ async test "browse + Add header, edit [-] delete, and ctrl+d hint" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1483,10 +1486,14 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     ),
   )
   assert_true(state.editor is None)
-  // 4. cURL 预览 `[show secrets]`（右对齐单个按钮，无 `(m)` 提示）
+  // 4. cURL 预览 `[Show secrets]` / `[Copy]` 右对齐（无 `(m)` 提示）
   state.curl_preview = Some(CurlPreviewState::new())
   let cpane = centered_popup_pane(layout, "cURL Preview", 70, 15).unwrap()
-  let (btn_start, _) = curl_preview_toggle_bounds(cpane, false)
+  let (btn_start, btn_end) = curl_preview_toggle_bounds(cpane, false)
+  assert_eq(btn_end, cpane.inner_right() + 1)
+  let (copy_start, copy_end) = curl_preview_copy_bounds(cpane, false)
+  assert_true(copy_start >= cpane.inner_left())
+  assert_eq(copy_end + 1, btn_start)
   // 点击左侧空白区域不触发切换
   ignore(
     handle_mouse(
@@ -1495,7 +1502,7 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     ),
   )
   assert_false(state.curl_preview.unwrap().show_secrets)
-  // 点击右侧 `[show secrets]` 切换为明文
+  // 点击右侧 `[Show secrets]` 切换为明文
   ignore(
     handle_mouse(
       mouse_event(Press(Left), cpane.inner_top() + 1, btn_start + 1),
@@ -1503,7 +1510,7 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     ),
   )
   assert_true(state.curl_preview.unwrap().show_secrets)
-  // 再次点击右侧 `[hide secrets]` 切换回脱敏
+  // 再次点击右侧 `[Hide secrets]` 切换回脱敏
   let (hide_start, _) = curl_preview_toggle_bounds(cpane, true)
   ignore(
     handle_mouse(
@@ -1624,6 +1631,7 @@ async test "popup buttons and edit-mode top bar clicks respond properly" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1959,6 +1967,7 @@ async test "xml tree cell hit and overlay cursor alignment" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     import_summary: None,
     confirm_unsaved: None,
     response_stale: false,
@@ -1998,7 +2007,7 @@ async test "xml tree cell hit and overlay cursor alignment" {
 }
 
 ///|
-/// cURL 预览浮层左上角 `[copy]` 按钮：点击按当前所见（脱敏/明文）挂 `CopyText`。
+/// cURL 预览浮层右上角 `[Copy]` 按钮：点击按当前所见（脱敏/明文）挂 `CopyText`。
 async test "curl preview copy button copies what is shown" {
   let state = wb_state()
   state.view.move_to(1)
@@ -2007,7 +2016,7 @@ async test "curl preview copy button copies what is shown" {
   state.last_layout = Some(layout)
   state.curl_preview = Some(CurlPreviewState::new())
   let cpane = centered_popup_pane(layout, "cURL Preview", 70, 15).unwrap()
-  let (copy_start, _) = curl_preview_copy_bounds(cpane)
+  let (copy_start, _) = curl_preview_copy_bounds(cpane, false)
   ignore(
     handle_mouse(
       mouse_event(Press(Left), cpane.inner_top() + 1, copy_start + 1),
@@ -2015,15 +2024,16 @@ async test "curl preview copy button copies what is shown" {
     ),
   )
   guard state.pending_effect is Some(CopyText(copied)) else {
-    fail("expected CopyText from [copy] button")
+    fail("expected CopyText from [Copy] button")
   }
   assert_true(copied.has_prefix("curl -X POST"))
-  // 切到明文后 `[copy]` 复制明文
+  // 切到明文后右上角 `[Copy]` 复制明文
   state.curl_preview.unwrap().show_secrets = true
   state.pending_effect = None
+  let (plain_copy_start, _) = curl_preview_copy_bounds(cpane, true)
   ignore(
     handle_mouse(
-      mouse_event(Press(Left), cpane.inner_top() + 1, copy_start + 1),
+      mouse_event(Press(Left), cpane.inner_top() + 1, plain_copy_start + 1),
       state,
     ),
   )

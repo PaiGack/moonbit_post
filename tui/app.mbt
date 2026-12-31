@@ -178,6 +178,12 @@ pub(all) struct AppState {
   history_write_inflight : Map[String, Unit]
   /// 历史浮层状态
   mut history_view : HistoryViewState?
+  /// Response 面板历史下拉是否展开
+  mut response_history_menu : Bool
+  /// Response 面板历史下拉当前高亮条目下标（0 = Live response）
+  mut response_history_cursor : Int32
+  /// Response 面板正在只读查看的历史条目
+  mut response_history_selected : ResponseHistorySelection?
   /// 发送元数据：send_id -> 元数据
   send_meta : Map[String, SendMetadata]
   /// 请求键 -> 当前活跃 send_id
@@ -352,6 +358,9 @@ pub fn AppState::new(
     history_write_queues: Map([]),
     history_write_inflight: Map([]),
     history_view: None,
+    response_history_menu: false,
+    response_history_cursor: 0,
+    response_history_selected: None,
     send_meta: Map([]),
     send_id_by_key: Map([]),
     pending_send_id: None,
@@ -611,6 +620,10 @@ pub fn AppState::cached_response_lines(
   self : AppState,
   wrap_width? : Int32,
 ) -> Array[DetailLine] {
+  match self.current_response_history_entry() {
+    Some(entry) => return history_response_lines(entry)
+    None => ()
+  }
   let effective_width = match wrap_width {
     Some(w) => if self.response_wrap { max(w, 0) } else { 0 }
     None => self.response_wrap_width()
@@ -2654,7 +2667,7 @@ pub fn AppState::set_status_now(self : AppState, text : String) -> Unit {
 }
 
 ///|
-/// `c`：打开居中只读 cURL 预览浮层（默认脱敏，支持 `[show secrets]` 切换）。
+/// `c`：打开居中只读 cURL 预览浮层（默认脱敏，支持 `[Show secrets]` 切换）。
 pub fn AppState::open_curl_preview(self : AppState) -> Unit {
   if !self.modal_fits() {
     self.refuse_small_terminal("curl preview")
@@ -2676,9 +2689,9 @@ pub fn AppState::curl_preview_text(
   match self.details {
     Some(details) =>
       if show_secrets {
-        match details.curl_text {
-          Some(raw) => Some(self.expand_secret_vars_for_curl(raw))
-          None => details.masked_curl_text
+        match details.revealed_curl_text {
+          Some(revealed) => Some(revealed)
+          None => details.curl_text
         }
       } else {
         match details.masked_curl_text {
@@ -2688,52 +2701,6 @@ pub fn AppState::curl_preview_text(
       }
     None => None
   }
-}
-
-///|
-fn AppState::expand_secret_vars_for_curl(
-  self : AppState,
-  text : String,
-) -> String {
-  let secret_keys = self.collection.secret_variable_keys()
-  if secret_keys.is_empty() || !text.contains("{{") {
-    return text
-  }
-  let out = StringBuilder()
-  let mut rest = text[:]
-  for ;; {
-    guard rest.find("{{") is Some(start) else {
-      out.write_stringview(rest)
-      break
-    }
-    out.write_stringview(rest[:start])
-    let after = rest[start + 2:]
-    guard after.find("}}") is Some(end) else {
-      out.write_stringview(rest[start:])
-      break
-    }
-    let name = after[:end].trim().to_owned()
-    if secret_keys.contains(name) {
-      match self.vars.env.get(name) {
-        Some(v) => out.write_string(v)
-        None =>
-          match self.vars.collection.get(name) {
-            Some(v) => out.write_string(v)
-            None => {
-              out.write_string("{{")
-              out.write_stringview(after[:end])
-              out.write_string("}}")
-            }
-          }
-      }
-    } else {
-      out.write_string("{{")
-      out.write_stringview(after[:end])
-      out.write_string("}}")
-    }
-    rest = after[end + 2:]
-  }
-  out.to_string()
 }
 
 ///|
@@ -3002,6 +2969,7 @@ pub fn AppState::request_send(self : AppState) -> Unit {
             }
             return
           }
+          self.clear_response_history_selection()
           let outbox = WsOutbox::new()
           self.ws_outbox = outbox
           self.response = Sending
@@ -3785,6 +3753,7 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
   }
   if changed {
     // 换了请求：响应从缓存恢复（没有则 Idle），折叠路径与光标不再有意义
+    self.clear_response_history_selection()
     self.folds.clear()
     self.show_builtin_headers = false
     self.show_auth_secrets = false
@@ -3924,6 +3893,7 @@ async fn draw_frame(
     curl_preview: state.curl_preview,
     history_view: state.history_view,
     history_entries: state.history_entries_for_view(),
+    response_history: state.response_history_frame(),
     import_summary: state.import_summary,
     show_welcome: state.show_welcome,
     read_only: state.read_only,
@@ -4366,6 +4336,56 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 < pane.rect.top ||
         row0 > pane.rect.bottom {
         state.close_history()
+      }
+    }
+    return false
+  }
+  // Response 历史下拉：滚轮移动、点击条目选择/点击外部关闭
+  if state.response_history_menu {
+    let layout = match state.last_layout {
+      Some(l) => l
+      None => return false
+    }
+    let entries_count = state.current_response_history_entries().length()
+    let rect = match response_history_menu_rect(layout, entries_count) {
+      Some(r) => r
+      None => return false
+    }
+    if action == ScrollUp {
+      state.move_response_history_cursor(-1)
+      return false
+    }
+    if action == ScrollDown {
+      state.move_response_history_cursor(1)
+      return false
+    }
+    if action == Select || action == SetFocus || action == SetFocusBack {
+      let col0 = event.col - 1
+      let row0 = event.row - 1
+      if col0 < rect.left ||
+        col0 > rect.right ||
+        row0 < rect.top ||
+        row0 > rect.bottom {
+        state.close_response_history_menu()
+      } else {
+        let inner_left = rect.left + 1
+        let inner_top = rect.top + 1
+        let inner_rows = max(rect.height() - 2, 0)
+        let total = 1 + entries_count
+        let cursor = state.response_history_cursor
+        let start = if entries_count == 0 {
+          0
+        } else {
+          response_history_menu_window(cursor, total, inner_rows)
+        }
+        let row_index = row0 - inner_top
+        if col0 >= inner_left && row_index >= 0 && row_index < inner_rows {
+          let idx = start + row_index
+          if idx >= 0 && idx < total {
+            state.response_history_cursor = idx
+            state.select_response_history_menu_row()
+          }
+        }
       }
     }
     return false
@@ -4934,7 +4954,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
           pane,
           preview.show_secrets,
         )
-        let (copy_start, copy_end) = curl_preview_copy_bounds(pane)
+        let (copy_start, copy_end) = curl_preview_copy_bounds(
+          pane,
+          preview.show_secrets,
+        )
         if row0 == pane.inner_top() && col0 >= btn_start && col0 < btn_end {
           preview.show_secrets = !preview.show_secrets
         } else if row0 == pane.inner_top() &&
@@ -5092,7 +5115,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         layout.header_row >= 0 &&
         event.row - 1 == layout.header_row {
         let col0 = event.col - 1
-        if col0 >= layout.cols - display_width("[Settings]") {
+        if top_bar_history_hit(layout, col0) {
+          state.open_history()
+        } else if col0 >= layout.cols - display_width("[Settings]") {
           state.open_settings_editor()
         } else if top_bar_env_hit(layout, state, col0) {
           state.open_env_manager()
@@ -5527,7 +5552,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     layout.header_row >= 0 &&
     event.row - 1 == layout.header_row {
     let col0 = event.col - 1
-    if col0 >= layout.cols - display_width("[Settings]") {
+    if top_bar_history_hit(layout, col0) {
+      state.open_history()
+    } else if col0 >= layout.cols - display_width("[Settings]") {
       state.open_settings_editor()
     } else if top_bar_env_hit(layout, state, col0) {
       state.open_env_manager()
@@ -5536,8 +5563,12 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     }
     return false
   }
-  // 请求顶线末尾 `[SEND]` 按钮：始终显示且可点击
-  if action == Select {
+  // 请求顶线末尾 `[SEND]` 按钮：只有载入了请求时才显示且可点击
+  let has_loaded_request = match state.details {
+    Some(details) => details.request is Some(_)
+    None => false
+  }
+  if action == Select && has_loaded_request {
     match send_button_rect(layout, state.focus.canonical()) {
       Some(rect) if event.row - 1 == rect.top &&
         event.col - 1 >= rect.left &&
@@ -5651,6 +5682,10 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
             "response wrap: off (use ←/→ to scroll)"
           },
         )
+        return false
+      }
+      if state.response_history_button_hit(layout, event.col) {
+        state.open_response_history_menu()
         return false
       }
       ignore(state.select_response_tab_at_col(event.col))
@@ -5977,7 +6012,12 @@ pub fn AppState::response_tab_row_width(self : AppState) -> Int32 {
     None => return 0
   }
   let w = pane.inner_width()
-  max(w - wrap_badge_reserve(w), 1)
+  let hist_reserve = if self.response_history_button_visible() {
+    response_history_button_reserve(w)
+  } else {
+    0
+  }
+  max(w - wrap_badge_reserve(w) - hist_reserve, 1)
 }
 
 ///|
@@ -6297,8 +6337,13 @@ pub fn AppState::select_response_tab_at_col(
   let col_in_pane = col0 - pane.inner_left()
   let entries = response_tab_labels(self.response, self.response_view)
   let labels = entries.map(fn(t) { t.1 })
+  let hist_reserve = if self.response_history_button_visible() {
+    response_history_button_reserve(pane.inner_width())
+  } else {
+    0
+  }
   let tab_budget = max(
-    pane.inner_width() - wrap_badge_reserve(pane.inner_width()),
+    pane.inner_width() - wrap_badge_reserve(pane.inner_width()) - hist_reserve,
     1,
   )
   let strip = tab_strip_with_gap(
@@ -6309,6 +6354,7 @@ pub fn AppState::select_response_tab_at_col(
   )
   match strip.hit_at(col_in_pane) {
     Tab(i) => {
+      self.clear_response_history_selection()
       let view = entries[i].0
       let shown = self.response_view == Some(view)
       self.response_view = if shown { None } else { Some(view) }
@@ -6330,9 +6376,29 @@ pub fn AppState::select_response_tab_at_col(
 }
 
 ///|
+
+///|
+/// 顶栏右侧按钮总宽：`[History] [Settings]`。
+fn top_bar_buttons_width() -> Int32 {
+  display_width("[History]") + 1 + display_width("[Settings]")
+}
+
+///|
+/// 顶栏 `[History]` 按钮命中（位于 `[Settings]` 左侧）。
+fn top_bar_history_hit(layout : Layout, col0 : Int32) -> Bool {
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let start = layout.cols - (history_w + 1 + settings_w)
+  if start < 0 {
+    return false
+  }
+  col0 >= start && col0 < start + history_w
+}
+
+///|
 /// 计算顶栏 `env: <name>` 点击命中区间（与 `header_left_layout` 共用同一份列计算）。
 fn top_bar_env_hit(layout : Layout, state : AppState, col0 : Int32) -> Bool {
-  let button_width = display_width("[Settings]")
+  let button_width = top_bar_buttons_width()
   if button_width >= layout.cols {
     return false
   }

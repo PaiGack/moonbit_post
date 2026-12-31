@@ -66,6 +66,8 @@ pub(all) enum Action {
   OpenCurlPreview
   /// 打开当前请求的历史浮层（`Ctrl+H`）
   OpenHistory
+  /// 打开 Response 面板的历史下拉（命令面板入口）
+  OpenResponseHistory
   /// 唤出命令面板（`Ctrl+P`）
   OpenPalette
   /// 复制当前上下文（`y`）
@@ -216,6 +218,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.open_curl_preview()
       return false
     }
+    OpenResponseHistory => {
+      state.open_response_history_menu()
+      return false
+    }
     OpenHistory => {
       state.open_history()
       return false
@@ -225,6 +231,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       return false
     }
     SwitchView => {
+      state.clear_response_history_selection()
       if state.focus.canonical() == Response && state.response is Failed(_) {
         state.retry_request()
         return false
@@ -564,6 +571,24 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     match event.code {
       Char('y') if !event.modifiers.ctrl() => state.resolve_delete_confirm(true)
       Enter | Escape | Char('n') => state.resolve_delete_confirm(false)
+      _ => ()
+    }
+    return Some(false)
+  }
+  // Response 历史下拉（`History ▾` 或命令面板打开）：模态拦截
+  if state.response_history_menu {
+    if event.modifiers.ctrl() {
+      match event.code {
+        Char('h') => state.close_response_history_menu()
+        _ => ()
+      }
+      return Some(false)
+    }
+    match event.code {
+      Escape | Char('q') => state.close_response_history_menu()
+      Up | Char('k') => state.move_response_history_cursor(-1)
+      Down | Char('j') => state.move_response_history_cursor(1)
+      Enter => state.select_response_history_menu_row()
       _ => ()
     }
     return Some(false)

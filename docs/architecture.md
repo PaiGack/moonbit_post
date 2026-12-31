@@ -46,6 +46,8 @@ TUI 底座沿用自有项目 `PaiGack/moonbit_dive` 的 `tui` 包（Apache-2.0�
 collection/    公共对象模型：Collection / Item / Request / Url / Body / Auth /
                Variable / 断言脚本子集 / 方法名校验 / GraphQL 头尾 / 请求设置
 cookie/        Cookie / CookieUrl / Set-Cookie 解析 / CookieJar / JSON 与 Netscape 转换
+history/       请求历史纯逻辑：HistoryEntry / HistoryFile、严格 JSON 校验、
+               结果分类、字段截断/脱敏/条数/字节预算与展示格式化
 curl/          curl 命令文本 ↔ Collection（词法、参数映射、导出）
 openapi/       OpenAPI / Swagger 文档（JSON/YAML）→ Collection
 http_client/   HTTP/1.1 客户端、SSE 增量流、WebSocket 连接、URL/头/响应解析
@@ -58,15 +60,19 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 
 依赖方向：
 
-- `collection`、`cookie` 只依赖 core；`cookie` 不碰 IO，是所有 Cookie 逻辑的唯一实现。
+- `collection`、`cookie`、`history` 只依赖 core；`cookie` 不碰 IO，是所有 Cookie 逻辑的唯一实现；
+  `history` 不碰 IO，是历史模型、脱敏与限额的唯一实现。
 - `openapi` 只依赖 `collection` 与 `yaml`（YAML 事件流）；`curl` 依赖 `collection` +
   `cookie`（`-b <文件>` 的 Netscape 解析），两者是并列的导入适配器。
 - `http_client` 依赖 `collection`（请求/设置类型）、`cookie`、core 的
   socket/TLS/websocket/gzip/flate/zlib 与 `XMLParser`（请求体 XML Content-Type 嗅探）。
 - `runner` 依赖 `collection` + `http_client` + `cookie`。
-- `workspace` 依赖 `collection` + `cookie`，不识别文档格式；解析由调用方注入。
-- `tui` 依赖 `collection`、`curl`、`cookie`（共享 Cookie Jar 与管理器）与终端/XML 解析库，
+- `workspace` 依赖 `collection` + `cookie` + `history`，不识别文档格式；解析由调用方注入。
+- `tui` 依赖 `collection`、`curl`、`cookie`（共享 Cookie Jar 与管理器）、`history`（历史模型、
+  展示辅助与内存缓存）与终端/时间/XML 解析库（本地时区解析用于历史请求时间显示），
   **不依赖** `http_client`、`runner`、`workspace` 或 `cmd/mpost`。
+- `cmd/mpost` 依赖 `workspace` + `history` + `tui`，负责把历史 Loading/Recording 后端接到
+  `Backend`。
 - `cmd/mpost` 组合以上包：TUI 通过回调注入 `Sender`（发请求）与 `Backend`（工作区
   读写），因此 TUI 的全部状态转移与渲染可脱离真实网络/磁盘单测。
 
@@ -160,12 +166,13 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 <ws>/.mpost/env/<name>.json      环境文件：{ name, values: [Variable] }
 <ws>/.mpost/backups/<name>.<n>   覆盖前轮转备份（最多 5 份）
 <ws>/.mpost/cookies.json         Cookie Jar：cookies[]（首次有 Cookie 时创建）
+<ws>/.mpost/history/<id>.json    单请求发送历史：version / request_id / entries[]
 ```
 
 - 定位：`$MPOST_WORKSPACE` 优先；否则从当前目录逐级向上找 `.mpost/`（同 git 语义，
   最多 1024 层）。无参启动找不到就在当前目录新建空工作区；`mpost run` 找不到报错退 2；
   `mpost <file>` 只读打开，不创建/写入工作区；`mpost recover --from-backup | --salvage
-  | --reset` 提供损坏恢复入口。
+  | --reset | --cleanup-history` 提供损坏恢复与历史维护入口。
 - 工作区权威树：`workspace.json.tree` 是显式节点树（文件夹 `dir-` 稳定 id、请求节点
   引用请求 id），支持新建/重命名/移动（环检测）/删除文件夹；名字是不透明字符串，显示
   路径只用于展示。导入源按 `source_key`（`id:<文档 id>` 或路径键）绑定到节点，重导保留
@@ -184,9 +191,14 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   工作区时只读应用；一次性文件 TUI 入口不挂工作区）。非法 CLI/环境变量值报错退 2；
   `x-mpost-settings` 非法值按缺省处理，`workspace.json.settings` 非法值直接报 `InvalidJson`。
 - 写路径：`tui` 只产生 `Effect`（保存/删除请求、新建/重命名/移动/删除文件夹、导入、
-  环境、设置、列文件、复制），由 `cmd/mpost` 的 `Backend` 落盘并带回新的 `Collection`；
-  失败折成状态行消息，不 panic、不改退出码。写盘动作在退出时受 `protect_from_cancel` 保护；
-  覆盖前备份只读普通文件且 ≤64 MB。
+  环境、设置、列文件、复制、`LoadHistory` / `RecordHistory`），由 `cmd/mpost` 的 `Backend`
+  落盘并带回新的 `Collection` 或历史回执；失败折成状态行消息，不 panic、不改退出码。
+  写盘动作在退出时受 `protect_from_cancel` 保护；覆盖前备份只读普通文件且 ≤64 MB
+  （历史文件是例外：高频追加直接走原子写 `backup=false`，不产生备份轮转）。
+- 请求历史：工作区会话把每条请求的历次结果写入 `.mpost/history/<request_id>.json`，
+  只保存发送后的脱敏 URL、环境、响应摘要/头/正文摘录与失败原因；打开请求历史时按需加载
+  单个文件（启动不扫描历史目录）；单条 64 KB、单请求 50 条且 ≤1 MB、全局 500 文件且
+  ≤32 MB，详见 [workspace.md](workspace.md) 与 [security.md](security.md)。
 - Cookie Jar：`workspace/cookie.mbt` 读写 `.mpost/cookies.json`（保存
   session cookie，损坏容错；读取前校验普通文件与 ≤16 MB；空 jar 删除前先备份）；
   `cmd/mpost` 启动加载，TUI Cookie 管理器与发送器共享同一
@@ -206,7 +218,7 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
 screen / style / width / width_tables / terminal / alt_screen   L0 画布、样式、宽度、终端输出
 layout / viewport / components / tab_strip                      L1 布局与视口
 list_view / detail_view / editor_view / body_tree_view /
-overlay / render                                                L2 视图与浮层渲染
+overlay / history_view / render                                 L2 视图与浮层渲染
 keys / mouse / focus / palette / env_* / settings_editor / cookie_manager /
 importer / file_picker / editor / body_tree_*                   L3 事件 → 动作 → 纯状态
 app                                                             L4 主循环与异步调度
@@ -218,6 +230,8 @@ app                                                             L4 主循环与�
   `Backend` 任务与回收回执；请求/导入等异步工作不阻塞画帧。
 - 一条请求的响应、SSE 流、WS 连接按请求稳定键管理（工作区节点 id / 请求 id，非工作区
   退回显示路径），切换请求不丢已有响应；活动流可在后台继续并通过 `x` 明确停止。
+- 请求历史同样按请求键缓存；发送元数据按唯一发送序号隔离，结束事件只消费一次，迟到事件
+  不会覆盖新一次发送或重复记录；`Ctrl+H` 历史浮层只展示已存结果，不回填/重发。
 
 页面、布局、交互与终端协议细节见 [tui.md](tui.md)；完整键位与鼠标表见 [keymap.md](keymap.md)。
 

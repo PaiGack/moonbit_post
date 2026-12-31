@@ -141,6 +141,8 @@ pub fn header_style(String) -> Style
 
 pub fn headers_tab_label(Bool, Int32, builtin_count? : Int32, has_builtin? : Bool) -> String
 
+pub fn history_response_lines(@history.HistoryEntry) -> Array[DetailLine]
+
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
 
 pub fn http_method_options() -> Array[String]
@@ -276,6 +278,14 @@ pub fn resolve_mouse(@input.MouseEvent, Int32, Int32) -> @input.MouseEvent
 pub fn response_divider_line(Bool) -> DetailLine
 
 pub fn response_header_rows(ResponseState, view? : ResponseView?) -> Int32
+
+pub fn response_history_button_label(Bool, Bool) -> String
+
+pub fn response_history_button_rect(Layout, Bool) -> Rect?
+
+pub fn response_history_button_reserve(Int32) -> Int32
+
+pub fn response_history_menu_rect(Layout, Int32) -> Rect?
 
 pub fn response_lines_for(DetailSource?, ResponseState, ResponseRenderOptions, leading_space? : Bool, preview_bytes? : Int32, wrap_width? : Int32, tab_width? : Int32, tab_hscroll? : Int32) -> Array[DetailLine]
 
@@ -480,6 +490,7 @@ pub(all) enum Action {
   StartFilter
   OpenCurlPreview
   OpenHistory
+  OpenResponseHistory
   OpenPalette
   CopyContext
   StopStream
@@ -577,6 +588,9 @@ pub(all) struct AppState {
   history_write_queues : Map[String, Array[@history.HistoryEntry]]
   history_write_inflight : Map[String, Unit]
   mut history_view : HistoryViewState?
+  mut response_history_menu : Bool
+  mut response_history_cursor : Int32
+  mut response_history_selected : ResponseHistorySelection?
   send_meta : Map[String, SendMetadata]
   send_id_by_key : Map[String, String]
   mut pending_send_id : String?
@@ -603,8 +617,10 @@ pub fn AppState::apply_effect_outcome(Self, EffectOutcome) -> Unit
 pub fn AppState::bump_request_revision(Self, String) -> Unit
 pub fn AppState::cached_response_lines(Self, wrap_width? : Int32) -> Array[DetailLine]
 pub fn AppState::cancel_folder_prompt(Self) -> Unit
+pub fn AppState::clear_response_history_selection(Self) -> Unit
 pub fn AppState::close_history(Self) -> Unit
 pub fn AppState::close_paths_popup(Self) -> Unit
+pub fn AppState::close_response_history_menu(Self) -> Unit
 pub fn AppState::commit_editor(Self, EditorState, then_send? : Bool) -> Unit
 pub fn AppState::confirm_env(Self) -> Unit
 pub fn AppState::confirm_env_delete(Self, String) -> Unit
@@ -617,6 +633,8 @@ pub fn AppState::copy_history_detail(Self) -> Unit
 pub fn AppState::copy_response_context(Self) -> Unit
 pub fn AppState::curl_preview_text(Self, Bool) -> String?
 pub fn AppState::current_request_key(Self) -> String?
+pub fn AppState::current_response_history_entries(Self) -> Array[@history.HistoryEntry]
+pub fn AppState::current_response_history_entry(Self) -> @history.HistoryEntry?
 pub fn AppState::cycle_path_mode(Self, Int32) -> Unit
 pub fn AppState::detail_content_length(Self) -> Int32
 pub fn AppState::duplicate_current_request(Self) -> Unit
@@ -635,6 +653,7 @@ pub fn AppState::history_entries_for_view(Self) -> Array[@history.HistoryEntry]
 pub fn AppState::load_more_response_bytes(Self) -> Bool
 pub fn AppState::move_detail_cursor(Self, Int32) -> Unit
 pub fn AppState::move_pane_cursor(Self, PaneId, Int32) -> Unit
+pub fn AppState::move_response_history_cursor(Self, Int32) -> Unit
 pub fn AppState::new(@collection.Collection, start~ : StartConfig, backend? : (async (Effect) -> EffectOutcome)?, limits? : RequestLimits, workspace_limits? : RequestLimits, env_settings? : @collection.RequestSettings, workspace_paths? : WorkspacePaths, cookie_jar? : @cookie.CookieJar?) -> Self
 pub fn AppState::new_env_editor(Self, String) -> Unit
 pub fn AppState::on_resize(Self, Int32, Int32) -> Unit
@@ -664,6 +683,7 @@ pub fn AppState::open_new_editor(Self) -> Unit
 pub fn AppState::open_paths_popup(Self) -> Unit
 pub fn AppState::open_rename_folder_prompt(Self) -> Unit
 pub fn AppState::open_request_settings_editor(Self) -> Unit
+pub fn AppState::open_response_history_menu(Self) -> Unit
 pub fn AppState::open_settings_editor(Self) -> Unit
 pub fn AppState::pane_content_length(Self, PaneId) -> Int32
 pub fn AppState::pane_cursor(Self, PaneId) -> Int32
@@ -692,6 +712,9 @@ pub fn AppState::request_wrap_badge_hit(Self, Layout, Int32, Int32) -> Bool
 pub fn AppState::resolve_delete_confirm(Self, Bool) -> Unit
 pub fn AppState::resolve_unsaved_confirm(Self, Int32) -> Unit
 pub fn AppState::response_cursor_has_fold(Self) -> Bool
+pub fn AppState::response_history_button_hit(Self, Layout, Int32) -> Bool
+pub fn AppState::response_history_button_visible(Self) -> Bool
+pub fn AppState::response_history_frame(Self) -> ResponseHistoryFrame?
 pub fn AppState::response_tab_row_width(Self) -> Int32
 pub fn AppState::response_tab_strip(Self, Int32) -> TabStrip
 pub fn AppState::response_wrap_badge_hit(Self, Layout, Int32) -> Bool
@@ -702,6 +725,7 @@ pub fn AppState::scroll_response_horizontal(Self, Int32) -> Unit
 pub fn AppState::select_detail_at_screen_row(Self, Int32) -> Bool
 pub fn AppState::select_pane_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::select_request_tab_at_col(Self, Int32) -> Bool
+pub fn AppState::select_response_history_menu_row(Self) -> Unit
 pub fn AppState::select_response_tab_at_col(Self, Int32) -> Bool
 pub fn AppState::set_pane_cursor(Self, PaneId, Int32) -> Unit
 pub fn AppState::set_response_search(Self, String) -> Unit
@@ -969,6 +993,7 @@ pub(all) struct DetailSource {
   message : String?
   curl_text : String?
   masked_curl_text : String?
+  revealed_curl_text : String?
   effective_limits : RequestLimits
 }
 pub fn DetailSource::to_repr(Self) -> @debug.Repr
@@ -1492,6 +1517,7 @@ pub(all) struct Frame {
   curl_preview : CurlPreviewState?
   history_view : HistoryViewState?
   history_entries : Array[@history.HistoryEntry]
+  response_history : ResponseHistoryFrame?
   response_stale : Bool
   active_env : String?
   active_streams : Array[String]
@@ -1907,6 +1933,21 @@ pub(all) struct ResponseEntry {
 }
 pub fn ResponseEntry::is_stale(Self, Int32, String?) -> Bool
 pub fn ResponseEntry::new(String, ResponseState, request_revision? : Int32, environment_id? : String?, received_at? : Int64) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResponseHistoryFrame {
+  menu_open : Bool
+  cursor : Int32
+  entries : Array[@history.HistoryEntry]
+  selected : @history.HistoryEntry?
+  loading : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResponseHistorySelection {
+  request_key : String
+  entry : @history.HistoryEntry
+}
 
 pub(all) struct ResponseLinesCache {
   response_version : Int32

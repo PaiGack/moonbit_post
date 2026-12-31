@@ -336,8 +336,10 @@ pub(all) struct DetailSource {
   /// 当前请求对应的 curl 命令文本（未插值，`{{var}}` 原样保留）；
   /// 文件夹 / 无请求时为 `None`
   curl_text : String?
-  /// 遮蔽 auth 凭据后的 curl 文本（curl 标签默认展示用；`y` 复制仍用真实文本）
+  /// 脱敏后的 curl 文本（Secret 变量转 `${VAR}`，敏感头字面量转 `<REDACTED>`）
   masked_curl_text : String?
+  /// 显式显示密钥时的 curl 文本（仅 Secret 变量展开为实际值，普通 `{{var}}` 保留）
+  revealed_curl_text : String?
   /// 当前生效的 workspace 默认限制（Settings 标签显示 `(inherited)` 值时用）
   effective_limits : RequestLimits
 }
@@ -1207,6 +1209,7 @@ pub fn detail_source_of(
                 message: Some("(folder: pick a request under it)"),
                 curl_text: None,
                 masked_curl_text: None,
+                revealed_curl_text: None,
                 effective_limits: RequestLimits::default(),
               })
             Some(request) => {
@@ -1215,6 +1218,7 @@ pub fn detail_source_of(
                 request, vars, secret_values,
               )
               let secret_keys = collection.secret_variable_keys()
+              let curl_text = @curl.curl_of(request)
               Some({
                 name: item.name,
                 path: row.path,
@@ -1222,9 +1226,12 @@ pub fn detail_source_of(
                 request: Some(prepared),
                 undefined_vars,
                 message: None,
-                curl_text: Some(@curl.curl_of(request)),
+                curl_text: Some(curl_text),
                 masked_curl_text: Some(
                   @curl.curl_of_redacted(request, secret_keys~),
+                ),
+                revealed_curl_text: Some(
+                  expand_secret_vars_for_curl(curl_text, vars, secret_keys),
                 ),
                 effective_limits: RequestLimits::default(),
               })
@@ -1233,6 +1240,54 @@ pub fn detail_source_of(
       }
     }
   }
+}
+
+///|
+/// 仅展开 `secret_keys` 里的 `{{key}}` 为当前变量作用域的实际值；
+/// 普通 `{{var}}` 与未定义的 Secret 变量原样保留。
+fn expand_secret_vars_for_curl(
+  text : String,
+  vars : @collection.VarScope,
+  secret_keys : Array[String],
+) -> String {
+  if secret_keys.is_empty() || !text.contains("{{") {
+    return text
+  }
+  let out = StringBuilder()
+  let mut rest = text[:]
+  for ;; {
+    guard rest.find("{{") is Some(start) else {
+      out.write_stringview(rest)
+      break
+    }
+    out.write_stringview(rest[:start])
+    let after = rest[start + 2:]
+    guard after.find("}}") is Some(end) else {
+      out.write_stringview(rest[start:])
+      break
+    }
+    let name = after[:end].trim().to_owned()
+    if secret_keys.contains(name) {
+      match vars.env.get(name) {
+        Some(v) => out.write_string(v)
+        None =>
+          match vars.collection.get(name) {
+            Some(v) => out.write_string(v)
+            None => {
+              out.write_string("{{")
+              out.write_stringview(after[:end])
+              out.write_string("}}")
+            }
+          }
+      }
+    } else {
+      out.write_string("{{")
+      out.write_stringview(after[:end])
+      out.write_string("}}")
+    }
+    rest = after[end + 2:]
+  }
+  out.to_string()
 }
 
 ///|

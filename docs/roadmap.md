@@ -50,6 +50,11 @@
   退出码 0/1/2。
 - **安全、边界与质量**：输入校验与限额、终端控制字符清洗、授权/Secret 遮蔽、固定种子
   模糊测试、单元/白盒/PTY 端到端测试与 CI（check/build/fmt/test/release）。
+- **请求历史记录**：每条工作区请求按 `request_id` 持久化发送历史（`.mpost/history/<id>.json`），
+  记录普通响应、HTTP 错误、请求失败与 SSE/WebSocket 摘要；TUI 提供 `Ctrl+H` 历史浮层、
+  顶栏 `[History]` 入口与 Response 标签行 `History ▾` 下拉（在 Response 面板内只读查看选中
+  条目），按时间倒序回看、滚动详情与复制；单条 64 KB / 单请求 50 条且 1 MB / 全局 500 文件且 32 MB 限额，
+  删除请求同步清理历史并支持 `mpost recover --cleanup-history` 孤儿维护入口。
 - **文档体系**：README、架构设计、TUI、键位、导入、请求体、认证、环境、WebSocket、
   安全、路线图。
 
@@ -58,7 +63,6 @@
 | 方向 | 方案文档 | 简介 |
 |---|---|---|
 | **内置服务模板与服务识别** | [templates.md](templates.md) | `templates/` 包内置 Elasticsearch / Milvus / StarRocks 模板，CLI/TUI 一键导入；响应指纹与请求特征识别服务并提示套用模板（不自动改写请求） |
-| **请求历史记录（History）** | [history.md](history.md) | 每条工作区请求按 `request_id` 持久化发送历史（`.mpost/history/<id>.json`），TUI 历史浮层回看历次成功、HTTP 错误与请求失败原因；单条/单请求/全局三级限额防膨胀 |
 
 ## 待实现，无方案
 

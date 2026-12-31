@@ -248,13 +248,16 @@ test "history: 展示文本清洗控制字符并格式化摘要/详情" {
     body_preview: Some("line1\u{0000}\nline2"),
     body_truncated: true,
   }
-  let summary = @history.history_summary_line(entry, 3000L)
+  let summary = @history.history_summary_line(entry, "08:00:01")
   assert_false(summary.contains("\u{001b}"))
+  assert_true(summary.has_prefix("08:00:01"))
   assert_true(summary.contains("ERR"))
-  let detail = @history.history_detail_lines(entry, 3000L).join("\n")
+  let detail = @history.history_detail_lines(entry, "1970-01-01 08:00:01").join(
+    "\n",
+  )
   assert_false(detail.contains("\u{001b}"))
   assert_false(detail.contains("\u{0007}"))
+  assert_true(detail.contains("time: 1970-01-01 08:00:01"))
   assert_true(detail.contains("body (truncated):"))
-  assert_eq(@history.format_relative_time(1000L, 4000L), "3s ago")
   assert_eq(@history.format_elapsed_ms(1500), "1.5s")
 }

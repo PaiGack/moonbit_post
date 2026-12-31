@@ -85,6 +85,7 @@ fn wrap_details() -> DetailSource {
     message: None,
     curl_text: None,
     masked_curl_text: None,
+    revealed_curl_text: None,
     effective_limits: RequestLimits::default(),
   }
 }

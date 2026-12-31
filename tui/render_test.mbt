@@ -55,6 +55,7 @@ fn frame_fixture(response~ : ResponseState = Idle) -> (Screen, Frame) {
       curl_preview: None,
       history_view: None,
       history_entries: [],
+      response_history: None,
       response_stale: false,
       active_env: None,
       active_streams: [],
@@ -218,6 +219,7 @@ async test "empty workspace keeps the request pane template with new/import hint
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -308,6 +310,7 @@ async test "narrow terminal drops the detail pane" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -396,6 +399,7 @@ async test "undefined variables are highlighted" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -521,6 +525,7 @@ async test "editor paints request row and tabs in place" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -633,6 +638,7 @@ async test "request pane scrolls content while keeping header and tabs pinned" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -732,6 +738,7 @@ async test "single column renders request and response views by focus" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -817,6 +824,7 @@ async test "response cursor on last overflowing timeline line stays above bottom
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -939,6 +947,7 @@ async test "headers group label sticks to the top while scrolling" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -1007,6 +1016,7 @@ async test "headers group label sticks to the top while scrolling" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -1096,6 +1106,7 @@ async test "unified Tip bar switches by mode and field" {
       curl_preview: None,
       history_view: None,
       history_entries: [],
+      response_history: None,
       response_stale: false,
       active_env: None,
       active_streams: [],
@@ -1211,6 +1222,7 @@ fn empty_frame_fixture(
       curl_preview: None,
       history_view: None,
       history_entries: [],
+      response_history: None,
       response_stale: false,
       active_env: None,
       active_streams: [],
@@ -1331,6 +1343,7 @@ async test "list badge widens for custom methods and keeps alignment" {
     curl_preview: None,
     history_view: None,
     history_entries: [],
+    response_history: None,
     response_stale: false,
     active_env: None,
     active_streams: [],
@@ -1561,25 +1574,27 @@ async test "send button style and hardware cursor visibility" {
 }
 
 ///|
-/// cURL 预览顶部仅保留右侧单个 `[show secrets]` / `[hide secrets]` 按钮（不重复状态文案、不带快捷键 `(m)`），
-/// 快捷键提示统一放在底部 `Tip:` 状态行。
-async test "curl preview renders single toggle button without duplicate badge" {
+/// cURL 预览顶部右侧并排 `[Copy]` 与 `[Show secrets]` / `[Hide secrets]` 按钮
+/// （不重复状态文案、不带快捷键 `(m)`），快捷键提示统一放在底部 `Tip:` 状态行。
+async test "curl preview renders right-aligned copy and toggle buttons without duplicate badge" {
   let (screen, frame) = frame_fixture()
   let preview = CurlPreviewState::new()
   draw(screen, { ..frame, curl_preview: Some(preview), })
   let mut top_row_idx = -1
   for r = 0; r < screen.rows; r = r + 1 {
-    if screen.row_string(r).contains("[show secrets]") {
+    if screen.row_string(r).contains("[Show secrets]") {
       top_row_idx = r
       break
     }
   }
   assert_true(top_row_idx >= 0)
   let top_row = screen.row_string(top_row_idx)
-  assert_true(top_row.contains("[show secrets]"))
+  assert_true(top_row.contains("[Copy] [Show secrets]"))
   assert_false(top_row.contains("secrets redacted"))
   assert_false(top_row.contains("(m)"))
-  let show_col = top_row.find("[show secrets]").unwrap()
+  let copy_col = top_row.find("[Copy]").unwrap()
+  let show_col = top_row.find("[Show secrets]").unwrap()
+  assert_eq(show_col - copy_col, 7)
   assert_eq(screen.style_at(show_col, top_row_idx), style_title)
   assert_true(screen.row_string(23).contains("Tip: y copy  m secrets"))
   // 切换到明文态
@@ -1587,10 +1602,10 @@ async test "curl preview renders single toggle button without duplicate badge" {
   let (shown_screen, _) = frame_fixture()
   draw(shown_screen, { ..frame, curl_preview: Some(preview), })
   let shown_row = shown_screen.row_string(top_row_idx)
-  assert_true(shown_row.contains("[hide secrets]"))
+  assert_true(shown_row.contains("[Copy] [Hide secrets]"))
   assert_false(shown_row.contains("secrets visible"))
   assert_false(shown_row.contains("(m)"))
-  let hide_col = shown_row.find("[hide secrets]").unwrap()
+  let hide_col = shown_row.find("[Hide secrets]").unwrap()
   assert_eq(shown_screen.style_at(hide_col, top_row_idx), style_removed)
 }
 
@@ -1684,4 +1699,84 @@ async test "filter line counts requests rather than ancestor folders" {
   let text = rows_text(screen)
   assert_true(text.contains("/ login   1 matches"))
   assert_false(text.contains("2 matches"))
+}
+
+///|
+/// cURL 预览浮层切到明文态时显示 Secret 变量的实际值，脱敏态仍显示 `${VAR}`。
+async test "curl preview overlay displays revealed secret values" {
+  let req = @collection.Request::new(
+    "POST",
+    @collection.Url::make("{{baseUrl}}/auth/login"),
+  ).with_body(
+    @collection.Body::make(
+      "raw",
+      raw="{\"password\":\"{{password}}\"}",
+      raw_language="json",
+    ),
+  )
+  let collection = @collection.Collection::new(
+    "curl-secret-preview",
+    [@collection.Item::new("login", Some(req))],
+    [
+      @collection.Variable::new("baseUrl", "http://127.0.0.1:8080"),
+      @collection.Variable::new("password", "12345678").with_type(
+        Some("secret"),
+      ),
+    ],
+    Json::object(Map([])),
+  )
+  let state = AppState::new(collection, start=StartConfig::new())
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  let preview = CurlPreviewState::new()
+  let (screen, frame) = frame_fixture()
+  draw(screen, { ..frame, details: state.details, curl_preview: Some(preview), })
+  let hidden = StringBuilder()
+  for r = 0; r < screen.rows; r = r + 1 {
+    hidden.write_string(screen.row_string(r))
+  }
+  let hidden_text = hidden.to_string()
+  assert_true(hidden_text.contains("${password}"))
+  assert_false(hidden_text.contains("12345678"))
+  preview.show_secrets = true
+  let (shown_screen, _) = frame_fixture()
+  draw(shown_screen, {
+    ..frame,
+    details: state.details,
+    curl_preview: Some(preview),
+  })
+  let shown = StringBuilder()
+  for r = 0; r < shown_screen.rows; r = r + 1 {
+    shown.write_string(shown_screen.row_string(r))
+  }
+  let shown_text = shown.to_string()
+  assert_true(shown_text.contains("12345678"))
+  assert_false(shown_text.contains("{{password}}"))
+  assert_false(shown_text.contains("${password}"))
+  assert_true(shown_text.contains("{{baseUrl}}/auth/login"))
+}
+
+///|
+/// 选中的是文件夹或没有任何请求时，Request 面板不显示 `[Send]`。
+async test "request pane hides send button when no request is loaded" {
+  let state = test_state()
+  state.view.move_to(0)
+  state.refresh_details_after_action()
+  assert_true(state.details.unwrap().request is None)
+  let (screen, frame) = frame_fixture()
+  draw(screen, { ..frame, details: state.details, view: state.view, })
+  let text = rows_text(screen)
+  assert_true(text.contains("auth"))
+  assert_false(text.contains("[Send]"))
+  // 空工作区占位同样不显示
+  let (empty_screen, empty_frame) = empty_frame_fixture()
+  draw(empty_screen, empty_frame)
+  assert_false(rows_text(empty_screen).contains("[Send]"))
+  // 选中真正的请求时恢复显示
+  let loaded = test_state()
+  loaded.view.move_to(1)
+  loaded.refresh_details_after_action()
+  let (loaded_screen, _) = frame_fixture()
+  draw(loaded_screen, { ..frame, details: loaded.details, view: loaded.view, })
+  assert_true(rows_text(loaded_screen).contains("[Send]"))
 }

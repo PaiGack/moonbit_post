@@ -57,11 +57,12 @@
 | `v` | 打开分栏环境与变量管理器（左侧环境列表 + 右侧实时预览环境变量、Workspace Globals 与动态变量；`e` 进入结构化 `Key / Value / [secret]` 编辑器，无 active env 按 `e` 编辑 Globals） |
 | `b` | 打开 Cookie 管理器（查看/新增/编辑/删除/清空内存 Cookie Jar；`b` 在面板浏览态也可用） |
 | `s` | 打开 `Workspace Settings` 居中浮层（总超时 / 连接超时 / 响应体上限 / `verify_tls` / `follow_redirects` / `Path Display` 模式 + 完整路径）；单请求设置按 `i` 编辑 Request 的 `Settings` 标签 |
-| `c` | 打开居中 `cURL` 预览浮层（等同点击 req 标签行的 `cURL` 标签；默认对 Secret 与敏感头字面量脱敏，按 `m` 或点 `[show secrets]` 切换明文/脱敏，按 `y` 或点 `[copy]` 复制当前所见版本） |
+| `c` | 打开居中 `cURL` 预览浮层（等同点击 req 标签行的 `cURL` 标签；默认对 Secret 与敏感头字面量脱敏，按 `m` 或点 `[Show secrets]` 切换明文/脱敏，按 `y` 或点 `[Copy]` 复制当前所见版本） |
 | `y` | Response 焦点复制当前响应视图内容；其余焦点复制当前请求的**脱敏 cURL**（Secret 变量转为 `${VAR}`，敏感头字面量转为 `<REDACTED>`，保留普通 `{{var}}`） |
 | `r` | Response 焦点处于 `Failed` 时直接重试发送；其余按响应视图 `Body → Headers → Raw → Timeline` 循环切换 |
 | `ctrl+r` | 任何焦点下重试/重发当前请求（发送中 / 流式进行中不重复发送） |
-| `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、新建/重命名/移动文件夹与请求、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换与请求/环境跳转） |
+| `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、新建/重命名/移动文件夹与请求、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换、Request History 与请求/环境跳转） |
+| `ctrl+h` | 浏览态打开当前请求的历史浮层（按时间倒序回看历次成功/HTTP 错误/失败/流摘要；编辑态仍为直达 Headers 标签） |
 | `w` | 当前焦点面板的软折行开关：Response 焦点折响应区、其余焦点折请求区；也可直接点击面板右上角的 `wrap:on` / `wrap:off` 徽标切换 |
 | `m` | 响应正文超过 64KB 预览窗口时再加载 +64KB；cURL 预览中切换密钥显隐，环境管理器中同 |
 | `x` | 停止当前选中的后台 SSE 流 / 断开当前选中的 WS 连接（多请求并发运行时按当前请求独立操作） |
@@ -126,6 +127,8 @@
 | Workspace Settings（`s`） | `↑↓`/`jk`/`Tab` 选字段；`←→`/`Space`/`Enter` 切换布尔或路径模式；数值字段直接输入数字；`Ctrl+S` 保存；`Esc` 取消 |
 | 命令面板（`Ctrl+P`） | 直接键入模糊搜索；`↑↓` 选择；`Enter` 执行；`Esc` 关闭；支持 `Ctrl+N/P/J/K` 选择与行编辑快捷键 |
 | cURL 预览（`c`） | `m` 显隐密钥；`y` 复制当前所见版本；`↑↓`/`jk`/`PgUp`/`PgDn` 滚动；`Esc`/`q`/`c` 关闭 |
+| 请求历史（`Ctrl+H` / 顶栏 `[History]` / 命令面板） | `↑↓`/`jk` 选条目；`PgUp`/`PgDn` 滚动详情；`Tab` 窄屏切换列表/详情；`Enter` 聚焦详情；`y` 复制当前条目详情文本；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
+| Response 历史下拉（标签行 `History ▾` / 命令面板 `Response History`） | `↑↓`/`jk` 在 `Live response` 与历史条目间移动；`Enter` 选择并在 Response 面板只读查看该条历史；`Esc`/`q`/`Ctrl+H` 关闭；模态拦截不穿透 |
 | 删除确认 | `y` 确认；`Enter`/`Esc`/`n` 取消；其余键被拦截 |
 | 文件夹输入提示（命令面板 New/Rename/Move Folder） | 直接键入单行文本（显示在状态行）；`Backspace`/`Delete`/`←→`/`Home`/`End` 行编辑；`Enter` 提交；`Esc` 取消；`Ctrl+U`/`Ctrl+A`/`Ctrl+E` 行编辑 |
 | 未保存确认 | `s` 保存；`d` 放弃；`←→`/`Tab` 移焦点；`Enter` 激活；`Esc`/`n` 取消 |
@@ -138,6 +141,7 @@
 | 操作 | 动作 |
 |---|---|
 | 左键点 Top Bar 右侧 `[Settings]` | 打开 `Workspace Settings` 浮层（任意浏览/焦点下可用） |
+| 左键点 Top Bar `[History]` | 打开当前请求的历史浮层（与 `Ctrl+H` 同入口） |
 | 左键点 Top Bar 路径区 | 打开 `Workspace Settings` 浮层（含 Path Display 模式切换） |
 | 左键点 Top Bar `env:` 区 | 打开环境与全局变量管理器（`v`） |
 | 左键点 Request 顶边框标题区 | 进入/聚焦 Request `Name` 字段 |
@@ -145,8 +149,10 @@
 | 左键点 Request 内行 0 末尾 `[Send]` | 发送当前请求（编辑态先保存再发送） |
 | 左键点 Request / Response 标签或 `‹` / `›` 滚动箭头 | 组内单选切换标签或滚动标签栏，不抢走当前文本焦点；点 `cURL` 标签打开预览浮层 |
 | 左键点 Response 右上 `wrap:on/off` | 切换响应区软折行 |
+| 左键点 Response 标签行 `History ▾` | 打开/关闭当前请求的 Response 历史下拉；点下拉外关闭，点条目选中查看 |
 | 左键点 Request Headers / Params / Settings 内容行 | 聚焦对应字段（未编辑时直接进入就地编辑态并落到对应行）；编辑态点 Headers / Params 的 `+ Add` 行直接新增一行 |
 | 左键点 Response 内容行 | 落光标并聚焦 Response |
+| 历史浮层（`Ctrl+H`） | 滚轮移动条目；点击浮层外部关闭；模态拦截底层鼠标 |
 | 滚轮 | 仅滚动鼠标所在的卡片面板（编辑态可滚轮对照 Response，不打断编辑焦点） |
 | `Ctrl` + 左键 / `Ctrl` + 右键 | 正向 / 反向切换焦点卡片 |
 | 浮层 / 确认框外部单击 | 只读浮层（Help / cURL 预览 / 导入摘要）关闭最上层浮层；确认框与输入型模态不穿透，需明确选择/取消 |

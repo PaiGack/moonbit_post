@@ -1278,28 +1278,45 @@ fn draw_import_summary(
 }
 
 ///|
-/// cURL 预览顶部左侧 `[copy]` 按钮的列区间 `[start, end)`。
-fn curl_preview_copy_bounds(pane : Pane) -> (Int32, Int32) {
-  let w = pane.inner_width()
-  let label_w = display_width("[copy]")
-  let start = pane.inner_left()
-  (start, start + min(label_w, w))
+/// cURL 预览顶部按钮文案（首字母大写，与 `[Close]` 等操作按钮一致）。
+fn curl_preview_secrets_toggle_label(shown : Bool) -> String {
+  if shown {
+    "[Hide secrets]"
+  } else {
+    "[Show secrets]"
+  }
 }
 
 ///|
-/// cURL 预览顶部右侧单个秘密显隐按钮的列区间 `[start, end)`（与 `env_editor` / `env_manager` 对齐）。
+/// cURL 预览顶部右侧秘密显隐按钮 `[Show secrets]` / `[Hide secrets]` 的列区间 `[start, end)`。
 fn curl_preview_toggle_bounds(
   pane : Pane,
   show_secrets : Bool,
 ) -> (Int32, Int32) {
   let w = pane.inner_width()
-  let label_w = display_width(auth_secrets_toggle_label(show_secrets))
+  let label_w = display_width(curl_preview_secrets_toggle_label(show_secrets))
   let start = if w >= label_w {
     pane.inner_left() + w - label_w
   } else {
     pane.inner_left()
   }
   (start, start + min(label_w, w))
+}
+
+///|
+/// cURL 预览顶部右对齐的 `[Copy]` 按钮列区间 `[start, end)`（位于秘密显隐按钮左侧，
+/// 中间隔 1 列；太窄放不下时返回空区间）。
+fn curl_preview_copy_bounds(pane : Pane, show_secrets : Bool) -> (Int32, Int32) {
+  let label_w = display_width("[Copy]")
+  let left = pane.inner_left()
+  let (toggle_start, _) = curl_preview_toggle_bounds(pane, show_secrets)
+  let available = toggle_start - left - 1
+  if available < label_w {
+    (left, left)
+  } else {
+    let start = toggle_start - 1 - label_w
+    (start, start + label_w)
+  }
 }
 
 ///|
@@ -1320,9 +1337,19 @@ fn draw_curl_preview(
   let y = pane.inner_top()
   let w = pane.inner_width()
   let bottom = pane.inner_bottom()
-  let (copy_start, _) = curl_preview_copy_bounds(pane)
-  screen.write_styled(copy_start, y, "[copy]", style_key)
-  let toggle_btn = auth_secrets_toggle_label(preview.show_secrets)
+  let (copy_start, copy_end) = curl_preview_copy_bounds(
+    pane,
+    preview.show_secrets,
+  )
+  if copy_end > copy_start {
+    screen.write_styled(
+      copy_start,
+      y,
+      truncate_to_width("[Copy]", copy_end - copy_start, ascii=frame.accessible),
+      style_key,
+    )
+  }
+  let toggle_btn = curl_preview_secrets_toggle_label(preview.show_secrets)
   let (btn_start, _) = curl_preview_toggle_bounds(pane, preview.show_secrets)
   screen.write_styled(
     btn_start,
@@ -1337,7 +1364,10 @@ fn draw_curl_preview(
   let text = match frame.details {
     Some(d) =>
       if preview.show_secrets {
-        d.curl_text.unwrap_or("(no request)")
+        match d.revealed_curl_text {
+          Some(revealed) => revealed
+          None => d.curl_text.unwrap_or("(no request)")
+        }
       } else {
         match d.masked_curl_text {
           Some(m) => m

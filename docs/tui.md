@@ -53,9 +53,9 @@
 | 合计 | 24 | 24 | 24 |
 
 - **Top Bar**：`mpost v<version>`、当前 `.mpost` 路径（`auto`/`cwd`/`home`/`abs` 显示
-  模式）、激活环境名（未激活显示 `(none)`）；右侧固定 `[Settings]`。窄于 80 列优先省略
-  版本号；只读入口弱化 `[Settings]`。点击 `[Settings]` 或路径区打开 Workspace Settings，
-  点击 `env` 区打开环境管理器。
+  模式）、激活环境名（未激活显示 `(none)`）；右侧固定 `[History] [Settings]`。窄于 80 列优先
+  省略版本号；只读入口弱化右侧按钮。点击 `[History]` 打开当前请求的历史浮层（与 `Ctrl+H`
+  同入口），点击 `[Settings]` 或路径区打开 Workspace Settings，点击 `env` 区打开环境管理器。
 - **Workspace**：唯一根是工作区，树里没有工作区根节点；请求与文件夹按工作区权威树的
   显式节点顺序显示，文件夹有稳定 id、支持空文件夹，多个来源的同名文件夹保持独立节点。
   行右侧显示方法徽标（自定义方法列自动加宽至最多 8 列并截断）与派生的 `WS` 徽标；活动流
@@ -108,6 +108,9 @@
   `r` 直接重试。`/` 在 Workspace 过滤树，在 Response 搜索正文。
 - `y`：Workspace/Request 焦点复制脱敏 cURL；Response 焦点复制当前响应视图正文。
   `c`：打开居中 cURL 预览浮层（默认脱敏，`m` 切换显隐，`y` 所见即所得复制）。
+- `Ctrl+H`：浏览态打开当前请求的历史浮层（编辑态该键仍跳 Headers 标签）；顶栏
+  `[History]` 与命令面板 `Request History` 同样可打开。Response 面板标签行还提供
+  `History ▾` 下拉，可直接列出最近记录并在 Response 面板内只读查看选中条目（见 5.6）。
 - Request / Response 内容行左侧固定预留 2 列光标槽：选中时只在槽内画 `> `，正文始终从槽后
   同一列开始，移动光标或切换焦点不会左移/右移 JSON 缩进与表格列。
 
@@ -234,17 +237,48 @@
 ### 5.5 命令面板、cURL 预览与其他浮层
 
 - **Command Palette（`Ctrl+P`）**：模糊筛选中英文字符串（子序列）——请求动作、cURL 预览/
-  复制（含显式含密钥复制）、导入、Cookie 管理器、环境管理、设置、响应视图、折行/停流、主题
-  （Dark/Light/High-Contrast）、无障碍光标、帮助/退出，以及按名称跳转环境与请求。
-- **cURL 预览（`c` / 点 cURL 标签）**：居中只读浮层，默认脱敏（Secret 变量 → `${VAR}`，
+  复制（含显式含密钥复制）、导入、Cookie 管理器、环境管理、设置、响应视图、Response
+  History 下拉、折行/停流、主题（Dark/Light/High-Contrast）、无障碍光标、帮助/退出，以及
+  按名称跳转环境与请求。
+- **cURL 预览（`c` / 点 cURL 标签）**：居中只读浮层，顶部右侧并排 `[Copy]` 与
+  `[Show secrets]` / `[Hide secrets]`；默认脱敏（Secret 变量 → `${VAR}`，
   认证/`Authorization`/`Proxy-Authorization`/`Cookie`/`X-API-Key` 字面量 →
-  `<REDACTED>`，普通 `{{var}}` 保留）；`m`/`[show secrets]` 切换，`y`/`[copy]` 按当前
-  所见内容复制，`↑↓`/`PgUp/PgDn` 滚动，`Esc`/`q`/`c` 关闭。
+  `<REDACTED>`，普通 `{{var}}` 保留）；`m`/`[Show secrets]` 切换后 Secret 变量展开为
+  实际值（普通 `{{var}}` 仍保留），`y`/`[Copy]` 按当前所见内容复制，`↑↓`/`PgUp/PgDn`
+  滚动，`Esc`/`q`/`c` 关闭。
 - **Help（`?`）**：分组键位对照，`Esc`/`q`/`?` 关闭；按其他业务键时先关闭再执行（不吞键）。
 - **确认框**：退出确认默认 `Cancel`；未保存确认默认 `Cancel`；删除确认默认 `Cancel`。
   浮层/模态严格拦截键盘与鼠标，不穿透到底层。
 - **剪贴板**：`y` 复制先尝试系统命令（`pbcopy`/`clip`/`wl-copy`/`xclip`/`xsel`），不可用
   时回落 OSC 52；失败在状态行提示。
+
+### 5.6 请求历史浮层（`Ctrl+H` / 顶栏 `[History]`）
+
+- 居中浮层只展示打开时选中的请求，条目按时间倒序（最新在顶部）；没有历史时显示
+  `(no history for this request)`，不生成空文件；有 warning 时在浮层顶部提示。
+- 左侧列表（宽屏）显示请求时间（本地时间 `HH:MM:SS`）、结果徽标 `OK`/`FAIL`/`ERR`、
+  状态码、耗时与 `error` 或正文首行摘要；右侧详情（窄屏按 `Tab`/`Enter` 切换列表/详情）
+  展示请求行（方法 + URL）、环境、请求时间（本地日期时间 `YYYY-MM-DD HH:MM:SS`）、结果、
+  状态码 + 原因、耗时、完整 `error`、流结束说明、响应头与响应体摘录（截断标明
+  `(truncated)`）；所有展示文本渲染前清洗 C0/C1/DEL 控制字符。时间为请求完成时的
+  本地时间，直接显示而不随查看时刻刷新。
+- 按键：`↑↓`/`jk` 选条目，`PgUp`/`PgDn` 滚动详情，`Tab` 窄屏切换焦点，`y` 复制当前
+  条目详情文本（沿用剪贴板/OSC 52 回落），`Esc`/`q`/`Ctrl+H` 关闭；模态拦截鼠标与按键不穿透。
+- 历史详情是**已存结果查看**：历史浮层不回填到 Response 面板、不重新发送；Response 下拉选中
+  具体条目只在 Response 面板内只读展示该条历史，不改写当前响应缓存；重试/重发仍走 `Ctrl+R`/
+  `Enter`。
+- 采集与加载：每次发送分配唯一发送序号并在结束时只消费一次；普通响应在 `Completed` 记录，
+  请求失败在 `StreamEnd::Failed` 记录，SSE/WebSocket 在流结束（含 `x` 用户停止补记）记录摘要
+  （首尾入站内容、入站事件/帧数、握手状态与结束说明）；迟到事件不会覆盖新发送或重复记录。
+  TUI 保留按请求键索引的内存缓存，工作区请求首次打开历史时按需发 `LoadHistory`，发送完成
+  后按裸 `request_id` 串行排队发 `RecordHistory`，退出时等待在途并排空队列；一次性入口
+  只保留内存历史，不落盘。
+- Response 面板标签行右侧另有 `History ▾` 下拉（面板足够宽时显示）：展开后列出
+  `Live response` 与当前请求的历史条目摘要（请求时间、`OK`/`FAIL`/`ERR` 徽标、状态码、耗时、
+  `error` 或正文首行），`↑↓`/滚轮选择、`Enter` 查看；选中历史条目后 Response 面板在本面板内
+  只读展示该条详情（边框摘要显示 `History · ...`，标签行不选中 Body/Headers/Raw/Timeline），
+  选择 `Live response`、切换响应视图或重新发送即回到实时响应；`Esc`/`q` 关闭下拉，打开期间
+  模态拦截按键与鼠标；命令面板 `Response History` 也可打开。
 
 ## 6. 响应区与流式生命周期
 

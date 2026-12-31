@@ -348,3 +348,80 @@ async test "history: redacted URL replaces secret values and auth query values" 
   assert_true(prepared.redacted_url.contains("token=<REDACTED>"))
   assert_true(prepared.redacted_url.contains("api_sig=<REDACTED>"))
 }
+
+///|
+fn history_mouse(row : Int32, col : Int32) -> @input.MouseEvent {
+  MouseEvent(Press(Left), row, col)
+}
+
+///|
+async test "history: Response pane dropdown lists history and switches to read-only detail" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Completed(test_outcome()))
+  let path2 = history_begin_send(state)
+  state.on_stream_end(path2, Failed("second failed"))
+  state.pending_effect = None
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  // 标签行上的 History 按钮存在且可点击打开下拉
+  let button = response_history_button_rect(layout, true).unwrap()
+  assert_true(draw_text_of(state).contains("History"))
+  ignore(handle_mouse(history_mouse(button.top + 1, button.left + 1), state))
+  assert_true(state.response_history_menu)
+  let menu_text = draw_text_of(state)
+  assert_true(menu_text.contains("Live response"))
+  assert_true(menu_text.contains("second failed"))
+  // 下拉模态：↑↓ 选条目，Enter 选中后只看该条历史详情
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(state.response_history_cursor, 1)
+  ignore(handle_text_mode(key(Enter), state))
+  assert_false(state.response_history_menu)
+  let selected = state.current_response_history_entry().unwrap()
+  assert_eq(selected.error, Some("second failed"))
+  let detail_text = draw_text_of(state)
+  assert_true(detail_text.contains("History"))
+  assert_true(detail_text.contains("second failed"))
+  // 再次打开下拉并选 Live response 返回当前响应视图
+  state.open_response_history_menu()
+  assert_eq(state.response_history_cursor, 0)
+  ignore(handle_text_mode(key(Enter), state))
+  assert_true(state.current_response_history_entry() is None)
+  assert_false(state.response_history_menu)
+}
+
+///|
+async test "history: top bar History button opens the request history overlay" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let layout = Layout::compute(80, 24)
+  state.last_layout = Some(layout)
+  let settings_w = display_width("[Settings]")
+  let history_w = display_width("[History]")
+  let history_start = layout.cols - (history_w + 1 + settings_w)
+  assert_true(draw_text_of(state).contains("[History] [Settings]"))
+  ignore(
+    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
+  )
+  assert_true(state.history_view is Some(_))
+}
+
+///|
+async test "history: overlay shows request time instead of relative age" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let path = history_begin_send(state)
+  state.on_stream_update(path, Completed(test_outcome()))
+  state.pending_effect = None
+  state.open_history()
+  let text = draw_text_of(state)
+  assert_true(text =~ re"[0-9][0-9]:[0-9][0-9]:[0-9][0-9]")
+  assert_false(text.contains("just now"))
+  assert_false(text.contains(" ago"))
+  ignore(handle_text_mode(key(Char('y')), state))
+  guard state.pending_effect is Some(CopyText(copied)) else {
+    fail("expected CopyText effect from history overlay")
+  }
+  assert_true(
+    copied =~ re"time: [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]",
+  )
+  assert_false(copied.contains(" ago"))
+}

@@ -35,23 +35,6 @@ pub fn sanitize_display_lines(text : String) -> Array[String] {
 }
 
 ///|
-/// 相对时间文本（例如 `just now` / `12s ago` / `3m ago`）。
-pub fn format_relative_time(timestamp_ms : Int64, now_ms : Int64) -> String {
-  let diff = if now_ms > timestamp_ms { now_ms - timestamp_ms } else { 0L }
-  if diff < 1000L {
-    "just now"
-  } else if diff < 60_000L {
-    "\{diff / 1000L}s ago"
-  } else if diff < 3_600_000L {
-    "\{diff / 60_000L}m ago"
-  } else if diff < 86_400_000L {
-    "\{diff / 3_600_000L}h ago"
-  } else {
-    "\{diff / 86_400_000L}d ago"
-  }
-}
-
-///|
 /// 耗时文本（毫秒；超过 1 秒显示一位小数的秒）。
 pub fn format_elapsed_ms(elapsed_ms : Int32) -> String {
   if elapsed_ms < 1000 {
@@ -72,8 +55,9 @@ fn first_line(text : String) -> String {
 }
 
 ///|
-/// 列表里的单行摘要：时间、结果徽标、状态码、耗时、error 或正文首行摘要。
-pub fn history_summary_line(entry : HistoryEntry, now_ms : Int64) -> String {
+/// 列表里的单行摘要：请求时间文本、结果徽标、状态码、耗时、error 或正文首行摘要。
+/// `time_text` 由调用方按本地时区格式化（列表传 `HH:MM:SS`）。
+pub fn history_summary_line(entry : HistoryEntry, time_text : String) -> String {
   let badge = entry.outcome().badge()
   let status = match entry.status {
     Some(code) => code.to_string()
@@ -91,16 +75,16 @@ pub fn history_summary_line(entry : HistoryEntry, now_ms : Int64) -> String {
           }
       }
   }
-  let time = format_relative_time(entry.timestamp_ms, now_ms)
-  let base = "\{time}  \{badge}  \{status}  \{format_elapsed_ms(entry.elapsed_ms)}  \{detail}"
+  let base = "\{time_text}  \{badge}  \{status}  \{format_elapsed_ms(entry.elapsed_ms)}  \{detail}"
   sanitize_display_line(base)
 }
 
 ///|
-/// 详情页的纯文本行（也用于 `y` 复制）。
+/// 详情页的纯文本行（也用于 `y` 复制）。`time_text` 由调用方按本地时区格式化为
+/// 完整日期时间。
 pub fn history_detail_lines(
   entry : HistoryEntry,
-  now_ms : Int64,
+  time_text : String,
 ) -> Array[String] {
   let lines : Array[String] = []
   lines.push(sanitize_display_line("\{entry.http_method} \{entry.url}"))
@@ -110,8 +94,7 @@ pub fn history_detail_lines(
     None => "(none)"
   }
   lines.push(sanitize_display_line("environment: \{environment}"))
-  let time = format_relative_time(entry.timestamp_ms, now_ms)
-  lines.push(sanitize_display_line("time: \{time} (\{entry.timestamp_ms} ms)"))
+  lines.push(sanitize_display_line("time: \{time_text}"))
   lines.push(sanitize_display_line("result: \{entry.outcome().badge()}"))
   match entry.status {
     Some(status) => {
@@ -182,6 +165,6 @@ pub fn history_detail_lines(
 
 ///|
 /// 详情文本（复制用：各行以 `\n` 连接）。
-pub fn history_detail_text(entry : HistoryEntry, now_ms : Int64) -> String {
-  history_detail_lines(entry, now_ms).join("\n")
+pub fn history_detail_text(entry : HistoryEntry, time_text : String) -> String {
+  history_detail_lines(entry, time_text).join("\n")
 }

@@ -10,7 +10,7 @@
 工作区是本地唯一持久化入口：`<ws>/.mpost/` 目录保存请求、导入源缓存、环境变量与
 设置，`workspace` 包负责这些文件的布局与读写，不识别文档格式。
 
-- `workspace` 只依赖 `collection`；JSON / YAML / OpenAPI / curl 的解析由入口层
+- `workspace` 只依赖 `collection` / `cookie` / `history`；JSON / YAML / OpenAPI / curl 的解析由入口层
   （`cmd/mpost`）注入 `ImportParser`。
 - `tui` 不直接做磁盘 IO：编辑动作编码成 `Effect`，由 `cmd/mpost` 的 `Backend` 落盘并把
   新的 `Collection` 带回界面。
@@ -29,6 +29,7 @@
 <ws>/.mpost/env/<name>.json        环境文件
 <ws>/.mpost/backups/<name>.<n>     覆盖前轮转备份（最多保留 5 份）
 <ws>/.mpost/cookies.json           工作区 Cookie Jar（首次有 Cookie 时创建）
+<ws>/.mpost/history/<id>.json      单请求发送历史（首次写入时创建）
 ```
 
 路径拼接统一走 `@path.Path::join`（`workspace/layout.mbt`），不手拼分隔符。
@@ -42,7 +43,7 @@
    建出 `.mpost/` 与子目录）。
 4. `mpost run` 无参只接受**已存在**的工作区，找不到报错退 `2`，不新建 `.mpost/`；
    只读打开，不跑启动对账、不写盘。
-5. `mpost recover --from-backup | --salvage | --reset` 提供损坏恢复入口。
+5. `mpost recover --from-backup | --salvage | --reset | --cleanup-history` 提供损坏恢复与历史维护入口。
 6. 当前目录不可用时返回一句话错误，退出码 `2`。
 
 ### 2.2 目录结构与读写入口
@@ -54,8 +55,9 @@
 | `.mpost/imports/<hash>.json` | `save_snapshot` / `load_snapshot` | `hash` 同样过 `check_id`；坏快照当没有 |
 | `.mpost/env/<name>.json` | `load_env` / `load_env_opt` / `save_env` / `list_env_names` / `remove_env` | 文件名即权威环境名；非法名一律拒绝 |
 | `.mpost/backups/` | `list_backups` / `latest_workspace_backup` / `load_backup_workspace` | 轮转备份与恢复依据 |
+| `.mpost/history/<id>.json` | `load_history` / `append_history_entry` / `remove_history` / `cleanup_orphan_history` | 文件名即请求 id（`check_id`）；读取容错，写入 `backup=false` 原子替换 |
 
-`ensure_layout` 幂等创建 `.mpost/`、`requests/`、`imports/`、`env/`、`backups/` 五个目录。
+`ensure_layout` 幂等创建 `.mpost/`、`requests/`、`imports/`、`env/`、`backups/`、`history/` 六个目录。
 `ensure_workspace` 有 `workspace.json` 就直接读，否则创建空 `Workspace` 并写盘。
 
 ## 3. 数据模型
@@ -196,6 +198,59 @@ workspace `settings` > 默认值**；非法 CLI/环境变量报错退 `2`。work
 workspace TUI 与 `mpost run [file]`（能定位到已有工作区时只读应用）生效；单文件 TUI
 入口不挂工作区，不应用该层。
 
+### 3.8 `history/<request_id>.json`（请求历史）
+
+```json
+{
+  "version": 1,
+  "request_id": "req-3f2a9c1b7d40a1b2",
+  "entries": [
+    {
+      "timestamp_ms": 1766000000000,
+      "request_name": "login",
+      "method": "POST",
+      "url": "http://127.0.0.1:8080/auth/login",
+      "environment": "dev",
+      "status": 500,
+      "reason": "Internal Server Error",
+      "elapsed_ms": 120,
+      "error": null,
+      "headers": [{ "name": "content-type", "value": "application/json" }],
+      "body_preview": "{\"message\":\"upstream unavailable\"}",
+      "body_truncated": false,
+      "stream": null,
+      "event_count": null,
+      "ending": null
+    }
+  ]
+}
+```
+
+- 纯逻辑模型与编解码在 `history/` 包（`model.mbt` / `limits.mbt` / `format.mbt`）；文件 IO 在
+  `workspace/history.mbt`。`entries` 按 `timestamp_ms` 倒序（最新在前），同时间戳写入时
+  后写入在前，读取外部文件时同时间戳保持文件原有顺序；只保留最近 50 条。
+- `version` 只接受 1；`request_id` 必须与文件名一致；缺必需字段/类型不对/`entries` 非数组/
+  超过 2 MB / 非普通文件/JSON 语法错误都按损坏文件处理：读取返回空历史 + warning，
+  不影响工作区启动；下次写入（目标为普通文件时）以合法内容覆盖。
+- 结果分类由字段派生：`error != null` → `ERR`；否则 `status` 为 4xx/5xx → `FAIL`；其余有
+  响应状态 → `OK`；`status == null && error == null` 保守归 `ERR`。
+- 字段预算：普通响应正文 ≤8 KB、流摘要 ≤2 KB（首尾入站内容摘录）、响应头 ≤32 条且 ≤4 KB、
+  `error` ≤2 KB、`url` ≤4 KB（先脱敏）、`ending` / `reason` ≤512 B、请求名/环境 ≤1 KB；
+  单条 JSON 序列化 ≤64 KB；单请求文件序列化 ≤1 MB（至少保留最新一条）。
+- 脱敏：敏感响应头（`set-cookie` / `cookie` / `authorization` / `proxy-authorization` /
+  `www-authenticate` / `proxy-authenticate` / `x-api-key`）的值写 `<REDACTED>`；URL 先去
+  userinfo、敏感 query 参数名（`token`/`key`/`secret`/`password`/`signature`/`auth`/`session`）
+  与 Secret 插值结果并截断；auth 注入的 query 参数值无论参数名一律 `<REDACTED>`；失败文本
+  同样遮蔽 Secret 变量值与其中 URL 的敏感部分。请求头/请求体/认证配置不写入历史，
+  响应体摘录按普通明文本地文件边界保存（详见 [security.md](security.md)）。
+- 写前校验目标路径：不存在可写；存在且为普通文件（不跟随符号链接）才原子覆盖，目录/
+  符号链接/其它类型放弃覆盖并报写入错误。写入不使用 `.mpost/backups/` 轮转，直接走
+  `write_text_file_atomic(..., backup=false)`；写完成后做一次轻量目录元数据扫描，清理孤儿
+  历史并按全局预算淘汰最旧文件（≤500 个合法历史文件且总大小 ≤32 MB；按各文件最新一条
+  记录时间排序，坏文件/缺失按 mtime 兜底）。
+- 删除请求或文件夹时同步删除对应 `<request_id>.json`；`mpost recover --cleanup-history`
+  只清理历史目录（孤儿与全局预算），不改动 `workspace.json`。
+
 ## 4. 标识、校验与命名
 
 | 对象 | 规则 | 校验入口 |
@@ -299,9 +354,10 @@ collection_of_workspace(root, ws)
 - 空文件夹是一等节点，通过 `tree` 持久化；导入源的空文件夹在导入时建节点，源里删光
   请求不会删除已建文件夹节点。
 - 删除请求（`Effect::DeleteRequest` / `Workspace::remove_node`）：先从树摘叶子并写
-  `workspace.json`（同时把源键记 tombstone），再删 `requests/<id>.json`。
-- 删除文件夹（`Effect::DeleteFolder`）：删除整个子树（连同其中请求文件），子树内源键
-  进入 tombstone；没有隐式“上移子项”，要保留子项需先显式移动。
+  `workspace.json`（同时把源键记 tombstone），再删 `requests/<id>.json` 与
+  `history/<id>.json`。
+- 删除文件夹（`Effect::DeleteFolder`）：删除整个子树（连同其中请求文件与对应历史文件），
+  子树内源键进入 tombstone；没有隐式“上移子项”，要保留子项需先显式移动。
 - 前端删除确认框：请求与文件夹都走 `d` 二次确认（默认 `Cancel`，仅 `y` 确认）。
 
 ### 6.3 重导语义
@@ -375,9 +431,9 @@ collection_of_workspace(root, ws)
 | Effect | 落盘动作 | 回执 |
 |---|---|---|
 | `SaveRequest(draft)` | `id` 有值：加载原请求、`build_request(base)` 合并编辑器字段、`updated(name, request)` 保留元数据后写回；`id` 为空：校验 `parent_id` 文件夹存在 → 新 id 写请求文件 → `insert_request` → 保存 workspace | 新 Collection、`focus_id`、状态消息 |
-| `DeleteRequest(id)` | `remove_node` 写 workspace（tombstone）→ 删除请求文件 | 新 Collection |
+| `DeleteRequest(id)` | `remove_node` 写 workspace（tombstone）→ 删除请求文件与对应历史文件 | 新 Collection |
 | `CreateFolder(parent_id, name)` / `RenameFolder(id, name)` / `MoveNode(id, parent_id)` | 对应树操作写 `workspace.json` | 新 Collection + 状态消息 |
-| `DeleteFolder(id)` | `remove_node` 写 workspace（tombstone）→ 删除子树请求文件 | 新 Collection |
+| `DeleteFolder(id)` | `remove_node` 写 workspace（tombstone）→ 删除子树请求文件与对应历史文件 | 新 Collection |
 | `ImportFile(path)` | 读文件（≤32 MB）→ `import_text` 分发解析 → `import_source` 按 key 合并 | 新 Collection + `ImportSummary` |
 | `ImportCurl(text)` | 解析 curl 命令文本，逐条新 id 写请求文件并插入树顶层（不写快照与 `sources[]`） | 新 Collection |
 | `SaveVariables` / `SaveVariableEntries` | 按 key 基线合并 `workspace.variables`，保留旧变量元数据 | 新 Collection |
@@ -385,6 +441,8 @@ collection_of_workspace(root, ws)
 | `SaveSettings(draft)` | 只替换 `settings` 已知字段（未知字段保留），写 `workspace.json` | 状态消息 |
 | `ListFiles` / `ListBodyFiles` | 文件选择器候选（导入候选最多 50 条，含已有源路径） | 候选列表/目录 |
 | `CopyText` | 由 `run_app` 就地消费（剪贴板 / OSC 52），不落后端 | — |
+| `LoadHistory(id)` | `load_history` 读取单个 `history/<id>.json`（缺失空、坏文件空 + warning，不扫其它文件） | `HistoryOutcome { op: LoadOp, ok, entries, warning }` |
+| `RecordHistory(id, entry)` | `append_history_entry`：读现有文件（容错）→ 追加/脱敏/裁剪/稳定倒序 → 原子写 `backup=false` → 全局预算/孤儿清理；写前拒绝非普通文件 | `HistoryOutcome { op: RecordOp, ok }`；失败走 `history_failed` |
 
 写盘动作在退出时受 `protect_from_cancel` 保护，避免保存后马上退出被取消。
 
@@ -401,7 +459,8 @@ collection_of_workspace(root, ws)
   解析源文件兜底）重建树；`runner` 逐请求应用 `x-mpost-settings`；无法定位 / 工作区
   读不了退 `2`。`mpost run <file>` 直接解析文档，同时只读应用当前可定位工作区的
   `settings` 层（不创建/不修改工作区）。
-- `mpost recover --from-backup | --salvage | --reset`：恢复损坏工作区（见 8.3）。
+- `mpost recover --from-backup | --salvage | --reset | --cleanup-history`：恢复损坏工作区或
+  只清理历史目录（见 8.3）。
 
 ## 8. 错误处理、原子写与恢复
 
@@ -433,6 +492,9 @@ collection_of_workspace(root, ws)
 | 导入快照 | ≤ 64 MB |
 | 覆盖前备份读取的旧文件 | ≤ 64 MB（且为普通文件） |
 | 自动对账源文件 | 32 MB |
+| 请求历史单条记录 | 字段预算见 §3.8；序列化 ≤ 64 KB |
+| 单请求历史文件 | ≤ 50 条；写出 ≤ 1 MB；读取 ≤ 2 MB |
+| 全局 `history/` 目录 | ≤ 500 个合法历史文件且总大小 ≤ 32 MB |
 | JSON 解析嵌套深度 | ≤ 128 |
 
 超限或结构错误返回结构化 `TooDeep` / `LimitExceeded` / `InvalidJson`（带路径），不截断、
@@ -445,6 +507,9 @@ collection_of_workspace(root, ws)
   `.1..5`（保留最近 5 份）。空 `cookies.json` 删除文件前同样先备份。
 - 加载 `workspace.json` 时记录文件 sha256（放在不序列化的 `sync_state`）；保存前比对
   磁盘 hash，不一致返回 `Conflict`，不覆盖外部修改；非交互命令遇到冲突/损坏只报错。
+- 历史文件写入是唯一不使用备份轮转的路径：高频追加直接走 `write_text_file_atomic`
+  的 `backup=false` 原子替换；写前校验目标为普通文件（目录/符号链接/其它类型拒绝覆盖），
+  读现有文件容错（坏文件/超 2 MB 当空历史后重写为合法内容）。
 - 多文件写入顺序：导入先写快照与请求文件再写 `workspace.json`；新建请求先写请求文件
   再插树保存；删除先保存去掉节点的 `workspace.json`（含 tombstone）再删请求文件。
   崩溃后可能留下未引用请求文件（隐藏孤儿，不丢数据）或由备份恢复。
@@ -453,7 +518,8 @@ collection_of_workspace(root, ws)
   `requests/*.json` 抢救重建（有效请求全部保留为顶层节点，层级与空文件夹丢失视为降级
   恢复，源绑定按 `source`/`source_key` 还原且 hash 占位触发下次重导按 key 合并）；
   `--reset` 备份当前文件后重置 `workspace.json`（请求文件保留为隐藏孤儿，可用 `--salvage`
-  找回）。单条坏请求保持跳过 + warning 且不删除。
+  找回）；`--cleanup-history` 只清理 `history/`（孤儿文件与全局预算），不改动
+  `workspace.json`。单条坏请求保持跳过 + warning 且不删除。
 
 ## 9. 未知字段与可选字段
 
@@ -485,8 +551,10 @@ collection_of_workspace(root, ws)
 - 自动对账只读工作区内源；工作区外源标记外部跳过，只在显式导入时读取。
 - TUI 画布与 runner 报告对 C0/C1/DEL 控制字符统一清洗（`sanitize_cluster` /
   `sanitize_report_text`），导入名字进终端不会触发转义注入。
-- 单条坏请求文件、坏快照、坏环境文件都被局部隔离，不拖垮整个工作区。
-- 写盘临时文件 + rename 原子替换、覆盖前轮转备份、外部修改冲突检测、损坏恢复入口。
+- 单条坏请求文件、坏快照、坏环境文件、坏历史文件都被局部隔离，不拖垮整个工作区。
+- 历史文件只保存发送后的脱敏 URL/响应摘要与失败原因（详见 §3.8 与 [security.md](security.md)）。
+- 写盘临时文件 + rename 原子替换、覆盖前轮转备份（历史追加不备份）、外部修改冲突检测、
+  损坏恢复入口。
 
 ## 12. 相关文档
 

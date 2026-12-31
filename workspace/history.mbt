@@ -144,16 +144,13 @@ pub async fn append_history_entry(
   entry : @history.HistoryEntry,
 ) -> Unit raise WorkspaceError {
   let path = history_path(root, request_id)
-  if path_exists(path) {
-    let kind = @fs.kind(path, follow_symlink=false) catch {
-      err => raise WriteFailed(path~, message=err.to_string())
-    }
-    if kind != Regular {
+  match history_kind_opt(path) {
+    None | Some(Regular) => ()
+    Some(_) =>
       raise WriteFailed(
         path~,
         message="refusing to overwrite non-regular history file",
       )
-    }
   }
   let existing = read_history_entries_for_append(path, request_id)
   let file = @history.build_history_file(request_id, existing, Some(entry), [])
@@ -170,15 +167,13 @@ pub async fn remove_history(
   request_id : String,
 ) -> Unit raise WorkspaceError {
   let path = history_path(root, request_id)
-  if !path_exists(path) {
-    return
-  }
   match history_kind_opt(path) {
+    None => ()
     Some(Regular) =>
       @fs.remove(path, allow_missing=true) catch {
         err => raise WriteFailed(path~, message=err.to_string())
       }
-    _ =>
+    Some(_) =>
       raise WriteFailed(
         path~,
         message="refusing to remove non-regular history file",
@@ -259,10 +254,7 @@ async fn scan_history_files(root : String) -> Array[HistoryFileMeta] noraise {
     }
     let size = @fs.file_size(path) catch { _ => continue }
     let orphan = !history_request_exists(root, request_id)
-    let latest_ms = match history_latest_entry_timestamp(path, request_id) {
-      Some(timestamp) => timestamp
-      None => history_mtime_ms(path)
-    }
+    let latest_ms = history_mtime_ms(path)
     metas.push({ path, request_id, size, latest_ms, orphan, })
   }
   metas
@@ -308,8 +300,17 @@ async fn enforce_history_budget(
     total_bytes <= @history.max_history_total_bytes {
     return removed
   }
-  kept.sort_by(history_meta_older_first)
+  let timed : Array[HistoryFileMeta] = []
   for meta in kept {
+    let latest_ms = match
+      history_latest_entry_timestamp(meta.path, meta.request_id) {
+      Some(timestamp) => timestamp
+      None => meta.latest_ms
+    }
+    timed.push({ ..meta, latest_ms, })
+  }
+  timed.sort_by(history_meta_older_first)
+  for meta in timed {
     if total_count <= @history.max_history_files &&
       total_bytes <= @history.max_history_total_bytes {
       break

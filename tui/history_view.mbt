@@ -54,6 +54,7 @@ pub fn HistoryViewState::scroll_detail(
 
 ///|
 pub fn AppState::open_history(self : AppState) -> Unit {
+  self.close_response_history_menu()
   let key = match self.current_request_key() {
     Some(key) => key
     None => {
@@ -113,7 +114,8 @@ pub fn AppState::copy_history_detail(self : AppState) -> Unit {
     Some(view) => clamp(view.cursor, 0, entries.length() - 1)
     None => 0
   }
-  let text = @history.history_detail_text(entries[cursor], @async.now())
+  let time_text = format_request_datetime(entries[cursor].timestamp_ms)
+  let text = @history.history_detail_text(entries[cursor], time_text)
   self.pending_effect = Some(CopyText(text))
   self.set_status_now("copied history entry")
 }
@@ -750,7 +752,6 @@ fn draw_history_overlay(
   let y = pane.inner_top()
   let w = pane.inner_width()
   let bottom = pane.inner_bottom()
-  let now = @async.now()
   let mut top = y
   match view.warning {
     Some(warning) =>
@@ -792,7 +793,10 @@ fn draw_history_overlay(
       if idx < entries.length() {
         let selected = idx == cur
         let mark = if selected { "> " } else { "  " }
-        let summary = @history.history_summary_line(entries[idx], now)
+        let summary = @history.history_summary_line(
+          entries[idx],
+          format_request_clock(entries[idx].timestamp_ms),
+        )
         screen.write_styled(
           x,
           top + row,
@@ -805,7 +809,10 @@ fn draw_history_overlay(
         )
       }
     }
-    let detail_lines = @history.history_detail_lines(entries[cur], now)
+    let detail_lines = @history.history_detail_lines(
+      entries[cur],
+      format_request_datetime(entries[cur].timestamp_ms),
+    )
     let max_scroll = max(detail_lines.length() - rows, 0)
     let scroll = clamp(view.detail_scroll, 0, max_scroll)
     for row = 0; row < rows; row = row + 1 {
@@ -824,7 +831,10 @@ fn draw_history_overlay(
       }
     }
   } else if view.detail_focus {
-    let detail_lines = @history.history_detail_lines(entries[cur], now)
+    let detail_lines = @history.history_detail_lines(
+      entries[cur],
+      format_request_datetime(entries[cur].timestamp_ms),
+    )
     let max_scroll = max(detail_lines.length() - rows, 0)
     let scroll = clamp(view.detail_scroll, 0, max_scroll)
     for row = 0; row < rows; row = row + 1 {
@@ -844,7 +854,10 @@ fn draw_history_overlay(
       if idx < entries.length() {
         let selected = idx == cur
         let mark = if selected { "> " } else { "  " }
-        let summary = @history.history_summary_line(entries[idx], now)
+        let summary = @history.history_summary_line(
+          entries[idx],
+          format_request_clock(entries[idx].timestamp_ms),
+        )
         screen.write_styled(
           x,
           top + row,
@@ -899,4 +912,459 @@ fn AppState::apply_history_outcome(
       self.dispatch_history_write(result.request_id)
     }
   }
+}
+
+///|
+/// Response 面板正在只读查看的历史条目。
+#derive(Eq, Debug)
+pub(all) struct ResponseHistorySelection {
+  request_key : String
+  entry : @history.HistoryEntry
+}
+
+///|
+/// Response 面板历史下拉与只读查看所需的帧快照。
+#derive(Eq, Debug)
+pub(all) struct ResponseHistoryFrame {
+  menu_open : Bool
+  cursor : Int32
+  entries : Array[@history.HistoryEntry]
+  selected : @history.HistoryEntry?
+  loading : Bool
+}
+
+///|
+/// Response 面板历史按钮文本（`History ▾` / `History ▴`）。
+pub fn response_history_button_label(open : Bool, ascii : Bool) -> String {
+  if ascii {
+    if open {
+      "History ^"
+    } else {
+      "History v"
+    }
+  } else if open {
+    "History ▴"
+  } else {
+    "History ▾"
+  }
+}
+
+///|
+/// Response 标签行为历史下拉按钮预留的列宽（面板太窄时不显示）。
+pub fn response_history_button_reserve(width : Int32) -> Int32 {
+  if width >= 30 {
+    display_width("History▾")
+  } else {
+    0
+  }
+}
+
+///|
+pub fn AppState::current_response_history_entries(
+  self : AppState,
+) -> Array[@history.HistoryEntry] {
+  match self.current_request_key() {
+    Some(key) =>
+      match self.history_cache.get(key) {
+        Some(entries) => entries
+        None => []
+      }
+    None => []
+  }
+}
+
+///|
+pub fn AppState::current_response_history_entry(
+  self : AppState,
+) -> @history.HistoryEntry? {
+  match (self.current_request_key(), self.response_history_selected) {
+    (Some(key), Some(selection)) if selection.request_key == key =>
+      Some(selection.entry)
+    _ => None
+  }
+}
+
+///|
+pub fn AppState::response_history_button_visible(self : AppState) -> Bool {
+  self.response != Idle &&
+  self.response_view is Some(_) &&
+  self.current_request_key() is Some(_)
+}
+
+///|
+pub fn AppState::response_history_frame(
+  self : AppState,
+) -> ResponseHistoryFrame? {
+  match self.current_request_key() {
+    Some(key) => {
+      let entries = match self.history_cache.get(key) {
+        Some(items) => items
+        None => []
+      }
+      Some({
+        menu_open: self.response_history_menu,
+        cursor: self.response_history_cursor,
+        entries,
+        selected: self.current_response_history_entry(),
+        loading: self.history_load_inflight.contains(key),
+      })
+    }
+    None => None
+  }
+}
+
+///|
+pub fn AppState::open_response_history_menu(self : AppState) -> Unit {
+  if self.response_history_menu {
+    self.close_response_history_menu()
+    return
+  }
+  let key = match self.current_request_key() {
+    Some(key) => key
+    None => {
+      self.set_status("no request selected for history", error=true)
+      return
+    }
+  }
+  if self.response == Idle {
+    self.open_history()
+    return
+  }
+  self.response_history_menu = true
+  self.response_history_cursor = 0
+  if self.response_view is None {
+    self.response_view = Some(Body)
+  }
+  if !self.history_loaded.contains(key) {
+    let request_id = match self.details {
+      Some(details) => details.id
+      None => None
+    }
+    match (self.backend, request_id, self.read_only) {
+      (Some(_), Some(id), false) =>
+        if !self.history_load_inflight.contains(key) {
+          self.history_load_inflight.set(key, ())
+          self.pending_effect = Some(LoadHistory(id))
+        }
+      _ => self.history_loaded.set(key, ())
+    }
+  }
+}
+
+///|
+pub fn AppState::close_response_history_menu(self : AppState) -> Unit {
+  self.response_history_menu = false
+  self.response_history_cursor = 0
+}
+
+///|
+pub fn AppState::clear_response_history_selection(self : AppState) -> Unit {
+  self.response_history_selected = None
+  self.response_history_menu = false
+  self.response_history_cursor = 0
+}
+
+///|
+pub fn AppState::move_response_history_cursor(
+  self : AppState,
+  delta : Int32,
+) -> Unit {
+  let entries = self.current_response_history_entries()
+  let max_cursor = entries.length()
+  self.response_history_cursor = clamp(
+    self.response_history_cursor + delta,
+    0,
+    max_cursor,
+  )
+}
+
+///|
+pub fn AppState::select_response_history_menu_row(self : AppState) -> Unit {
+  let key = match self.current_request_key() {
+    Some(key) => key
+    None => {
+      self.close_response_history_menu()
+      return
+    }
+  }
+  let entries = self.current_response_history_entries()
+  let cursor = clamp(self.response_history_cursor, 0, entries.length())
+  if cursor == 0 {
+    self.response_history_selected = None
+  } else {
+    self.response_history_selected = Some({
+      request_key: key,
+      entry: entries[cursor - 1],
+    })
+  }
+  self.close_response_history_menu()
+  self.response_cursor = 0
+  self.response_scroll.to_top()
+  self.folds.clear()
+  self.folds_version = self.folds_version + 1
+}
+
+///|
+/// Response 面板内 `History ▾` 按钮的屏幕矩形（0-based）。
+pub fn response_history_button_rect(layout : Layout, visible : Bool) -> Rect? {
+  if !visible {
+    return None
+  }
+  let pane = match
+    layout.pane(if layout.single_column { PaneId::List } else { Response }) {
+    Some(pane) => pane
+    None => return None
+  }
+  let width = pane.inner_width()
+  let hist_w = response_history_button_reserve(width)
+  if hist_w <= 0 {
+    return None
+  }
+  let wrap_w = wrap_badge_reserve(width)
+  let left = pane.inner_left() + width - wrap_w - hist_w
+  let row = pane.inner_top()
+  if left < pane.inner_left() || row > pane.inner_bottom() {
+    return None
+  }
+  Some({ left, top: row, right: left + hist_w - 1, bottom: row, })
+}
+
+///|
+/// Response 历史下拉浮层的屏幕矩形（0-based，带边框）。
+pub fn response_history_menu_rect(
+  layout : Layout,
+  entries_count : Int32,
+) -> Rect? {
+  let pane = match
+    layout.pane(if layout.single_column { PaneId::List } else { Response }) {
+    Some(pane) => pane
+    None => return None
+  }
+  let inner_w = pane.inner_width()
+  let menu_w = min(inner_w, max(layout.cols - 2, 20))
+  if menu_w < 12 {
+    return None
+  }
+  let desired_inner_left = pane.inner_left()
+  let left = max(desired_inner_left - 1, 0)
+  let right = min(left + menu_w + 1, layout.cols - 1)
+  let top = pane.inner_top() + 1
+  let max_bottom = max(layout.rows - 2, top + 2)
+  let needed_rows = 2 + 1 + entries_count
+  let height = min(needed_rows, max_bottom - top + 1)
+  if height < 3 || right - left < 4 {
+    return None
+  }
+  Some({ left, top, right, bottom: min(top + height - 1, layout.rows - 1), })
+}
+
+///|
+fn response_history_menu_window(
+  cursor : Int32,
+  total : Int32,
+  visible : Int32,
+) -> Int32 {
+  if total <= visible || visible <= 0 {
+    0
+  } else {
+    clamp(cursor - visible + 1, 0, total - visible)
+  }
+}
+
+///|
+/// 把历史条目转成 Response 面板内容行（第 0 行占位给标签行）。
+pub fn history_response_lines(
+  entry : @history.HistoryEntry,
+) -> Array[DetailLine] {
+  let lines : Array[DetailLine] = [DetailLine::plain("", style_default)]
+  let detail = @history.history_detail_lines(
+    entry,
+    format_request_datetime(entry.timestamp_ms),
+  )
+  for i, text in detail {
+    lines.push(
+      DetailLine::plain(text, if i == 0 { style_title } else { style_default }),
+    )
+  }
+  lines
+}
+
+///|
+/// 绘制 Response 面板的历史下拉浮层。
+fn draw_response_history_menu(
+  screen : Screen,
+  layout : Layout,
+  frame : Frame,
+  history : ResponseHistoryFrame,
+) -> Unit {
+  let rect = match
+    response_history_menu_rect(layout, history.entries.length()) {
+    Some(rect) => rect
+    None => return
+  }
+  let pane : Pane = {
+    id: Popup,
+    rect,
+    bordered: true,
+    title: "History",
+    focusable: false,
+  }
+  clear_pane(screen, pane)
+  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let x = pane.inner_left()
+  let y = pane.inner_top()
+  let w = pane.inner_width()
+  let rows = pane.inner_height()
+  let entries = history.entries
+  let cursor = clamp(history.cursor, 0, entries.length())
+  if entries.is_empty() {
+    let row0 = if cursor == 0 { "> Live response" } else { "  Live response" }
+    screen.write_styled(
+      x,
+      y,
+      truncate_to_width(row0, w, ascii=frame.accessible),
+      if cursor == 0 {
+        style_title
+      } else {
+        style_default
+      },
+    )
+    if rows > 1 {
+      let message = if history.loading {
+        "(loading history...)"
+      } else {
+        "(no history for this request)"
+      }
+      screen.write_styled(
+        x,
+        y + 1,
+        truncate_to_width("  " + message, w, ascii=frame.accessible),
+        style_dim,
+      )
+    }
+    return
+  }
+  let total = 1 + entries.length()
+  let start = response_history_menu_window(cursor, total, rows)
+  for row = 0; row < rows; row = row + 1 {
+    let idx = start + row
+    if idx >= total {
+      break
+    }
+    let selected = idx == cursor
+    if idx == 0 {
+      let is_live = history.selected is None
+      let mark = if selected { "> " } else if is_live { "* " } else { "  " }
+      screen.write_styled(
+        x,
+        y + row,
+        truncate_to_width(mark + "Live response", w, ascii=frame.accessible),
+        if selected {
+          style_title
+        } else if is_live {
+          style_active
+        } else {
+          style_default
+        },
+      )
+    } else {
+      let entry = entries[idx - 1]
+      let is_current = match history.selected {
+        Some(current) => current == entry
+        None => false
+      }
+      let mark = if selected { "> " } else if is_current { "* " } else { "  " }
+      let summary = @history.history_summary_line(
+        entry,
+        format_request_clock(entry.timestamp_ms),
+      )
+      screen.write_styled(
+        x,
+        y + row,
+        truncate_to_width(mark + summary, w, ascii=frame.accessible),
+        if selected {
+          style_title
+        } else {
+          style_default
+        },
+      )
+    }
+  }
+}
+
+///|
+pub fn AppState::response_history_button_hit(
+  self : AppState,
+  layout : Layout,
+  col : Int32,
+) -> Bool {
+  if !self.response_history_button_visible() {
+    return false
+  }
+  match response_history_button_rect(layout, true) {
+    Some(rect) => {
+      let col0 = col - 1
+      col0 >= rect.left && col0 <= rect.right
+    }
+    None => false
+  }
+}
+
+///|
+/// 系统本地时区：首次格式化历史时间时解析一次，失败回落 UTC。
+let cached_local_zone : Ref[@time.Zone?] = Ref(None)
+
+///|
+fn local_time_zone() -> @time.Zone {
+  match cached_local_zone.val {
+    Some(zone) => zone
+    None => {
+      let zone = @time.local_zone() catch { _ => @time.utc_zone }
+      cached_local_zone.val = Some(zone)
+      zone
+    }
+  }
+}
+
+///|
+fn zero_pad_int(value : Int32, width : Int32) -> String {
+  let negative = value < 0
+  let digits = (if negative { -value } else { value }).to_string()
+  let out = StringBuilder()
+  if negative {
+    out.write_char('-')
+  }
+  for i = digits.length(); i < width; i = i + 1 {
+    out.write_char('0')
+  }
+  out.write_string(digits)
+  out.to_string()
+}
+
+///|
+fn format_clock_in_zone(timestamp_ms : Int64, zone : @time.Zone) -> String {
+  let time = @time.unix(timestamp_ms / 1000L, zone~) catch {
+    _ => return "--:--:--"
+  }
+  "\{zero_pad_int(time.hour(), 2)}:\{zero_pad_int(time.minute(), 2)}:\{zero_pad_int(time.second(), 2)}"
+}
+
+///|
+fn format_datetime_in_zone(timestamp_ms : Int64, zone : @time.Zone) -> String {
+  let time = @time.unix(timestamp_ms / 1000L, zone~) catch {
+    _ => return "unknown time"
+  }
+  "\{zero_pad_int(time.year(), 4)}-\{zero_pad_int(time.month(), 2)}-\{zero_pad_int(time.day(), 2)} \{zero_pad_int(time.hour(), 2)}:\{zero_pad_int(time.minute(), 2)}:\{zero_pad_int(time.second(), 2)}"
+}
+
+///|
+/// 历史列表里的请求时间（本地 `HH:MM:SS`）。
+fn format_request_clock(timestamp_ms : Int64) -> String {
+  format_clock_in_zone(timestamp_ms, local_time_zone())
+}
+
+///|
+/// 历史详情里的请求时间（本地 `YYYY-MM-DD HH:MM:SS`）。
+fn format_request_datetime(timestamp_ms : Int64) -> String {
+  format_datetime_in_zone(timestamp_ms, local_time_zone())
 }
