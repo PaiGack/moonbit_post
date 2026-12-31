@@ -10,7 +10,7 @@
 
 ```bash
 # 仓库自带的最小服务端，监听 127.0.0.1:8080
-python3 scripts/demo_server.py
+python3 tests/demo_server.py
 
 # 另一个终端
 moon run cmd/mpost -- run runner/fixtures/runner_collection.json

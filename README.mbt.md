@@ -68,7 +68,7 @@ cat request.curl | mpost -
 终端 A 启动演示服务（默认监听 `http://127.0.0.1:8080`）：
 
 ```bash
-python3 scripts/demo_server.py
+python3 tests/demo_server.py
 ```
 
 终端 B 运行集合：
