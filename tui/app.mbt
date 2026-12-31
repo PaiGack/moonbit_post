@@ -49,6 +49,8 @@ pub(all) struct AppState {
   request_revisions : Map[String, Int32]
   /// 当前焦点（List / Request / Response；Detail 兼容 Request）
   mut focus : Focus
+  /// Workspace 左栏是否已收起（顶栏 `[Workspace]` / `Ctrl+W` 切换）
+  mut workspace_collapsed : Bool
   /// 请求区（右栏上段）的滚动位置
   request_scroll : Viewport
   /// 响应区（右栏下段）的滚动位置
@@ -286,6 +288,7 @@ pub fn AppState::new(
     responses: Map([]),
     request_revisions: Map([]),
     focus: start.focus,
+    workspace_collapsed: false,
     request_scroll: Viewport::new(0, 1),
     response_scroll: Viewport::new(0, 1),
     detail_scroll: Viewport::new(0, 1),
@@ -402,8 +405,27 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 }
 
 ///|
-/// `1`：焦点直达左栏（工作区请求树）。树上光标不动。
+/// 顶栏 `[Workspace]` / `Ctrl+W`：收起或展开 Workspace 左栏。
+/// 收起时右栏吃满宽度；若焦点停在左栏则移到 Request，避免焦点落在不可见面板。
+pub fn AppState::toggle_workspace_collapsed(self : AppState) -> Unit {
+  self.workspace_collapsed = !self.workspace_collapsed
+  if self.workspace_collapsed && self.focus == List {
+    self.focus = Request
+    self.single_view = Request
+  }
+  self.set_status_now(
+    if self.workspace_collapsed {
+      "workspace: collapsed"
+    } else {
+      "workspace: expanded"
+    },
+  )
+}
+
+///|
+/// `1`：焦点直达左栏（工作区请求树）。树上光标不动；收起时自动展开。
 pub fn AppState::focus_list_pane(self : AppState) -> Unit {
+  self.workspace_collapsed = false
   self.focus = List
   self.single_view = Tree
 }
@@ -1833,6 +1855,7 @@ pub fn AppState::on_resize(self : AppState, cols : Int32, rows : Int32) -> Unit 
     self.editor is Some(_),
     !self.should_show_response(),
     list_title="Workspace",
+    workspace_collapsed=self.workspace_collapsed,
   )
   match self.editor {
     Some(editor) =>
@@ -3349,36 +3372,28 @@ fn AppState::apply_stream_end(
     Some(entry) =>
       match entry.state {
         Ws(outcome) => {
-          let (ending, message) : (String?, String?) = match end {
-            Closed => (Some("closed"), None)
-            Stopped => (Some("stopped by user"), None)
-            Failed(text) => (Some("failed: " + text), Some(text))
+          let ending = match end {
+            Closed => Some("closed")
+            Stopped => Some("stopped by user")
+            Failed(text) => Some("failed: " + text)
           }
           self.responses.set(key, {
             ..entry,
             state: Ws({ ..outcome, running: false, ending, }),
           })
           self.sync_if_current(key)
-          match message {
-            Some(message) => self.set_status(message, error=true)
-            None => ()
-          }
         }
         Streaming(outcome) => {
-          let (ending, message) : (String?, String?) = match end {
-            Closed => (Some("closed"), None)
-            Stopped => (Some("stopped by user"), None)
-            Failed(text) => (Some("failed: " + text), Some(text))
+          let ending = match end {
+            Closed => Some("closed")
+            Stopped => Some("stopped by user")
+            Failed(text) => Some("failed: " + text)
           }
           self.responses.set(key, {
             ..entry,
             state: Streaming({ ..outcome, running: false, ending, }),
           })
           self.sync_if_current(key)
-          match message {
-            Some(message) => self.set_status(message, error=true)
-            None => ()
-          }
         }
         _ =>
           match end {
@@ -3395,7 +3410,6 @@ fn AppState::apply_stream_end(
               )
               self.response_version = self.response_version + 1
               self.sync_if_current(key)
-              self.set_status(text, error=true)
             }
             Closed | Stopped if entry.state == Sending => {
               let rev = self.request_revision_for(key)
@@ -3429,7 +3443,6 @@ fn AppState::apply_stream_end(
           )
           self.response_version = self.response_version + 1
           self.sync_if_current(key)
-          self.set_status(text, error=true)
         }
         _ => ()
       }
@@ -3776,6 +3789,7 @@ async fn draw_frame(
     list_title="Workspace",
     request_title="Request",
     response_title="Response",
+    workspace_collapsed=state.workspace_collapsed,
   )
   // 翻页步长 = 主体可视行数 - 1，留一行重叠
   state.view.page_height = max(layout.body_height() - 1, 1)
@@ -5773,6 +5787,7 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     SetFocus =>
       match pane_id {
         List => {
+          state.workspace_collapsed = false
           state.focus = List
           state.single_view = Tree
         }
@@ -5788,10 +5803,14 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
       }
     SetFocusBack => {
       state.focus = state.focus.prev()
+      if state.focus == List {
+        state.workspace_collapsed = false
+      }
       state.single_view = single_view_of_focus(state.focus)
     }
     ToggleFold =>
       if pane_id == List {
+        state.workspace_collapsed = false
         state.focus = List
         state.single_view = Tree
         let filter_rows = if state.view.has_query() { 1 } else { 0 }
@@ -6324,7 +6343,7 @@ fn top_bar_buttons_width() -> Int32 {
 }
 
 ///|
-/// 顶栏 `[History]` 按钮命中（位于 `[Settings]` 左侧）。
+/// 顶栏 `[History]` 按钮命中（位于 `[Workspace]` 与 `[Settings]` 之间）。
 fn top_bar_history_hit(layout : Layout, col0 : Int32) -> Bool {
   let settings_w = display_width("[Settings]")
   let history_w = display_width("[History]")

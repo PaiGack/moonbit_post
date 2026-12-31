@@ -48,6 +48,8 @@ pub(all) enum Action {
   ImportFile
   /// 切换响应区软折行（`w`）
   ToggleWrap
+  /// 收起/展开 Workspace 左栏（`Ctrl+W`）
+  ToggleWorkspace
   /// 加载更多响应体字节（`m`）
   LoadMoreResponse
   /// 打开环境与全局变量管理器（`v`）
@@ -101,6 +103,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
       Char('p') => OpenPalette
       Char('r') => RetryRequest
       Char('h') => OpenHistory
+      Char('w') => ToggleWorkspace
       _ => None
     }
   }
@@ -250,6 +253,10 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       state.retry_request()
       return false
     }
+    ToggleWorkspace => {
+      state.toggle_workspace_collapsed()
+      return false
+    }
     ToggleWrap => {
       if state.toggle_active_wrap() {
         state.set_status(
@@ -311,12 +318,18 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
     }
     NextFocus => {
       state.focus = state.focus.next()
+      if state.focus == List {
+        state.workspace_collapsed = false
+      }
       state.single_view = single_view_of_focus(state.focus)
       state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false
     }
     PrevFocus => {
       state.focus = state.focus.prev()
+      if state.focus == List {
+        state.workspace_collapsed = false
+      }
       state.single_view = single_view_of_focus(state.focus)
       state.ensure_pane_cursor_visible(focus_pane_id(state.focus))
       return false

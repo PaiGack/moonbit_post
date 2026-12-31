@@ -355,6 +355,20 @@ fn history_mouse(row : Int32, col : Int32) -> @input.MouseEvent {
 }
 
 ///|
+/// 顶栏 `[History]` 按钮的列起点（位于 `[Settings]` 左侧）。
+fn top_bar_history_start(layout : Layout) -> Int32 {
+  layout.cols - (display_width("[History]") + 1 + display_width("[Settings]"))
+}
+
+///|
+/// 顶栏 `[Workspace]` 按钮的列起点（最左侧按钮）。
+fn top_bar_workspace_start(layout : Layout) -> Int32 {
+  layout.cols -
+    (display_width("[Workspace]") + 1 + display_width("[History]") + 1 +
+      display_width("[Settings]"))
+}
+
+///|
 async test "history: Response pane History button opens the shared history overlay" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
   let path = history_begin_send(state)

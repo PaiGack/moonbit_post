@@ -151,7 +151,11 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
       List => draw_list_pane(screen, layout, frame)
     }
   } else {
-    draw_list_pane(screen, layout, frame)
+    if layout.workspace_collapsed {
+      draw_workspace_rail(screen, layout)
+    } else {
+      draw_list_pane(screen, layout, frame)
+    }
     draw_request_pane(screen, layout, frame)
     draw_response_pane(screen, layout, frame)
   }
@@ -269,7 +273,7 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     return
   }
   let button_start = cols - button_width
-  let budget = if button_width == 0 { cols } else { max(button_start - 2, 0) }
+  let budget = max(button_start - 2, 0)
   let shown_budget = min(budget, cols)
   write_spans(
     screen,
@@ -289,6 +293,34 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
         style_key
       },
     )
+  }
+}
+
+///|
+/// Workspace 收起后的左侧竖直条带：逐行显示 `workspace`，点击任意行展开。
+/// 竖直文字从顶到底按 `w o r k s p a c e` 循环排列，底部留一列空隙；
+/// 整个主体高度都可点击，方便鼠标展开。
+pub fn draw_workspace_rail(screen : Screen, layout : Layout) -> Unit {
+  let rail = layout.workspace_rail
+  if rail.width() <= 0 {
+    return
+  }
+  let top = rail.top
+  let bottom = rail.bottom
+  let letters : Array[Char] = []
+  for ch in "workspace" {
+    letters.push(ch)
+  }
+  for row = top; row <= bottom; row = row + 1 {
+    let idx = row - top
+    let ch : Char = if idx < letters.length() {
+      letters[idx]
+    } else if idx == letters.length() {
+      ' '
+    } else {
+      letters[(idx - letters.length() - 1) % letters.length()]
+    }
+    screen.set_styled(rail.left, row, ch.to_string(), style_title)
   }
 }
 
@@ -934,7 +966,8 @@ fn response_border_summary(frame : Frame) -> (String, Style) {
         spinner_glyph(frame.spinner_tick, frame.accessible) + " Sending...",
         style_modified,
       )
-    Failed(msg) => ("✗ Failed: " + msg + stale, style_removed)
+    // 失败原因只在 Response 正文里显示，顶边框不重复
+    Failed(_) => ("", style_removed)
     Received(outcome) => {
       let badge = if outcome.status >= 200 && outcome.status < 300 {
         "✓ "
@@ -2066,7 +2099,7 @@ fn header_left_spans(frame : Frame, budget : Int32) -> Array[Span] {
 }
 
 ///|
-/// Top Bar 右侧按钮：`[Settings]`（只读模式仍显示但弱化）。
+/// Top Bar 右侧按钮：`[History] [Settings]`（只读模式仍显示但弱化）。
 fn header_buttons(frame : Frame) -> String {
   ignore(frame)
   "[History] [Settings]"

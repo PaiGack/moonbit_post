@@ -570,6 +570,22 @@ async test "status bar uses cross prefix for errors" {
 }
 
 ///|
+/// 请求失败原因只在 Response 正文显示：顶边框摘要与底部状态行都不重复。
+async test "failed error appears only in response body" {
+  let (screen, frame) = frame_fixture(response=Failed("connect refused"))
+  draw(screen, frame)
+  let text = rows_text(screen)
+  assert_true(text.contains("✗ Failed: connect refused"))
+  assert_false(screen.row_string(frame.layout.status_row).contains("connect refused"))
+  assert_false(screen.row_string(frame.layout.status_row).contains("✗ Failed"))
+  match frame.layout.pane(Response) {
+    Some(pane) =>
+      assert_false(screen.row_string(pane.rect.top).contains("✗ Failed"))
+    None => fail("expected Response pane")
+  }
+}
+
+///|
 /// 请求区滚动：前 3 行（请求行/标签/横线）固定，内容按 `request_scroll.offset` 滚动。
 async test "request pane scrolls content while keeping header and tabs pinned" {
   let body_lines : Array[String] = []

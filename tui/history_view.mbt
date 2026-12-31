@@ -8,7 +8,10 @@ pub(all) struct HistoryViewState {
   request_key : String
   request_id : String?
   mut cursor : Int32
+  /// 右侧详情竖向滚动偏移
   mut detail_scroll : Int32
+  /// 详情长行水平滚动偏移
+  mut detail_hscroll : Int32
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
@@ -26,6 +29,7 @@ pub fn HistoryViewState::new(
     request_id,
     cursor: 0,
     detail_scroll: 0,
+    detail_hscroll: 0,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -41,6 +45,7 @@ pub fn HistoryViewState::without_request() -> HistoryViewState {
     request_id: None,
     cursor: 0,
     detail_scroll: 0,
+    detail_hscroll: 0,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -60,6 +65,7 @@ pub fn HistoryViewState::all_requests() -> HistoryViewState {
     request_id: None,
     cursor: 0,
     detail_scroll: 0,
+    detail_hscroll: 0,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -79,6 +85,7 @@ pub fn HistoryViewState::move_selection(
   }
   self.cursor = clamp(self.cursor + delta, 0, count - 1)
   self.detail_scroll = 0
+  self.detail_hscroll = 0
 }
 
 ///|
@@ -87,6 +94,14 @@ pub fn HistoryViewState::scroll_detail(
   delta : Int32,
 ) -> Unit {
   self.detail_scroll = max(self.detail_scroll + delta, 0)
+}
+
+///|
+pub fn HistoryViewState::scroll_detail_horizontal(
+  self : HistoryViewState,
+  delta : Int32,
+) -> Unit {
+  self.detail_hscroll = max(self.detail_hscroll + delta, 0)
 }
 
 ///|
@@ -844,7 +859,82 @@ fn AppState::take_next_history_write_effect(self : AppState) -> Effect? {
 }
 
 ///|
-/// 绘制历史浮层（居中；宽屏左右分栏，窄屏单栏用 Tab/Enter 切换列表/详情）。
+/// 历史浮层几何：尽量覆盖 Workspace + Request + Response 主体区域，
+/// 四周各留 2 列 / 1 行能看到底层界面，提示「下面还有内容」。
+pub fn history_popup_pane(layout : Layout) -> Pane? {
+  if !popup_fits(layout) {
+    return None
+  }
+  let w = max(layout.cols - 4, 20)
+  let h = if layout.hide_header {
+    max(layout.rows - 3, 6)
+  } else {
+    max(layout.body_bottom - layout.body_top + 1 - 1, 6)
+  }
+  Some({
+    id: Popup,
+    rect: clamp_overlay_rect(layout.cols, layout.rows, w, h),
+    bordered: true,
+    title: "Request History",
+    focusable: false,
+  })
+}
+
+///|
+/// 按水平偏移裁切一行文本：跳过前 `hscroll` 列，最多保留 `max_width` 列，
+/// 超宽时右侧以 `…`（ASCII 模式 `...`）提示还有内容。
+fn history_line_window(
+  text : String,
+  max_width : Int32,
+  hscroll : Int32,
+  ascii : Bool,
+) -> String {
+  if max_width <= 0 {
+    return ""
+  }
+  let ellipsis = if ascii { "..." } else { "…" }
+  let ellipsis_w = if ascii { 3 } else { 1 }
+  let budget = if max_width > ellipsis_w {
+    max_width - ellipsis_w
+  } else {
+    max_width
+  }
+  let mut skip = max(hscroll, 0)
+  let mut used = 0
+  let shown = StringBuilder()
+  for cluster in graphemes(text) {
+    let cw = cluster_width(cluster)
+    if skip > 0 {
+      if cw <= skip {
+        skip = skip - cw
+      } else {
+        let rem = cw - skip
+        if used + rem > budget {
+          break
+        }
+        shown.write_string(spaces(rem))
+        used += rem
+        skip = 0
+      }
+      continue
+    }
+    if used + cw > budget {
+      break
+    }
+    shown.write_string(cluster.to_owned())
+    used += cw
+  }
+  let fitted = shown.to_string()
+  let total = if max_width > ellipsis_w {
+    fitted + ellipsis + spaces(max_width - used - ellipsis_w)
+  } else {
+    fitted + spaces(max_width - used)
+  }
+  total
+}
+
+///|
+/// 绘制历史浮层（大尺寸居中；宽屏左右分栏，窄屏单栏用 Tab/Enter 切换列表/详情）。
 fn draw_history_overlay(
   screen : Screen,
   layout : Layout,
@@ -852,7 +942,7 @@ fn draw_history_overlay(
   view : HistoryViewState,
   entries : Array[@history.HistoryEntry],
 ) -> Unit {
-  let pane = match centered_popup_pane(layout, "Request History", 84, 18) {
+  let pane = match history_popup_pane(layout) {
     Some(pane) => pane
     None => return
   }
@@ -897,9 +987,10 @@ fn draw_history_overlay(
   let rows = max(bottom - top + 1, 1)
   let wide = w >= 64
   if wide {
-    let list_w = min(max(w * 36 / 100, 24), 38)
-    let detail_x = x + list_w + 2
-    let detail_w = max(w - list_w - 2, 1)
+    let list_w = min(max(w * 36 / 100, 24), 48)
+    let sep_x = x + list_w
+    let detail_x = sep_x + 2
+    let detail_w = max(w - list_w - 3, 1)
     let start = if cur >= rows { cur - rows + 1 } else { 0 }
     for row = 0; row < rows; row = row + 1 {
       let idx = start + row
@@ -922,10 +1013,27 @@ fn draw_history_overlay(
         )
       }
     }
+    let sep = if frame.accessible { "|" } else { "│" }
+    for row = 0; row < rows; row = row + 1 {
+      screen.set_styled(sep_x, top + row, sep, style_dim)
+    }
+    paint_scrollbar(
+      screen,
+      sep_x,
+      top,
+      bottom,
+      start,
+      entries.length(),
+      rows,
+      ascii=frame.accessible,
+      style=style_focus,
+    )
     let detail_lines = @history.history_detail_lines(
       entries[cur],
       format_request_datetime(entries[cur].timestamp_ms),
     )
+    let detail_scrollbar = if detail_lines.length() > rows { 1 } else { 0 }
+    let text_w = max(detail_w - detail_scrollbar, 1)
     let max_scroll = max(detail_lines.length() - rows, 0)
     let scroll = clamp(view.detail_scroll, 0, max_scroll)
     for row = 0; row < rows; row = row + 1 {
@@ -934,7 +1042,12 @@ fn draw_history_overlay(
         screen.write_styled(
           detail_x,
           top + row,
-          truncate_to_width(detail_lines[idx], detail_w, ascii=frame.accessible),
+          history_line_window(
+            detail_lines[idx],
+            text_w,
+            view.detail_hscroll,
+            frame.accessible,
+          ),
           if row == 0 && scroll == 0 {
             style_title
           } else {
@@ -943,23 +1056,54 @@ fn draw_history_overlay(
         )
       }
     }
+    // 详情内容超出宽度/高度时，在右边界画滚动条提示还有内容
+    paint_scrollbar(
+      screen,
+      pane.inner_right(),
+      top,
+      bottom,
+      scroll,
+      detail_lines.length(),
+      rows,
+      ascii=frame.accessible,
+      style=style_title,
+    )
   } else if view.detail_focus {
     let detail_lines = @history.history_detail_lines(
       entries[cur],
       format_request_datetime(entries[cur].timestamp_ms),
     )
+    let detail_scrollbar = if detail_lines.length() > rows { 1 } else { 0 }
+    let text_w = max(w - detail_scrollbar, 1)
     let max_scroll = max(detail_lines.length() - rows, 0)
     let scroll = clamp(view.detail_scroll, 0, max_scroll)
     for row = 0; row < rows; row = row + 1 {
       let idx = scroll + row
       if idx < detail_lines.length() {
-        screen.write_text(
+        screen.write_styled(
           x,
           top + row,
-          truncate_to_width(detail_lines[idx], w, ascii=frame.accessible),
+          history_line_window(
+            detail_lines[idx],
+            text_w,
+            view.detail_hscroll,
+            frame.accessible,
+          ),
+          style_default,
         )
       }
     }
+    paint_scrollbar(
+      screen,
+      pane.rect.right,
+      top,
+      bottom,
+      scroll,
+      detail_lines.length(),
+      rows,
+      ascii=frame.accessible,
+      style=style_title,
+    )
   } else {
     let start = if cur >= rows { cur - rows + 1 } else { 0 }
     for row = 0; row < rows; row = row + 1 {
@@ -983,6 +1127,17 @@ fn draw_history_overlay(
         )
       }
     }
+    paint_scrollbar(
+      screen,
+      pane.rect.right,
+      top,
+      bottom,
+      start,
+      entries.length(),
+      rows,
+      ascii=frame.accessible,
+      style=style_title,
+    )
   }
 }
 

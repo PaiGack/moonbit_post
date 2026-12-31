@@ -95,6 +95,29 @@ async test "stream: 未 Open 就 Failed 落到 Failed 状态" {
   state.response = Sending
   state.on_stream_end(path, Failed("connect refused"))
   assert_eq(state.response, Failed("connect refused"))
+  // 失败原因只出现在 Response 正文，不重复写进底部状态行
+  assert_eq(state.status, None)
+  assert_false(state.status_error)
+}
+
+///|
+/// 流中途失败也不写底部状态行，ending 元数据仍保留。
+async test "stream: 流中途 Failed 不重复写状态行" {
+  let state = test_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  let path = stream_path(state)
+  state.on_stream_update(path, stream_open_update())
+  state.on_stream_end(path, Failed("connection reset"))
+  match state.response {
+    Streaming(outcome) => {
+      assert_false(outcome.running)
+      assert_eq(outcome.ending, Some("failed: connection reset"))
+    }
+    _ => fail("expected Streaming")
+  }
+  assert_eq(state.status, None)
+  assert_false(state.status_error)
 }
 
 ///|

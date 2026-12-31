@@ -351,3 +351,16 @@ async test "failed response retries on r and ctrl+r" {
   ignore(apply_action(action_of_key(key(Char('r'))), state))
   assert_true(state.pending_request() is Some(_))
 }
+
+///|
+async test "PROBE browse mode ctrl shortcuts" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  for (ch, name) in [('p', "Ctrl+P"), ('h', "Ctrl+H"), ('r', "Ctrl+R"), (' ', "Ctrl+Space")] {
+    let ev = key(Char(ch), ctrl=true)
+    let eaten = handle_text_mode(ev, state)
+    let action = action_of_key(ev)
+    ignore(eaten)
+    ignore(action)
+    println(name)
+  }
+}

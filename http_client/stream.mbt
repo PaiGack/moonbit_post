@@ -113,9 +113,19 @@ pub async fn open_stream(
           current_req, jar, explicit_cookie, now,
         )
         let (conn, head, body_start) = open_once(hop_req, opts, timeline)
+        // 取消与响应头读取撞在同一轮调度时，IOCP 的读可能先以已完成的值返回，
+        // 此时 @async.with_timeout_opt 会优先返回 f 的结果而不是 None。
+        // 在把连接交给 SSE 流之前补一次取消检查，确保外层走超时分支。
         if @async.is_being_cancelled() {
           conn.transport.close()
           rethrow_if_cancelled()
+        }
+        // 取消检查可能已经消化了随响应头一起读进 buf 的 body 字节；
+        // 重新从缓冲起算偏移，避免 Content-Length: 0 的响应漏掉初始 EOF 而卡住。
+        let body_start = if body_start > conn.buf.length() {
+          0
+        } else {
+          body_start
         }
         stored_total = stored_total +
           absorb_set_cookie(head, hop_req.url, jar, timeline, now)

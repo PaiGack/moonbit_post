@@ -75,7 +75,6 @@ fn paint_border(
   let br = if ascii { "+" } else { "╯" }
   let h = if ascii { "-" } else { "─" }
   let v = if ascii { "|" } else { "│" }
-  let thumb = if ascii { "#" } else { "┃" }
   for col = left + 1; col < right; col = col + 1 {
     screen.set_styled(col, top, h, border_style)
     screen.set_styled(col, bottom, h, border_style)
@@ -89,16 +88,17 @@ fn paint_border(
   screen.set_styled(right, top, tr, border_style)
   screen.set_styled(right, bottom, br, border_style)
   // 右边框滚动条：当内容超出窗口时在右竖边绘制 `┃` 滑块
-  let track_h = bottom - top - 1
-  if track_h >= 2 && scroll_total > scroll_window && scroll_window > 0 {
-    let thumb_h = clamp(scroll_window * track_h / scroll_total, 1, track_h)
-    let max_scroll = max(scroll_total - scroll_window, 1)
-    let max_pos = max(track_h - thumb_h, 0)
-    let thumb_start = clamp(scroll_offset * max_pos / max_scroll, 0, max_pos)
-    for i = 0; i < thumb_h; i = i + 1 {
-      screen.set_styled(right, top + 1 + thumb_start + i, thumb, border_style)
-    }
-  }
+  paint_scrollbar(
+    screen,
+    right,
+    top + 1,
+    bottom - 1,
+    scroll_offset,
+    scroll_total,
+    scroll_window,
+    ascii~,
+    style=border_style,
+  )
   // 先算右侧摘要占宽，给左侧标题留出保护空间
   let mut right_reserve : Int32 = 0
   if right_summary != "" && rect.width() >= 16 {
@@ -131,6 +131,33 @@ fn paint_border(
   let shown = truncate_to_width(full_title, budget, ascii~)
   let text = " " + lead + shown + " "
   screen.write_styled(left + 2, top, text, title_style)
+}
+
+///|
+/// 在指定列画竖向滚动条滑块（`┃` / ASCII `#`）；内容超出窗口时才显示。
+pub fn paint_scrollbar(
+  screen : Screen,
+  col : Int32,
+  top : Int32,
+  bottom : Int32,
+  offset : Int32,
+  total : Int32,
+  window : Int32,
+  ascii~ : Bool = false,
+  style~ : Style = style_default,
+) -> Unit {
+  let track_h = bottom - top + 1
+  if track_h < 2 || total <= window || window <= 0 {
+    return
+  }
+  let thumb = if ascii { "#" } else { "┃" }
+  let thumb_h = clamp(window * track_h / total, 1, track_h)
+  let max_scroll = max(total - window, 1)
+  let max_pos = max(track_h - thumb_h, 0)
+  let thumb_start = clamp(offset * max_pos / max_scroll, 0, max_pos)
+  for i = 0; i < thumb_h; i = i + 1 {
+    screen.set_styled(col, top + thumb_start + i, thumb, style)
+  }
 }
 
 ///|

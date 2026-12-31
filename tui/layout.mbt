@@ -173,6 +173,10 @@ pub(all) struct Layout {
   hide_header : Bool
   /// 左右栏间距（w >= 110 为 1，其余双栏为 0）
   gap : Int32
+  /// Workspace 左栏是否已收起（右侧保留 1 列竖直 rail）
+  workspace_collapsed : Bool
+  /// 收起后左侧竖直 Workspace 条带的矩形（展开时 0 宽）
+  workspace_rail : Rect
 }
 
 ///|
@@ -218,6 +222,7 @@ pub fn calculate_layout(
   list_title~ : String = "Workspace",
   request_title~ : String = "Request",
   response_title~ : String = "Response",
+  workspace_collapsed~ : Bool = false,
 ) -> Layout {
   Layout::compute(
     cols,
@@ -231,6 +236,7 @@ pub fn calculate_layout(
     focus=active_panel,
     request_title~,
     response_title~,
+    workspace_collapsed~,
   )
 }
 
@@ -290,6 +296,7 @@ pub fn Layout::compute(
   focus~ : Focus = List,
   request_title~ : String = "Request",
   response_title~ : String = "Response",
+  workspace_collapsed~ : Bool = false,
 ) -> Layout {
   ignore(request_rows_hint)
   let cols = max(cols, 1)
@@ -302,10 +309,14 @@ pub fn Layout::compute(
   let body_bottom = if rows <= 1 { 0 } else { max(status_row - 1, body_top) }
   let body_h = max(body_bottom - body_top + 1, 1)
   let effective_border = with_border && !tiny_mode
-  // 高度 4..=13 或宽度 < 57 时退化成单栏
-  let has_right = !tiny_mode && cols >= 57 && rows >= 14
-  let gap : Int32 = if has_right && cols >= 110 { 1 } else { 0 }
-  let left_w = if !has_right {
+  // 收起 Workspace 时左侧留 1 列竖直条带，右栏从其后吃满余宽；
+  // 否则高度 4..=13 或宽度 < 57 退化成单栏
+  let collapsed = workspace_collapsed && !tiny_mode
+  let has_right = !tiny_mode && (collapsed || (cols >= 57 && rows >= 14))
+  let gap : Int32 = if has_right && !collapsed && cols >= 110 { 1 } else { 0 }
+  let left_w = if collapsed {
+    1
+  } else if !has_right {
     cols
   } else if cols >= 110 {
     clamp(cols / 4, 28, 32)
@@ -325,6 +336,11 @@ pub fn Layout::compute(
     top: body_top,
     right: left_end,
     bottom: body_bottom,
+  }
+  let rail_rect : Rect = if collapsed {
+    list_rect
+  } else {
+    { left: 0, top: 0, right: -1, bottom: -1, }
   }
   let (request_height, _response_height) = if has_right {
     split_right_heights(body_h, editing, show_response, focus)
@@ -354,15 +370,19 @@ pub fn Layout::compute(
   } else {
     { left: 0, top: 0, right: -1, bottom: -1, }
   }
-  let panes : Array[Pane] = [
-    {
-      id: List,
-      rect: list_rect,
-      bordered: effective_border,
-      title: list_title,
-      focusable: true,
-    },
-  ]
+  let panes : Array[Pane] = if collapsed {
+    []
+  } else {
+    [
+      {
+        id: List,
+        rect: list_rect,
+        bordered: effective_border,
+        title: list_title,
+        focusable: true,
+      },
+    ]
+  }
   if has_right {
     panes.push({
       id: Request,
@@ -418,6 +438,8 @@ pub fn Layout::compute(
     tiny_mode,
     hide_header,
     gap,
+    workspace_collapsed: collapsed,
+    workspace_rail: rail_rect,
   }
 }
 
@@ -440,6 +462,9 @@ pub fn Layout::pane(self : Layout, id : PaneId) -> Pane? {
 ///|
 /// 左栏可用宽度（内容区，不含边框）。
 pub fn Layout::left_width(self : Layout) -> Int32 {
+  if self.workspace_collapsed {
+    return 0
+  }
   if self.list_pane.width() == 0 {
     return 1
   }
