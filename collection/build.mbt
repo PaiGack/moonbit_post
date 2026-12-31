@@ -158,7 +158,14 @@ pub fn Request::with_description(
   self : Request,
   description : String,
 ) -> Request {
-  { ..self, description: Some(description), }
+  let extra = if self.extra.contains("description") {
+    let copied = self.extra.copy()
+    copied.remove("description")
+    copied
+  } else {
+    self.extra
+  }
+  { ..self, description: Some(description), extra, }
 }
 
 ///|
@@ -291,7 +298,14 @@ pub fn Collection::with_info_description(
   self : Collection,
   description : String,
 ) -> Collection {
-  { ..self, info_description: Some(description), }
+  let info_extra = if self.info_extra.contains("description") {
+    let copied = self.info_extra.copy()
+    copied.remove("description")
+    copied
+  } else {
+    self.info_extra
+  }
+  { ..self, info_description: Some(description), info_extra, }
 }
 
 ///|

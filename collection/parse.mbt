@@ -54,10 +54,12 @@ pub fn parse_collection(json : Json) -> Collection raise ParseError {
     items,
     variables,
     env_variables: [],
-    extra: unknown_fields(root, ["info", "item", "variable"]),
-    info_extra: unknown_fields(info, [
-      "name", "_postman_id", "id", "schema", "description",
-    ]),
+    extra: unknown_fields_keeping(root, ["info", "item", "variable"], []),
+    info_extra: unknown_fields_keeping(
+      info,
+      ["name", "_postman_id", "id", "schema", "description"],
+      ["description"],
+    ),
     raw: json,
   }
 }
@@ -94,9 +96,11 @@ fn parse_item(json : Json, depth : Int32) -> Item raise ParseError {
         description: description_of(m.get("description")),
         request: parse_request_opt(m.get("request")),
         items: parse_items(m.get("item"), depth + 1),
-        extra: unknown_fields(m, [
-          "id", "name", "description", "request", "item",
-        ]),
+        extra: unknown_fields_keeping(
+          m,
+          ["id", "name", "description", "request", "item"],
+          ["description"],
+        ),
       }
     other =>
       {
@@ -143,9 +147,11 @@ fn parse_request_opt(json : Json?) -> Request? {
           _ => None
         },
         description: description_of(m.get("description")),
-        extra: unknown_fields(m, [
-          "method", "url", "header", "body", "auth", "description",
-        ]),
+        extra: unknown_fields_keeping(
+          m,
+          ["method", "url", "header", "body", "auth", "description"],
+          ["description"],
+        ),
       })
     Some(other) =>
       Some({
@@ -180,6 +186,17 @@ fn parse_url_object(m : Map[String, Json]) -> Url {
     Some(String(s)) => s.split("/").map(fn(x) { x.to_owned() }).to_array()
     _ => []
   }
+  let extra = unknown_fields(m, [
+    "raw", "protocol", "host", "port", "path", "query", "hash", "username", "password",
+  ])
+  match m.get("host") {
+    Some(Array(_)) as h =>
+      match h {
+        Some(arr) => extra.set("host", arr)
+        None => ()
+      }
+    _ => ()
+  }
   {
     raw,
     protocol: string_opt(m, "protocol"),
@@ -190,10 +207,7 @@ fn parse_url_object(m : Map[String, Json]) -> Url {
     hash: string_opt(m, "hash"),
     username: string_opt(m, "username"),
     password: string_opt(m, "password"),
-    extra: unknown_fields(m, [
-      "raw", "protocol", "host", "port", "path", "query", "hash", "username", "password",
-      "variable",
-    ]),
+    extra,
   }
 }
 
@@ -210,9 +224,11 @@ fn parse_headers(json : Json?) -> Array[Header] {
               value: scalar_str(m.get("value")),
               disabled: bool_or(m, "disabled", false),
               description: description_of(m.get("description")),
-              extra: unknown_fields(m, [
-                "key", "value", "disabled", "description",
-              ]),
+              extra: unknown_fields_keeping(
+                m,
+                ["key", "value", "disabled", "description"],
+                ["description"],
+              ),
             }
           String(line) => parse_header_line(line)
           _ => Header::new("", "")
@@ -249,9 +265,11 @@ fn parse_params(json : Json?) -> Array[Param] {
               value: scalar_str(m.get("value")),
               disabled: bool_or(m, "disabled", false),
               description: description_of(m.get("description")),
-              extra: unknown_fields(m, [
-                "key", "value", "disabled", "description",
-              ]),
+              extra: unknown_fields_keeping(
+                m,
+                ["key", "value", "disabled", "description"],
+                ["description"],
+              ),
             }
           String(s) =>
             match s.split_once("=") {
@@ -485,6 +503,25 @@ fn unknown_fields(
   let extra : Map[String, Json] = Map([])
   for key, value in m {
     if !known.contains(key) {
+      extra.set(key, value)
+    }
+  }
+  extra
+}
+
+///|
+/// 同 `unknown_fields`，但对于 `keep_if_object` 中的已知键，若原值为 JSON 对象
+/// 则同样保留在 `extra` 里，以便写回时维持对象形态（如 `description` 的 `{content,type}`）。
+fn unknown_fields_keeping(
+  m : Map[String, Json],
+  known : Array[String],
+  keep_if_object : Array[String],
+) -> Map[String, Json] {
+  let extra : Map[String, Json] = Map([])
+  for key, value in m {
+    if !known.contains(key) {
+      extra.set(key, value)
+    } else if keep_if_object.contains(key) && value is Object(_) {
       extra.set(key, value)
     }
   }

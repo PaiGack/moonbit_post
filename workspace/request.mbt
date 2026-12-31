@@ -29,6 +29,8 @@ pub struct NativeRequest {
   source : String?
   source_key : String?
   extra : Map[String, Json]
+  /// 与磁盘文件同步的临时状态（不序列化）：加载时文件 hash，保存后更新
+  sync_state : Map[String, String]
 }
 
 ///|
@@ -45,6 +47,7 @@ pub fn NativeRequest::new(
     source: None,
     source_key: None,
     extra: Map([]),
+    sync_state: Map([]),
   }
 }
 
@@ -124,6 +127,7 @@ fn decode_request(
     extra: unknown_of(m, [
       "id", "name", "request", "assertions", "source", "source_key",
     ]),
+    sync_state: Map([]),
   }
 }
 
@@ -145,7 +149,8 @@ pub fn request_path(root : String, id : String) -> String raise WorkspaceError {
 }
 
 ///|
-/// 写一条请求：`requests/<id>.json`。id 不合法、写不了都抛 `WorkspaceError`。
+/// 写一条请求：`requests/<id>.json`。id 不合法、写不了或加载后磁盘文件被外部
+/// 改动（sha256 不匹配）都抛 `WorkspaceError`。
 pub async fn save_request(
   root : String,
   req : NativeRequest,
@@ -157,7 +162,10 @@ pub async fn save_request(
     None => ()
   }
   ensure_dir(requests_dir(root))
-  write_json_file(root, path, req.to_json())
+  check_file_conflict(path, req.sync_state, max_request_bytes, "request file")
+  let text = req.to_json().stringify(indent=2) + "\n"
+  write_text_file_atomic(root, path, text)
+  req.sync_state.set("hash", sha256_hex(@utf8.encode(text)))
 }
 
 ///|
@@ -167,8 +175,18 @@ pub async fn load_request(
   id : String,
 ) -> NativeRequest raise WorkspaceError {
   let path = request_path(root, id)
-  let json = read_json_file_limited(path, max_request_bytes)
+  let text = read_text_file_limited(path, max_request_bytes)
+  if json_nesting_exceeded(text, max_json_depth) {
+    raise InvalidJson(
+      path~,
+      message="json nesting depth exceeds " + max_json_depth.to_string(),
+    )
+  }
+  let json = @json.parse(text[:]) catch {
+    err => raise InvalidJson(path~, message=err.to_string())
+  }
   let req = decode_request(json, path)
+  req.sync_state.set("hash", sha256_hex(@utf8.encode(text)))
   { ..req, id, } // 文件名是权威 id，文件里的 `id` 以它为准
 }
 

@@ -144,8 +144,23 @@ async fn backup_existing_file(
   let data = @fs.read_file(path) catch {
     err => raise ReadFailed(path~, message=err.to_string())
   }
-  @fs.write_file(dst, data) catch {
-    err => raise WriteFailed(path=dst, message=err.to_string())
+  let n : UInt64 = @random.uint64()
+  let tmp = dst + ".tmp-" + n.to_string(radix=16)
+  @fs.write_file(tmp, data) catch {
+    err => {
+      @fs.remove(tmp, allow_missing=true) catch {
+        _ => ()
+      }
+      raise WriteFailed(path=dst, message=err.to_string())
+    }
+  }
+  @fs.rename(tmp, dst, replace=true) catch {
+    err => {
+      @fs.remove(tmp, allow_missing=true) catch {
+        _ => ()
+      }
+      raise WriteFailed(path=dst, message=err.to_string())
+    }
   }
 }
 
@@ -222,22 +237,26 @@ fn validate_workspace(
 }
 
 ///|
-/// 计算现有 workspace.json 的 sha256；仅在文件确实不存在（ENOENT）时返回 `None`。
+/// 计算现有文件的 sha256；仅在文件确实不存在（ENOENT）时返回 `None`。
 /// 若路径被替换成符号链接 / FIFO / 目录等非常规文件，报 `Conflict`；
 /// 读取出错时向上抛出 `ReadFailed`，不静默跳过冲突检测。
-async fn file_sha256_opt(path : String) -> String? raise WorkspaceError {
+async fn file_sha256_opt_limited(
+  path : String,
+  max_bytes : Int64,
+  label : String,
+) -> String? raise WorkspaceError {
   let kind = @fs.kind(path, follow_symlink=false) catch {
     @os_error.OSError(_) as err if err.is_ENOENT() => return None
     err => raise ReadFailed(path~, message=err.to_string())
   }
   if kind != Regular {
-    raise Conflict(path~, message="workspace.json is not a regular file")
+    raise Conflict(path~, message=label + " is not a regular file")
   }
   let size = @fs.file_size(path) catch {
     err => raise ReadFailed(path~, message=err.to_string())
   }
-  if size > max_workspace_bytes {
-    // 外部把 workspace.json 换成超大文件：当作已变更（哨兵值不会等于任何 sha256），
+  if size > max_bytes {
+    // 外部把文件换成超大文件：当作已变更（哨兵值不会等于任何 sha256），
     // 触发 Conflict，避免把整个大文件读进内存算 hash。
     return Some("<too-large>")
   }
@@ -245,6 +264,35 @@ async fn file_sha256_opt(path : String) -> String? raise WorkspaceError {
     err => raise ReadFailed(path~, message=err.to_string())
   }
   Some(sha256_hex(@utf8.encode(text)))
+}
+
+///|
+/// 检查与 `sync_state["hash"]` 相比磁盘文件是否被外部修改或删除。
+async fn check_file_conflict(
+  path : String,
+  sync_state : Map[String, String],
+  max_bytes : Int64,
+  label : String,
+) -> Unit raise WorkspaceError {
+  match sync_state.get("hash") {
+    Some(prev) => {
+      let current = file_sha256_opt_limited(path, max_bytes, label)
+      match current {
+        Some(cur) if cur != prev =>
+          raise Conflict(
+            path~,
+            message=label + " changed on disk since it was loaded",
+          )
+        None =>
+          raise Conflict(
+            path~,
+            message=label + " was removed on disk since it was loaded",
+          )
+        _ => ()
+      }
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -290,24 +338,12 @@ pub async fn save_workspace(
   ensure_layout(root)
   let path = workspace_json_path(root)
   validate_workspace(ws, path)
-  let current = file_sha256_opt(path)
-  match ws.sync_state.get("hash") {
-    Some(prev) =>
-      match current {
-        Some(cur) if cur != prev =>
-          raise Conflict(
-            path~,
-            message="workspace.json changed on disk since it was loaded",
-          )
-        None =>
-          raise Conflict(
-            path~,
-            message="workspace.json was removed on disk since it was loaded",
-          )
-        _ => ()
-      }
-    None => ()
-  }
+  check_file_conflict(
+    path,
+    ws.sync_state,
+    max_workspace_bytes,
+    "workspace.json",
+  )
   let text = ws.to_json().stringify(indent=2) + "\n"
   write_text_file_atomic(root, path, text)
   ws.sync_state.set("hash", sha256_hex(@utf8.encode(text)))

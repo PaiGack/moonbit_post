@@ -317,3 +317,45 @@ async test "request: source_key 写回与读回" {
   }
   assert_eq(top_loaded.source_key, None)
 }
+
+///|
+async test "request: save_request 基于 sha256 检测外部修改与删除冲突" {
+  let root = temp_dir("wreqconflict")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  let id = "req-conflict00001"
+  let req = sample_request(id)
+  @workspace.save_request(root, req) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let loaded = @workspace.load_request(root, id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  // 连续保存会更新 sync_state hash，不误报冲突
+  @workspace.save_request(root, loaded.updated("v2", loaded.request)) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  // 外部改写磁盘文件后保存应报 Conflict
+  let path = @workspace.request_path(root, id) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let raw = @fs.read_file(path).text()
+  @fs.write_file(path, raw.replace(old="v2", new="external"))
+  let mod_outcome = try {
+    @workspace.save_request(root, loaded.updated("v3", loaded.request))
+    "ok"
+  } catch {
+    Conflict(_) => "conflict"
+    other => @workspace.error_text(other)
+  }
+  assert_eq(mod_outcome, "conflict")
+  // 外部删除磁盘文件后保存同样报 Conflict
+  @fs.remove(path)
+  let del_outcome = try {
+    @workspace.save_request(root, loaded.updated("v4", loaded.request))
+    "ok"
+  } catch {
+    Conflict(_) => "conflict"
+    other => @workspace.error_text(other)
+  }
+  assert_eq(del_outcome, "conflict")
+}

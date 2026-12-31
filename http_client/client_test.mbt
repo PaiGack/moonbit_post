@@ -1215,3 +1215,85 @@ async test "client: 请求头值含 ESC 等控制字符被拦截报 Io" {
   }
   assert_true(outcome.contains("invalid control character"))
 }
+
+///|
+async test "client: 跳过 100 Continue / 103 Early Hints 后返回最终 200" {
+  let (server, port) = start_server()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      defer conn.close()
+      let _ = read_request_text(conn)
+      let part1 = "HTTP/1.1 100 Continue\r\n\r\n" +
+        "HTTP/1.1 103 Early Hints\r\nLink: </app.js>; rel=preload\r\n\r\n"
+      conn.write(@utf8.encode(part1)) catch {
+        _ => return
+      }
+      @async.sleep(10)
+      let part2 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+      conn.write(@utf8.encode(part2)) catch {
+        _ => ()
+      }
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/hints",
+    )
+    let resp = @http_client.send(@http_client.HttpRequest::new("GET", url))
+    assert_eq(resp.status, 200)
+    assert_eq(resp.text(), "ok")
+    assert_true(
+      resp.timeline
+      .iter()
+      .any(fn(e) { e.text.contains("Skipping informational 100") }),
+    )
+    assert_true(
+      resp.timeline
+      .iter()
+      .any(fn(e) { e.text.contains("Skipping informational 103") }),
+    )
+  }
+}
+
+///|
+async test "client: 单个大 chunk 慢速分片发送仍完整解码" {
+  let (server, port) = start_server()
+  defer server.close()
+  let payload = "A".repeat(200000)
+  let hex_len = "30d40"
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      defer conn.close()
+      let _ = read_request_text(conn)
+      conn.write(
+        @utf8.encode(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+          hex_len +
+          "\r\n",
+        ),
+      ) catch {
+        _ => return
+      }
+      let data = @utf8.encode(payload)
+      let mut off = 0
+      while off < data.length() {
+        let end = @cmp.minimum(off + 4096, data.length())
+        conn.write(data[off:end]) catch {
+          _ => return
+        }
+        off = end
+      }
+      conn.write(@utf8.encode("\r\n0\r\n\r\n")) catch {
+        _ => ()
+      }
+    }
+    let url = @http_client.HttpUrl::parse(
+      "http://127.0.0.1:" + port.to_string() + "/big-chunk",
+    )
+    let resp = @http_client.send(@http_client.HttpRequest::new("GET", url))
+    assert_eq(resp.status, 200)
+    assert_eq(resp.body.length(), 200000)
+    assert_false(resp.truncated)
+  }
+}

@@ -20,7 +20,7 @@
 ## 2. 画面结构（80×24 基准）
 
 ```text
-行 0   mpost v<version>   ~/repo/.mpost   env: dev                           [Settings]
+行 0   mpost v<version>   ~/repo/.mpost   env: dev                 [History] [Settings]
 行 1   ╭─ Workspace ──────────╮╭─ Request · /auth/login ─────────────────────────────╮
 行 2   │ ▾ auth               ││ [POST] http://127.0.0.1:8080/auth/login      [Send] │
 行 3   │   login        POST  ││ Params   ▸ Body (raw)   Auth   Headers (7)  Settings cURL │

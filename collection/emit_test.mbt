@@ -248,3 +248,99 @@ test "emit: graphql variables 为空时不写该键，对象形态的 variables 
   let second = c.request_items()[1].request.unwrap().body.unwrap()
   assert_eq(second.graphql_variables, Some("{\"id\":1}"))
 }
+
+///|
+test "emit: url.variable、对象形 description、url.host 数组、body.options 同级键往返保留" {
+  let json : Json = {
+    "info": {
+      "name": "rt",
+      "description": {
+        "content": "collection desc",
+        "type": "text/markdown",
+        "version": "1.0",
+      },
+    },
+    "item": [
+      {
+        "name": "folder",
+        "description": { "content": "folder desc", "type": "text/plain" },
+        "item": [
+          {
+            "name": "req",
+            "request": {
+              "method": "POST",
+              "description": { "content": "req desc", "type": "text/markdown" },
+              "url": {
+                "raw": "https://api.example.com/:id",
+                "protocol": "https",
+                "host": ["api", "example", "com"],
+                "path": [":id"],
+                "query": [
+                  {
+                    "key": "q",
+                    "value": "1",
+                    "description": { "content": "q desc", "type": "text/plain" },
+                  },
+                ],
+                "variable": [{ "key": "id", "value": "42" }],
+              },
+              "header": [
+                {
+                  "key": "X-A",
+                  "value": "1",
+                  "description": { "content": "h desc", "type": "text/plain" },
+                },
+              ],
+              "body": {
+                "mode": "raw",
+                "raw": "{}",
+                "options": {
+                  "raw": { "language": "json", "headerFamily": "json" },
+                  "extra_opt": true,
+                },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }
+  let c = @collection.parse_collection(json)
+  let out = c.to_json()
+  let out_text = out.stringify()
+  assert_true(
+    out_text.contains("\"variable\":[{\"key\":\"id\",\"value\":\"42\"}]"),
+  )
+  assert_true(out_text.contains("\"host\":[\"api\",\"example\",\"com\"]"))
+  assert_true(out_text.contains("\"version\":\"1.0\""))
+  assert_true(out_text.contains("\"headerFamily\":\"json\""))
+  assert_true(out_text.contains("\"extra_opt\":true"))
+  let back = @collection.parse_collection(out)
+  assert_eq(back.to_json().stringify(), out_text)
+  assert_eq(back.info_description, Some("collection desc"))
+  let req = back.request_items()[0].request.unwrap()
+  assert_eq(req.description, Some("req desc"))
+  assert_eq(req.url.host, "api.example.com")
+  assert_eq(req.headers[0].description, Some("h desc"))
+  assert_eq(req.url.query[0].description, Some("q desc"))
+  assert_eq(req.body.unwrap().raw_language, Some("json"))
+  // 修改 description 后应写回新字符串而不是旧对象
+  let updated_req = req.with_description("updated desc")
+  assert_eq(
+    updated_req
+    .to_json()
+    .stringify()
+    .contains("\"description\":\"updated desc\""),
+    true,
+  )
+  assert_false(
+    updated_req.to_json().stringify().contains("\"type\":\"text/markdown\""),
+  )
+  let updated_col = back.with_info_description("updated col desc")
+  assert_true(
+    updated_col
+    .to_json()
+    .stringify()
+    .contains("\"description\":\"updated col desc\""),
+  )
+}

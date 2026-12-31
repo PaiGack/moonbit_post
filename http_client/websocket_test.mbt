@@ -219,3 +219,39 @@ async test "ws: 服务端发送超 max_body_bytes 的消息被拦截报 Io" {
     assert_true(outcome.contains("max_body_bytes"))
   }
 }
+
+///|
+async test "ws: 握手响应头超过 max_head_bytes 报 BadResponse" {
+  let server = @socket.TcpServer(
+    @socket.Addr::parse("127.0.0.1:0"),
+    reuse_addr=true,
+  )
+  let port = server.local_addr().port.to_int()
+  defer server.close()
+  @async.with_task_group() <| group => {
+    group.spawn_bg() <| async fn() {
+      let conn = server.accept() catch { _ => return }
+      defer conn.close()
+      let buf = FixedArray::make(2048, b'\x00')
+      ignore(conn.read_into(buf.mut_view()))
+      let big = "HTTP/1.1 101 Switching Protocols\r\n" +
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
+        "X-Big: " +
+        "a".repeat(2048) +
+        "\r\n\r\n"
+      conn.write(@utf8.encode(big)) catch {
+        _ => ()
+      }
+    }
+    let req = @http_client.HttpRequest::new("GET", ws_url_of(port))
+    let opts = @http_client.RequestOptions::default().with_max_head_bytes(512)
+    let outcome = try {
+      ignore(@http_client.ws_connect(req, options=opts))
+      "no-error"
+    } catch {
+      BadResponse(msg) => msg
+      _ => "other"
+    }
+    assert_true(outcome.contains("response head too large"))
+  }
+}

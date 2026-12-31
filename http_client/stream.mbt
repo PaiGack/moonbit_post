@@ -144,23 +144,9 @@ pub async fn open_stream(
                 "too many redirects (max \{opts.max_redirects})",
               )
             }
-            let next_url = current_req.url.resolve(loc) catch {
-              UnsupportedScheme(scheme) => {
-                conn.transport.close()
-                raise UnsupportedScheme(
-                  "redirect to unsupported scheme: " + scheme,
-                )
-              }
-              err => {
-                conn.transport.close()
-                raise err
-              }
-            }
-            if next_url.is_ws() {
-              conn.transport.close()
-              raise UnsupportedScheme(
-                "redirect to unsupported scheme: " + next_url.scheme,
-              )
+            let next_url = {
+              errdefer conn.transport.close()
+              resolve_redirect_url(current_req.url, loc)
             }
             let (next_req, mode_label) = redirect_request(
               current_req,

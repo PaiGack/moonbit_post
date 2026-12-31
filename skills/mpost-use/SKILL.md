@@ -146,6 +146,7 @@ mpost run --json
 ```text
 <ws>/.mpost/workspace.json          name, variables, sources, tree, active_env, settings
 <ws>/.mpost/requests/<id>.json      一条请求一个文件
+<ws>/.mpost/history/<id>.json       单条请求发送历史（最多 50 条）
 <ws>/.mpost/imports/<hash>.json     导入源快照（由 TUI `o` 导入生成）
 <ws>/.mpost/env/<name>.json         环境文件
 <ws>/.mpost/backups/<name>.<n>      覆盖前轮转备份（最多 5 份）
@@ -240,7 +241,7 @@ mpost run --json
 - `mpost`：打开当前工作区；无 `.mpost/` 时在当前目录新建空工作区（`run` 不会）。
 - `mpost <file>` / `mpost -`：只读打开一份文档或 stdin 中的 curl 命令，不创建/写工作区（要落盘需在 TUI 内按 `o` 导入）。
 - `--accessible` 或 `MPOST_ACCESSIBLE=1`：ASCII 安全符号 + 硬件光标；`NO_COLOR` 去色。
-- 常用键：`Enter` 发送；`i` 编辑；`a` 新建请求；`d` 删除；`o` 导入文件/目录或粘贴 curl（唯一落盘导入入口）；`v` 环境管理器；`b` Cookie 管理器；`s` 工作区设置浮层；`c` cURL 预览（默认脱敏，`m` 切换明文）；`y` 复制；`/` 过滤/搜索；`Tab` 切焦点；`?` 帮助；`q` 退出；`Ctrl+C` 强制退出。编辑态：`Ctrl+S` 保存并留在编辑态，`Ctrl+Enter` / `Ctrl+J` 保存并发送，`Esc` 逐层退栈，`Ctrl+D` 删行/重置继承设置。完整键位见仓库 `docs/keymap.md`。
+- 常用键：`Enter` 发送；`i` 编辑；`a` 新建请求；`d` 删除；`o` 导入文件/目录或粘贴 curl（唯一落盘导入入口）；`e` 当前请求历史浮层（顶栏 `[History]` 查看全部请求历史）；`v` 环境管理器；`b` Cookie 管理器；`s` 工作区设置浮层；`c` cURL 预览（默认脱敏，`m` 切换明文）；`y` 复制；`/` 过滤/搜索；`Tab` 切焦点；`?` 帮助；`q` 退出；`Ctrl+C` 强制退出。编辑态：`Ctrl+S` 保存并留在编辑态，`Ctrl+Enter` / `Ctrl+J` 保存并发送，`Esc` 逐层退栈，`Ctrl+D` 删行/重置继承设置。完整键位见仓库 `docs/keymap.md`。
 
 ## 4. 边界与排错
 

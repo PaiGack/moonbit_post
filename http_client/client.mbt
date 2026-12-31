@@ -96,14 +96,24 @@ priv struct Conn {
 }
 
 ///|
-/// 读一批字节追加到 `buf`；返回本次读到多少（0 = 对端关闭）。
-async fn Conn::pump(self : Conn, want : Int32) -> Int32 raise HttpError {
-  let chunk = FixedArray::make(want, b'\x00')
-  let view = chunk.mut_view(start=0, end=want)
-  let n = match self.transport {
+/// 从传输层读一批字节直接写入 `buf[0:end]`，返回本次读到多少（0 = 对端关闭）。
+async fn Transport::read_into(
+  self : Transport,
+  buf : FixedArray[Byte],
+  end : Int32,
+) -> Int32 raise HttpError {
+  let view = buf.mut_view(start=0, end~)
+  match self {
     Plain(tcp) => tcp.read_into(view) catch { e => raise Io(error_text(e)) }
     Secure(tls, _) => tls.read_into(view) catch { e => raise Io(error_text(e)) }
   }
+}
+
+///|
+/// 读一批字节追加到 `buf`；返回本次读到多少（0 = 对端关闭）。
+async fn Conn::pump(self : Conn, want : Int32) -> Int32 raise HttpError {
+  let chunk = FixedArray::make(want, b'\x00')
+  let n = self.transport.read_into(chunk, want)
   if n > 0 {
     self.buf.write_bytesview(chunk.unsafe_reinterpret_as_bytes()[:n])
   }
@@ -175,6 +185,29 @@ fn same_origin(a : HttpUrl, b : HttpUrl) -> Bool {
 }
 
 ///|
+fn resolve_redirect_url(
+  current_url : HttpUrl,
+  loc : String,
+) -> HttpUrl raise HttpError {
+  let next_url = current_url.resolve(loc) catch {
+    UnsupportedScheme(scheme) =>
+      raise UnsupportedScheme("redirect to unsupported scheme: " + scheme)
+    err => raise err
+  }
+  if next_url.is_ws() {
+    raise UnsupportedScheme(
+      "redirect to unsupported scheme: " + next_url.scheme,
+    )
+  }
+  if current_url.is_tls() && !next_url.is_tls() {
+    raise UnsupportedScheme(
+      "refusing HTTPS to HTTP downgrade redirect: " + next_url.to_string(),
+    )
+  }
+  next_url
+}
+
+///|
 fn redirect_request(
   current : HttpRequest,
   status : Int32,
@@ -229,7 +262,6 @@ async fn Conn::read_body(
   timeline : Array[TimelineEntry],
 ) -> (Bytes, Bool) raise HttpError {
   let limit = if limit < 0 { 0 } else { limit }
-  let cap = cap_of(limit)
   match mode {
     Empty => (b"", false)
     Fixed(len) => {
@@ -290,48 +322,166 @@ async fn Conn::read_body(
       (data[:@cmp.minimum(data.length(), limit)].to_owned(), truncated)
     }
     Chunked => {
-      let initial = self.buf.length() - body_start
-      if initial > 0 {
+      let mut data = self.buf.to_bytes().exact_view(start=body_start)
+      self.buf.reset()
+      let mut pos = 0
+      if data.length() > 0 {
         timeline.push({
           kind: Info,
-          text: "[\{timeline_human_bytes(initial)} received]",
+          text: "[\{timeline_human_bytes(data.length())} received]",
         })
       }
       let out = @buffer.Buffer()
-      let mut base = body_start
-      let mut off = 0
-      let mut raw_consumed = 0
+      let scratch = FixedArray::make(65536, b'\x00')
+      let line = @buffer.Buffer()
+      let mut raw_consumed = 0L
       let mut truncated = false
-      while true {
-        let data = self.buf.to_bytes().exact_view(start=base)
-        let prev_off = off
-        let (next, state, dropped) = decode_chunked_step(data, off, out, limit)
-        if dropped {
-          truncated = true
+      // 0 = 读 size 行, 1 = 读块数据, 2 = 读块尾 CRLF, 3 = 读 trailer
+      let mut state = 0
+      let mut chunk_rem = 0
+      let mut prev_byte : Byte = b'\x00'
+      let mut have_prev = false
+      let mut crlf_first : Byte = b'\x00'
+      let mut crlf_seen = 0
+      let mut trailer_bytes = 0
+      let mut trailer_line_len = 0
+      let mut done = false
+      while !done {
+        while pos < data.length() && !done {
+          match state {
+            0 => {
+              let b = data[pos]
+              pos = pos + 1
+              raw_consumed = raw_consumed + 1L
+              if have_prev && prev_byte == b'\r' && b == b'\n' {
+                have_prev = false
+                let size_raw = line.to_bytes()
+                let size_line_bytes = if size_raw.length() > 0 &&
+                  size_raw[size_raw.length() - 1] == b'\r' {
+                  size_raw[:size_raw.length() - 1]
+                } else {
+                  size_raw[:]
+                }
+                line.reset()
+                if size_line_bytes.length() > max_chunk_size_line_bytes {
+                  raise BadChunked(
+                    "chunk size line too long (" +
+                    size_line_bytes.length().to_string() +
+                    " > " +
+                    max_chunk_size_line_bytes.to_string() +
+                    ")",
+                  )
+                }
+                let size_line = @utf8.decode_lossy(size_line_bytes).trim()
+                let size_text = match size_line.find(";") {
+                  Some(i) => size_line[:i].trim()
+                  None => size_line
+                }
+                if size_text.is_empty() {
+                  raise BadChunked("empty chunk size")
+                }
+                if !is_hex_digits(size_text) {
+                  raise BadChunked("bad chunk size: " + size_text.to_owned())
+                }
+                let size = @string.parse_int(size_text, radix=16) catch {
+                  _ =>
+                    raise BadChunked("bad chunk size: " + size_text.to_owned())
+                }
+                if size < 0 {
+                  raise BadChunked("bad chunk size: " + size_text.to_owned())
+                }
+                if size == 0 {
+                  state = 3
+                  trailer_bytes = 0
+                  trailer_line_len = 0
+                  have_prev = false
+                } else if out.length() >= limit {
+                  truncated = true
+                  done = true
+                } else {
+                  chunk_rem = size
+                  state = 1
+                }
+              } else {
+                line.write_byte(b)
+                prev_byte = b
+                have_prev = true
+                if line.length() > max_chunk_size_line_bytes + 1 {
+                  raise BadChunked(
+                    "chunk size line too long (" +
+                    line.length().to_string() +
+                    " > " +
+                    max_chunk_size_line_bytes.to_string() +
+                    ")",
+                  )
+                }
+              }
+            }
+            1 => {
+              let avail = data.length() - pos
+              let room = limit - out.length()
+              if room <= 0 {
+                truncated = true
+                done = true
+              } else {
+                let take = @cmp.minimum(chunk_rem, @cmp.minimum(avail, room))
+                out.write_bytesview(data[pos:pos + take])
+                pos = pos + take
+                raw_consumed = raw_consumed + take.to_int64()
+                chunk_rem = chunk_rem - take
+                if chunk_rem == 0 {
+                  state = 2
+                  crlf_seen = 0
+                } else if out.length() >= limit {
+                  // 块尚未收完但输出已满 max_body_bytes：立即截断返回，不等整块到达
+                  truncated = true
+                  done = true
+                }
+              }
+            }
+            2 => {
+              let b = data[pos]
+              pos = pos + 1
+              raw_consumed = raw_consumed + 1L
+              if crlf_seen == 0 {
+                crlf_first = b
+                crlf_seen = 1
+              } else {
+                if crlf_first != b'\r' || b != b'\n' {
+                  raise BadChunked("missing CRLF after chunk data")
+                }
+                state = 0
+                have_prev = false
+              }
+            }
+            _ => {
+              let b = data[pos]
+              pos = pos + 1
+              raw_consumed = raw_consumed + 1L
+              trailer_bytes = trailer_bytes + 1
+              if trailer_bytes > max_trailer_bytes + 2 {
+                raise BadChunked("chunked trailer too large")
+              }
+              if have_prev && prev_byte == b'\r' && b == b'\n' {
+                have_prev = false
+                if trailer_line_len == 1 {
+                  // 空行 `\r\n`：trailer 结束
+                  done = true
+                } else {
+                  trailer_line_len = 0
+                }
+              } else {
+                prev_byte = b
+                have_prev = true
+                trailer_line_len = trailer_line_len + 1
+              }
+            }
+          }
         }
-        if next > prev_off {
-          raw_consumed = raw_consumed + (next - prev_off)
-        }
-        off = next
-        match state {
-          Done => break
-          NeedMore => ()
-        }
-        if out.length() >= limit {
-          truncated = true
+        if done {
           break
         }
-        // 当前块还没收全，但已到的块数据已经够填满 max_body_bytes：
-        // 直接截断返回，不等整块收完（否则对端宣告超大块、发满限额后停住会拖到超时）
-        if fill_partial_chunk_to_limit(data, off, out, limit) {
-          truncated = true
-          break
-        }
-        if self.buf.length() - base - off > cap {
-          // 分块注水：未消费的原始字节涨过头，不再往里加
-          raise BadChunked("chunked body too large")
-        }
-        let n = self.pump(4096)
+        let n = self.transport.read_into(scratch, scratch.length())
         if n == 0 {
           // 对端提前关了，手上的就是不完整的分块流
           raise Io(
@@ -344,16 +494,8 @@ async fn Conn::read_body(
           kind: Info,
           text: "[\{timeline_human_bytes(n)} received]",
         })
-        // 丢掉已经解码过的前缀：大量小分块时原始字节不会无谓堆积，
-        // 也不会因为块头开销把 buf 撑过 cap 而误报「chunked body too large」
-        if off > 0 {
-          let bytes = self.buf.to_bytes()
-          let rest = bytes[base + off:]
-          self.buf.reset()
-          self.buf.write_bytesview(rest)
-          base = 0
-          off = 0
-        }
+        data = scratch.unsafe_reinterpret_as_bytes()[:n]
+        pos = 0
       }
       (out.to_bytes(), truncated)
     }
@@ -361,38 +503,51 @@ async fn Conn::read_body(
 }
 
 ///|
-/// 缓冲上限：`limit` 之上再留 64KB 余量（够读完当前那一批），并夹在 Int32 内。
-/// `limit + 65536` 在极大 `limit` 下会绕回，所以用 Int64 算再夹。
-fn cap_of(limit : Int32) -> Int32 {
-  let cap = limit.to_int64() + 65536L
-  if cap > 2147483647L {
-    2147483647
-  } else {
-    cap.to_int()
-  }
-}
+let max_informational_responses : Int32 = 16
 
 ///|
-/// 读响应头并写时间线（不读 body）。返回 `(head, body 起始偏移)`。
+/// 读响应头并写时间线（不读 body）。自动跳过 1xx 临时响应（101 除外）。
+/// 返回 `(head, body 起始偏移)`。
 async fn process_head(
   conn : Conn,
   opts : RequestOptions,
   timeline : Array[TimelineEntry],
 ) -> (ResponseHead, Int32) raise HttpError {
-  let body_start = conn.read_head(opts.max_head_bytes)
-  let data = conn.buf.to_bytes()
-  let head = parse_head_slice(data[:body_start - 4])
-  timeline.push({
-    kind: Response,
-    text: "\{head.http_version} \{head.status} \{head.reason}",
-  })
-  for h in head.headers {
-    timeline.push({ kind: Response, text: "\{h.name}: \{h.value}", })
+  let mut skipped = 0
+  while true {
+    let body_start = conn.read_head(opts.max_head_bytes)
+    let data = conn.buf.to_bytes()
+    let head = parse_head_slice(data[:body_start - 4])
+    timeline.push({
+      kind: Response,
+      text: "\{head.http_version} \{head.status} \{head.reason}",
+    })
+    for h in head.headers {
+      timeline.push({ kind: Response, text: "\{h.name}: \{h.value}", })
+    }
+    if head.status >= 100 && head.status < 200 && head.status != 101 {
+      skipped = skipped + 1
+      if skipped > max_informational_responses {
+        raise BadResponse("too many informational (1xx) responses")
+      }
+      timeline.push({
+        kind: Info,
+        text: "Skipping informational \{head.status} response",
+      })
+      // 丢掉已经消费掉的 1xx 响应头，保留同包到达的后续响应字节
+      let rest = data[body_start:]
+      conn.buf.reset()
+      if rest.length() > 0 {
+        conn.buf.write_bytesview(rest)
+      }
+      continue
+    }
+    for line in framing_warnings(head) {
+      timeline.push({ kind: Info, text: line, })
+    }
+    return (head, body_start)
   }
-  for line in framing_warnings(head) {
-    timeline.push({ kind: Info, text: line, })
-  }
-  (head, body_start)
+  abort("unreachable")
 }
 
 ///|
@@ -425,7 +580,9 @@ async fn read_response_from_head(
     b""
   } else {
     let encoding = header_merged(head.headers, "Content-Encoding").unwrap_or("")
-    decompress_body(encoding, encoded, opts.max_body_bytes)
+    decompress_body(encoding, encoded, opts.max_body_bytes, cancelled=fn() {
+      @async.is_being_cancelled()
+    })
   }
   {
     status: head.status,
@@ -548,18 +705,7 @@ pub async fn send(
                   "too many redirects (max \{opts.max_redirects})",
                 )
               }
-              let next_url = current_req.url.resolve(loc) catch {
-                UnsupportedScheme(scheme) =>
-                  raise UnsupportedScheme(
-                    "redirect to unsupported scheme: " + scheme,
-                  )
-                err => raise err
-              }
-              if next_url.is_ws() {
-                raise UnsupportedScheme(
-                  "redirect to unsupported scheme: " + next_url.scheme,
-                )
-              }
+              let next_url = resolve_redirect_url(current_req.url, loc)
               let (next_req, mode_label) = redirect_request(
                 current_req,
                 resp.status,

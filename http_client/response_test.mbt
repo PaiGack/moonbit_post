@@ -490,3 +490,59 @@ test "response: 状态行与头值里的控制字符、非 token 头名被拒绝
   )
   assert_eq(@http_client.parse_response_bytes(ok).header("X-A"), Some("a\tb"))
 }
+
+///|
+test "response: Transfer-Encoding 严格要求 chunked 唯一且在末尾" {
+  let bad_order = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", "",
+  )
+  assert_true(err_of(bad_order).contains("chunked must be the final encoding"))
+  let dup_chunked = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, chunked\r\n\r\n0\r\n\r\n", "",
+  )
+  assert_true(err_of(dup_chunked).contains("duplicate chunked"))
+  let multi_hdr = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n0\r\n\r\n",
+    "",
+  )
+  assert_true(err_of(multi_hdr).contains("chunked must be the final encoding"))
+  let empty_te = fixture("HTTP/1.1 200 OK\r\nTransfer-Encoding:   \r\n\r\n", "")
+  assert_true(err_of(empty_te).contains("empty transfer-encoding"))
+  let valid_last = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", "2\r\nhi\r\n0\r\n\r\n",
+  )
+  assert_eq(@http_client.parse_response_bytes(valid_last).text(), "hi")
+  // 非 chunked 结尾的 TE（如仅 gzip）按 EOF 读并忽略 Content-Length
+  let non_chunked = fixture(
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nabcde",
+    "",
+  )
+  let r = @http_client.parse_response_bytes(non_chunked)
+  assert_eq(r.text(), "abcde")
+  assert_true(
+    r.timeline.iter().any(fn(e) { e.text.contains("ignoring content-length") }),
+  )
+}
+
+///|
+test "response: decompress_body 响应 cancelled 回调" {
+  let plain = @utf8.encode("hello world ".repeat(100))
+  let gz = @gzip.compress(plain)
+  let z = @zlib.compress(plain)
+  let d = @flate.deflate_all(plain)
+  for pair in [("gzip", gz), ("deflate", z), ("deflate", d)] {
+    let (enc, data) = pair
+    let outcome = try {
+      ignore(
+        @http_client.decompress_body(enc, data, 1024 * 1024, cancelled=fn() {
+          true
+        }),
+      )
+      "no-error"
+    } catch {
+      Decompress(msg) => msg
+      _ => "other"
+    }
+    assert_eq(outcome, "decompression cancelled")
+  }
+}

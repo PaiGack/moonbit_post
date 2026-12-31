@@ -27,6 +27,25 @@ fn put_extra_json(m : Map[String, Json], extra : Map[String, Json]) -> Unit {
 }
 
 ///|
+/// 写回 `description`：若 `extra` 中保存了原始对象形 `description` 且其 `content`
+/// 与当前字符串一致，则交由 `put_extra_json` 原样写出（保留 `type` / `version` 等键）。
+fn put_description_json(
+  m : Map[String, Json],
+  description : String?,
+  extra : Map[String, Json],
+) -> Unit {
+  match extra.get("description") {
+    Some(Object(desc_obj)) if string_opt(desc_obj, "content") == description =>
+      return
+    _ => ()
+  }
+  match description {
+    Some(d) => m.set("description", Json::string(d))
+    None => ()
+  }
+}
+
+///|
 pub fn Param::to_json(self : Param) -> Json {
   let m : Map[String, Json] = Map([])
   m.set("key", Json::string(self.key))
@@ -34,10 +53,7 @@ pub fn Param::to_json(self : Param) -> Json {
   if self.disabled {
     m.set("disabled", Json::boolean(true))
   }
-  match self.description {
-    Some(d) => m.set("description", Json::string(d))
-    None => ()
-  }
+  put_description_json(m, self.description, self.extra)
   put_extra_json(m, self.extra)
   Json::object(m)
 }
@@ -61,7 +77,12 @@ pub fn Url::to_json(self : Url) -> Json {
     Some(p) => m.set("protocol", Json::string(p))
     None => ()
   }
-  if self.host != "" {
+  let keep_host_array = match self.extra.get("host") {
+    Some(Array(parts)) =>
+      parts.filter_map(fn(x) { scalar_or_none(x) }).join(".") == self.host
+    _ => false
+  }
+  if !keep_host_array && self.host != "" {
     m.set("host", Json::string(self.host))
   }
   match self.port {
@@ -98,12 +119,19 @@ pub fn Body::to_json(self : Body) -> Json {
     Some(raw) => m.set("raw", Json::string(raw))
     None => ()
   }
-  // v2.1 的 raw 语言放在 `options.raw.language`
+  // v2.1 的 raw 语言放在 `options.raw.language`；合并 `extra.options` 与 `extra.options.raw`
+  // 的同级键，避免写回时覆盖丢失
   match self.raw_language {
     Some(language) => {
-      let raw : Map[String, Json] = Map([])
+      let options : Map[String, Json] = match self.extra.get("options") {
+        Some(Object(existing)) => existing.copy()
+        _ => Map([])
+      }
+      let raw : Map[String, Json] = match options.get("raw") {
+        Some(Object(existing)) => existing.copy()
+        _ => Map([])
+      }
       raw.set("language", Json::string(language))
-      let options : Map[String, Json] = Map([])
       options.set("raw", Json::object(raw))
       m.set("options", Json::object(options))
     }
@@ -181,10 +209,7 @@ pub fn Request::to_json(self : Request) -> Json {
     Some(auth) => m.set("auth", auth.to_json())
     None => ()
   }
-  match self.description {
-    Some(description) => m.set("description", Json::string(description))
-    None => ()
-  }
+  put_description_json(m, self.description, self.extra)
   put_extra_json(m, self.extra)
   Json::object(m)
 }
@@ -242,10 +267,7 @@ pub fn Item::to_json(self : Item) -> Json {
     None => ()
   }
   m.set("name", Json::string(self.name))
-  match self.description {
-    Some(d) => m.set("description", Json::string(d))
-    None => ()
-  }
+  put_description_json(m, self.description, self.extra)
   match self.request {
     Some(request) => m.set("request", request.to_json())
     None => ()
@@ -272,10 +294,7 @@ pub fn Collection::to_json(self : Collection) -> Json {
     Some(schema) => info.set("schema", Json::string(schema))
     None => ()
   }
-  match self.info_description {
-    Some(description) => info.set("description", Json::string(description))
-    None => ()
-  }
+  put_description_json(info, self.info_description, self.info_extra)
   put_extra_json(info, self.info_extra)
   let m : Map[String, Json] = Map([])
   m.set("info", Json::object(info))

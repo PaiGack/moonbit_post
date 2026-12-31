@@ -326,3 +326,45 @@ async test "import_source: 公共 Postman 样例的多级目录树" {
 fn is_valid_dir_id_for_test(node : @workspace.WorkspaceNode) -> Bool {
   node.is_folder() && node.id.has_prefix("dir-")
 }
+
+///|
+async test "import_source: 校验失败时不留下孤儿快照与请求文件" {
+  let root = temp_dir("wimportorphan")
+  defer @async.protect_from_cancel(() => cleanup(root))
+  ignore(@workspace.ensure_workspace(root))
+  let bad_name = "x".repeat(@workspace.max_name_bytes + 1)
+  let json : Json = {
+    "info": { "name": "bad" },
+    "item": [
+      {
+        "id": "ok-1",
+        "name": "ok",
+        "request": { "method": "GET", "url": { "raw": "http://x/ok" } },
+      },
+      {
+        "id": "bad-2",
+        "name": bad_name,
+        "request": { "method": "GET", "url": { "raw": "http://x/bad" } },
+      },
+    ],
+  }
+  let col = @collection.parse_collection(json)
+  let outcome = try {
+    ignore(@workspace.import_source(root, "bad.json", json.stringify(), col))
+    "ok"
+  } catch {
+    LimitExceeded(_) => "limit"
+    other => @workspace.error_text(other)
+  }
+  assert_eq(outcome, "limit")
+  assert_eq(@workspace.list_request_ids(root).length(), 0)
+  let imports_dir = @workspace.imports_dir(root)
+  let has_imports = try (@fs.kind(imports_dir) is Directory) catch {
+    _ => false
+  } noraise {
+    ok => ok
+  }
+  if has_imports {
+    assert_eq(@fs.readdir(imports_dir).length(), 0)
+  }
+}

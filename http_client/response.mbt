@@ -337,17 +337,52 @@ fn split_header_lines(
 }
 
 ///|
-fn has_chunked_encoding(headers : Array[Header]) -> Bool {
+priv enum TeMode {
+  NoTe
+  TeChunked
+  TeOther
+}
+
+///|
+/// 解析并严格校验 `Transfer-Encoding`（RFC 9112 §6.1 / §6.3）：
+/// - `chunked` 最多出现一次，且必须位于末尾（拒绝 `chunked, gzip` / `chunked, chunked` 等）
+/// - 空值直接拒（`BadResponse`）
+/// - 若存在非 `chunked` 结尾的 TE（如仅 `gzip`），返回 `TeOther`（响应按 EOF 读取并忽略 CL）
+fn parse_transfer_encoding(headers : Array[Header]) -> TeMode raise HttpError {
   match header_merged(headers, "Transfer-Encoding") {
+    None => NoTe
     Some(te) => {
-      for token in te.split(",") {
-        if token.trim().to_lower() == "chunked" {
-          return true
+      let tokens : Array[String] = []
+      for part in te.split(",") {
+        let t = part.trim().to_lower()
+        if t != "" {
+          tokens.push(t.to_owned())
         }
       }
-      false
+      if tokens.is_empty() {
+        raise BadResponse("empty transfer-encoding")
+      }
+      let last = tokens.length() - 1
+      let mut saw_chunked = false
+      for i, tok in tokens {
+        if tok == "chunked" {
+          if saw_chunked {
+            raise BadResponse("invalid transfer-encoding: duplicate chunked")
+          }
+          if i != last {
+            raise BadResponse(
+              "invalid transfer-encoding: chunked must be the final encoding",
+            )
+          }
+          saw_chunked = true
+        }
+      }
+      if saw_chunked {
+        TeChunked
+      } else {
+        TeOther
+      }
     }
-    None => false
   }
 }
 
@@ -364,8 +399,10 @@ pub fn body_mode(
     (head.status >= 100 && head.status < 200) {
     return Empty
   }
-  if has_chunked_encoding(head.headers) {
-    return Chunked
+  match parse_transfer_encoding(head.headers) {
+    TeChunked => return Chunked
+    TeOther => return UntilEof
+    NoTe => ()
   }
   match content_length_of(head.headers) {
     Some(n) => Fixed(n)
@@ -445,11 +482,23 @@ fn parseContentLength(text : String) -> Int64 raise HttpError {
 /// 以 TE 为准，但要在时间线里留一笔，免得用户看着 CL 困惑。
 pub fn framing_warnings(head : ResponseHead) -> Array[String] {
   let out : Array[String] = []
-  let has_te = has_chunked_encoding(head.headers)
-  if has_te && !headers_named(head.headers, "Content-Length").is_empty() {
-    out.push(
-      "warning: ignoring content-length, transfer-encoding: chunked wins",
-    )
+  let te = try parse_transfer_encoding(head.headers) catch {
+    _ => TeOther
+  } noraise {
+    m => m
+  }
+  match te {
+    TeChunked =>
+      if !headers_named(head.headers, "Content-Length").is_empty() {
+        out.push(
+          "warning: ignoring content-length, transfer-encoding: chunked wins",
+        )
+      }
+    TeOther =>
+      if !headers_named(head.headers, "Content-Length").is_empty() {
+        out.push("warning: ignoring content-length, transfer-encoding wins")
+      }
+    NoTe => ()
   }
   out
 }
@@ -655,11 +704,13 @@ pub fn decode_chunked_bytes(
 }
 
 ///|
-/// 解压失败文案：超上限单独说清楚（gzip bomb 时用户能一眼看出是被限额挡住的）。
+/// 解压失败文案：超上限 / 取消单独说清楚（gzip bomb 时用户能一眼看出是被限额挡住的）。
 fn decompress_error_text(err : Error, max : Int32) -> String {
   let text = Show::to_string(err)
   if text.contains("OutputLimitExceeded") {
     "decompressed body exceeds max_body_bytes (" + max.to_string() + ")"
+  } else if text.contains("Cancelled") {
+    "decompression cancelled"
   } else {
     text
   }
@@ -668,38 +719,46 @@ fn decompress_error_text(err : Error, max : Int32) -> String {
 ///|
 /// 按 `Content-Encoding` 解压。支持 `gzip`、`deflate`（先按 zlib 包装解，
 /// 失败再按裸 deflate 试）、`identity` 与未知编码（原样返回）。
+/// 传入 `cancelled` 回调时，解压循环会响应取消信号（防大包/gzip bomb 阻塞）。
 pub fn decompress_body(
   encoding : String,
   data : Bytes,
   max : Int32,
+  cancelled? : () -> Bool,
 ) -> Bytes raise HttpError {
   if data.is_empty() {
     return b""
+  }
+  match cancelled {
+    Some(check) if check() => raise Decompress("decompression cancelled")
+    _ => ()
   }
   let enc = encoding.trim().to_lower()
   if enc == "" || enc == "identity" {
     return data
   }
   if enc == "gzip" || enc == "x-gzip" {
-    return @gzip.decompress(data, max_output_bytes=max) catch {
+    return @gzip.decompress(data, max_output_bytes=max, cancelled?) catch {
       e => raise Decompress(decompress_error_text(e, max))
     }
   }
   if enc == "deflate" {
     let zlib_result : Result[Bytes, Error] = Ok(
-      @zlib.decompress(data, max_output_bytes=max),
+      @zlib.decompress(data, max_output_bytes=max, cancelled?),
     ) catch {
       e => Err(e)
     }
     match zlib_result {
       Ok(bytes) => return bytes
-      Err(e) =>
-        // zlib 包装解压超过输出上限时直接报限额，不要丢弃错误再拿原数据试裸 deflate
-        if Show::to_string(e).contains("OutputLimitExceeded") {
+      Err(e) => {
+        let msg = Show::to_string(e)
+        // zlib 包装解压超过输出上限或被取消时直接报错，不要丢弃错误再拿原数据试裸 deflate
+        if msg.contains("OutputLimitExceeded") || msg.contains("Cancelled") {
           raise Decompress(decompress_error_text(e, max))
         }
+      }
     }
-    return @flate.inflate_exact(data, max_output_bytes=max) catch {
+    return @flate.inflate_exact(data, max_output_bytes=max, cancelled?) catch {
       e => raise Decompress(decompress_error_text(e, max))
     }
   }
@@ -753,59 +812,4 @@ pub fn parse_response_bytes(
     timeline,
     cookies_stored: 0,
   }
-}
-
-///|
-/// 块没接收完整（`decode_chunked_step` 返回 `NeedMore`）时，若已到达的块数据
-/// 足够把输出填到 `limit`，直接把这部分写进 `out` 并返回 `true`：调用方据此
-/// 截断返回，不必等对端把整块发完（超大块声明 + 发满限额后停住会拖到超时）。
-/// 只在能恰好填满限额时写，避免和后续重新解析完整块时重复写入。
-fn fill_partial_chunk_to_limit(
-  data : BytesView,
-  off : Int32,
-  out : @buffer.Buffer,
-  limit : Int32,
-) -> Bool {
-  if limit <= out.length() {
-    return false
-  }
-  let n = data.length()
-  let mut line_end = -1
-  for i = off; i + 1 < n; i = i + 1 {
-    if data[i] == b'\r' && data[i + 1] == b'\n' {
-      line_end = i
-      break
-    }
-  }
-  if line_end < 0 {
-    return false
-  }
-  let size_line = @utf8.decode_lossy(data[off:line_end]).trim()
-  let size_text = match size_line.find(";") {
-    Some(i) => size_line[:i].trim()
-    None => size_line
-  }
-  if size_text.is_empty() || !is_hex_digits(size_text) {
-    return false
-  }
-  let size = @string.parse_int(size_text, radix=16) catch { _ => return false }
-  if size <= 0 {
-    return false
-  }
-  let next = line_end + 2
-  let chunk_end = next.to_int64() + size.to_int64() + 2L
-  if chunk_end <= n.to_int64() {
-    return false
-  }
-  let have = n - next
-  if have <= 0 {
-    return false
-  }
-  let room = limit - out.length()
-  // room 不能超过本块声明的数据长度：否则会把块尾的 CR/LF 当成正文截进来
-  if have < room || room > size {
-    return false
-  }
-  out.write_bytesview(data[next:next + room])
-  true
 }

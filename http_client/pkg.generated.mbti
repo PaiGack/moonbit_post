@@ -20,7 +20,7 @@ pub fn decode_chunked_bytes(BytesView, Int32) -> (Bytes, Bool) raise HttpError
 
 pub fn decode_chunked_step(BytesView, Int32, @buffer.Buffer, Int32) -> (Int32, ChunkState, Bool) raise HttpError
 
-pub fn decompress_body(String, Bytes, Int32) -> Bytes raise HttpError
+pub fn decompress_body(String, Bytes, Int32, cancelled? : () -> Bool) -> Bytes raise HttpError
 
 pub fn encode_chunked(Bytes, Int32) -> Bytes
 

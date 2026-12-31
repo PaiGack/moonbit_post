@@ -180,6 +180,7 @@ priv struct ImportContext {
   folder_children : Map[String, Array[WorkspaceNode]]
   node_by_id : Map[String, WorkspaceNode]
   all_ids : Map[String, Unit]
+  pending_writes : Array[(NativeRequest, Bool)]
 }
 
 ///|
@@ -315,23 +316,29 @@ async fn import_collection_items(
             } noraise {
               r => r
             }
-            let next = match existing {
+            let (next, is_new) = match existing {
               Some(old) =>
-                merge_imported_request(
-                  old,
-                  item.name,
-                  request,
-                  @collection.test_script_lines(item.extra),
-                  ctx.source,
-                  key,
+                (
+                  merge_imported_request(
+                    old,
+                    item.name,
+                    request,
+                    @collection.test_script_lines(item.extra),
+                    ctx.source,
+                    key,
+                  ),
+                  false,
                 )
               None =>
-                NativeRequest::new(id, item.name, request)
-                .with_assertions(@collection.test_script_lines(item.extra))
-                .with_source(ctx.source)
-                .with_source_key(key)
+                (
+                  NativeRequest::new(id, item.name, request)
+                  .with_assertions(@collection.test_script_lines(item.extra))
+                  .with_source(ctx.source)
+                  .with_source_key(key),
+                  true,
+                )
             }
-            save_request(ctx.root, next)
+            ctx.pending_writes.push((next, is_new))
             id
           }
           None => {
@@ -340,7 +347,7 @@ async fn import_collection_items(
               .with_assertions(@collection.test_script_lines(item.extra))
               .with_source(ctx.source)
               .with_source_key(key)
-            save_request(ctx.root, native)
+            ctx.pending_writes.push((native, true))
             let node = WorkspaceNode::request(id)
             import_add_child(ctx, parent_id, node)
             ctx.node_by_id.set(id, node)
@@ -378,9 +385,35 @@ async fn import_collection_items(
 }
 
 ///|
+async fn rollback_import(
+  root : String,
+  snap_path : String?,
+  created_requests : Array[String],
+  previous_requests : Array[(String, String)],
+) -> Unit noraise {
+  for entry in previous_requests {
+    let (path, old_text) = entry
+    write_text_file_atomic(root, path, old_text, backup=false) catch {
+      _ => ()
+    }
+  }
+  for id in created_requests {
+    remove_request(root, id) catch {
+      _ => ()
+    }
+  }
+  match snap_path {
+    Some(path) => @fs.remove(path, allow_missing=true) catch { _ => () }
+    None => ()
+  }
+}
+
+///|
 /// 导入（或重导）一个源：写快照、按 collection 与 `source_key` 合并进工作区树、
 /// 更新 `sources[]` 绑定。已有节点保留 id 与用户位置；源里消失的项转本地；
 /// 用户删除项由 tombstone 跳过。同源同 hash 且快照可用时幂等。
+/// 先在内存中收集并校验全部变更，写盘阶段任一步失败则回滚新建快照/请求并恢复旧请求，
+/// 避免留下孤儿文件。
 pub async fn import_source(
   root : String,
   source : String,
@@ -406,7 +439,6 @@ pub async fn import_source(
     _ => ()
   }
   let snap = ImportSnapshot::new(source_name, text, collection, now_ms())
-  save_snapshot(root, snap)
   let key_ordered = compute_collection_keys(collection.items)
   let key_map = keys_to_map(key_ordered)
   let folder_children : Map[String, Array[WorkspaceNode]] = Map([])
@@ -440,6 +472,7 @@ pub async fn import_source(
     folder_children,
     node_by_id,
     all_ids,
+    pending_writes: [],
   }
   import_collection_items(ctx, collection.items, "", None)
   // 源里消失的项：解除绑定，导入请求转成本地（清 source/source_key），不删文件。
@@ -461,7 +494,7 @@ pub async fn import_source(
             match loaded {
               Some(native) =>
                 if native.source == Some(source_name) {
-                  save_request(root, native.without_source())
+                  ctx.pending_writes.push((native.without_source(), false))
                 }
               None => ()
             }
@@ -499,6 +532,55 @@ pub async fn import_source(
     sources.push(next)
   }
   let next_ws = ws.with_sources(sources)
+  let ws_path = workspace_json_path(root)
+  // 落盘前先校验 workspace.json 结构与冲突，再验证所有待写请求，尽量在无副作用时报错
+  validate_workspace(next_ws, ws_path)
+  check_file_conflict(
+    ws_path,
+    next_ws.sync_state,
+    max_workspace_bytes,
+    "workspace.json",
+  )
+  for entry in ctx.pending_writes {
+    let (native, _) = entry
+    let rpath = request_path(root, native.id)
+    check_name_limit(native.name, rpath, "request name")
+    match native.source_key {
+      Some(key) => check_source_key_limit(key, rpath)
+      None => ()
+    }
+  }
+  let snap_path = import_snapshot_path(root, snap.hash)
+  let snap_existed = path_exists(snap_path)
+  let mut created_snap : String? = None
+  let created_requests : Array[String] = []
+  let previous_requests : Array[(String, String)] = []
+  errdefer rollback_import(
+    root, created_snap, created_requests, previous_requests,
+  )
+  save_snapshot(root, snap)
+  if !snap_existed {
+    created_snap = Some(snap_path)
+  }
+  for entry in ctx.pending_writes {
+    let (native, is_new) = entry
+    let rpath = request_path(root, native.id)
+    if is_new {
+      let existed = path_exists(rpath)
+      if existed {
+        let old_text = read_text_file_limited(rpath, max_request_bytes)
+        save_request(root, native)
+        previous_requests.push((rpath, old_text))
+      } else {
+        save_request(root, native)
+        created_requests.push(native.id)
+      }
+    } else {
+      let old_text = read_text_file_limited(rpath, max_request_bytes)
+      save_request(root, native)
+      previous_requests.push((rpath, old_text))
+    }
+  }
   save_workspace(root, next_ws)
   next_ws
 }

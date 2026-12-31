@@ -194,6 +194,7 @@ pub struct NativeRequest {
   source : String?
   source_key : String?
   extra : Map[String, @json.Json]
+  sync_state : Map[String, String]
 }
 pub fn NativeRequest::from_json(@json.Json) -> Self?
 pub fn NativeRequest::new(String, String, @collection.Request) -> Self
