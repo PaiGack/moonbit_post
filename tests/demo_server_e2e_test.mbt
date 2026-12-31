@@ -51,12 +51,20 @@ async fn read_server_port(reader : @process.ReadFromProcess) -> Int32 {
 }
 
 ///|
+fn python_executable() -> String {
+  match @env.get_env_var("OS") {
+    Some("Windows_NT") => "python"
+    _ => "python3"
+  }
+}
+
+///|
 async fn with_demo_server(cwd : String, f : async (Int32) -> Unit) -> Unit {
   @async.with_task_group(group => {
     let (reader, writer) = @process.read_from_process()
     let proc = @process.spawn(
       group,
-      "python3",
+      python_executable(),
       ["-u", "tests/demo_server.py", "0"],
       stdout=writer,
       cwd~,

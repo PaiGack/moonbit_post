@@ -156,8 +156,9 @@ async test "stream: 空闲超时抛 Timeout" {
   let (server, port) = sse_server()
   defer server.close()
   @async.with_task_group() <| group => {
-    group.spawn_bg() <| async fn() {
+    group.spawn_bg(no_wait=true) <| async fn() {
       let conn = server.accept() catch { _ => return }
+      defer conn.close()
       ignore(read_request_text(conn))
       conn.write(
         sse_bytes(
@@ -166,8 +167,9 @@ async test "stream: 空闲超时抛 Timeout" {
       ) catch {
         _ => ()
       }
-      @async.sleep(400)
-      conn.close()
+      // 连接保持得远比空闲超时长，让 next_event 只能由超时结束，
+      // 避免对端关闭与超时定时器在同一轮调度里抢先后。
+      @async.sleep(3000)
     }
     let url = @http_client.HttpUrl::parse(
       "http://127.0.0.1:" + port.to_string() + "/idle",

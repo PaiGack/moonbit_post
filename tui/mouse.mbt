@@ -88,7 +88,7 @@ pub fn mouse_tracking_mode(pixel_mouse~ : Bool) -> @tty.MouseTrackingMode {
 ///|
 /// 鼠标跟踪的模式位（#62，接替 #51 的 `Click`）。
 ///
-/// 为什么要这一层：tty 0.5.0 的 `CSI <` 只认 `cb ; col ; row M/m`；
+/// 为什么要这一层：旧版 tty 的 `CSI <` 只认 `cb ; col ; row M/m`；
 /// kitty 的鼠标协议会多带一块鼠标信息（`code ; x ; y ; d`），
 /// tty 直接判 `Unknown`，事件在主循环里**静默消失**——表现是「点哪都没反应」，
 /// 比「点不开目录」还重一档。把坐标换算回格子，至少让点击落在正确位置。

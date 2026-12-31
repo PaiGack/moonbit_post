@@ -18,6 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
       - name: Install MoonBit (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -59,3 +64,9 @@ jobs:
       - name: moon test --release
         run: |
           moon test --target all --release
+
+      - name: Python tests
+        working-directory: tests
+        env:
+          PYTHONUTF8: "1"
+        run: python -m unittest discover -v

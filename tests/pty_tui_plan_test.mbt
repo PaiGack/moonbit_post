@@ -545,7 +545,11 @@ async test "pty plan: S04-05/07/08 import curl, env editor interpolation and set
             !inline.contains("follow_redirects") {
             fail("inline request settings tab missing: \{inline}")
           }
-          pty_write(pty, "\r\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0\u{13}")
+          // 先单独送 Enter + 数字、等画面稳定后再送 Ctrl+S：避免同一批输入里
+          // 后到的 Ctrl 键状态被 Windows 的 Ctrl+Enter 补判误命中而直接保存发送。
+          pty_write(pty, "\r\u{7f}\u{7f}\u{7f}\u{7f}\u{7f}0")
+          let _ = pty_drain(pty)
+          pty_write(pty, "\u{13}")
           let invalid = pty_read_until(pty, "expected a positive integer")
           if !invalid.contains("timeout_ms") {
             fail("invalid inline timeout not reported: \{invalid}")

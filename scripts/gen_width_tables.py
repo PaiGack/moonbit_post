@@ -11,7 +11,7 @@ Hangul Jamo 中声与终声。逐码点过筛，不整段照抄：unicodewidth �
 本来会显示的记号」也判成零宽。
 
 用法（仓库根目录）：
-  moon add moonbit-community/unicodewidth@0.2.1
+  moon add moonbit-community/unicodewidth
   python3 scripts/gen_width_tables.py > tui/width_tables.mbt
 生成后可以 `moon remove moonbit-community/unicodewidth` —— 表落地后不再需要它。
 """

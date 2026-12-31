@@ -43,7 +43,7 @@
 
 ### YAML 处理
 
-使用 `moonbit-community/yaml@0.0.10`，但**只用事件流**（`Parser` + `MarkedEventReceiver`）
+使用 `moonbit-community/yaml`，但**只用事件流**（`Parser` + `MarkedEventReceiver`）
 自行拼 `Json`，不调用 `Yaml::to_json()`（非字符串键会整份报错、`BadValue` 会 panic）。
 
 - 标量仅 `Plain` 风格按 core schema 猜 null/bool/数字/浮点；引号与块标量一律字符串；

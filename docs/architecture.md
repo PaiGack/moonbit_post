@@ -22,13 +22,13 @@ HTTP/1.1 请求并查看响应/SSE/WebSocket；`mpost run` 用于批量执行与
 
 ## 2. 依赖与约束
 
-| 依赖 | 版本 | 用途与边界 |
-|---|---|---|
-| `moonbitlang/async` | `0.22.11` | 异步运行时、socket/TLS、文件、HTTP/WebSocket 底层能力 |
-| `moonbit-community/tty@0.8.0` | `0.8.0` | 终端输入事件、SGR 鼠标、命令序列、颜色；TUI 底座 |
-| `moonbit-community/yaml` | `0.0.10` | 仅用于 YAML → `Json` 的事件流；不调用 `Yaml::to_json()` |
-| `moonbit-community/XMLParser` | `0.2.7` | XML 解析（请求体树编辑与响应预览） |
-| `moonbit-community/pty` | `0.5.0` | 仅 `tests/` 的 PTY 界面端到端测试使用 |
+| 依赖 | 用途与边界 |
+|---|---|
+| `moonbitlang/async` | 异步运行时、socket/TLS、文件、HTTP/WebSocket 底层能力 |
+| `moonbit-community/tty` | 终端输入事件、SGR 鼠标、命令序列、颜色；TUI 底座 |
+| `moonbit-community/yaml` | 仅用于 YAML → `Json` 的事件流；不调用 `Yaml::to_json()` |
+| `moonbit-community/XMLParser` | XML 解析（请求体树编辑与响应预览） |
+| `moonbit-community/pty` | 仅 `tests/` 的 PTY 界面端到端测试使用 |
 
 TUI 底座沿用自有项目 `PaiGack/moonbit_dive` 的 `tui` 包（Apache-2.0），在本仓作为
 `tui/` 统一维护；原许可见 `LICENSE.dive`，派生说明与依赖归属见仓库根 `NOTICE`。

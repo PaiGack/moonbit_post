@@ -287,9 +287,13 @@ async fn SseStream::pump_more(self : SseStream) -> Bool raise HttpError {
     self.opts.timeout_ms,
     () => {
       async fn once() -> Result[Int32, HttpError] {
-        Ok(self.conn.pump(4096)) catch {
-          e => Err(e)
+        let result = Ok(self.conn.pump(4096)) catch { e => Err(e) }
+        // 取消与对端关闭撞在同一轮调度时，底层读可能先以 EOF 返回 0；
+        // 任务已被取消就补一次取消检查，让外层仍按超时返回 None。
+        if @async.is_being_cancelled() {
+          @async.pause()
         }
+        result
       }
       once()
     },
