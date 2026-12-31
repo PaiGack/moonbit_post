@@ -576,8 +576,12 @@ async test "failed error appears only in response body" {
   draw(screen, frame)
   let text = rows_text(screen)
   assert_true(text.contains("✗ Failed: connect refused"))
-  assert_false(screen.row_string(frame.layout.status_row).contains("connect refused"))
-  assert_false(screen.row_string(frame.layout.status_row).contains("✗ Failed"))
+  assert_false(
+    screen.row_string(frame.layout.status_row).contains("connect refused"),
+  )
+  assert_false(
+    screen.row_string(frame.layout.status_row).contains("✗ Failed"),
+  )
   match frame.layout.pane(Response) {
     Some(pane) =>
       assert_false(screen.row_string(pane.rect.top).contains("✗ Failed"))
@@ -1795,4 +1799,48 @@ async test "request pane hides send button when no request is loaded" {
   let (loaded_screen, _) = frame_fixture()
   draw(loaded_screen, { ..frame, details: loaded.details, view: loaded.view, })
   assert_true(rows_text(loaded_screen).contains("[Send]"))
+}
+
+///|
+/// Workspace 展开态顶边框显示 `[-]` 折叠按钮；收起态仅画竖直 `workspace` 条带，
+/// 不画 Workspace 树内容，右栏从列 1 开始。
+async test "workspace collapse button and collapsed vertical rail render" {
+  let (screen, frame) = frame_fixture()
+  draw(screen, frame)
+  let list = frame.layout.pane(List).unwrap()
+  assert_true(screen.row_string(list.rect.top).contains("[-]"))
+  assert_false(frame.layout.workspace_collapsed)
+  let collapsed = Layout::compute(80, 24, workspace_collapsed=true)
+  let rail_screen = Screen::new(collapsed.cols, collapsed.rows)
+  draw(rail_screen, { ..frame, layout: collapsed, })
+  assert_true(collapsed.workspace_collapsed)
+  assert_true(collapsed.pane(List) is None)
+  assert_eq(collapsed.workspace_rail.left, 0)
+  assert_eq(collapsed.workspace_rail.right, 4)
+  assert_true(
+    rail_screen
+    .row_string(collapsed.workspace_rail.top)
+    .has_prefix("╭───╮"),
+  )
+  assert_true(
+    rail_screen
+    .row_string(collapsed.workspace_rail.bottom)
+    .has_prefix("╰───╯"),
+  )
+  let letters = ["w", "o", "r", "k", "s", "p", "a", "c", "e"]
+  let mut idx = 0
+  for row = collapsed.workspace_rail.top + 1
+      row <= collapsed.workspace_rail.top + 9
+      row = row + 1 {
+    assert_true(
+      rail_screen.row_string(row).has_prefix("│ " + letters[idx] + " │"),
+    )
+    idx = idx + 1
+  }
+  assert_true(
+    rail_screen
+    .row_string(collapsed.workspace_rail.top + 10)
+    .has_prefix("│   │"),
+  )
+  assert_true(rail_screen.row_string(1).contains("Request"))
 }

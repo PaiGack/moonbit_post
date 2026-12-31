@@ -405,7 +405,8 @@ pub fn AppState::focus_path(self : AppState, path : String) -> Unit {
 }
 
 ///|
-/// 顶栏 `[Workspace]` / `Ctrl+W`：收起或展开 Workspace 左栏。
+/// `Ctrl+W` / Workspace 顶边框 `[-]`：收起或展开 Workspace 左栏
+/// （收起后的左侧竖直条带也可单击展开）。
 /// 收起时右栏吃满宽度；若焦点停在左栏则移到 Request，避免焦点落在不可见面板。
 pub fn AppState::toggle_workspace_collapsed(self : AppState) -> Unit {
   self.workspace_collapsed = !self.workspace_collapsed
@@ -4320,15 +4321,23 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
   if state.history_view is Some(view) {
     let entries = state.history_entries_for_view()
     if action == ScrollUp {
-      view.move_selection(entries.length(), -1)
+      if view.detail_focus {
+        view.scroll_detail(-3)
+      } else {
+        view.move_selection(entries.length(), -1)
+      }
     } else if action == ScrollDown {
-      view.move_selection(entries.length(), 1)
+      if view.detail_focus {
+        view.scroll_detail(3)
+      } else {
+        view.move_selection(entries.length(), 1)
+      }
     } else if action == Select || action == SetFocus || action == SetFocusBack {
       let layout = match state.last_layout {
         Some(l) => l
         None => return false
       }
-      let pane = match centered_popup_pane(layout, "Request History", 84, 18) {
+      let pane = match history_popup_pane(layout) {
         Some(p) => p
         None => return false
       }
@@ -4339,6 +4348,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 < pane.rect.top ||
         row0 > pane.rect.bottom {
         state.close_history()
+      } else if pane.inner_width() >= 64 {
+        let list_w = min(max(pane.inner_width() * 36 / 100, 24), 48)
+        view.detail_focus = col0 >= pane.inner_left() + list_w + 2
       }
     }
     return false
@@ -5079,6 +5091,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         }
         return false
       }
+      if handle_workspace_chrome_mouse(action, event, state, layout) {
+        return false
+      }
       if action == Select {
         match send_button_rect(layout, state.focus.canonical()) {
           Some(rect) if event.row - 1 == rect.top &&
@@ -5514,6 +5529,9 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
     } else {
       state.open_settings_editor()
     }
+    return false
+  }
+  if handle_workspace_chrome_mouse(action, event, state, layout) {
     return false
   }
   // 请求顶线末尾 `[SEND]` 按钮：只有载入了请求时才显示且可点击
@@ -6340,6 +6358,47 @@ pub fn AppState::select_response_tab_at_col(
 /// 顶栏右侧按钮总宽：`[History] [Settings]`。
 fn top_bar_buttons_width() -> Int32 {
   display_width("[History]") + 1 + display_width("[Settings]")
+}
+
+///|
+/// 处理左侧 Workspace 标题栏（`Workspace` / `[-]`）的点击收起，以及收起态左侧竖直 `workspace` 条带的点击展开。
+fn handle_workspace_chrome_mouse(
+  action : MouseAction,
+  event : @input.MouseEvent,
+  state : AppState,
+  layout : Layout,
+) -> Bool {
+  let col0 = event.col - 1
+  let row0 = event.row - 1
+  if state.workspace_collapsed && layout.workspace_rail.width() > 0 {
+    if action == Select || action == SetFocus || action == SetFocusBack {
+      let rail = layout.workspace_rail
+      if col0 >= rail.left &&
+        col0 <= rail.right &&
+        row0 >= rail.top &&
+        row0 <= rail.bottom {
+        state.workspace_collapsed = false
+        state.set_status_now("workspace: expanded")
+        return true
+      }
+    }
+    return false
+  }
+  let list_visible = !layout.single_column ||
+    (state.editor is None && state.focus.canonical() == List)
+  if action == Select && list_visible {
+    match layout.pane(List) {
+      Some(pane) if pane.bordered &&
+        row0 == pane.rect.top &&
+        col0 >= pane.rect.left &&
+        col0 <= pane.rect.right => {
+        state.toggle_workspace_collapsed()
+        return true
+      }
+      _ => ()
+    }
+  }
+  false
 }
 
 ///|

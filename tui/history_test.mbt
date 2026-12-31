@@ -361,14 +361,6 @@ fn top_bar_history_start(layout : Layout) -> Int32 {
 }
 
 ///|
-/// 顶栏 `[Workspace]` 按钮的列起点（最左侧按钮）。
-fn top_bar_workspace_start(layout : Layout) -> Int32 {
-  layout.cols -
-    (display_width("[Workspace]") + 1 + display_width("[History]") + 1 +
-      display_width("[Settings]"))
-}
-
-///|
 async test "history: Response pane History button opens the shared history overlay" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
   let path = history_begin_send(state)
@@ -400,19 +392,64 @@ async test "history: Response pane History button opens the shared history overl
 }
 
 ///|
-async test "history: top bar History button opens the request history overlay" {
+/// 历史浮层覆盖主体区域（四周仍能看到底层界面），并支持 PgUp/PgDn 与
+/// Home/End 滚动列表/详情、Tab 切换焦点、`y` 复制完整条目文本。
+async test "history: overlay covers body and scrolls list and detail" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let entries : Array[@history.HistoryEntry] = []
+  for i = 0; i < 40; i = i + 1 {
+    let body = "line-\{i}: " + "x".repeat(120)
+    entries.push({
+      ..@history.HistoryEntry::new(
+        1000L + i.to_int64() * 1000L,
+        "req-\{i}",
+        "GET",
+        "http://127.0.0.1:1/item-\{i}",
+        10 + i,
+      ),
+      status: Some(200),
+      reason: Some("OK"),
+      body_preview: Some(body),
+    })
+  }
+  state.history_cache.set("*", entries)
+  state.open_all_history()
   let layout = Layout::compute(80, 24)
   state.last_layout = Some(layout)
-  let settings_w = display_width("[Settings]")
-  let history_w = display_width("[History]")
-  let history_start = layout.cols - (history_w + 1 + settings_w)
-  assert_true(draw_text_of(state).contains("[History] [Settings]"))
-  ignore(
-    handle_mouse(history_mouse(layout.header_row + 1, history_start + 1), state),
-  )
-  assert_true(state.history_view is Some(_))
+  let pane = history_popup_pane(layout).unwrap()
+  assert_eq(pane.rect.left, 2)
+  assert_eq(pane.rect.right, 77)
+  assert_eq(pane.rect.top, 2)
+  assert_eq(pane.rect.bottom, 21)
+  let text = draw_text_of(state)
+  assert_true(text.contains("Request History"))
+  assert_eq(state.history_entries_for_view().length(), 40)
+  assert_true(text.contains("body:"))
+  assert_true(text.contains("line-0:"))
+  // PgDn 在列表焦点下翻页；End 跳到末条；Home 回到首条
+  ignore(handle_text_mode(key(PageDown), state))
+  assert_eq(state.history_view.unwrap().cursor, 8)
+  ignore(handle_text_mode(key(End), state))
+  assert_eq(state.history_view.unwrap().cursor, 39)
+  assert_true(draw_text_of(state).contains("line-39:"))
+  ignore(handle_text_mode(key(Home), state))
+  assert_eq(state.history_view.unwrap().cursor, 0)
+  // Tab 切到详情，PgDn 滚动详情并显示后面的正文行，←→ 水平滚动长行
+  ignore(handle_text_mode(key(Tab), state))
+  assert_true(state.history_view.unwrap().detail_focus)
+  ignore(handle_text_mode(key(PageDown), state))
+  assert_true(state.history_view.unwrap().detail_scroll > 0)
+  ignore(handle_text_mode(key(Right), state))
+  assert_true(state.history_view.unwrap().detail_hscroll > 0)
+  // y 复制始终返回完整条目文本，不受可见滚动窗口影响
+  ignore(handle_text_mode(key(Char('y')), state))
+  guard state.pending_effect is Some(CopyText(copied)) else {
+    fail("expected CopyText effect from history overlay")
+  }
+  assert_true(copied.contains("line-0: " + "x".repeat(120)))
 }
+
+///|
 
 ///|
 async test "history: top bar History opens all-request overlay without request selection" {
@@ -455,7 +492,9 @@ async test "history: top bar History shows entries from all requests" {
   assert_eq(state.history_entries_for_view().length(), 2)
   let text = draw_text_of(state)
   assert_true(text.contains("second failed"))
-  assert_true(text.contains("token"))
+  // 选中下一条（第一次请求）再断言其响应正文
+  ignore(handle_text_mode(key(Down), state))
+  assert_true(draw_text_of(state).contains("token"))
 }
 
 ///|

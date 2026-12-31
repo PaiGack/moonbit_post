@@ -309,13 +309,13 @@ pub fn Layout::compute(
   let body_bottom = if rows <= 1 { 0 } else { max(status_row - 1, body_top) }
   let body_h = max(body_bottom - body_top + 1, 1)
   let effective_border = with_border && !tiny_mode
-  // 收起 Workspace 时左侧留 1 列竖直条带，右栏从其后吃满余宽；
+  // 收起 Workspace 时左侧留 5 列带边框的竖直条带（`│ w │`），右栏吃满余宽；
   // 否则高度 4..=13 或宽度 < 57 退化成单栏
   let collapsed = workspace_collapsed && !tiny_mode
   let has_right = !tiny_mode && (collapsed || (cols >= 57 && rows >= 14))
-  let gap : Int32 = if has_right && !collapsed && cols >= 110 { 1 } else { 0 }
+  let gap : Int32 = if has_right && cols >= 110 { 1 } else { 0 }
   let left_w = if collapsed {
-    1
+    5
   } else if !has_right {
     cols
   } else if cols >= 110 {

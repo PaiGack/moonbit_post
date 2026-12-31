@@ -105,8 +105,6 @@ pub fn HistoryViewState::scroll_detail_horizontal(
 }
 
 ///|
-
-///|
 /// 当前可查看历史的请求键：优先取列表当前行，列表未选中行时回退到已加载的
 /// `details`（与 `row_request_key` 同口径）。
 fn AppState::history_request_key(self : AppState) -> String? {
@@ -609,14 +607,14 @@ fn AppState::record_history_entry(
     @history.insert_history_entry_desc(cache, clean),
   )
   self.history_cache.set(meta.request_key, next)
-  match self.history_cache.get(all_history_key) {
-    Some(all) =>
-      self.history_cache.set(
-        all_history_key,
-        @history.insert_history_entry_desc(all, clean),
-      )
-    None => ()
+  let all = match self.history_cache.get(all_history_key) {
+    Some(all) => all
+    None => []
   }
+  self.history_cache.set(
+    all_history_key,
+    @history.insert_history_entry_desc(all, clean),
+  )
   if self.backend is Some(_) && !self.read_only {
     match meta.request_id {
       Some(id) => self.enqueue_history_write(id, clean)
@@ -869,7 +867,7 @@ pub fn history_popup_pane(layout : Layout) -> Pane? {
   let h = if layout.hide_header {
     max(layout.rows - 3, 6)
   } else {
-    max(layout.body_bottom - layout.body_top + 1 - 1, 6)
+    max(layout.body_bottom - layout.body_top + 1, 6)
   }
   Some({
     id: Popup,

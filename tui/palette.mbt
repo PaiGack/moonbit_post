@@ -213,6 +213,12 @@ pub fn palette_entries_for(
       action: FolderMove,
     },
     {
+      category: "Workspace",
+      label: "Toggle Workspace Pane",
+      shortcut: "ctrl+w",
+      action: RunAction(ToggleWorkspace),
+    },
+    {
       category: "Response",
       label: "Switch Response View",
       shortcut: "r",

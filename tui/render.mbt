@@ -152,7 +152,7 @@ pub fn draw(screen : Screen, frame : Frame) -> Unit {
     }
   } else {
     if layout.workspace_collapsed {
-      draw_workspace_rail(screen, layout)
+      draw_workspace_rail(screen, layout, ascii=frame.accessible)
     } else {
       draw_list_pane(screen, layout, frame)
     }
@@ -297,30 +297,39 @@ pub fn draw_header(screen : Screen, layout : Layout, frame : Frame) -> Unit {
 }
 
 ///|
-/// Workspace 收起后的左侧竖直条带：逐行显示 `workspace`，点击任意行展开。
-/// 竖直文字从顶到底按 `w o r k s p a c e` 循环排列，底部留一列空隙；
-/// 整个主体高度都可点击，方便鼠标展开。
-pub fn draw_workspace_rail(screen : Screen, layout : Layout) -> Unit {
+/// Workspace 收起后的左侧竖直条带：保留左右边框与上下圆角（`╭───╮` / `│ w │` / `╰───╯`），
+/// 文字左右各留 1 列空格，从顶到底只显示一次 `workspace`，点击任意位置展开。
+pub fn draw_workspace_rail(
+  screen : Screen,
+  layout : Layout,
+  ascii~ : Bool = false,
+) -> Unit {
   let rail = layout.workspace_rail
-  if rail.width() <= 0 {
+  if rail.width() <= 0 || rail.height() < 2 {
     return
   }
-  let top = rail.top
-  let bottom = rail.bottom
-  let letters : Array[Char] = []
-  for ch in "workspace" {
-    letters.push(ch)
+  let rail_pane : Pane = {
+    id: List,
+    rect: rail,
+    bordered: !layout.tiny_mode,
+    title: "",
+    focusable: false,
   }
-  for row = top; row <= bottom; row = row + 1 {
-    let idx = row - top
-    let ch : Char = if idx < letters.length() {
-      letters[idx]
-    } else if idx == letters.length() {
-      ' '
-    } else {
-      letters[(idx - letters.length() - 1) % letters.length()]
+  paint_pane_styled(screen, rail_pane, false, ascii~)
+  clear_pane(screen, rail_pane)
+  let inner_top = rail_pane.inner_top()
+  let inner_bottom = rail_pane.inner_bottom()
+  if inner_bottom < inner_top {
+    return
+  }
+  let text_col = rail.left + rail.width() / 2
+  let mut row = inner_top
+  for ch in "workspace" {
+    if row > inner_bottom {
+      break
     }
-    screen.set_styled(rail.left, row, ch.to_string(), style_title)
+    screen.set_styled(text_col, row, ch.to_string(), style_title)
+    row = row + 1
   }
 }
 
@@ -342,10 +351,17 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
   }
   let filter_rows = if view.has_query() || frame.filter_input { 1 } else { 0 }
   let tree_height = max(height - filter_rows, 0)
+  let collapse_hint = if pane.bordered && pane.rect.width() >= 16 {
+    "[-]"
+  } else {
+    ""
+  }
   paint_pane_styled(
     screen,
     pane,
     focused,
+    right_summary=collapse_hint,
+    right_summary_style=style_key,
     scroll_offset=view.offset,
     scroll_total=view.visible.length(),
     scroll_window=tree_height,
@@ -1369,7 +1385,8 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
     [
       ("↑↓", "pick"),
       ("pgup/pgdn", "scroll"),
-      ("tab", "detail"),
+      ("tab", "list/detail"),
+      ("←→", "hscroll"),
       ("y", "copy"),
       ("esc/q", "close"),
     ]

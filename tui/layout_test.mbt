@@ -224,3 +224,24 @@ async test "height breakpoints across 3 to 26 and overlay clamping" {
   assert_true(clamped.width() <= 38)
   assert_true(clamped.height() <= 10)
 }
+
+///|
+/// Workspace 收起态：左侧留 5 列带边框的竖直 rail（`│ w │`），右栏吃满余宽，List 面板不参与命中。
+async test "workspace collapsed layout keeps bordered rail" {
+  let collapsed = Layout::compute(80, 24, workspace_collapsed=true)
+  assert_true(collapsed.workspace_collapsed)
+  assert_eq(collapsed.left_end, 4)
+  assert_eq(collapsed.right_start, 5)
+  assert_eq(collapsed.right_end, 79)
+  assert_eq(collapsed.left_width(), 0)
+  assert_false(collapsed.single_column)
+  assert_true(collapsed.pane(List) is None)
+  assert_eq(collapsed.workspace_rail.left, 0)
+  assert_eq(collapsed.workspace_rail.right, 4)
+  assert_eq(collapsed.workspace_rail.top, collapsed.body_top)
+  assert_eq(collapsed.workspace_rail.bottom, collapsed.body_bottom)
+  // 极限保护模式不折叠
+  let tiny = Layout::compute(12, 24, workspace_collapsed=true)
+  assert_false(tiny.workspace_collapsed)
+  assert_true(tiny.single_column)
+}

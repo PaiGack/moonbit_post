@@ -2132,3 +2132,54 @@ async test "click edit header row key and value columns" {
   assert_eq(editor.active, HeaderValue)
   assert_false(editor.cell_editing)
 }
+
+///|
+/// Workspace 顶边框 `[-]` 收起左栏，收起后只留竖直 `workspace` 条带；
+/// 单击条带任意行展开且保持当前焦点；滚轮在条带上不展开。
+async test "click workspace collapse button and vertical rail to expand" {
+  let state = click_state()
+  let layout = state.last_layout.unwrap()
+  let list = layout.pane(List).unwrap()
+  // 顶边框右端 `[-]`（1-based 坐标）
+  ignore(
+    handle_mouse(
+      mouse_event(Press(Left), list.rect.top + 1, list.rect.right - 2),
+      state,
+    ),
+  )
+  assert_true(state.workspace_collapsed)
+  assert_eq(state.focus, Request)
+  let collapsed = calculate_layout(
+    80,
+    24,
+    state.focus,
+    false,
+    state.response == Idle,
+    workspace_collapsed=true,
+  )
+  state.last_layout = Some(collapsed)
+  assert_eq(collapsed.left_end, 4)
+  assert_eq(collapsed.right_start, 5)
+  assert_true(collapsed.pane(List) is None)
+  let rail = collapsed.workspace_rail
+  // 滚轮落在条带上不展开
+  ignore(
+    handle_mouse(mouse_event(Scroll(Down), rail.top + 3, rail.left + 1), state),
+  )
+  assert_true(state.workspace_collapsed)
+  // 单击条带中部展开，焦点仍留在 Request
+  ignore(
+    handle_mouse(mouse_event(Press(Left), rail.top + 4, rail.left + 1), state),
+  )
+  assert_false(state.workspace_collapsed)
+  assert_eq(state.focus, Request)
+  state.last_layout = Some(layout)
+  // 直接点击左侧顶边框上的 "Workspace" 标题同样收起
+  ignore(
+    handle_mouse(
+      mouse_event(Press(Left), list.rect.top + 1, list.rect.left + 5),
+      state,
+    ),
+  )
+  assert_true(state.workspace_collapsed)
+}

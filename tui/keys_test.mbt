@@ -353,14 +353,28 @@ async test "failed response retries on r and ctrl+r" {
 }
 
 ///|
-async test "PROBE browse mode ctrl shortcuts" {
+/// `Ctrl+W` 收起 Workspace 并把焦点从 List 移到 Request；再次按下展开且焦点不变；
+/// `Tab` 回到 List 时也会自动展开。
+async test "ctrl+w toggles workspace collapse and tab re-expands" {
   let state = AppState::new(workspace_collection(), start=StartConfig::new())
-  for (ch, name) in [('p', "Ctrl+P"), ('h', "Ctrl+H"), ('r', "Ctrl+R"), (' ', "Ctrl+Space")] {
-    let ev = key(Char(ch), ctrl=true)
-    let eaten = handle_text_mode(ev, state)
-    let action = action_of_key(ev)
-    ignore(eaten)
-    ignore(action)
-    println(name)
-  }
+  assert_eq(state.focus, List)
+  assert_false(state.workspace_collapsed)
+  let ev = key(Char('w'), ctrl=true)
+  assert_eq(handle_text_mode(ev, state), None)
+  assert_eq(action_of_key(ev), ToggleWorkspace)
+  ignore(apply_action(action_of_key(ev), state))
+  assert_true(state.workspace_collapsed)
+  assert_eq(state.focus, Request)
+  assert_eq(state.status, Some("workspace: collapsed"))
+  ignore(apply_action(action_of_key(ev), state))
+  assert_false(state.workspace_collapsed)
+  assert_eq(state.focus, Request)
+  ignore(apply_action(action_of_key(ev), state))
+  assert_true(state.workspace_collapsed)
+  ignore(apply_action(action_of_key(key(Tab)), state))
+  assert_true(state.workspace_collapsed)
+  assert_eq(state.focus, Response)
+  ignore(apply_action(action_of_key(key(Tab)), state))
+  assert_false(state.workspace_collapsed)
+  assert_eq(state.focus, List)
 }

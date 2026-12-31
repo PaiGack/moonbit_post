@@ -51,7 +51,7 @@ pub fn body_tree_preview_lines(BodyTreeFormat, String, Map[String, Unit]) -> (Ar
 
 pub fn builtin_headers_toggle_label(Bool, Int32) -> String
 
-pub fn calculate_layout(Int32, Int32, Focus, Bool, Bool, with_border? : Bool, help_visible? : Bool, overlay_title? : String, list_title? : String, request_title? : String, response_title? : String) -> Layout
+pub fn calculate_layout(Int32, Int32, Focus, Bool, Bool, with_border? : Bool, help_visible? : Bool, overlay_title? : String, list_title? : String, request_title? : String, response_title? : String, workspace_collapsed? : Bool) -> Layout
 
 pub fn char_width(Char) -> Int32
 
@@ -90,6 +90,8 @@ pub fn displayed_header_entry(HeaderEntry, AuthConfig, Bool) -> (String, String)
 pub fn draw(Screen, Frame) -> Unit
 
 pub fn draw_header(Screen, Layout, Frame) -> Unit
+
+pub fn draw_workspace_rail(Screen, Layout, ascii? : Bool) -> Unit
 
 pub fn edit_field_order() -> Array[EditField]
 
@@ -140,6 +142,8 @@ pub fn header_enabled_box(Bool) -> String
 pub fn header_style(String) -> Style
 
 pub fn headers_tab_label(Bool, Int32, builtin_count? : Int32, has_builtin? : Bool) -> String
+
+pub fn history_popup_pane(Layout) -> Pane?
 
 pub fn hit_test(Layout, Int32, Int32) -> (PaneId, Int32)?
 
@@ -210,6 +214,8 @@ pub fn paint_overflow_hint(Screen, Pane, Int32, Int32) -> Unit
 pub fn paint_pane(Screen, Pane, Bool) -> Unit
 
 pub fn paint_pane_styled(Screen, Pane, Bool, editing? : Bool, title_suffix? : String, right_summary? : String, right_summary_style? : Style, scroll_offset? : Int32, scroll_total? : Int32, scroll_window? : Int32, ascii? : Bool) -> Unit
+
+pub fn paint_scrollbar(Screen, Int32, Int32, Int32, Int32, Int32, Int32, ascii? : Bool, style? : Style) -> Unit
 
 pub fn palette_entries_for(AppState, String) -> Array[PaletteEntry]
 
@@ -477,6 +483,7 @@ pub(all) enum Action {
   DeleteRequest
   ImportFile
   ToggleWrap
+  ToggleWorkspace
   LoadMoreResponse
   ManageEnvs
   ManageCookies
@@ -518,6 +525,7 @@ pub(all) struct AppState {
   mut responses : Map[String, ResponseEntry]
   request_revisions : Map[String, Int32]
   mut focus : Focus
+  mut workspace_collapsed : Bool
   request_scroll : Viewport
   response_scroll : Viewport
   detail_scroll : Viewport
@@ -737,6 +745,7 @@ pub fn AppState::toggle_pane_fold_at_screen_row(Self, PaneId, Int32) -> Bool
 pub fn AppState::toggle_request_fold_at_cursor(Self) -> Bool
 pub fn AppState::toggle_request_wrap(Self) -> Unit
 pub fn AppState::toggle_response_wrap(Self) -> Unit
+pub fn AppState::toggle_workspace_collapsed(Self) -> Unit
 pub fn AppState::try_close_editor(Self, target? : UnsavedTarget) -> Unit
 pub fn AppState::unfold_json_all(Self) -> Unit
 pub fn AppState::unfold_request_all(Self) -> Unit
@@ -1578,6 +1587,7 @@ pub(all) struct HistoryViewState {
   request_id : String?
   mut cursor : Int32
   mut detail_scroll : Int32
+  mut detail_hscroll : Int32
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
@@ -1587,6 +1597,7 @@ pub fn HistoryViewState::all_requests() -> Self
 pub fn HistoryViewState::move_selection(Self, Int32, Int32) -> Unit
 pub fn HistoryViewState::new(String, String?) -> Self
 pub fn HistoryViewState::scroll_detail(Self, Int32) -> Unit
+pub fn HistoryViewState::scroll_detail_horizontal(Self, Int32) -> Unit
 pub fn HistoryViewState::without_request() -> Self
 
 #derive(Eq, @debug.Debug)
@@ -1677,9 +1688,11 @@ pub(all) struct Layout {
   tiny_mode : Bool
   hide_header : Bool
   gap : Int32
+  workspace_collapsed : Bool
+  workspace_rail : Rect
 }
 pub fn Layout::body_height(Self) -> Int32
-pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool, list_title? : String, editing? : Bool, focus? : Focus, request_title? : String, response_title? : String) -> Self
+pub fn Layout::compute(Int32, Int32, with_border? : Bool, help_visible? : Bool, overlay_title? : String, request_rows_hint? : Int32?, show_response? : Bool, list_title? : String, editing? : Bool, focus? : Focus, request_title? : String, response_title? : String, workspace_collapsed? : Bool) -> Self
 pub fn Layout::detail_inner_origin(Self) -> (Int32, Int32)
 pub fn Layout::equal(Self, Self) -> Bool
 pub fn Layout::help_inner_origin(Self) -> (Int32, Int32)?

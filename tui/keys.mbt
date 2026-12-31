@@ -311,6 +311,7 @@ pub fn apply_action(action : Action, state : AppState) -> Bool {
       if state.focus.canonical() == Response {
         state.response_search_input = true
       } else {
+        state.workspace_collapsed = false
         state.filter_input = true
         state.focus = List
       }
@@ -601,8 +602,39 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       Escape | Char('q') => state.close_history()
       Up | Char('k') => view.move_selection(entries.length(), -1)
       Down | Char('j') => view.move_selection(entries.length(), 1)
-      PageUp => view.scroll_detail(-8)
-      PageDown => view.scroll_detail(8)
+      PageUp =>
+        if view.detail_focus {
+          view.scroll_detail(-8)
+        } else {
+          view.move_selection(entries.length(), -8)
+        }
+      PageDown =>
+        if view.detail_focus {
+          view.scroll_detail(8)
+        } else {
+          view.move_selection(entries.length(), 8)
+        }
+      Home =>
+        if view.detail_focus {
+          view.detail_scroll = 0
+        } else {
+          view.move_selection(entries.length(), -entries.length())
+        }
+      End =>
+        if view.detail_focus {
+          // 详情总行数由绘制按视口夹紧；给一个足够大的偏移量即可落到底部。
+          view.detail_scroll = 100000
+        } else {
+          view.move_selection(entries.length(), entries.length())
+        }
+      Left | Char('h') =>
+        if view.detail_focus {
+          view.scroll_detail_horizontal(-8)
+        }
+      Right | Char('l') =>
+        if view.detail_focus {
+          view.scroll_detail_horizontal(8)
+        }
       Tab => view.detail_focus = !view.detail_focus
       Enter => view.detail_focus = true
       Char('y') => state.copy_history_detail()
@@ -1270,7 +1302,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
       return Some(false)
     }
   }
-  if event.modifiers.ctrl() {
+  if state.editor is Some(_) && event.modifiers.ctrl() {
     match event.code {
       Char('s') => {
         match state.editor {
