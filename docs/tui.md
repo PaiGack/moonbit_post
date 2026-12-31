@@ -63,6 +63,9 @@
   有状态标识。`/` 实时过滤（名称/路径/方法）；`z` 全折/全展。折叠、选择、过滤按节点 id
   而不是显示路径。命令面板提供 New Folder / Rename Folder / Move Folder / Request，
   输入内容显示在状态行（`Enter` 提交 / `Esc` 取消）。
+  点击 Workspace 顶边框 `[-]` 或标题，或按 `Ctrl+W`，可折叠左栏；折叠后左侧保留 5 列带边框
+  的竖直 `workspace` 条带，右栏吃满余宽，点击条带任意位置或再次按 `Ctrl+W` 展开；`Tab` 切回
+  Workspace 或按 `/` 过滤时也会自动展开。
 - **Request**：顶边框显示 `Request · /<path>`，未保存修改加 `*`，编辑态标题显示
   `(editing)`；行 0 为 `[METHOD] URL ... [SEND]`，行 1 为无括号标签行：
   `Params  Body(...)  Auth  Headers(n)  [WS(...)]  Settings  cURL`（`Settings`/`cURL`
@@ -109,9 +112,12 @@
   `r` 直接重试。`/` 在 Workspace 过滤树，在 Response 搜索正文。
 - `y`：Workspace/Request 焦点复制脱敏 cURL；Response 焦点复制当前响应视图正文。
   `c`：打开居中 cURL 预览浮层（默认脱敏，`m` 切换显隐，`y` 所见即所得复制）。
-- `Ctrl+H`：浏览态打开当前请求的历史浮层（编辑态该键仍跳 Headers 标签）；命令面板
-  `Request History` 与 Response 面板标签行的 `History ▾` 按钮同样打开当前请求的历史
-  浮层。顶栏 `[History]` 打开全部请求的历史浮层（两者复用同一浮层组件，见 5.6）。
+- `Ctrl+H`（标准终端下解码为 `Backspace`）：浏览态打开当前请求的历史浮层（编辑态仍跳
+  Headers 标签）；命令面板 `Request History` 与 Response 面板标签行的 `History ▾` 按钮
+  同样打开当前请求的历史浮层。顶栏 `[History]` 打开全部请求的历史浮层（两者复用同一
+  浮层组件，见 5.6）。
+- `Ctrl+W`：浏览态折叠 / 展开 Workspace 左栏（编辑态仍为文本格前删一词）；命令面板
+  `Toggle Workspace Pane` 与 Workspace 顶边框 `[-]` 同样切换，详见 2. Workspace。
 - Request / Response 内容行左侧固定预留 2 列光标槽：选中时只在槽内画 `> `，正文始终从槽后
   同一列开始，移动光标或切换焦点不会左移/右移 JSON 缩进与表格列。
 
@@ -262,13 +268,17 @@
   没有选中请求时打开浮层并提示 `Select a request in Workspace to view its history.`，不在
   状态行报错）；不生成空文件，有 warning 时在浮层顶部提示。
 - 左侧列表（宽屏）显示请求时间（本地时间 `HH:MM:SS`）、结果徽标 `OK`/`FAIL`/`ERR`、
-  状态码、耗时与 `error` 或正文首行摘要；右侧详情（窄屏按 `Tab`/`Enter` 切换列表/详情）
+  状态码、耗时与 `error` 或正文首行摘要；右侧详情（按 `Tab`/`Enter` 切换列表/详情）
   展示请求行（方法 + URL）、环境、请求时间（本地日期时间 `YYYY-MM-DD HH:MM:SS`）、结果、
   状态码 + 原因、耗时、完整 `error`、流结束说明、响应头与响应体摘录（截断标明
   `(truncated)`）；所有展示文本渲染前清洗 C0/C1/DEL 控制字符。时间为请求完成时的
   本地时间，直接显示而不随查看时刻刷新。
-- 按键：`↑↓`/`jk` 选条目，`PgUp`/`PgDn` 滚动详情，`Tab` 窄屏切换焦点，`y` 复制当前
-  条目详情文本（沿用剪贴板/OSC 52 回落），`Esc`/`q`/`Ctrl+H` 关闭；模态拦截鼠标与按键不穿透。
+- 浮层覆盖主体区域（80×24 下为 76×20，四周仍露出底层界面以提示还有内容）；列表与详情
+  超出视口时显示滚动条，详情长行支持水平滚动并带省略号提示。
+- 按键：`↑↓`/`jk` 选条目，`PgUp`/`PgDn`/`Home`/`End` 按当前焦点滚动列表或详情，
+  `Tab` 切换列表/详情焦点，`←→`/`hl` 在详情焦点下横向滚动长行，`y` 复制当前条目完整
+  详情文本（沿用剪贴板/OSC 52 回落，不受可见窗口影响），`Esc`/`q`/`Ctrl+H` 关闭；
+  滚轮与点击同样按焦点滚动/切换，模态拦截鼠标与按键不穿透。
 - 历史详情是**已存结果查看**：历史浮层不回填到 Response 面板、不重新发送（`Ctrl+H`、顶栏
   `[History]`、命令面板 `Request History`/`Response History` 与 Response 面板 `History ▾`
   都打开同一浮层组件），不改写当前响应缓存；重试/重发仍走 `Ctrl+R`/`Enter`。

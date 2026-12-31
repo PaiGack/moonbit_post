@@ -294,10 +294,11 @@ async test "history: overlay renders, navigates, copies and closes" {
   let text = draw_text_of(state)
   assert_true(text.contains("Request History"))
   assert_true(text.contains("ERR"))
-  assert_true(text.contains("OK"))
+  assert_true(text.contains("●"))
   // 选中第二条（更早的成功记录）再移回最新的失败记录
   ignore(handle_text_mode(key(Down), state))
   assert_eq(state.history_view.unwrap().cursor, 1)
+  assert_true(draw_text_of(state).contains("200 OK"))
   ignore(handle_text_mode(key(Up), state))
   assert_eq(state.history_view.unwrap().cursor, 0)
   ignore(handle_text_mode(key(Tab), state))
@@ -607,4 +608,75 @@ async test "history: Response pane history while idle opens the floating overlay
   )
   assert_true(state.history_view is Some(_))
   assert_true(draw_text_of(state).contains("Internal Server Error"))
+}
+
+///|
+async test "history: detail wraps long JSON without spurious ellipsis and toggles wrap" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let long_value = "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa"
+  let entry = {
+    ..@history.HistoryEntry::new(
+      1000L, "User Profile", "POST", "http://127.0.0.1:8080/api/v1/users/profile?include=roles&expand=permissions",
+      42,
+    ),
+    status: Some(200),
+    reason: Some("OK"),
+    environment: Some("prod"),
+    headers: [@history.HistoryHeader::new("content-type", "application/json")],
+    body_preview: Some("{\"message\":\"\{long_value}\",\"ok\":true}"),
+  }
+  state.history_cache.set("*", [entry])
+  state.open_all_history()
+  let layout = Layout::compute(120, 28)
+  state.last_layout = Some(layout)
+  let text = draw_text_of(state)
+  // 短行不再错误附加省略号 `…`
+  assert_false(text.contains("200 OK…"))
+  assert_false(text.contains("Body…"))
+  assert_false(text.contains("Headers (1)…"))
+  // 全部请求列表显示请求方法与名称
+  assert_true(text.contains("All Requests (1)"))
+  assert_true(text.contains("POST"))
+  // URL 与 JSON 正文自动折行/美化展示，完整内容可见
+  assert_true(text.contains("expand=permissions"))
+  assert_true(text.contains("\"message\":"))
+  assert_true(text.contains("iota-kappa"))
+  assert_true(text.contains("[wrap]"))
+  // `w` 切换自动折行；`Tab` 后 `Down`/`Up` 滚动详情
+  ignore(handle_text_mode(key(Char('w')), state))
+  assert_false(state.history_view.unwrap().detail_wrap)
+  assert_true(draw_text_of(state).contains("[nowrap]"))
+  ignore(handle_text_mode(key(Char('w')), state))
+  assert_true(state.history_view.unwrap().detail_wrap)
+  ignore(handle_text_mode(key(Tab), state))
+  assert_true(state.history_view.unwrap().detail_focus)
+  ignore(handle_text_mode(key(Down), state))
+  assert_eq(state.history_view.unwrap().detail_scroll, 1)
+  ignore(handle_text_mode(key(Up), state))
+  assert_eq(state.history_view.unwrap().detail_scroll, 0)
+}
+
+///|
+async test "history: list groups entries by local date across days" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  let day2 = {
+    ..@history.HistoryEntry::new(
+      1735689600000L, "latest", "GET", "http://127.0.0.1:1/latest", 10,
+    ),
+    status: Some(200),
+    reason: Some("OK"),
+  }
+  let day1 = {
+    ..@history.HistoryEntry::new(
+      1735516800000L, "earlier", "GET", "http://127.0.0.1:1/earlier", 15,
+    ),
+    status: Some(500),
+    reason: Some("Internal Server Error"),
+  }
+  state.history_cache.set("*", [day2, day1])
+  state.open_all_history()
+  let text = draw_text_of(state)
+  // 跨天记录在左栏展示两个不同的 YYYY-MM-DD 日期分组头
+  assert_true(text.contains("2025-01-"))
+  assert_true(text.contains("2024-12-"))
 }

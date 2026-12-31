@@ -1047,6 +1047,60 @@ async test "cli run: --show-body 输出响应体" {
 }
 
 ///|
+/// `--max-body` 截断响应体时，不带 `--show-body` 的报告也给出截断诊断。
+async test "cli run: --max-body 截断时无 --show-body 也提示截断" {
+  let app = build_runner_app()
+  let server = @socket.TcpServer(@socket.Addr::parse("127.0.0.1:0"))
+  defer server.close()
+  let collection = write_runner_collection(server.addr.port())
+  @async.with_timeout(30000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_runner(server, 4))
+      let (code, out) = @process.collect_stdout(app, [
+        "run", collection, "--max-body", "8",
+      ])
+      let text = out.text() catch { _ => "" }
+      if code != 1 {
+        fail("expected exit code 1, got \{code}: \{text}")
+      }
+      if !text.contains(
+          "json_path $.token: response body is not JSON (truncated at max_body_bytes)",
+        ) {
+        fail("truncation assertion diagnostic missing: \{text}")
+      }
+      if !text.contains("body (truncated at max_body_bytes)") {
+        fail("truncation report hint missing: \{text}")
+      }
+      if text.contains("body:") {
+        fail("body should not be printed without --show-body: \{text}")
+      }
+      let (code2, out2) = @process.collect_stdout(app, [
+        "run", collection, "--json", "--max-body", "8",
+      ])
+      let text2 = out2.text() catch { _ => "" }
+      if code2 != 1 {
+        fail("expected exit code 1, got \{code2}: \{text2}")
+      }
+      guard @json.parse(text2[:]) is Object(root) else {
+        fail("output is not a JSON object: \{text2}")
+      }
+      guard root.get("cases") is Some(Array(cases)) else {
+        fail("missing cases: \{text2}")
+      }
+      guard cases[0] is Object(first) else {
+        fail("case is not an object: \{text2}")
+      }
+      if first.get("body_truncated") != Some(@json.Json::boolean(true)) {
+        fail("body_truncated missing in json report: \{text2}")
+      }
+      if first.get("body") is Some(_) {
+        fail("body should not be in json report without --show-body: \{text2}")
+      }
+    })
+  })
+}
+
+///|
 /// Postman 多行 `pm.test` + `pm.response.text()` 断言能执行并判结果。
 async test "cli run: pm.response.text() 断言生效" {
   let app = build_runner_app()

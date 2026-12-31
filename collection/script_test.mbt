@@ -69,7 +69,29 @@ test "script: body 不是 JSON 时 json_path 断言失败而不是崩" {
   let parsed = @collection.parse_script(["json_path $.token exists"])
   match parsed.assertions[0].evaluate(facts) {
     Pass => fail("should fail")
-    Fail(msg) => assert_true(msg.contains("not JSON"))
+    Fail(msg) => {
+      assert_true(msg.contains("not JSON"))
+      assert_false(msg.contains("truncated"))
+    }
+  }
+}
+
+///|
+test "script: 响应体截断时 json_path 失败文案点明 max_body_bytes" {
+  let facts = @collection.ResponseFacts::new(
+    200,
+    [],
+    "{\"token\":\"abc",
+    42L,
+    body_truncated=true,
+  )
+  let parsed = @collection.parse_script(["json_path $.token exists"])
+  match parsed.assertions[0].evaluate(facts) {
+    Pass => fail("should fail")
+    Fail(msg) =>
+      assert_eq(
+        msg, "json_path $.token: response body is not JSON (truncated at max_body_bytes)",
+      )
   }
 }
 

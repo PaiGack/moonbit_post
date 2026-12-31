@@ -91,6 +91,8 @@ pub struct ResponseFacts {
   body_text : String
   elapsed_ms : Int64
   json : Json?
+  /// 响应体是否因 `max_body_bytes` 被截断
+  body_truncated : Bool
 }
 
 ///|
@@ -99,13 +101,14 @@ pub fn ResponseFacts::new(
   headers : Array[(String, String)],
   body_text : String,
   elapsed_ms : Int64,
+  body_truncated~ : Bool = false,
 ) -> ResponseFacts {
   let json : Json? = try @json.parse(body_text[:]) catch {
     _ => None
   } noraise {
     j => Some(j)
   }
-  { status, headers, body_text, elapsed_ms, json, }
+  { status, headers, body_text, elapsed_ms, json, body_truncated, }
 }
 
 ///|
@@ -839,7 +842,16 @@ pub fn Assertion::evaluate(self : Assertion, facts : ResponseFacts) -> Verdict {
       }
     JsonPath(path) =>
       match facts.json {
-        None => Fail("json_path " + path + ": response body is not JSON")
+        None =>
+          if facts.body_truncated {
+            Fail(
+              "json_path " +
+              path +
+              ": response body is not JSON (truncated at max_body_bytes)",
+            )
+          } else {
+            Fail("json_path " + path + ": response body is not JSON")
+          }
         Some(root) =>
           match json_path(root, path) {
             None => Fail("json_path " + path + ": not found")

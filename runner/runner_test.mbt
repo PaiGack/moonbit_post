@@ -383,6 +383,58 @@ async test "runner: capture_body 捕获响应体，默认不带" {
 }
 
 ///|
+async test "runner: 响应体截断时默认报告也保留截断诊断" {
+  let (server, port) = start_loopback()
+  defer server.close()
+  let json = @json.parse(
+    ("{\n  \"info\": { \"name\": \"truncated\" },\n  \"item\": [\n" +
+    "    { \"name\": \"login\", \"event\": [ { \"listen\": \"test\", \"script\": { \"exec\": [\n" +
+    "      \"status == 200\", \"json_path $.token exists\"\n" +
+    "    ] } } ], \"request\": { \"method\": \"GET\", \"header\": [], \"url\": { \"raw\": \"http://127.0.0.1:" +
+    port.to_string() +
+    "/login\" } } }\n  ]\n}")[:],
+  ) catch {
+    _ => abort("bad json")
+  }
+  let collection = @collection.parse_collection(json) catch {
+    _ => abort("bad collection")
+  }
+  let holder : Ref[@runner.RunReport?] = Ref(None)
+  @async.with_timeout(5000, () => {
+    @async.with_task_group(group => {
+      group.spawn_bg(no_wait=true, () => serve_routes(server, 1))
+      holder.val = Some(
+        @runner.run_collection(
+          collection,
+          options=@runner.RunOptions::new(
+            @collection.VarScope::from_collection(collection),
+          ).with_max_body_bytes(8),
+        ),
+      )
+    })
+  })
+  let report = holder.val.unwrap()
+  assert_eq(report.cases[0].body, None)
+  assert_true(report.cases[0].body_truncated)
+  assert_eq(report.cases[0].outcome, AssertFailed(1))
+  let msg = match report.cases[0].asserts.results[1].verdict {
+    Pass => fail("should fail")
+    Fail(m) => m
+  }
+  assert_eq(
+    msg, "json_path $.token: response body is not JSON (truncated at max_body_bytes)",
+  )
+  assert_true(report.to_text().contains("body (truncated at max_body_bytes)"))
+  guard report.to_json() is Object(root) else { fail("root is not an object") }
+  guard root.get("cases") is Some(Array(out_cases)) else {
+    fail("missing cases")
+  }
+  guard out_cases[0] is Object(case) else { fail("case is not an object") }
+  assert_eq(case.get("body_truncated"), Some(Json::boolean(true)))
+  assert_true(case.get("body") is None)
+}
+
+///|
 async test "runner: 多行 pm.test + pm.expect(pm.response.code) 在非 2xx 时失败" {
   let (server, port) = start_loopback()
   defer server.close()

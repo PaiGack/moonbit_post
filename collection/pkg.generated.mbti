@@ -228,8 +228,9 @@ pub struct ResponseFacts {
   body_text : String
   elapsed_ms : Int64
   json : @json.Json?
+  body_truncated : Bool
 }
-pub fn ResponseFacts::new(Int32, Array[(String, String)], String, Int64) -> Self
+pub fn ResponseFacts::new(Int32, Array[(String, String)], String, Int64, body_truncated? : Bool) -> Self
 
 pub struct ScriptParse {
   assertions : Array[Assertion]

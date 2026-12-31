@@ -72,11 +72,11 @@ mpost run [file|-] [--json] [--show-body]
   - `--no-cookies`：禁用 Cookie，不能与 `--cookie-jar` / `--cookie` / `--workspace-cookies` 同时使用；`--workspace-cookies` 不能与 `--cookie-jar` 同用。
 - **其它 flag**：
   - `--json`：stdout 输出机器可读 JSON 报告。
-  - `--show-body`：把每个请求的响应体文本收进报告（可与 `--json` 组合）。文本报告在 case 下缩进显示 `body`（空为 `body: (empty)`，截断标 `body (truncated)`）；JSON case 增加 `body` 与 `body_truncated` 字段。响应体仍受 `max_body_bytes`（默认 4MB）限制。
+  - `--show-body`：把每个请求的响应体文本收进报告（可与 `--json` 组合）。文本报告在 case 下缩进显示 `body`（空为 `body: (empty)`，截断标 `body (truncated)`）；JSON case 增加 `body` 字段。响应体仍受 `max_body_bytes`（默认 4MB）限制；截断标记 `body_truncated` 无论是否开启 `--show-body` 都会保留。
   - 限制优先级：单请求 `x-mpost-settings` > CLI flag > 环境变量 > `workspace.json.settings` > 默认值。
   - 默认：总超时 30000ms、连接超时 10000ms、响应体上限 4MB（超出截断）、TLS 校验开启、跟随重定向（最多 10 跳）。
 - **退出码**：`0` 全部通过或没有断言；`1` 有断言失败或请求出错；`2` 参数错误、文件/解析失败、工作区定位失败、写 cookie 文件失败（测试全部通过时）。断言失败优先于 cookie 写失败（退 1）。
-- **文本报告**：首行 `<name> — X passed, Y failed, Z errored (N total)`；随后每条 `PASS `/`FAIL `/`ERROR` 行，跟方法、URL、状态码（无则 `-`）、耗时；失败原因缩进显示；`--show-body` 时每个 case 追加缩进的 `body`；末尾列出 warnings。
+- **文本报告**：首行 `<name> — X passed, Y failed, Z errored (N total)`；随后每条 `PASS `/`FAIL `/`ERROR` 行，跟方法、URL、状态码（无则 `-`）、耗时；失败原因缩进显示；`--show-body` 时每个 case 追加缩进的 `body`；响应体截断时即使未开 `--show-body` 也追加 `body (truncated at max_body_bytes)` 提示；末尾列出 warnings。
 - **`--json` 报告结构**：
   ```json
   {
@@ -90,13 +90,14 @@ mpost run [file|-] [--json] [--show-body]
         "outcome": "passed",
         "status": 200,
         "elapsed_ms": 12,
-        "asserts": [{ "assert": "status == 200", "status": "pass" }]
+        "asserts": [{ "assert": "status == 200", "status": "pass" }],
+        "body_truncated": false
       }
     ],
     "warnings": []
   }
   ```
-  `outcome` 为 `passed` / `failed` / `errored`；`status` 可为 `null`；断言失败带 `message`，请求出错 case 带 `error`；`asserts[].status` 为 `pass` / `fail`；顶层 `warnings` 为 `[{ "name", "message" }]`（未识别断言行等）；`--show-body` 时 case 额外带 `body` 与 `body_truncated`。stdout 只有报告，cookie warning / 同步错误走 stderr。
+  `outcome` 为 `passed` / `failed` / `errored`；`status` 可为 `null`；断言失败带 `message`，请求出错 case 带 `error`；`asserts[].status` 为 `pass` / `fail`；顶层 `warnings` 为 `[{ "name", "message" }]`（未识别断言行等）；case 始终带 `body_truncated`（响应体因 `max_body_bytes` 截断时为 `true`），`--show-body` 时额外带 `body`。stdout 只有报告，cookie warning / 同步错误走 stderr。
 
 ### 常用命令示例
 

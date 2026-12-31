@@ -1386,7 +1386,7 @@ fn status_hint_spans(frame : Frame) -> Array[Span] {
       ("↑↓", "pick"),
       ("pgup/pgdn", "scroll"),
       ("tab", "list/detail"),
-      ("←→", "hscroll"),
+      ("w", "wrap"),
       ("y", "copy"),
       ("esc/q", "close"),
     ]

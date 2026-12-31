@@ -138,7 +138,11 @@ pub fn RunReport::to_text(self : RunReport) -> String {
           }
         }
       }
-      None => ()
+      None =>
+        if c.body_truncated {
+          buf.write_char('\n')
+          buf.write_string("       body (truncated at max_body_bytes)")
+        }
     }
   }
   if !self.warnings.is_empty() {
@@ -190,12 +194,10 @@ pub fn RunReport::to_json(self : RunReport) -> Json {
       None => ()
     }
     match c.body {
-      Some(body) => {
-        m.set("body", Json::string(body))
-        m.set("body_truncated", Json::boolean(c.body_truncated))
-      }
+      Some(body) => m.set("body", Json::string(body))
       None => ()
     }
+    m.set("body_truncated", Json::boolean(c.body_truncated))
     m.set("asserts", Json::array(verdicts))
     cases.push(Json::object(m))
   }

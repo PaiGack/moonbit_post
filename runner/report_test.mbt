@@ -186,6 +186,34 @@ test "report: 捕获的响应体输出到 text/json（text 保留换行并清洗
 }
 
 ///|
+test "report: 未捕获响应体但截断时 text/json 仍提示截断" {
+  let cases : Array[@runner.CaseResult] = [
+    @runner.CaseResult::new(
+      "demo",
+      "GET",
+      "http://127.0.0.1:1/x",
+      Passed,
+      Some(200),
+      1L,
+      @runner.CaseAssert::new([], []),
+      None,
+    ).with_truncated(true),
+  ]
+  let report = @runner.RunReport::new("demo", cases, [])
+  assert_true(
+    report.to_text().contains("       body (truncated at max_body_bytes)"),
+  )
+  let json = report.to_json()
+  guard json is Object(root) else { fail("root is not an object") }
+  guard root.get("cases") is Some(Array(out_cases)) else {
+    fail("missing cases")
+  }
+  guard out_cases[0] is Object(case) else { fail("case is not an object") }
+  assert_true(case.get("body") is None)
+  assert_eq(case.get("body_truncated"), Some(Json::boolean(true)))
+}
+
+///|
 test "report: 未捕获响应体时 text/json 都不带 body" {
   let cases : Array[@runner.CaseResult] = [
     @runner.CaseResult::new(

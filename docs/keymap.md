@@ -6,8 +6,8 @@
 ## 页面骨架（80×24）
 
 ```
-行 0   mpost v<version>   ~/repo/.mpost   env: dev                           [Settings]
-行 1   ╭─ Workspace ──────────╮╭─ Request · /auth/login ─────────────────────────────╮
+行 0   mpost v<version>   ~/repo/.mpost   env: dev                    [History] [Settings]
+行 1   ╭─ Workspace ───── [-]╮╭─ Request · /auth/login ─────────────────────────────╮
 行 2   │ ▾ auth               ││ [POST] http://127.0.0.1:8080/auth/login      [Send] │
 行 3   │   login        POST  ││ Params   ▸ Body (raw)   Auth   Headers (7)  Settings cURL │
 行 4   │ > refresh      POST  ││ {                                                    │
@@ -62,7 +62,7 @@
 | `r` | Response 焦点处于 `Failed` 时直接重试发送；其余按响应视图 `Body → Headers → Raw → Timeline` 循环切换 |
 | `ctrl+r` | 任何焦点下重试/重发当前请求（发送中 / 流式进行中不重复发送） |
 | `ctrl+p` | 打开 `Command Palette`（模糊筛选全部常用命令、新建/重命名/移动文件夹与请求、主题切换 `Dark / Light / High-Contrast` 与 `--accessible` 无障碍光标开关，内置 Secrets 复制通道、请求复制/重命名/协议切换、Request History 与请求/环境跳转） |
-| `ctrl+h` | 浏览态打开当前请求的历史浮层（按时间倒序回看历次成功/HTTP 错误/失败/流摘要；编辑态仍为直达 Headers 标签） |
+| `ctrl+h` / `Backspace` | 浏览态打开当前请求的历史浮层（按时间倒序回看历次成功/HTTP 错误/失败/流摘要；标准终端下 `Ctrl+H` 解码为 `Backspace`，编辑态仍为直达 Headers 标签） |
 | `ctrl+w` | 浏览态折叠 / 展开 Workspace 左栏（同一快捷键切换；编辑态仍为文本格前删一词） |
 | `w` | 当前焦点面板的软折行开关：Response 焦点折响应区、其余焦点折请求区；也可直接点击面板右上角的 `wrap:on` / `wrap:off` 徽标切换 |
 | `m` | 响应正文超过 64KB 预览窗口时再加载 +64KB；cURL 预览中切换密钥显隐，环境管理器中同 |
@@ -73,7 +73,7 @@
 | `Esc` | 层级化退栈：依次关闭确认框 / 浮层 / 搜索栏 / 单元格输入 / 编辑态（若脏则弹 `Unsaved Changes`）；最顶层弹 `Quit mpost` 确认框（默认高亮 `[ Cancel ]`）；单栏非树视图先回到树视图 |
 | `Ctrl+C` | 第 0 层无条件立即退出（任何模态/输入卡死兜底） |
 
-> 注：已移除旧版容易误触发或与小写冲突的 `1/2/3/V/S/P/B/W/b/H/A/p/G/Z` 快捷键；所有
+> 注：已移除旧版容易误触发或与小写冲突的 `1/2/3/V/S/P/B/b/H/A/p/G/Z` 快捷键；所有
 > 快捷入口均可通过小写单键、`ctrl+*` 或 `ctrl+p` 命令面板访问。`Ctrl+J` 是 Windows
 > Terminal 对 `Ctrl+Enter` 的兼容写法，编辑态下等同保存并发送。
 

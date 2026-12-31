@@ -181,6 +181,15 @@ pub fn CaseResult::with_body(
 }
 
 ///|
+/// 无条件标记响应体被 `max_body_bytes` 截断（即使未捕获 body 文本）。
+pub fn CaseResult::with_truncated(
+  self : CaseResult,
+  truncated : Bool,
+) -> CaseResult {
+  { ..self, body_truncated: truncated, }
+}
+
+///|
 pub fn RunReport::new(
   collection_name : String,
   cases : Array[CaseResult],
@@ -380,7 +389,7 @@ async fn run_one(
     asserts,
     error: None,
     body: None,
-    body_truncated: false,
+    body_truncated: resp.truncated,
   }
   if capture_body {
     result.with_body(resp.text(), resp.truncated)

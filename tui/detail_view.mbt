@@ -1996,6 +1996,7 @@ fn emit_json_node(
   depth : Int32,
   comma : Bool,
   folds : Map[String, Unit],
+  show_fold~ : Bool = true,
 ) -> Unit {
   let spans : Array[Span] = []
   let indent = spaces(depth * 2)
@@ -2003,7 +2004,9 @@ fn emit_json_node(
     spans.push(Span::new(indent, style_default))
   }
   if depth >= max_json_render_depth {
-    spans.push(Span::new("  ", style_default))
+    if show_fold {
+      spans.push(Span::new("  ", style_default))
+    }
     match key {
       Some(k) => {
         spans.push(Span::new(@json.Json::string(k).stringify(), style_key))
@@ -2017,16 +2020,18 @@ fn emit_json_node(
     return
   }
   // 折叠标记放在行首（缩进之后、key 之前）：`- "a": {` / `+ "a": { ... }`
-  let foldable = match value {
-    Object(members) => members.length() > 0
-    Array(items) => items.length() > 0
-    _ => false
-  }
-  if foldable {
-    let collapsed = folds.contains(path)
-    spans.push(Span::new(if collapsed { "+ " } else { "- " }, style_dim))
-  } else {
-    spans.push(Span::new("  ", style_default))
+  if show_fold {
+    let foldable = match value {
+      Object(members) => members.length() > 0
+      Array(items) => items.length() > 0
+      _ => false
+    }
+    if foldable {
+      let collapsed = folds.contains(path)
+      spans.push(Span::new(if collapsed { "+ " } else { "- " }, style_dim))
+    } else {
+      spans.push(Span::new("  ", style_default))
+    }
   }
   match key {
     Some(k) => {
@@ -2036,17 +2041,20 @@ fn emit_json_node(
     None => ()
   }
   let tail = if comma { "," } else { "" }
+  let close_indent = spaces(depth * 2 + (if show_fold { 2 } else { 0 }))
   match value {
     Object(members) =>
       if members.length() == 0 {
         spans.push(Span::new("{}" + tail, style_default))
         out.push(DetailLine::new(spans, None))
-      } else if folds.contains(path) {
+      } else if show_fold && folds.contains(path) {
         spans.push(Span::new("{ ... }" + tail, style_default))
         out.push(DetailLine::new(spans, Some(path)))
       } else {
         spans.push(Span::new("{", style_default))
-        out.push(DetailLine::new(spans, Some(path)))
+        out.push(
+          DetailLine::new(spans, if show_fold { Some(path) } else { None }),
+        )
         let entries = members.to_array()
         for index, entry in entries {
           emit_json_node(
@@ -2057,22 +2065,23 @@ fn emit_json_node(
             depth + 1,
             index + 1 < entries.length(),
             folds,
+            show_fold~,
           )
         }
-        out.push(
-          DetailLine::plain(spaces(depth * 2 + 2) + "}" + tail, style_default),
-        )
+        out.push(DetailLine::plain(close_indent + "}" + tail, style_default))
       }
     Array(items) =>
       if items.length() == 0 {
         spans.push(Span::new("[]" + tail, style_default))
         out.push(DetailLine::new(spans, None))
-      } else if folds.contains(path) {
+      } else if show_fold && folds.contains(path) {
         spans.push(Span::new("[ ... ]" + tail, style_default))
         out.push(DetailLine::new(spans, Some(path)))
       } else {
         spans.push(Span::new("[", style_default))
-        out.push(DetailLine::new(spans, Some(path)))
+        out.push(
+          DetailLine::new(spans, if show_fold { Some(path) } else { None }),
+        )
         for index, item in items {
           emit_json_node(
             out,
@@ -2082,11 +2091,10 @@ fn emit_json_node(
             depth + 1,
             index + 1 < items.length(),
             folds,
+            show_fold~,
           )
         }
-        out.push(
-          DetailLine::plain(spaces(depth * 2 + 2) + "]" + tail, style_default),
-        )
+        out.push(DetailLine::plain(close_indent + "]" + tail, style_default))
       }
     String(_) => {
       spans.push(Span::new(value.stringify() + tail, style_string))

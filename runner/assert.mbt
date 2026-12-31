@@ -75,6 +75,7 @@ pub fn facts_of_response(
     headers,
     resp.text(),
     resp.elapsed_ms,
+    body_truncated=resp.truncated,
   )
 }
 

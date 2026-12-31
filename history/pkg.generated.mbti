@@ -95,6 +95,7 @@ pub suberror HistoryError {
 // Types and methods
 #derive(Eq, @debug.Debug)
 pub(all) struct HistoryEntry {
+  send_id : String
   timestamp_ms : Int64
   request_name : String
   http_method : String

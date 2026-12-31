@@ -148,7 +148,9 @@ tests/         PTY 端到端与跨包集成测试（含 Python 辅助脚本）
   认不出的断言行作为失败断言并记 warning，不再静默跳过导致假 PASS。
 - `runner` 按 collection 顺序执行，单条失败不中断后续请求；生成 `RunReport`，输出文本或
   JSON 报告（含 warnings）；`--show-body` 捕获响应体并写入文本 / JSON（文本保留换行并
-  清洗控制字符，JSON 带 `body` / `body_truncated`）。
+  清洗控制字符，JSON 带 `body`）。`body_truncated` 无条件保留：即使不开 `--show-body`，
+  JSON case 也带 `body_truncated`，文本报告在截断时追加 `body (truncated at max_body_bytes)`；
+  截断的响应体也会让 `ResponseFacts` 的 `json_path` 失败文案点明 `max_body_bytes`。
 - 退出码：全部通过 / 无断言 `0`；断言失败或请求出错 `1`；参数/读取/解析/工作区定位错误 `2`。
 - `mpost run` 无参跑当前工作区（必须已存在 `.mpost/`，不就地新建）；逐请求应用
   `x-mpost-settings`。

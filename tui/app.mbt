@@ -49,7 +49,7 @@ pub(all) struct AppState {
   request_revisions : Map[String, Int32]
   /// 当前焦点（List / Request / Response；Detail 兼容 Request）
   mut focus : Focus
-  /// Workspace 左栏是否已收起（顶栏 `[Workspace]` / `Ctrl+W` 切换）
+  /// Workspace 左栏是否已收起（`Ctrl+W` / Workspace 顶边框 `[-]` 切换）
   mut workspace_collapsed : Bool
   /// 请求区（右栏上段）的滚动位置
   request_scroll : Viewport
@@ -4351,8 +4351,36 @@ pub fn handle_mouse(event : @input.MouseEvent, state : AppState) -> Bool {
         row0 > pane.rect.bottom {
         state.close_history()
       } else if pane.inner_width() >= 64 {
-        let list_w = min(max(pane.inner_width() * 36 / 100, 24), 48)
+        let all_mode = view.request_key == all_history_key
+        let list_w = history_list_width(pane.inner_width(), all_mode)
         view.detail_focus = col0 >= pane.inner_left() + list_w + 2
+        if !view.detail_focus && !entries.is_empty() {
+          let warn_rows = if view.warning is Some(_) { 1 } else { 0 }
+          let base_top = pane.inner_top() + warn_rows
+          let total_rows = max(pane.inner_bottom() - base_top + 1, 1)
+          let content_top = if total_rows >= 3 {
+            base_top + 1
+          } else {
+            base_top
+          }
+          let content_rows = max(pane.inner_bottom() - content_top + 1, 1)
+          if row0 >= content_top && row0 <= pane.inner_bottom() {
+            let cur = clamp(view.cursor, 0, entries.length() - 1)
+            let list_rows = build_history_list_rows(entries)
+            let start = history_list_scroll_start(list_rows, cur, content_rows)
+            let r_idx = start + (row0 - content_top)
+            if r_idx >= 0 && r_idx < list_rows.length() {
+              match list_rows[r_idx] {
+                EntryRow(clicked) => {
+                  view.cursor = clicked
+                  view.detail_scroll = 0
+                  view.detail_hscroll = 0
+                }
+                DateHeader(_) => ()
+              }
+            }
+          }
+        }
       }
     }
     return false
@@ -6404,7 +6432,7 @@ fn handle_workspace_chrome_mouse(
 }
 
 ///|
-/// 顶栏 `[History]` 按钮命中（位于 `[Workspace]` 与 `[Settings]` 之间）。
+/// 顶栏 `[History]` 按钮命中（位于 `[Settings]` 左侧）。
 fn top_bar_history_hit(layout : Layout, col0 : Int32) -> Bool {
   let settings_w = display_width("[Settings]")
   let history_w = display_width("[History]")

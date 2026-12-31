@@ -54,6 +54,7 @@ pub struct CaseResult {
 }
 pub fn CaseResult::new(String, String, String, CaseOutcome, Int32?, Int64, CaseAssert, String?) -> Self
 pub fn CaseResult::with_body(Self, String, Bool) -> Self
+pub fn CaseResult::with_truncated(Self, Bool) -> Self
 
 pub struct RunOptions {
   scope : @collection.VarScope

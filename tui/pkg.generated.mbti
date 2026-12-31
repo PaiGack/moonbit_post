@@ -1588,6 +1588,7 @@ pub(all) struct HistoryViewState {
   mut cursor : Int32
   mut detail_scroll : Int32
   mut detail_hscroll : Int32
+  mut detail_wrap : Bool
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
@@ -1598,6 +1599,7 @@ pub fn HistoryViewState::move_selection(Self, Int32, Int32) -> Unit
 pub fn HistoryViewState::new(String, String?) -> Self
 pub fn HistoryViewState::scroll_detail(Self, Int32) -> Unit
 pub fn HistoryViewState::scroll_detail_horizontal(Self, Int32) -> Unit
+pub fn HistoryViewState::toggle_detail_wrap(Self) -> Unit
 pub fn HistoryViewState::without_request() -> Self
 
 #derive(Eq, @debug.Debug)

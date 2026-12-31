@@ -66,6 +66,8 @@ pub fn HistoryResult::badge(self : HistoryResult) -> String {
 /// 一条发送历史记录。
 #derive(Eq, Debug)
 pub(all) struct HistoryEntry {
+  /// 发送序号（同一历史文件内唯一；旧历史文件缺失时回退为 `""`）。
+  send_id : String
   timestamp_ms : Int64
   request_name : String
   http_method : String
@@ -92,6 +94,7 @@ pub fn HistoryEntry::new(
   elapsed_ms : Int32,
 ) -> HistoryEntry {
   {
+    send_id: "",
     timestamp_ms,
     request_name,
     http_method,
@@ -177,6 +180,7 @@ fn history_entry_to_json(entry : HistoryEntry) -> Json {
   }
   Json::object(
     Map([
+      ("send_id", Json::string(entry.send_id)),
       ("timestamp_ms", Json::number(entry.timestamp_ms.to_double())),
       ("request_name", Json::string(entry.request_name)),
       ("method", Json::string(entry.http_method)),
@@ -379,6 +383,10 @@ fn history_entry_from_json(json : Json) -> HistoryEntry raise HistoryError {
     _ => raise InvalidHistory("entry must be an object")
   }
   {
+    send_id: match history_optional_string(m, "send_id") {
+      Some(id) if id != "" => id
+      _ => ""
+    },
     timestamp_ms: history_required_int64(m, "timestamp_ms"),
     request_name: history_required_string(m, "request_name"),
     http_method: history_required_string(m, "method"),

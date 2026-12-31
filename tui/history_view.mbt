@@ -12,6 +12,8 @@ pub(all) struct HistoryViewState {
   mut detail_scroll : Int32
   /// 详情长行水平滚动偏移
   mut detail_hscroll : Int32
+  /// 详情长行是否自动折行（默认开启）
+  mut detail_wrap : Bool
   mut detail_focus : Bool
   mut loading : Bool
   mut warning : String?
@@ -30,6 +32,7 @@ pub fn HistoryViewState::new(
     cursor: 0,
     detail_scroll: 0,
     detail_hscroll: 0,
+    detail_wrap: true,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -46,6 +49,7 @@ pub fn HistoryViewState::without_request() -> HistoryViewState {
     cursor: 0,
     detail_scroll: 0,
     detail_hscroll: 0,
+    detail_wrap: true,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -66,6 +70,7 @@ pub fn HistoryViewState::all_requests() -> HistoryViewState {
     cursor: 0,
     detail_scroll: 0,
     detail_hscroll: 0,
+    detail_wrap: true,
     detail_focus: false,
     loading: false,
     warning: None,
@@ -102,6 +107,13 @@ pub fn HistoryViewState::scroll_detail_horizontal(
   delta : Int32,
 ) -> Unit {
   self.detail_hscroll = max(self.detail_hscroll + delta, 0)
+}
+
+///|
+pub fn HistoryViewState::toggle_detail_wrap(self : HistoryViewState) -> Unit {
+  self.detail_wrap = !self.detail_wrap
+  self.detail_hscroll = 0
+  self.detail_scroll = 0
 }
 
 ///|
@@ -651,6 +663,7 @@ fn AppState::finalize_normal_send(
         outcome.truncated
       }
       let entry : @history.HistoryEntry = {
+        send_id,
         timestamp_ms: @async.now(),
         request_name: meta.request_name,
         http_method: meta.http_method,
@@ -714,6 +727,7 @@ fn AppState::finalize_stream_send(
         return
       }
       let entry : @history.HistoryEntry = {
+        send_id,
         timestamp_ms: now,
         request_name: meta.request_name,
         http_method: meta.http_method,
@@ -879,56 +893,399 @@ pub fn history_popup_pane(layout : Layout) -> Pane? {
 }
 
 ///|
-/// 按水平偏移裁切一行文本：跳过前 `hscroll` 列，最多保留 `max_width` 列，
-/// 超宽时右侧以 `…`（ASCII 模式 `...`）提示还有内容。
-fn history_line_window(
-  text : String,
-  max_width : Int32,
-  hscroll : Int32,
+fn history_status_style(status : Int32?) -> Style {
+  match status {
+    Some(code) if code >= 200 && code < 300 => style_added
+    Some(code) if code >= 300 && code < 400 => style_modified
+    Some(_) => style_removed
+    None => style_removed
+  }
+}
+
+///|
+fn history_method_style(http_method : String) -> Style {
+  match http_method {
+    "GET" | "HEAD" | "OPTIONS" => style_added
+    "POST" | "PUT" | "PATCH" => style_modified
+    "DELETE" => style_removed
+    _ => style_focus
+  }
+}
+
+///|
+/// 历史浮层宽屏左栏宽度：单请求模式只展示圆点/时间/耗时（最小 18 列），把宽度留给右侧详情。
+fn history_list_width(inner_w : Int32, all_mode : Bool) -> Int32 {
+  if all_mode {
+    min(max(inner_w * 34 / 100, 24), 44)
+  } else {
+    min(max(inner_w * 18 / 100, 18), 22)
+  }
+}
+
+///|
+priv enum HistoryListRow {
+  DateHeader(String)
+  EntryRow(Int32)
+}
+
+///|
+fn build_history_list_rows(
+  entries : Array[@history.HistoryEntry],
+) -> Array[HistoryListRow] {
+  let rows : Array[HistoryListRow] = []
+  let mut last_date = ""
+  for i = 0; i < entries.length(); i = i + 1 {
+    let date = format_request_date(entries[i].timestamp_ms)
+    if date != last_date {
+      rows.push(DateHeader(date))
+      last_date = date
+    }
+    rows.push(EntryRow(i))
+  }
+  rows
+}
+
+///|
+/// 计算列表滚动起始行，保证当前选中条目及紧邻其上的日期头（若空间允许）可见。
+fn history_list_scroll_start(
+  list_rows : Array[HistoryListRow],
+  cur_entry : Int32,
+  visible_rows : Int32,
+) -> Int32 {
+  let mut cur_row : Int32 = 0
+  for i = 0; i < list_rows.length(); i = i + 1 {
+    match list_rows[i] {
+      EntryRow(idx) if idx == cur_entry => {
+        cur_row = i
+        break
+      }
+      _ => ()
+    }
+  }
+  let mut start = if cur_row >= visible_rows {
+    cur_row - visible_rows + 1
+  } else {
+    0
+  }
+  if start > 0 && cur_row == start && visible_rows >= 2 {
+    match list_rows[cur_row - 1] {
+      DateHeader(_) => start = start - 1
+      _ => ()
+    }
+  }
+  start
+}
+
+///|
+fn history_status_dot(status : Int32?, ascii : Bool) -> String {
+  if !ascii {
+    return "●"
+  }
+  match status {
+    Some(code) if code >= 200 && code < 300 => "+"
+    Some(code) if code >= 300 && code < 400 => "~"
+    _ => "!"
+  }
+}
+
+///|
+fn history_date_header_text(
+  date : String,
+  width : Int32,
   ascii : Bool,
 ) -> String {
-  if max_width <= 0 {
-    return ""
+  let dash = if ascii { "-" } else { "─" }
+  let prefix = dash + dash + " " + date + " "
+  let used = display_width(prefix)
+  if used >= width {
+    return truncate_to_width(prefix, width, ascii~)
   }
-  let ellipsis = if ascii { "..." } else { "…" }
-  let ellipsis_w = if ascii { 3 } else { 1 }
-  let budget = if max_width > ellipsis_w {
-    max_width - ellipsis_w
+  let rest = width - used
+  prefix + String::make(rest, if ascii { '-' } else { '─' })
+}
+
+///|
+/// 构造历史列表单行的带样式片段：
+/// - 单请求模式：彩色状态点 + 时间 + 耗时（左栏极简，把宽度留给右侧详情）
+/// - 全局模式：彩色状态点 + 时间 + 耗时 + HTTP 方法与请求名
+fn history_list_spans(
+  entry : @history.HistoryEntry,
+  time_text : String,
+  selected : Bool,
+  all_mode : Bool,
+  max_width : Int32,
+  ascii : Bool,
+) -> Array[Span] {
+  let spans : Array[Span] = []
+  let mark = if selected { "> " } else { "  " }
+  spans.push(Span::new(mark, if selected { style_focus } else { style_dim }))
+  spans.push(
+    Span::new(
+      history_status_dot(entry.status, ascii),
+      history_status_style(entry.status),
+    ),
+  )
+  spans.push(Span::new(" ", style_default))
+  spans.push(
+    Span::new(time_text, if selected { style_title } else { style_dim }),
+  )
+  spans.push(Span::new(" ", style_default))
+  let elapsed = @history.format_elapsed_ms(entry.elapsed_ms)
+  spans.push(Span::new(elapsed, style_dim))
+  if !all_mode {
+    return spans
+  }
+  let used_w : Int32 = 2 +
+    1 +
+    1 +
+    display_width(time_text) +
+    1 +
+    display_width(elapsed)
+  let rem = max_width - used_w - 1
+  if rem <= 2 {
+    return spans
+  }
+  spans.push(Span::new(" ", style_default))
+  let method_text = @history.sanitize_display_line(entry.http_method)
+  let method_w = display_width(method_text)
+  if method_w + 1 < rem {
+    spans.push(Span::new(method_text, history_method_style(entry.http_method)))
+    spans.push(Span::new(" ", style_default))
+    let label = if entry.request_name != "" {
+      entry.request_name
+    } else {
+      entry.url
+    }
+    let label_shown = truncate_to_width(
+      @history.sanitize_display_line(label),
+      rem - method_w - 1,
+      ascii~,
+    )
+    let label_style = if entry.error is Some(_) {
+      style_removed
+    } else if selected {
+      style_title
+    } else {
+      style_default
+    }
+    spans.push(Span::new(label_shown, label_style))
   } else {
-    max_width
+    spans.push(
+      Span::new(
+        truncate_to_width(method_text, rem, ascii~),
+        history_method_style(entry.http_method),
+      ),
+    )
   }
-  let mut skip = max(hscroll, 0)
-  let mut used = 0
-  let shown = StringBuilder()
-  for cluster in graphemes(text) {
-    let cw = cluster_width(cluster)
-    if skip > 0 {
-      if cw <= skip {
-        skip = skip - cw
-      } else {
-        let rem = cw - skip
-        if used + rem > budget {
-          break
+  spans
+}
+
+///|
+fn draw_history_list_rows(
+  screen : Screen,
+  x : Int32,
+  content_top : Int32,
+  content_rows : Int32,
+  list_w : Int32,
+  entries : Array[@history.HistoryEntry],
+  list_rows : Array[HistoryListRow],
+  start : Int32,
+  cur : Int32,
+  all_mode : Bool,
+  ascii : Bool,
+) -> Unit {
+  for row = 0; row < content_rows; row = row + 1 {
+    let r_idx = start + row
+    if r_idx < list_rows.length() {
+      match list_rows[r_idx] {
+        DateHeader(date) =>
+          screen.write_styled(
+            x,
+            content_top + row,
+            history_date_header_text(date, list_w, ascii),
+            style_dim,
+          )
+        EntryRow(idx) => {
+          let spans = history_list_spans(
+            entries[idx],
+            format_request_clock(entries[idx].timestamp_ms),
+            idx == cur,
+            all_mode,
+            list_w,
+            ascii,
+          )
+          write_spans(screen, x, content_top + row, list_w, spans)
         }
-        shown.write_string(spaces(rem))
-        used += rem
-        skip = 0
       }
-      continue
     }
-    if used + cw > budget {
-      break
-    }
-    shown.write_string(cluster.to_owned())
-    used += cw
   }
-  let fitted = shown.to_string()
-  let total = if max_width > ellipsis_w {
-    fitted + ellipsis + spaces(max_width - used - ellipsis_w)
+}
+
+///|
+/// 构造历史详情页的带样式行（支持 JSON 美化着色与自动折行）。
+fn history_detail_display_lines(
+  entry : @history.HistoryEntry,
+  time_text : String,
+  max_width : Int32,
+  wrap : Bool,
+) -> Array[DetailLine] {
+  let raw : Array[DetailLine] = []
+  let title_spans : Array[Span] = [
+    Span::new(
+      @history.sanitize_display_line(entry.http_method),
+      history_method_style(entry.http_method),
+    ),
+  ]
+  if entry.request_name != "" {
+    title_spans.push(Span::new("  ", style_default))
+    title_spans.push(
+      Span::new(@history.sanitize_display_line(entry.request_name), style_title),
+    )
+  }
+  raw.push(DetailLine::new(title_spans, None))
+  raw.push(
+    DetailLine::plain(@history.sanitize_display_line(entry.url), style_default),
+  )
+  raw.push(DetailLine::plain("", style_default))
+  let status_spans : Array[Span] = [Span::new("Status   ", style_dim)]
+  match entry.status {
+    Some(code) => {
+      let reason = match entry.reason {
+        Some(r) if r != "" => " " + @history.sanitize_display_line(r)
+        _ => ""
+      }
+      status_spans.push(
+        Span::new("\{code}\{reason}", history_status_style(entry.status)),
+      )
+      status_spans.push(Span::new(" (\{entry.outcome().badge()})", style_dim))
+    }
+    None =>
+      status_spans.push(
+        Span::new("\{entry.outcome().badge()} (no response)", style_removed),
+      )
+  }
+  status_spans.push(
+    Span::new(
+      "  ·  \{@history.format_elapsed_ms(entry.elapsed_ms)}",
+      style_dim,
+    ),
+  )
+  raw.push(DetailLine::new(status_spans, None))
+  let time_spans : Array[Span] = [
+    Span::new("Time     ", style_dim),
+    Span::new(time_text, style_default),
+  ]
+  match entry.environment {
+    Some(env) if env != "" => {
+      time_spans.push(Span::new("  ·  Env ", style_dim))
+      time_spans.push(Span::new(@history.sanitize_display_line(env), style_key))
+    }
+    _ => ()
+  }
+  raw.push(DetailLine::new(time_spans, None))
+  match entry.stream {
+    Some(stream) => {
+      let count = match entry.event_count {
+        Some(n) => n.to_string()
+        None => "0"
+      }
+      let stream_spans : Array[Span] = [
+        Span::new("Stream   ", style_dim),
+        Span::new(@history.sanitize_display_line(stream), style_modified),
+        Span::new("  ·  events: \{count}", style_default),
+      ]
+      match entry.ending {
+        Some(ending) if ending != "" =>
+          stream_spans.push(
+            Span::new(
+              "  ·  " + @history.sanitize_display_line(ending),
+              style_dim,
+            ),
+          )
+        _ => ()
+      }
+      raw.push(DetailLine::new(stream_spans, None))
+    }
+    None => ()
+  }
+  match entry.error {
+    Some(error) => {
+      raw.push(DetailLine::plain("", style_default))
+      raw.push(DetailLine::plain("Error", style_removed))
+      for line in @history.sanitize_display_lines(error) {
+        raw.push(DetailLine::plain("  " + line, style_removed))
+      }
+    }
+    None => ()
+  }
+  raw.push(DetailLine::plain("", style_default))
+  raw.push(
+    DetailLine::plain("Headers (\{entry.headers.length()})", style_title),
+  )
+  if entry.headers.is_empty() {
+    raw.push(DetailLine::plain("  (none)", style_dim))
   } else {
-    fitted + spaces(max_width - used)
+    for header in entry.headers {
+      raw.push(
+        DetailLine::new(
+          [
+            Span::new("  ", style_default),
+            Span::new(
+              @history.sanitize_display_line(header.name) + ": ",
+              style_key,
+            ),
+            Span::new(
+              @history.sanitize_display_line(header.value),
+              style_default,
+            ),
+          ],
+          None,
+        ),
+      )
+    }
   }
-  total
+  raw.push(DetailLine::plain("", style_default))
+  let body_title_spans : Array[Span] = [Span::new("Body", style_title)]
+  if entry.body_truncated {
+    body_title_spans.push(Span::new(" (truncated)", style_modified))
+  }
+  raw.push(DetailLine::new(body_title_spans, None))
+  match entry.body_preview {
+    None => raw.push(DetailLine::plain("  (none)", style_dim))
+    Some(body) =>
+      match try_json_parse(body) {
+        Some(json_val) => {
+          let json_lines : Array[DetailLine] = []
+          emit_json_node(
+            json_lines,
+            "$",
+            None,
+            json_val,
+            1,
+            false,
+            Map([]),
+            show_fold=false,
+          )
+          for jl in json_lines {
+            raw.push(jl)
+          }
+        }
+        None =>
+          for line in @history.sanitize_display_lines(body) {
+            raw.push(DetailLine::plain("  " + line, style_default))
+          }
+      }
+  }
+  if !wrap || max_width <= 0 {
+    return raw
+  }
+  let wrapped : Array[DetailLine] = []
+  for line in raw {
+    for part in wrap_detail_line(line, max_width) {
+      wrapped.push(part)
+    }
+  }
+  wrapped
 }
 
 ///|
@@ -945,7 +1302,20 @@ fn draw_history_overlay(
     None => return
   }
   clear_pane(screen, pane)
-  paint_pane_styled(screen, pane, true, ascii=frame.accessible)
+  let right_summary = if entries.is_empty() {
+    ""
+  } else {
+    let cur = clamp(view.cursor, 0, entries.length() - 1)
+    "\{cur + 1}/\{entries.length()}"
+  }
+  paint_pane_styled(
+    screen,
+    pane,
+    true,
+    right_summary~,
+    right_summary_style=style_dim,
+    ascii=frame.accessible,
+  )
   let x = pane.inner_left()
   let y = pane.inner_top()
   let w = pane.inner_width()
@@ -983,34 +1353,74 @@ fn draw_history_overlay(
   }
   let cur = clamp(view.cursor, 0, entries.length() - 1)
   let rows = max(bottom - top + 1, 1)
+  let all_mode = view.request_key == all_history_key
   let wide = w >= 64
+  let lead = if frame.accessible { "> " } else { "▸ " }
   if wide {
-    let list_w = min(max(w * 36 / 100, 24), 48)
+    let list_w = history_list_width(w, all_mode)
     let sep_x = x + list_w
     let detail_x = sep_x + 2
     let detail_w = max(w - list_w - 3, 1)
-    let start = if cur >= rows { cur - rows + 1 } else { 0 }
-    for row = 0; row < rows; row = row + 1 {
-      let idx = start + row
-      if idx < entries.length() {
-        let selected = idx == cur
-        let mark = if selected { "> " } else { "  " }
-        let summary = @history.history_summary_line(
-          entries[idx],
-          format_request_clock(entries[idx].timestamp_ms),
-        )
-        screen.write_styled(
-          x,
-          top + row,
-          truncate_to_width(mark + summary, list_w, ascii=frame.accessible),
-          if selected {
-            style_title
-          } else {
-            style_default
-          },
-        )
+    let has_header = rows >= 3
+    let content_top = if has_header { top + 1 } else { top }
+    let content_rows = max(bottom - content_top + 1, 1)
+    if has_header {
+      let list_title = if all_mode {
+        "All Requests (\{entries.length()})"
+      } else {
+        "Entries (\{entries.length()})"
       }
+      let list_hdr = if !view.detail_focus {
+        lead + list_title
+      } else {
+        "  " + list_title
+      }
+      screen.write_styled(
+        x,
+        top,
+        truncate_to_width(list_hdr, list_w, ascii=frame.accessible),
+        if !view.detail_focus {
+          style_focus
+        } else {
+          style_dim
+        },
+      )
+      let wrap_mode = if view.detail_wrap && view.detail_hscroll == 0 {
+        "[wrap]"
+      } else {
+        "[nowrap]"
+      }
+      let detail_hdr = if view.detail_focus {
+        "\{lead}Detail  \{wrap_mode}"
+      } else {
+        "  Detail  \{wrap_mode}"
+      }
+      screen.write_styled(
+        detail_x,
+        top,
+        truncate_to_width(detail_hdr, detail_w, ascii=frame.accessible),
+        if view.detail_focus {
+          style_focus
+        } else {
+          style_dim
+        },
+      )
     }
+    let list_rows = build_history_list_rows(entries)
+    let start = history_list_scroll_start(list_rows, cur, content_rows)
+    draw_history_list_rows(
+      screen,
+      x,
+      content_top,
+      content_rows,
+      list_w,
+      entries,
+      list_rows,
+      start,
+      cur,
+      all_mode,
+      frame.accessible,
+    )
     let sep = if frame.accessible { "|" } else { "│" }
     for row = 0; row < rows; row = row + 1 {
       screen.set_styled(sep_x, top + row, sep, style_dim)
@@ -1018,121 +1428,186 @@ fn draw_history_overlay(
     paint_scrollbar(
       screen,
       sep_x,
-      top,
+      content_top,
       bottom,
       start,
-      entries.length(),
-      rows,
+      list_rows.length(),
+      content_rows,
       ascii=frame.accessible,
       style=style_focus,
     )
-    let detail_lines = @history.history_detail_lines(
+    let use_wrap = view.detail_wrap && view.detail_hscroll == 0
+    // 先按不留滚动条算一次，若超出高度再留 1 列给滚动条重新折行
+    let mut text_w = detail_w
+    let mut detail_lines = history_detail_display_lines(
       entries[cur],
       format_request_datetime(entries[cur].timestamp_ms),
+      text_w,
+      use_wrap,
     )
-    let detail_scrollbar = if detail_lines.length() > rows { 1 } else { 0 }
-    let text_w = max(detail_w - detail_scrollbar, 1)
-    let max_scroll = max(detail_lines.length() - rows, 0)
-    let scroll = clamp(view.detail_scroll, 0, max_scroll)
-    for row = 0; row < rows; row = row + 1 {
-      let idx = scroll + row
-      if idx < detail_lines.length() {
-        screen.write_styled(
-          detail_x,
-          top + row,
-          history_line_window(
-            detail_lines[idx],
-            text_w,
-            view.detail_hscroll,
-            frame.accessible,
-          ),
-          if row == 0 && scroll == 0 {
-            style_title
-          } else {
-            style_default
-          },
+    if detail_lines.length() > content_rows && detail_w > 1 {
+      text_w = detail_w - 1
+      if use_wrap {
+        detail_lines = history_detail_display_lines(
+          entries[cur],
+          format_request_datetime(entries[cur].timestamp_ms),
+          text_w,
+          true,
         )
       }
     }
-    // 详情内容超出宽度/高度时，在右边界画滚动条提示还有内容
+    let max_scroll = max(detail_lines.length() - content_rows, 0)
+    let scroll = clamp(view.detail_scroll, 0, max_scroll)
+    for row = 0; row < content_rows; row = row + 1 {
+      let idx = scroll + row
+      if idx < detail_lines.length() {
+        if use_wrap {
+          write_spans(
+            screen,
+            detail_x,
+            content_top + row,
+            text_w,
+            detail_lines[idx].spans,
+          )
+        } else {
+          write_spans_offset(
+            screen,
+            detail_x,
+            content_top + row,
+            text_w,
+            view.detail_hscroll,
+            detail_lines[idx].spans,
+          )
+        }
+      }
+    }
     paint_scrollbar(
       screen,
       pane.inner_right(),
-      top,
+      content_top,
       bottom,
       scroll,
       detail_lines.length(),
-      rows,
+      content_rows,
       ascii=frame.accessible,
       style=style_title,
     )
   } else if view.detail_focus {
-    let detail_lines = @history.history_detail_lines(
+    let has_header = rows >= 3
+    let content_top = if has_header { top + 1 } else { top }
+    let content_rows = max(bottom - content_top + 1, 1)
+    if has_header {
+      let wrap_mode = if view.detail_wrap && view.detail_hscroll == 0 {
+        "[wrap]"
+      } else {
+        "[nowrap]"
+      }
+      screen.write_styled(
+        x,
+        top,
+        truncate_to_width(
+          "\{lead}Detail  \{wrap_mode}",
+          w,
+          ascii=frame.accessible,
+        ),
+        style_focus,
+      )
+    }
+    let use_wrap = view.detail_wrap && view.detail_hscroll == 0
+    let mut text_w = w
+    let mut detail_lines = history_detail_display_lines(
       entries[cur],
       format_request_datetime(entries[cur].timestamp_ms),
+      text_w,
+      use_wrap,
     )
-    let detail_scrollbar = if detail_lines.length() > rows { 1 } else { 0 }
-    let text_w = max(w - detail_scrollbar, 1)
-    let max_scroll = max(detail_lines.length() - rows, 0)
+    if detail_lines.length() > content_rows && w > 1 {
+      text_w = w - 1
+      if use_wrap {
+        detail_lines = history_detail_display_lines(
+          entries[cur],
+          format_request_datetime(entries[cur].timestamp_ms),
+          text_w,
+          true,
+        )
+      }
+    }
+    let max_scroll = max(detail_lines.length() - content_rows, 0)
     let scroll = clamp(view.detail_scroll, 0, max_scroll)
-    for row = 0; row < rows; row = row + 1 {
+    for row = 0; row < content_rows; row = row + 1 {
       let idx = scroll + row
       if idx < detail_lines.length() {
-        screen.write_styled(
-          x,
-          top + row,
-          history_line_window(
-            detail_lines[idx],
+        if use_wrap {
+          write_spans(
+            screen,
+            x,
+            content_top + row,
+            text_w,
+            detail_lines[idx].spans,
+          )
+        } else {
+          write_spans_offset(
+            screen,
+            x,
+            content_top + row,
             text_w,
             view.detail_hscroll,
-            frame.accessible,
-          ),
-          style_default,
-        )
+            detail_lines[idx].spans,
+          )
+        }
       }
     }
     paint_scrollbar(
       screen,
       pane.rect.right,
-      top,
+      content_top,
       bottom,
       scroll,
       detail_lines.length(),
-      rows,
+      content_rows,
       ascii=frame.accessible,
       style=style_title,
     )
   } else {
-    let start = if cur >= rows { cur - rows + 1 } else { 0 }
-    for row = 0; row < rows; row = row + 1 {
-      let idx = start + row
-      if idx < entries.length() {
-        let selected = idx == cur
-        let mark = if selected { "> " } else { "  " }
-        let summary = @history.history_summary_line(
-          entries[idx],
-          format_request_clock(entries[idx].timestamp_ms),
-        )
-        screen.write_styled(
-          x,
-          top + row,
-          truncate_to_width(mark + summary, w, ascii=frame.accessible),
-          if selected {
-            style_title
-          } else {
-            style_default
-          },
-        )
+    let has_header = rows >= 3
+    let content_top = if has_header { top + 1 } else { top }
+    let content_rows = max(bottom - content_top + 1, 1)
+    if has_header {
+      let list_title = if all_mode {
+        "All Requests (\{entries.length()})"
+      } else {
+        "Entries (\{entries.length()})"
       }
+      screen.write_styled(
+        x,
+        top,
+        truncate_to_width(lead + list_title, w, ascii=frame.accessible),
+        style_focus,
+      )
     }
+    let list_rows = build_history_list_rows(entries)
+    let start = history_list_scroll_start(list_rows, cur, content_rows)
+    draw_history_list_rows(
+      screen,
+      x,
+      content_top,
+      content_rows,
+      w,
+      entries,
+      list_rows,
+      start,
+      cur,
+      all_mode,
+      frame.accessible,
+    )
     paint_scrollbar(
       screen,
       pane.rect.right,
-      top,
+      content_top,
       bottom,
       start,
-      entries.length(),
-      rows,
+      list_rows.length(),
+      content_rows,
       ascii=frame.accessible,
       style=style_title,
     )
@@ -1324,6 +1799,20 @@ fn format_datetime_in_zone(timestamp_ms : Int64, zone : @time.Zone) -> String {
 }
 
 ///|
+fn format_date_in_zone(timestamp_ms : Int64, zone : @time.Zone) -> String {
+  let time = @time.unix(timestamp_ms / 1000L, zone~) catch {
+    _ => return "unknown-date"
+  }
+  "\{zero_pad_int(time.year(), 4)}-\{zero_pad_int(time.month(), 2)}-\{zero_pad_int(time.day(), 2)}"
+}
+
+///|
+/// 历史列表日期分组头（本地 `YYYY-MM-DD`）。
+fn format_request_date(timestamp_ms : Int64) -> String {
+  format_date_in_zone(timestamp_ms, local_time_zone())
+}
+
+///|
 /// 历史列表里的请求时间（本地 `HH:MM:SS`）。
 fn format_request_clock(timestamp_ms : Int64) -> String {
   format_clock_in_zone(timestamp_ms, local_time_zone())
@@ -1336,35 +1825,61 @@ fn format_request_datetime(timestamp_ms : Int64) -> String {
 }
 
 ///|
-/// 历史条目的去重标识（用于合并全部请求历史）。
+/// 历史条目的去重标识（用于合并全部请求历史）：优先用持久化 `send_id`；
+/// 旧历史文件缺失时用去掉 `send_id` 后的完整条目 JSON 作为回退指纹。
 fn history_entry_identity(entry : @history.HistoryEntry) -> String {
-  let status = match entry.status {
-    Some(code) => code.to_string()
-    None => "-"
+  if entry.send_id != "" {
+    return "id:" + entry.send_id
   }
-  let error = match entry.error {
-    Some(text) => text
-    None => ""
-  }
-  "\{entry.timestamp_ms}|\{entry.request_name}|\{entry.http_method}|\{entry.url}|\{status}|\{entry.elapsed_ms}|\{error}"
+  return "fp:" + entry.to_json().stringify()
 }
 
 ///|
 /// 合并两份历史条目（去重）并按时间倒序；不裁剪总数。
+/// 同一次发送以 `send_id` 去重，时间戳相同的不同条目以 identity 字典序稳定定序，
+/// 不依赖 `Map` 迭代顺序。
 fn merge_all_history_entries(
   a : Array[@history.HistoryEntry],
   b : Array[@history.HistoryEntry],
 ) -> Array[@history.HistoryEntry] {
-  let map : Map[String, @history.HistoryEntry] = Map([])
+  let seen : Map[String, Unit] = Map([])
+  let ordered : Array[(Int64, String, Int32)] = []
+  let entries : Map[Int32, @history.HistoryEntry] = Map([])
+  let mut order = 0
   for entry in a {
-    map.set(history_entry_identity(entry), entry)
+    let id = history_entry_identity(entry)
+    if !seen.contains(id) {
+      seen.set(id, ())
+      entries.set(order, entry)
+      ordered.push((0L - entry.timestamp_ms, id, order))
+    }
+    order = order + 1
   }
   for entry in b {
-    map.set(history_entry_identity(entry), entry)
+    let id = history_entry_identity(entry)
+    if !seen.contains(id) {
+      seen.set(id, ())
+      entries.set(order, entry)
+      ordered.push((0L - entry.timestamp_ms, id, order))
+    }
+    order = order + 1
   }
+  ordered.sort_by(fn(x, y) {
+    match x.0.compare(y.0) {
+      0 =>
+        match x.1.compare(y.1) {
+          0 => x.2.compare(y.2)
+          other => other
+        }
+      other => other
+    }
+  })
   let out : Array[@history.HistoryEntry] = []
-  for _, entry in map {
-    out.push(entry)
+  for item in ordered {
+    match entries.get(item.2) {
+      Some(entry) => out.push(entry)
+      None => ()
+    }
   }
   @history.sort_history_entries_desc(out)
 }

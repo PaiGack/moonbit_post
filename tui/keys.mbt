@@ -601,8 +601,18 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     match event.code {
       Escape | Char('q') => state.close_history()
-      Up | Char('k') => view.move_selection(entries.length(), -1)
-      Down | Char('j') => view.move_selection(entries.length(), 1)
+      Up | Char('k') =>
+        if view.detail_focus {
+          view.scroll_detail(-1)
+        } else {
+          view.move_selection(entries.length(), -1)
+        }
+      Down | Char('j') =>
+        if view.detail_focus {
+          view.scroll_detail(1)
+        } else {
+          view.move_selection(entries.length(), 1)
+        }
       PageUp =>
         if view.detail_focus {
           view.scroll_detail(-8)
@@ -638,6 +648,7 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
         }
       Tab => view.detail_focus = !view.detail_focus
       Enter => view.detail_focus = true
+      Char('w') => view.toggle_detail_wrap()
       Char('y') => state.copy_history_detail()
       _ => ()
     }
