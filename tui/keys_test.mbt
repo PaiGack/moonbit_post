@@ -431,3 +431,26 @@ async test "ctrl+w toggles workspace collapse and tab re-expands" {
   assert_false(state.workspace_collapsed)
   assert_eq(state.focus, List)
 }
+
+///|
+/// 标准终端下 Ctrl+H 会被解码为 Backspace；浏览态下 Backspace 也应触发 OpenHistory，
+/// 而响应搜索输入态的 Ctrl+U 应清空搜索词。
+async test "browse backspace opens history and response search ctrl+u clears" {
+  let state = AppState::new(workspace_collection(), start=StartConfig::new())
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  assert_eq(action_of_key(key(Backspace)), OpenHistory)
+  ignore(apply_action(action_of_key(key(Backspace)), state))
+  assert_true(state.history_view is Some(_))
+  ignore(handle_text_mode(key(Escape), state))
+  assert_true(state.history_view is None)
+
+  state.focus = Response
+  state.response_search_input = true
+  ignore(handle_text_mode(key(Char('a')), state))
+  assert_eq(state.response_search_query, "a")
+  ignore(handle_text_mode(key(Char('u'), ctrl=true), state))
+  assert_eq(state.response_search_query, "")
+  ignore(handle_text_mode(key(Enter), state))
+  assert_false(state.response_search_input)
+}

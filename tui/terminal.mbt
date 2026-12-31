@@ -132,6 +132,7 @@ fn push_full_commands(
   no_color~ : Bool = false,
 ) -> Unit {
   commands.push(EraseDisplay)
+  commands.push(CursorPosition(1, 1))
   let buffer = StringBuilder()
   for row = 0; row < screen.rows; row = row + 1 {
     buffer.write_string(styled_row(screen, row, no_color~))

@@ -3766,6 +3766,8 @@ pub fn AppState::refresh_details_after_action(self : AppState) -> Unit {
     self.request_cursor = 0
     self.response_cursor = 0
     self.detail_cursor = 0
+    self.response_search_input = false
+    self.response_search_query = ""
     self.refresh_details()
   }
 }

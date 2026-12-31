@@ -117,6 +117,7 @@ pub fn action_of_key(event : @input.KeyEvent) -> Action {
     Left => Collapse
     Right => Expand
     Enter => Send
+    Backspace => OpenHistory
     Char(' ') => Toggle
     Escape => ConfirmQuit
     Char('q') => Quit
@@ -1873,12 +1874,21 @@ pub fn handle_text_mode(event : @input.KeyEvent, state : AppState) -> Bool? {
     }
     None =>
       if state.response_search_input {
+        if event.modifiers.ctrl() && event.code == Char('u') {
+          state.set_response_search("")
+          return Some(false)
+        }
         match event.code {
           Escape => {
             state.response_search_input = false
             state.set_response_search("")
           }
-          Enter => state.response_search_input = false
+          Enter => {
+            state.response_search_input = false
+            if state.response_search_query.trim() == "" {
+              state.set_response_search("")
+            }
+          }
           Backspace => {
             let chars = state.response_search_query.to_array()
             if !chars.is_empty() {

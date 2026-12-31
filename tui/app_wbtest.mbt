@@ -568,3 +568,24 @@ async test "send is blocked while in flight and restored when finished" {
   assert_eq(state.response, Sending)
   assert_true(state.pending_request() is Some(_))
 }
+
+///|
+/// 全屏重画（包含 resize 后首帧）必须先 EraseDisplay 再 CursorPosition(1, 1)，
+/// 防止光标停在末行导致整屏输出滚出可视区；切换请求时也应清空响应搜索过滤。
+async test "full redraw homes cursor and switching request clears response search" {
+  let screen = Screen::new(10, 3)
+  let commands : Array[@tty.Command] = []
+  push_full_commands(commands, screen)
+  assert_eq(commands[0], EraseDisplay)
+  assert_eq(commands[1], CursorPosition(1, 1))
+
+  let state = wb_state()
+  state.view.move_to(1)
+  state.refresh_details_after_action()
+  state.response_search_input = true
+  state.response_search_query = "needle"
+  state.view.move_to(3)
+  state.refresh_details_after_action()
+  assert_false(state.response_search_input)
+  assert_eq(state.response_search_query, "")
+}
