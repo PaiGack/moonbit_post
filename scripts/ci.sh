@@ -26,8 +26,43 @@ run_version() {
   moon version --all
 }
 
+moon_update_once() {
+  local timeout_sec="$1"
+  # macOS 默认没有 GNU timeout，缺失时直接运行。
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$timeout_sec" moon update
+  else
+    moon update
+  fi
+}
+
 run_update() {
-  moon update
+  # mooncakes 镜像偶发 504 / 连接中断会让 `moon update` 直接失败（CI 曾因此报错退出）。
+  # 这里做有限次重试 + 退避；仍失败但本地已有 registry index 时降级为告警继续，
+  # 依赖缺实体的问题会由后续的 `moon check` 暴露，不会掩盖真实错误。
+  local attempts="${MOON_UPDATE_ATTEMPTS:-3}"
+  local timeout_sec="${MOON_UPDATE_TIMEOUT:-300}"
+  local attempt=1
+  local delay=5
+
+  while true; do
+    if moon_update_once "$timeout_sec"; then
+      return 0
+    fi
+    if (( attempt >= attempts )); then
+      break
+    fi
+    echo "moon update failed (attempt $attempt/$attempts), retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$(( attempt + 1 ))
+    delay=$(( delay * 2 ))
+  done
+
+  if [[ -d "${MOON_HOME:-$HOME/.moon}/registry/index" ]]; then
+    echo "Warning: moon update failed after $attempts attempts; reusing cached registry index" >&2
+    return 0
+  fi
+  return 1
 }
 
 run_check() {
