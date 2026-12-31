@@ -135,7 +135,63 @@ async fn open_workspace_readonly(
     @workspace.Workspace::new("")
   }
   let collection = collection_of_workspace(root, ws)
+  let collection = readonly_source_fallback(root, ws, collection)
   (ws, collection)
+}
+
+///|
+/// `mpost run` 只读兜底：v1 迁移后树为空但源列表仍指向文档（或全新未导入树）
+/// 时，在内存里解析显式源得到请求；不写快照 / 请求文件 / workspace.json。
+async fn readonly_source_fallback(
+  root : String,
+  ws : @workspace.Workspace,
+  collection : @collection.Collection,
+) -> @collection.Collection noraise {
+  if !collection.request_items().is_empty() || !ws.tree.is_empty() {
+    return collection
+  }
+  let items : Array[@collection.Item] = []
+  for source in ws.sources {
+    if !source.bindings.is_empty() ||
+      !source.removed.is_empty() ||
+      @workspace.is_external_source(root, source.source) {
+      continue
+    }
+    let raw : @path.Path = source.source
+    let source_path = if raw.is_absolute() {
+      raw.to_string()
+    } else {
+      @path.Path::join(Path(root), raw).to_string()
+    }
+    let text = match read_import_file(source_path) {
+      Ok(text) => text
+      Err(_) => continue
+    }
+    let parsed : @collection.Collection? = try
+      Some(import_text_async(text[:]))
+    catch {
+      _ => None
+    } noraise {
+      c => c
+    }
+    match parsed {
+      Some(c) =>
+        for item in c.items {
+          items.push(item)
+        }
+      None => ()
+    }
+  }
+  if items.is_empty() {
+    return collection
+  }
+  let next = @collection.Collection::new(
+    collection.info_name,
+    items,
+    collection.variables,
+    collection.raw,
+  )
+  next.with_env_variables(collection.env_variables)
 }
 
 ///|

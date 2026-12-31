@@ -219,7 +219,10 @@ async test "v2: v1 workspace migrates in memory then writes v2 with backup" {
   let local_folder = migrated.tree[0]
   assert_true(local_folder.is_folder())
   assert_eq(local_folder.children[0].name, "dir")
-  assert_eq(local_folder.children[0].children[0].node_id(), "req-legacy00000002")
+  assert_eq(
+    local_folder.children[0].children[0].node_id(),
+    "req-legacy00000002",
+  )
   let folder_id = migrated.tree[1].node_id()
   assert_eq(migrated.sources[0].bindings.length(), 2)
   assert_true(
@@ -397,4 +400,54 @@ async test "v2: folder rename/move cycle/delete with tombstones" {
   let (deleted, removed_ids) = ws.remove_node(parent_id)
   assert_eq(removed_ids, ["req-x"])
   assert_true(deleted.tree.is_empty())
+}
+
+///|
+async test "v2: external source skipped by sync; salvage and reset work" {
+  let root = v2_temp_dir("wv2ext")
+  let ext = v2_temp_dir("wv2extsrc")
+  defer @async.protect_from_cancel(() => {
+    v2_cleanup(root)
+    v2_cleanup(ext)
+  })
+  let ext_file = ext + "/doc.json"
+  @fs.write_file(ext_file, "text-v1")
+  let c = v2_collection_two([("op-1", "list", "http://x/v1")], false)
+  let ws = @workspace.import_source(root, ext_file, "text-v1", c) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(ws.sources.length(), 1)
+  assert_true(@workspace.is_external_source(root, ws.sources[0].source))
+  @fs.write_file(ext_file, "text-v2")
+  let calls = [0]
+  let parser : @workspace.ImportParser = fn(_text) {
+    calls[0] = calls[0] + 1
+    Ok(c)
+  }
+  let report = @workspace.sync_sources(root, parser) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(calls[0], 0)
+  assert_eq(report.external.length(), 1)
+  assert_true(report.reimported.is_empty())
+  @fs.write_file(@workspace.workspace_json_path(root), "{broken")
+  let salvaged = @workspace.salvage_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_eq(salvaged.tree.length(), 1)
+  assert_true(salvaged.tree[0].is_request())
+  assert_eq(salvaged.sources.length(), 1)
+  assert_eq(salvaged.sources[0].bindings.length(), 1)
+  assert_true(salvaged.sources[0].bindings[0].key == "id:op-1")
+  @workspace.save_workspace(root, salvaged) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  let reset = @workspace.reset_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_true(reset.tree.is_empty())
+  let reloaded = @workspace.load_workspace(root) catch {
+    err => fail(@workspace.error_text(err))
+  }
+  assert_true(reloaded.tree.is_empty())
 }

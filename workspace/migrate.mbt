@@ -109,7 +109,9 @@ async fn load_v1_reference_items(
   if !is_valid_id(legacy_ref.hash) {
     return None
   }
-  let snap : ImportSnapshot? = try Some(load_snapshot(root, legacy_ref.hash)) catch {
+  let snap : ImportSnapshot? = try
+    Some(load_snapshot(root, legacy_ref.hash))
+  catch {
     _ => None
   } noraise {
     s => s
@@ -183,9 +185,7 @@ async fn migrate_v1_workspace(
     match text {
       None => ()
       Some(text) => {
-        let raw : Json? = try
-          Some(@json.parse(text[:], max_nesting_depth=max_json_depth))
-        catch {
+        let raw : Json? = try Some(@json.parse(text[:])) catch {
           _ => None
         } noraise {
           j => j
@@ -266,7 +266,11 @@ async fn migrate_v1_workspace(
         let bindings : Array[SourceBinding] = []
         let fallback_ids : Array[String] = []
         if !legacy_ref.tree.is_empty() {
-          let has_live = v1_tree_has_live_request(legacy_ref.tree, natives, seen) ||
+          let has_live = v1_tree_has_live_request(
+              legacy_ref.tree,
+              natives,
+              seen,
+            ) ||
             legacy_ref.ids.any(fn(id) {
               natives.get(id) is Some(n) &&
               n.source == Some(source_name) &&
@@ -373,9 +377,14 @@ async fn migrate_v1_workspace(
             }
           }
         }
+        let safe_hash = if is_valid_id(legacy_ref.hash) {
+          legacy_ref.hash
+        } else {
+          sha256_hex(@utf8.encode(""))
+        }
         new_sources.push({
           source: legacy_ref.source,
-          hash: legacy_ref.hash,
+          hash: safe_hash,
           imported_at: legacy_ref.imported_at,
           bindings,
           removed: [],

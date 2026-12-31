@@ -336,7 +336,7 @@ fn draw_list_pane(screen : Screen, layout : Layout, frame : Frame) -> Unit {
     }
     let item = view.visible[index]
     let selected = index == view.cursor
-    let is_ws = view.ws_paths.contains(item.path)
+    let is_ws = view.ws_paths.contains(item.stable_key())
     let has_stream = frame.active_streams.contains(row_request_key(item))
     let spans = format_row_spans(
       item,
@@ -380,7 +380,7 @@ fn method_badge_width(view : ListView) -> Int32 {
     if row.is_folder {
       continue
     }
-    let badge = if view.ws_paths.contains(row.path) {
+    let badge = if view.ws_paths.contains(row.stable_key()) {
       "WS"
     } else {
       row.http_method

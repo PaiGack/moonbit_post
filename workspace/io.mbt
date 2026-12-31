@@ -52,7 +52,8 @@ async fn read_json_file_limited(
   max_bytes : Int64,
 ) -> Json raise WorkspaceError {
   let text = read_text_file_limited(path, max_bytes)
-  @json.parse(text[:], max_nesting_depth=max_json_depth) catch {
+  // 默认嵌套深度上限即 128（与 max_json_depth 一致）
+  @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
 }
@@ -197,7 +198,7 @@ async fn file_sha256_opt(path : String) -> String? noraise {
 pub async fn load_workspace(root : String) -> Workspace raise WorkspaceError {
   let path = workspace_json_path(root)
   let text = read_text_file_limited(path, max_workspace_bytes)
-  let json = @json.parse(text[:], max_nesting_depth=max_json_depth) catch {
+  let json = @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
   let m = strict_object(json, path)

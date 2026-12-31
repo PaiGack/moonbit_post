@@ -384,7 +384,11 @@ pub async fn import_source(
   let hash = sha256_hex(@utf8.encode(text))
   let mut existing_ref : SourceRef? = None
   for existing in ws.sources {
-    if existing.source == source_name && existing_ref is None {
+    if existing_ref is None &&
+      (
+        existing.source == source_name ||
+        normalize_source_for_import(root, existing.source) == source_name
+      ) {
       existing_ref = Some(existing)
     }
   }
@@ -473,7 +477,8 @@ pub async fn import_source(
   let sources : Array[SourceRef] = []
   let mut replaced = false
   for existing in ws.sources {
-    if existing.source == source_name {
+    if existing.source == source_name ||
+      normalize_source_for_import(root, existing.source) == source_name {
       if !replaced {
         sources.push(next)
         replaced = true

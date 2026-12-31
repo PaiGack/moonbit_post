@@ -865,3 +865,53 @@ async test "new request inherits parent node id from selected folder or request"
   let editor4 = state.editor.unwrap()
   assert_eq(editor4.parent_id, Some("dir-api"))
 }
+
+///|
+async test "folder prompt queues create/rename/move effects and folder delete confirms" {
+  let state = AppState::new(
+    nested_native_collection(),
+    start=StartConfig::new(),
+    backend=Some(noop_backend),
+  )
+  // row 0 是 auth 文件夹：新建子文件夹挂到 dir-auth
+  state.view.move_to(0)
+  state.open_create_folder_prompt()
+  ignore(handle_text_mode(key(Char('n')), state))
+  ignore(handle_text_mode(key(Char('e')), state))
+  ignore(handle_text_mode(key(Char('w')), state))
+  ignore(handle_text_mode(key(Enter), state))
+  guard state.pending_effect is Some(CreateFolder(parent_id, name)) else {
+    fail("expected CreateFolder effect")
+  }
+  assert_eq(parent_id, Some("dir-auth"))
+  assert_eq(name, "new")
+  state.pending_effect = None
+  // row 1 是 admin 文件夹：重命名
+  state.view.move_to(1)
+  state.open_rename_folder_prompt()
+  ignore(handle_text_mode(key(Char('2')), state))
+  ignore(handle_text_mode(key(Enter), state))
+  guard state.pending_effect is Some(RenameFolder(id, new_name)) else {
+    fail("expected RenameFolder effect")
+  }
+  assert_eq(id, "dir-admin")
+  assert_eq(new_name, "admin2")
+  state.pending_effect = None
+  // 移动到 api 文件夹
+  state.open_move_node_prompt()
+  ignore(handle_text_mode(key(Char('a')), state))
+  ignore(handle_text_mode(key(Char('p')), state))
+  ignore(handle_text_mode(key(Char('i')), state))
+  ignore(handle_text_mode(key(Enter), state))
+  guard state.pending_effect is Some(MoveNode(node_id, target)) else {
+    fail("expected MoveNode effect")
+  }
+  assert_eq(node_id, "dir-admin")
+  assert_eq(target, Some("dir-api"))
+  state.pending_effect = None
+  // 删除文件夹走二次确认
+  state.request_delete()
+  assert_eq(state.confirm_delete, Some("folder:dir-admin"))
+  state.resolve_delete_confirm(true)
+  assert_true(state.pending_effect is Some(DeleteFolder("dir-admin")))
+}

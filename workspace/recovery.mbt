@@ -38,7 +38,7 @@ pub async fn load_backup_workspace(
       raise ReadFailed(path=backups_dir(root), message="no backup available")
   }
   let text = read_text_file_limited(path, max_workspace_bytes)
-  let json = @json.parse(text[:], max_nesting_depth=max_json_depth) catch {
+  let json = @json.parse(text[:]) catch {
     err => raise InvalidJson(path~, message=err.to_string())
   }
   let m = strict_object(json, path)

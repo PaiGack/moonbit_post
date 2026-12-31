@@ -406,8 +406,9 @@ collection_of_workspace(root, ws)
   `ensure_workspace` + `collection_of_workspace`，不重新跑 `sync_sources`。
 - `mpost <file>` / `mpost -`：只读打开文件，不创建/不写工作区；TUI 置只读，写盘键被拒绝。
 - `mpost run` 无参：`existing_workspace_root` 必须找到已有 `.mpost/`；用
-  `open_workspace_readonly`（不跑对账、不写盘，v1 只在内存迁移）重建树；`runner` 逐请求
-  应用 `x-mpost-settings`；无法定位 / 工作区读不了退 `2`。`mpost run <file>` 直接解析文档。
+  `open_workspace_readonly`（不跑对账、不写盘，v1 只在内存迁移；树为空且源未绑定/未
+  tombstone 时只读解析源文件兜底）重建树；`runner` 逐请求应用 `x-mpost-settings`；无法
+  定位 / 工作区读不了退 `2`。`mpost run <file>` 直接解析文档。
 - `mpost recover --from-backup | --salvage | --reset`：恢复损坏工作区（见 8.3）。
 
 ## 8. 错误处理、原子写与恢复
