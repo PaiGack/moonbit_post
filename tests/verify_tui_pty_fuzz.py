@@ -83,15 +83,30 @@ class FuzzSession:
         os.close(slave)
         self.raw_buf = ""
 
-    def write(self, data: str) -> None:
-        os.write(self.master, data.encode("utf-8"))
+    def write(self, data: str) -> bool:
+        """Write to the PTY. Returns False when the child is already gone.
 
-    def resize(self, rows: int, cols: int) -> None:
-        set_winsize(self.master, rows, cols)
-        # TIOCSWINSZ with the same dimensions does not re-deliver SIGWINCH;
-        # a transient 0x0 then target size forces the TUI to re-read its size.
-        set_winsize(self.master, 0, 0)
-        set_winsize(self.master, rows, cols)
+        A fuzz key sequence may legitimately quit the TUI; once the slave is
+        closed macOS fails the master write with EIO, so the driver must stop
+        feeding input instead of crashing with a traceback.
+        """
+        try:
+            os.write(self.master, data.encode("utf-8"))
+        except OSError:
+            return False
+        return True
+
+    def resize(self, rows: int, cols: int) -> bool:
+        """Resize the PTY window. Returns False when the child is already gone."""
+        try:
+            set_winsize(self.master, rows, cols)
+            # TIOCSWINSZ with the same dimensions does not re-deliver SIGWINCH;
+            # a transient 0x0 then target size forces the TUI to re-read its size.
+            set_winsize(self.master, 0, 0)
+            set_winsize(self.master, rows, cols)
+        except OSError:
+            return False
+        return True
 
     def _read_chunk(self, timeout: float) -> str:
         r, _, _ = select.select([self.master], [], [], timeout)
@@ -135,9 +150,7 @@ class FuzzSession:
         for key in ("\x1b", "\x1b", "q", "\x03"):
             if self.proc.poll() is not None:
                 break
-            try:
-                self.write(key)
-            except OSError:
+            if not self.write(key):
                 break
             self.drain(idle=0.05, max_wait=0.25)
         if self.proc.poll() is None:
@@ -293,24 +306,33 @@ def fuzz_round(seed: int, steps: int, base: str, port: int, tmp: str, binary: st
                 + (rng.choice(printable) if rng.random() < 0.25 else "")
                 for _ in range(rng.randint(1, 5))
             )
-            s.write(chunk)
+            if not s.write(chunk):
+                trace.append(f"keys:{chunk!r} (child gone)")
+                break
             trace.append(f"keys:{chunk!r}")
         elif r < 0.75:
             btn = rng.choice([0, 1, 2, 64, 65])
             col = rng.randint(1, 130)
             row = rng.randint(1, 45)
-            s.write(f"\x1b[<{btn};{col};{row}M\x1b[<{btn};{col};{row}m")
+            seq = f"\x1b[<{btn};{col};{row}M\x1b[<{btn};{col};{row}m"
+            if not s.write(seq):
+                trace.append(f"mouse:{btn},{col},{row} (child gone)")
+                break
             trace.append(f"mouse:{btn},{col},{row}")
         elif r < 0.90:
             rows = rng.choice([2, 3, 4, 10, 20, 24, 40, 60])
             cols = rng.choice([10, 18, 30, 50, 57, 80, 120, 160])
-            s.resize(rows, cols)
+            if not s.resize(rows, cols):
+                trace.append(f"resize:{rows}x{cols} (child gone)")
+                break
             trace.append(f"resize:{rows}x{cols}")
         else:
             text = "".join(
                 rng.choice(printable + "\r\n") for _ in range(rng.randint(1, 60))
             )
-            s.write(f"\x1b[200~{text}\x1b[201~")
+            if not s.write(f"\x1b[200~{text}\x1b[201~"):
+                trace.append(f"paste:{text!r} (child gone)")
+                break
             trace.append(f"paste:{text!r}")
 
         out = s.drain()
