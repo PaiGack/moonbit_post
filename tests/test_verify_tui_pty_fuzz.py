@@ -5,36 +5,33 @@
 macOS 上随后写 master 会抛 EIO，驱动必须把它转成「子进程已不在」的返回值，而不是
 整个脚本 traceback 退出。
 
-PTY 只在 POSIX 平台可用（pty 模块依赖 termios），Windows 上整个用例跳过。
+`write` 用「已关闭的 fd」构造失效会话，POSIX 与 Windows 行为一致，两个平台都跑；
+`resize` 依赖 fcntl / termios 的 ioctl，仅在 POSIX 上覆盖。
 """
 
 import os
 import unittest
 
-try:
-    import pty
-except ImportError:  # Windows 没有 pty / termios
-    pty = None
+import verify_tui_pty_fuzz
 
-if pty is not None:
-    import verify_tui_pty_fuzz
+HAS_PTY = verify_tui_pty_fuzz.pty is not None
 
 
-@unittest.skipIf(pty is None, "PTY 仅在 POSIX 平台可用")
 class FuzzSessionDeadPtyTest(unittest.TestCase):
     def _dead_session(self):
-        master, slave = pty.openpty()
-        os.close(slave)
-        os.close(master)
+        # 取一个已关闭的 fd 冒充失效的 master：对它的写/ioctl 都会抛 OSError。
+        fd = os.open(os.devnull, os.O_RDWR)
+        os.close(fd)
         session = verify_tui_pty_fuzz.FuzzSession.__new__(
             verify_tui_pty_fuzz.FuzzSession
         )
-        session.master = master
+        session.master = fd
         return session
 
     def test_write_returns_false_after_master_closed(self):
         self.assertFalse(self._dead_session().write("j"))
 
+    @unittest.skipIf(not HAS_PTY, "resize 依赖 fcntl / termios，仅 POSIX 可用")
     def test_resize_returns_false_after_master_closed(self):
         self.assertFalse(self._dead_session().resize(24, 80))
 
