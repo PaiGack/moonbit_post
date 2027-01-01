@@ -45,27 +45,20 @@ moon install https://github.com/PaiGack/moonbit_post.git cmd/mpost
 mpost --version
 ```
 
-- 只支持 native 后端，不要加 `--target js` / `wasm`。
 - 不依赖 Node.js/npm，也不依赖 curl 可执行文件。
-- 装完 `mpost` 不在 PATH：先找 MoonBit 的 bin 目录（通常 `~/.moon/bin`）；仍不行就退回源码仓库用 `moon run cmd/mpost -- <args>`。
+- `mpost` 装在 MoonBit 的 bin 目录（通常 `~/.moon/bin`）；验证时提示找不到命令，把该目录加入 PATH 后重新打开终端再试。
+- 安装命令报错就是安装失败：把错误信息原样报给用户，不要改用其它运行方式。
 
-## 3. 备选：在源码仓库中直接运行
+## 3. 源码开发（修改 mpost 时）
 
-安装失败或 `mpost` 不在 PATH 时，可在仓库根目录不安装直接运行（作为兜底，不替代上面的安装）：
-
-```bash
-moon run cmd/mpost -- --version      # -- 之后的参数原样传给 mpost
-moon run cmd/mpost -- run <file> --json
-```
-
-需要产物文件时：
+只支持 native 后端，不要加 `--target js` / `wasm`。
 
 ```bash
 moon build cmd/mpost --target native
 # 产物：_build/native/debug/build/cmd/mpost/mpost（Windows 为 mpost.exe）
 ```
 
-改了 mpost 源码后的校验：
+改完代码后校验：
 
 ```bash
 moon check --deny-warn
@@ -79,7 +72,7 @@ moon fmt
 |---|---|
 | `moonc` 版本过旧 / 参数不识别 | 重新执行工具链安装命令，再 `moon version --all` 确认 |
 | 构建报目标平台错误 | 只支持 native，显式写 `--target native` |
-| 装完找不到 `mpost` | PATH 没含 `~/.moon/bin`；或改用 `moon run cmd/mpost -- ...` / 产物路径 |
+| 装完找不到 `mpost` | PATH 没含 `~/.moon/bin`，加入后重新打开终端 |
 | `moon install` 网络失败 | 先解决网络（GitHub 可达），不要换成其它来源 |
 
 装好后，发请求、断言、工作区等操作见 `mpost-use` skill。
