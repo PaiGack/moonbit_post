@@ -30,6 +30,7 @@ mpost --version
 > 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
 
 AI 无法访问网页时，把 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md) 的内容直接发给它。装好后让它代为发请求、跑断言，用 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
+
 ## 快速开始
 
 ```bash
