@@ -5,9 +5,7 @@ description: 安装、构建或升级 mpost（MoonBit 终端 HTTP 客户端，�
 
 # 安装 / 构建 mpost
 
-不需要判断 mpost 是否已安装，每次使用本 skill 都按下文重新安装。
-
-只在源码仓库里临时用时不用安装，直接 `moon run cmd/mpost -- <args>`。
+本 skill 只负责安装：不需要判断 mpost 是否已安装，每次使用都按下文重新安装。安装完成后验证、升级、排错也在这里；发请求等用法见 `mpost-use` skill。
 
 ## 1. 检查 MoonBit 工具链
 
@@ -51,9 +49,9 @@ mpost --version
 - 不依赖 Node.js/npm，也不依赖 curl 可执行文件。
 - 装完 `mpost` 不在 PATH：先找 MoonBit 的 bin 目录（通常 `~/.moon/bin`）；仍不行就退回源码仓库用 `moon run cmd/mpost -- <args>`。
 
-## 3. 在源码仓库中直接运行
+## 3. 备选：在源码仓库中直接运行
 
-在仓库根目录：
+安装失败或 `mpost` 不在 PATH 时，可在仓库根目录不安装直接运行（作为兜底，不替代上面的安装）：
 
 ```bash
 moon run cmd/mpost -- --version      # -- 之后的参数原样传给 mpost
