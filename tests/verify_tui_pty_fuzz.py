@@ -19,10 +19,8 @@ Usage:
 """
 
 import argparse
-import fcntl
 import json
 import os
-import pty
 import random
 import re
 import select
@@ -32,8 +30,15 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
+
+# PTY 只在 POSIX 可用；Windows 下模块仍可导入（供 tests/test_verify_tui_pty_fuzz.py 使用）。
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError:
+    fcntl = pty = termios = None
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BINARY = f"{REPO}/_build/native/debug/build/cmd/mpost/mpost.exe"
@@ -376,6 +381,10 @@ def main() -> int:
     parser.add_argument("--binary", default=DEFAULT_BINARY)
     parser.add_argument("--server", default=DEFAULT_SERVER)
     args = parser.parse_args()
+
+    if pty is None:
+        print("PTY is only available on POSIX platforms")
+        return 2
 
     if not os.path.isfile(args.binary):
         print(f"binary not found: {args.binary}; run `moon build cmd/mpost --target native`")
