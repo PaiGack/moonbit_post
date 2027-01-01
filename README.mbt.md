@@ -10,7 +10,9 @@
 - **本地工作区**：`.mpost/` 一请求一文件，支持单请求与工作区设置、导入源对账。
 - **批量 Runner**：`mpost run` 执行集合或工作区，支持断言与文本 / `--json` 报告，`--show-body` 附带响应体，适合 CI。
 
-## 让 AI 助手安装
+## 安装
+
+### 让 AI 助手安装
 
 把下面这段话直接复制给 AI 助手：
 
@@ -20,7 +22,8 @@
 
 完整用法见 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
 
-## 安装
+
+### 手动安装
 
 需要 MoonBit 工具链（`moonc >= 1.0.0-rc3`，用 `moon version --all` 查看）。
 
