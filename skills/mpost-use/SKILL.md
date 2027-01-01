@@ -276,7 +276,7 @@ mpost run orders.json --cookie-jar jar.txt
 
 | 现象 | 处理 |
 |---|---|
-| `mpost --version` 失败 | 未安装，转 `mpost-install` skill；不要为使用 mpost 重装 |
+| `mpost --version` 失败 | 未安装，转 `mpost-install` skill（该 skill 每次都会重新安装） |
 | `no workspace found` | `run` 无参需要已有 `.mpost/`；先按 §1.2 建工作区，或改为 `mpost run <file>`（不套用工作区环境变量） |
 | 打 usage 并退 2 | 参数错误：未知 flag、`--no-cookies` 与其它 cookie 选项并用、`--timeout` 非正整数、两个位置参数等 |
 | case 记 `errored` | 看 `error` 字段：未定义变量、`Circular`、`UnsupportedScheme`、认证不支持、网络 / 超时 |

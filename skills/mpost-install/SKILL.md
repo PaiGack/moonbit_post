@@ -1,17 +1,13 @@
 ---
 name: mpost-install
-description: 安装、构建或升级 mpost（MoonBit 终端 HTTP 客户端，源码仓库 PaiGack/moonbit_post）。当 mpost --version 不可用、需要安装 MoonBit 工具链、用 moon install / moon build 从源码构建、确认构建产物路径或验证安装成功时使用。只负责安装与构建；发请求、工作区与断言用法见 mpost-use skill。
+description: 安装、构建或升级 mpost（MoonBit 终端 HTTP 客户端，源码仓库 PaiGack/moonbit_post）。当需要安装或升级 mpost、安装 MoonBit 工具链、用 moon install / moon build 从源码构建、确认构建产物路径或验证安装成功时使用。只负责安装与构建；发请求、工作区与断言用法见 mpost-use skill。
 ---
 
 # 安装 / 构建 mpost
 
-先判断是否真的需要本 skill：
+不需要判断 mpost 是否已安装，每次使用本 skill 都按下文重新安装。
 
-| 情况 | 做法 |
-|---|---|
-| `mpost --version` 能打印版本 | 已装好，不要重装；发请求用 `mpost-use` skill |
-| 只在源码仓库里临时用 | 不用安装，`moon run cmd/mpost -- <args>` |
-| 以上都不是 | 按下文安装 |
+只在源码仓库里临时用时不用安装，直接 `moon run cmd/mpost -- <args>`。
 
 ## 1. 检查 MoonBit 工具链
 
@@ -43,7 +39,7 @@ Set-ExecutionPolicy RemoteSigned -Scope CurrentUser; irm https://cli.moonbitlang
 moon install https://github.com/PaiGack/moonbit_post.git cmd/mpost
 ```
 
-升级：重新执行同一条命令。
+安装和升级都是这一条命令，每次执行都会重新安装。
 
 验证（只看版本，不要无参数运行 `mpost`，那会启动全屏 TUI）：
 
