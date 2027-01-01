@@ -12,30 +12,29 @@
 
 ## 安装
 
-### 让 AI 助手安装
+需要 MoonBit 工具链（`moonc >= 1.0.0-rc3`，用 `moon version --all` 查看），安装或更新：
 
-把下面这段话直接复制给 AI 助手：
+```bash
+# Linux / macOS
+curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+# Windows PowerShell
+Set-ExecutionPolicy RemoteSigned -Scope CurrentUser; irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+```
 
-> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
-
-如果 AI 无法访问网页，也可以把 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md) 的内容直接发给它。
-
-完整用法见 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
-
-
-### 手动安装
-
-需要 MoonBit 工具链（`moonc >= 1.0.0-rc3`，用 `moon version --all` 查看）。
+安装 mpost 并验证：
 
 ```bash
 moon install https://github.com/PaiGack/moonbit_post.git cmd/mpost
+mpost --version
 ```
 
-在源码仓库中可直接运行：
+升级时重新执行 `moon install`。在源码仓库中也可以不安装直接运行：`moon run cmd/mpost -- [参数]`。
 
-```bash
-moon run cmd/mpost -- [参数]
-```
+安装遇到问题，或想让 AI 助手代劳，把下面这段话复制给它：
+
+> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
+
+AI 无法访问网页时，把 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md) 的内容直接发给它。装好后让它代为发请求、跑断言，用 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
 
 ## 快速开始
 
