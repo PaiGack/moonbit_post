@@ -12,6 +12,16 @@
 
 ## 安装
 
+### 让 AI 助手安装
+
+仓库自带 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md)，支持自动加载项目级 skills 的 AI 助手（如 CNB 的 NPC）在仓库内可以直接读取它并完成安装；其它助手把下面这段话复制给它：
+
+> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
+
+AI 无法访问网页时，把该文件的内容直接发给它。装好后让它代为发请求、跑断言，用 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
+
+### 手动安装
+
 需要 MoonBit 工具链（`moonc >= 1.0.0-rc3`，用 `moon version --all` 查看），安装或更新：
 
 ```bash
@@ -29,14 +39,6 @@ mpost --version
 ```
 
 在源码仓库中也可以不安装直接运行：`moon run cmd/mpost -- [参数]`。
-
-### 让 AI 助手安装
-
-仓库自带 [`skills/mpost-install/SKILL.md`](skills/mpost-install/SKILL.md)，支持自动加载项目级 skills 的 AI 助手（如 CNB 的 NPC）在仓库内可以直接读取它并完成安装；其它助手把下面这段话复制给它：
-
-> 请先读取并按照这个安装 skill 完成 mpost 的安装：https://github.com/PaiGack/moonbit_post/blob/main/skills/mpost-install/SKILL.md 。
-
-AI 无法访问网页时，把该文件的内容直接发给它。装好后让它代为发请求、跑断言，用 [`skills/mpost-use/SKILL.md`](skills/mpost-use/SKILL.md)。
 
 ## 快速开始
 
