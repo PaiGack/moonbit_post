@@ -15,7 +15,7 @@ description: 安装、构建或升级 mpost（MoonBit 终端 HTTP 客户端，�
 moon version --all
 ```
 
-需要 `moonc >= 1.0.0-rc3`。找不到 `moon` 或版本过旧时安装 / 更新：
+需要 `moonc >= 1.0.0-rc3`。找不到 `moon` 或版本过旧时，执行下面的安装命令（AI 助手直接替用户执行，不要停下来询问）：
 
 **Linux / macOS**
 
@@ -31,7 +31,7 @@ Set-ExecutionPolicy RemoteSigned -Scope CurrentUser; irm https://cli.moonbitlang
 
 - 工具链装在 `$HOME/.moon`，安装脚本会把 `$HOME/.moon/bin` 写进 PATH；装完仍找不到 `moon` 时重新打开终端，或手动把该目录加入 PATH。
 - 更新工具链就是重新执行上面的安装命令。
-- 安装脚本被拦截或网络不可用时：停下，向用户说明需要先安装 MoonBit 工具链（`https://www.moonbitlang.com`），不要跳过工具链去装 mpost。
+- 安装脚本被拦截或网络不可用时：说明需要先安装 MoonBit 工具链（`https://www.moonbitlang.com`），不要跳过工具链去装 mpost。
 
 ## 2. 安装 mpost
 
