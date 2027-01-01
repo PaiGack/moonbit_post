@@ -4,15 +4,23 @@
 覆盖 PTY 驱动在子进程已退出、master fd 已失效时的行为：随机按键可能合法地关闭 TUI，
 macOS 上随后写 master 会抛 EIO，驱动必须把它转成「子进程已不在」的返回值，而不是
 整个脚本 traceback 退出。
+
+PTY 只在 POSIX 平台可用（pty 模块依赖 termios），Windows 上整个用例跳过。
 """
 
 import os
-import pty
 import unittest
 
-import verify_tui_pty_fuzz
+try:
+    import pty
+except ImportError:  # Windows 没有 pty / termios
+    pty = None
+
+if pty is not None:
+    import verify_tui_pty_fuzz
 
 
+@unittest.skipIf(pty is None, "PTY 仅在 POSIX 平台可用")
 class FuzzSessionDeadPtyTest(unittest.TestCase):
     def _dead_session(self):
         master, slave = pty.openpty()
